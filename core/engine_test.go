@@ -47,6 +47,7 @@ func (f *stubFactory) New(role core.Role, host core.Host) (core.Instance, error)
 
 func TestEngineSwitchLockAndRegistry(t *testing.T) {
 	core.Register(&stubFactory{id: "stub-b", avail: true})
+	core.Register(&stubFactory{id: "stub-unavail", avail: false})
 
 	var mu sync.Mutex
 	var events []string
@@ -62,9 +63,13 @@ func TestEngineSwitchLockAndRegistry(t *testing.T) {
 		t.Fatalf("expected default selected modbus-tcp, got %q", st.Selected)
 	}
 
-	// Placeholder protocol must be rejected.
-	if err := eng.Select("iec104"); err == nil {
-		t.Fatalf("expected selecting unavailable iec104 to fail")
+	// Unavailable placeholder protocol must be rejected.
+	if err := eng.Select("stub-unavail"); err == nil {
+		t.Fatalf("expected selecting unavailable stub-unavail to fail")
+	}
+	// Newly implemented IEC 104 must be selectable while idle.
+	if err := eng.Select("iec104"); err != nil {
+		t.Fatalf("expected selecting iec104 to succeed: %v", err)
 	}
 
 	// Switching works while idle.
@@ -124,7 +129,7 @@ func TestServerEngineCreatesDefaultConfigFiles(t *testing.T) {
 	eng := core.NewEngineWithConfigDir(core.RoleServer, dir, nil)
 	defer eng.Close()
 
-	for _, name := range []string{"modbus-tcp-server.json", "mms-server.json"} {
+	for _, name := range []string{"modbus-tcp-server.json", "mms-server.json", "iec104-server.json"} {
 		cfgPath := filepath.Join(dir, name)
 		if _, err := os.Stat(cfgPath); err != nil {
 			t.Fatalf("expected %s to be generated on server startup: %v", cfgPath, err)

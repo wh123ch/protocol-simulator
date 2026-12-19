@@ -1,0 +1,1261 @@
+package iec104
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"protosim/core"
+)
+
+// SimRule periodically updates a station point to simulate live process data.
+type SimRule struct {
+	ID         string  `json:"id"`
+	Enabled    bool    `json:"enabled"`
+	CA         uint16  `json:"ca"`
+	IOA        uint32  `json:"ioa"`
+	Mode       string  `json:"mode"` // "sine" | "ramp" | "random" | "toggle"
+	Min        float64 `json:"min"`
+	Max        float64 `json:"max"`
+	Step       float64 `json:"step"`
+	IntervalMs int     `json:"intervalMs"`
+	AutoPush   bool    `json:"autoPush"` // Push spontaneous SOE/COS frame on change
+}
+
+// ServerConfig configures the IEC 60870-5-104 server (slave / outstation).
+type ServerConfig struct {
+	Host               string    `json:"host"`
+	Port               int       `json:"port"`
+	CommonAddress      uint16    `json:"commonAddress"` // Default CA for EndOfInit & manual push
+	StrictCA           bool      `json:"strictCa"`      // Reject unknown CA with COT=46
+	MaxConnections     int       `json:"maxConnections"`
+	K                  int       `json:"k"`
+	W                  int       `json:"w"`
+	T1                 int       `json:"t1"`
+	T2                 int       `json:"t2"`
+	T3                 int       `json:"t3"`
+	SendInitEnd        bool      `json:"sendInitEnd"` // Emit M_EI_NA_1 after STARTDT con
+	UseTimeTagOnGI     bool      `json:"useTimeTagOnGi"`
+	AppParams          AppParams `json:"appParams"`
+	IPWhitelistEnabled bool      `json:"ipWhitelistEnabled"`
+	IPWhitelist        []string  `json:"ipWhitelist"`
+	ResponseDelayMs    int       `json:"responseDelayMs"`
+	KeepAliveSec       int       `json:"keepAliveSec"`
+	SimRules           []SimRule `json:"simRules"`
+}
+
+func DefaultServerConfig() ServerConfig {
+	return ServerConfig{
+		Host:               "0.0.0.0",
+		Port:               DefaultPort,
+		CommonAddress:      1,
+		StrictCA:           true,
+		MaxConnections:     16,
+		K:                  12,
+		W:                  8,
+		T1:                 15,
+		T2:                 10,
+		T3:                 20,
+		SendInitEnd:        true,
+		UseTimeTagOnGI:     false,
+		AppParams:          DefaultAppParams(),
+		IPWhitelistEnabled: false,
+		IPWhitelist:        []string{"127.0.0.1", "::1"},
+		ResponseDelayMs:    0,
+		KeepAliveSec:       30,
+		SimRules:           []SimRule{},
+	}
+}
+
+func (c *ServerConfig) normalize() {
+	if c.Host == "" {
+		c.Host = "0.0.0.0"
+	}
+	if c.Port <= 0 || c.Port > 65535 {
+		c.Port = DefaultPort
+	}
+	if c.CommonAddress == 0 {
+		c.CommonAddress = 1
+	}
+	if c.MaxConnections <= 0 {
+		c.MaxConnections = 16
+	}
+	if c.K < 1 || c.K > 32767 {
+		c.K = 12
+	}
+	if c.W < 1 || c.W > c.K {
+		c.W = 8
+		if c.W > c.K {
+			c.W = c.K
+		}
+	}
+	if c.T1 < 1 {
+		c.T1 = 15
+	}
+	if c.T2 < 1 {
+		c.T2 = 10
+	}
+	if c.T2 >= c.T1 && c.T1 > 1 {
+		c.T2 = c.T1 - 1
+	}
+	if c.T3 < 1 {
+		c.T3 = 20
+	}
+	if c.KeepAliveSec <= 0 {
+		c.KeepAliveSec = 30
+	}
+	if c.ResponseDelayMs < 0 {
+		c.ResponseDelayMs = 0
+	}
+	c.AppParams = c.AppParams.normalized()
+	if c.IPWhitelist == nil {
+		c.IPWhitelist = []string{}
+	}
+	if c.SimRules == nil {
+		c.SimRules = []SimRule{}
+	}
+}
+
+// ConnInfo describes an active IEC 104 client connection on the server.
+type ConnInfo struct {
+	ID          uint64 `json:"id"`
+	RemoteAddr  string `json:"remoteAddr"`
+	DataActive  bool   `json:"dataActive"`
+	SendSeq     int    `json:"sendSeq"`
+	RecvSeq     int    `json:"recvSeq"`
+	UnackedSent int    `json:"unackedSent"`
+	ConnectedAt string `json:"connectedAt"`
+	LastActive  string `json:"lastActive"`
+	RxFrames    uint64 `json:"rxFrames"`
+	TxFrames    uint64 `json:"txFrames"`
+	Errors      uint64 `json:"errors"`
+}
+
+// ServerStats tracks IEC 104 server metrics.
+type ServerStats struct {
+	ActiveConns   int    `json:"activeConns"`
+	DataActiveCnt int    `json:"dataActiveCnt"`
+	TotalRx       uint64 `json:"totalRx"`
+	TotalTx       uint64 `json:"totalTx"`
+	TotalSpont    uint64 `json:"totalSpont"`
+	TotalErrors   uint64 `json:"totalErrors"`
+	RejectedConns uint64 `json:"rejectedConns"`
+	LastClockSync string `json:"lastClockSync,omitempty"`
+}
+
+type sentEntry struct {
+	ackSeq int
+	sentAt time.Time
+}
+
+type sboKey struct {
+	ca  uint16
+	ioa uint32
+}
+
+type srvConn struct {
+	id         uint64
+	conn       net.Conn
+	remoteAddr string
+	connected  time.Time
+	doneCh     chan struct{}
+	asduCh     chan []byte
+
+	writeMu sync.Mutex
+
+	mu             sync.Mutex
+	dataActive     bool
+	sendSeq        int
+	recvSeq        int
+	unackedSent    []sentEntry
+	unackedRecv    int
+	t2Deadline     time.Time
+	nextT3         time.Time
+	testFRDeadline time.Time
+	pendingTestFR  int
+	lastActive     time.Time
+	selected       map[sboKey]time.Time
+	rxFrames       uint64
+	txFrames       uint64
+	errCount       uint64
+}
+
+func (sc *srvConn) info() ConnInfo {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	return ConnInfo{
+		ID:          sc.id,
+		RemoteAddr:  sc.remoteAddr,
+		DataActive:  sc.dataActive,
+		SendSeq:     sc.sendSeq,
+		RecvSeq:     sc.recvSeq,
+		UnackedSent: len(sc.unackedSent),
+		ConnectedAt: sc.connected.Format("15:04:05"),
+		LastActive:  sc.lastActive.Format("15:04:05"),
+		RxFrames:    sc.rxFrames,
+		TxFrames:    sc.txFrames,
+		Errors:      sc.errCount,
+	}
+}
+
+func (sc *srvConn) writeRaw(raw []byte) error {
+	sc.writeMu.Lock()
+	defer sc.writeMu.Unlock()
+	_ = sc.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_, err := sc.conn.Write(raw)
+	return err
+}
+
+func (sc *srvConn) ackSent(nr int) bool {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	if len(sc.unackedSent) == 0 {
+		return nr == sc.sendSeq
+	}
+	oldestExpected := (sc.unackedSent[0].ackSeq + SeqMod - 1) % SeqMod
+	if !SeqAckValid(oldestExpected, sc.sendSeq, nr) {
+		return false
+	}
+	cut := 0
+	for i, e := range sc.unackedSent {
+		if SeqDistance(oldestExpected, e.ackSeq) <= SeqDistance(oldestExpected, nr) {
+			cut = i + 1
+		} else {
+			break
+		}
+	}
+	if cut > 0 {
+		remaining := append([]sentEntry(nil), sc.unackedSent[cut:]...)
+		sc.unackedSent = remaining
+	}
+	return true
+}
+
+func (sc *srvConn) sendU(s *Server, uFunc byte) error {
+	raw := EncodeUFrame(uFunc)
+	if err := sc.writeRaw(raw); err != nil {
+		return err
+	}
+	sc.mu.Lock()
+	sc.txFrames++
+	sc.lastActive = time.Now()
+	if uFunc == UTestFRAct {
+		cfg := s.GetConfig()
+		sc.testFRDeadline = time.Now().Add(time.Duration(cfg.T1) * time.Second)
+		sc.pendingTestFR++
+	}
+	sc.mu.Unlock()
+	s.totalTx.Add(1)
+	s.connsDirty.Store(true)
+	if apdu, err := DecodeAPDU(raw); err == nil {
+		s.logAPDU(core.DirTX, sc.remoteAddr, apdu)
+	}
+	return nil
+}
+
+func (sc *srvConn) sendS(s *Server) error {
+	sc.mu.Lock()
+	if sc.unackedRecv == 0 {
+		sc.mu.Unlock()
+		return nil
+	}
+	nr := sc.recvSeq
+	raw := EncodeSFrame(nr)
+	sc.unackedRecv = 0
+	sc.t2Deadline = time.Time{}
+	sc.mu.Unlock()
+
+	if err := sc.writeRaw(raw); err != nil {
+		return err
+	}
+	sc.mu.Lock()
+	sc.txFrames++
+	sc.lastActive = time.Now()
+	sc.mu.Unlock()
+	s.totalTx.Add(1)
+	s.connsDirty.Store(true)
+	if apdu, err := DecodeAPDU(raw); err == nil {
+		s.logAPDU(core.DirTX, sc.remoteAddr, apdu)
+	}
+	return nil
+}
+
+func (sc *srvConn) sendI(s *Server, asdu []byte, stopCh chan struct{}) error {
+	cfg := s.GetConfig()
+	deadline := time.Now().Add(time.Duration(cfg.T1) * time.Second)
+	for {
+		sc.mu.Lock()
+		full := len(sc.unackedSent) >= cfg.K
+		if !full {
+			ns := sc.sendSeq
+			nr := sc.recvSeq
+			raw, err := EncodeIFrame(ns, nr, asdu)
+			if err != nil {
+				sc.mu.Unlock()
+				return err
+			}
+			// Reserve slot before releasing mutex so sequence numbers stay strictly ordered.
+			sc.writeMu.Lock()
+			_ = sc.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			_, werr := sc.conn.Write(raw)
+			sc.writeMu.Unlock()
+			if werr != nil {
+				sc.mu.Unlock()
+				return werr
+			}
+			nextNS := SeqNext(ns)
+			sc.sendSeq = nextNS
+			sc.unackedSent = append(sc.unackedSent, sentEntry{ackSeq: nextNS, sentAt: time.Now()})
+			sc.unackedRecv = 0
+			sc.t2Deadline = time.Time{}
+			sc.txFrames++
+			sc.lastActive = time.Now()
+			sc.mu.Unlock()
+
+			s.totalTx.Add(1)
+			s.connsDirty.Store(true)
+			if apdu, derr := DecodeAPDU(raw); derr == nil {
+				s.logAPDU(core.DirTX, sc.remoteAddr, apdu)
+			}
+			return nil
+		}
+		sc.mu.Unlock()
+
+		if time.Now().After(deadline) {
+			return fmt.Errorf("发送窗口已满 (k=%d)，等待确认超时", cfg.K)
+		}
+		select {
+		case <-sc.doneCh:
+			return errors.New("连接已断开")
+		case <-stopCh:
+			return errors.New("服务端已停止")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// Server implements an IEC 60870-5-104 slave / outstation TCP server.
+type Server struct {
+	host  core.Host
+	store *PointStore
+
+	mu          sync.RWMutex
+	cfg         ServerConfig
+	whitelistIP []net.IP
+	whitelistNM []*net.IPNet
+	running     bool
+	listener    net.Listener
+	listenAddr  string
+	stopCh      chan struct{}
+	conns       map[uint64]*srvConn
+	nextConnID  uint64
+	lastSync    string
+
+	totalRx    atomic.Uint64
+	totalTx    atomic.Uint64
+	totalSpont atomic.Uint64
+	totalErr   atomic.Uint64
+	rejected   atomic.Uint64
+	dataDirty  atomic.Bool
+	connsDirty atomic.Bool
+	wg         sync.WaitGroup
+}
+
+func NewServer(host core.Host, store *PointStore) *Server {
+	s := &Server{
+		host:  host,
+		store: store,
+		conns: make(map[uint64]*srvConn),
+	}
+	s.ApplyConfig(DefaultServerConfig())
+	return s
+}
+
+func (s *Server) GetConfig() ServerConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	cp := s.cfg
+	cp.IPWhitelist = append([]string(nil), s.cfg.IPWhitelist...)
+	cp.SimRules = append([]SimRule(nil), s.cfg.SimRules...)
+	return cp
+}
+
+func (s *Server) ApplyConfig(cfg ServerConfig) {
+	cfg.normalize()
+	var ips []net.IP
+	var nets []*net.IPNet
+	for _, entry := range cfg.IPWhitelist {
+		e := strings.TrimSpace(entry)
+		if e == "" {
+			continue
+		}
+		if _, cidr, err := net.ParseCIDR(e); err == nil {
+			nets = append(nets, cidr)
+		} else if ip := net.ParseIP(e); ip != nil {
+			ips = append(ips, ip)
+		}
+	}
+	s.mu.Lock()
+	s.cfg = cfg
+	s.whitelistIP = ips
+	s.whitelistNM = nets
+	s.mu.Unlock()
+}
+
+func (s *Server) ListenAddr() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.listenAddr
+}
+
+func (s *Server) Stats() ServerStats {
+	s.mu.RLock()
+	active := len(s.conns)
+	da := 0
+	for _, sc := range s.conns {
+		sc.mu.Lock()
+		if sc.dataActive {
+			da++
+		}
+		sc.mu.Unlock()
+	}
+	lastSync := s.lastSync
+	s.mu.RUnlock()
+	return ServerStats{
+		ActiveConns:   active,
+		DataActiveCnt: da,
+		TotalRx:       s.totalRx.Load(),
+		TotalTx:       s.totalTx.Load(),
+		TotalSpont:    s.totalSpont.Load(),
+		TotalErrors:   s.totalErr.Load(),
+		RejectedConns: s.rejected.Load(),
+		LastClockSync: lastSync,
+	}
+}
+
+func (s *Server) ListConns() []ConnInfo {
+	s.mu.RLock()
+	out := make([]ConnInfo, 0, len(s.conns))
+	for _, sc := range s.conns {
+		out = append(out, sc.info())
+	}
+	s.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (s *Server) DisconnectConn(id uint64) bool {
+	s.mu.RLock()
+	sc, ok := s.conns[id]
+	s.mu.RUnlock()
+	if !ok {
+		return false
+	}
+	_ = sc.conn.Close()
+	return true
+}
+
+func (s *Server) Start(cfg ServerConfig) error {
+	s.ApplyConfig(cfg)
+	s.mu.Lock()
+	if s.running {
+		s.mu.Unlock()
+		return errors.New("IEC 104 服务端已在运行")
+	}
+	addr := net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port))
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		s.mu.Unlock()
+		return fmt.Errorf("监听 %s 失败: %w", addr, err)
+	}
+	s.listener = ln
+	s.listenAddr = ln.Addr().String()
+	s.stopCh = make(chan struct{})
+	s.running = true
+	s.totalRx.Store(0)
+	s.totalTx.Store(0)
+	s.totalSpont.Store(0)
+	s.totalErr.Store(0)
+	s.rejected.Store(0)
+	stopCh := s.stopCh
+	s.mu.Unlock()
+
+	s.logSys(fmt.Sprintf("IEC 104 服务端启动，监听 %s (CA=%d, k=%d, w=%d)", s.listenAddr, cfg.CommonAddress, cfg.K, cfg.W), false)
+	s.wg.Add(3)
+	go s.acceptLoop(ln, stopCh)
+	go s.simLoop(stopCh)
+	go s.notifyLoop(stopCh)
+	return nil
+}
+
+func (s *Server) Stop() error {
+	s.mu.Lock()
+	if !s.running {
+		s.mu.Unlock()
+		return nil
+	}
+	s.running = false
+	ln := s.listener
+	s.listener = nil
+	close(s.stopCh)
+	conns := make([]*srvConn, 0, len(s.conns))
+	for _, sc := range s.conns {
+		conns = append(conns, sc)
+	}
+	s.mu.Unlock()
+
+	if ln != nil {
+		_ = ln.Close()
+	}
+	for _, sc := range conns {
+		_ = sc.conn.Close()
+	}
+	s.wg.Wait()
+	s.logSys("IEC 104 服务端已停止", false)
+	s.emitConns()
+	return nil
+}
+
+// PushPointSpontaneous sends a spontaneous (COT=3) I-frame for a point to all STARTDT-active clients.
+func (s *Server) PushPointSpontaneous(ca uint16, ioa uint32, withTime bool) (int, error) {
+	p, ok := s.store.Get(ca, ioa)
+	if !ok {
+		return 0, fmt.Errorf("点位 CA=%d IOA=%d 不存在", ca, ioa)
+	}
+	cfg := s.GetConfig()
+	rawASDU, err := EncodeASDU(ASDU{
+		TypeID:  p.monitorTypeID(withTime),
+		COT:     COTSpontaneous,
+		OA:      cfg.AppParams.OA,
+		CA:      p.CA,
+		Objects: []InfoObject{p.toInfoObject(withTime)},
+	}, cfg.AppParams)
+	if err != nil {
+		return 0, err
+	}
+	return s.broadcastASDU(rawASDU, true), nil
+}
+
+func (s *Server) broadcastASDU(rawASDU []byte, countSpont bool) int {
+	s.mu.RLock()
+	stopCh := s.stopCh
+	targets := make([]*srvConn, 0, len(s.conns))
+	for _, sc := range s.conns {
+		sc.mu.Lock()
+		active := sc.dataActive
+		sc.mu.Unlock()
+		if active {
+			targets = append(targets, sc)
+		}
+	}
+	s.mu.RUnlock()
+
+	sent := 0
+	for _, sc := range targets {
+		if err := sc.sendI(s, rawASDU, stopCh); err != nil {
+			s.logSys(fmt.Sprintf("突发上送失败 (%s): %v", sc.remoteAddr, err), true)
+			continue
+		}
+		if countSpont {
+			s.totalSpont.Add(1)
+		}
+		sent++
+	}
+	return sent
+}
+
+func (s *Server) isIPAllowed(remoteAddr string) bool {
+	s.mu.RLock()
+	enabled := s.cfg.IPWhitelistEnabled
+	ips := s.whitelistIP
+	nets := s.whitelistNM
+	s.mu.RUnlock()
+	if !enabled {
+		return true
+	}
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	for _, a := range ips {
+		if a.Equal(ip) {
+			return true
+		}
+	}
+	for _, cidr := range nets {
+		if cidr.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
+	defer s.wg.Done()
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+			}
+			s.mu.Lock()
+			s.running = false
+			s.mu.Unlock()
+			s.host.NotifyStopped("监听异常: " + err.Error())
+			return
+		}
+		remote := conn.RemoteAddr().String()
+		if !s.isIPAllowed(remote) {
+			s.rejected.Add(1)
+			s.logSys(fmt.Sprintf("拒绝未授权 IP: %s", remote), true)
+			_ = conn.Close()
+			continue
+		}
+		cfg := s.GetConfig()
+		if tc, ok := conn.(*net.TCPConn); ok {
+			_ = tc.SetNoDelay(true)
+			_ = tc.SetKeepAlive(true)
+			_ = tc.SetKeepAlivePeriod(time.Duration(cfg.KeepAliveSec) * time.Second)
+		}
+
+		now := time.Now()
+		var evicted *srvConn
+		s.mu.Lock()
+		if len(s.conns) >= cfg.MaxConnections {
+			for _, ex := range s.conns {
+				ex.mu.Lock()
+				last := ex.lastActive
+				ex.mu.Unlock()
+				if evicted == nil {
+					evicted = ex
+					continue
+				}
+				evicted.mu.Lock()
+				evLast := evicted.lastActive
+				evicted.mu.Unlock()
+				if last.Before(evLast) {
+					evicted = ex
+				}
+			}
+			if evicted != nil {
+				delete(s.conns, evicted.id)
+			}
+		}
+		s.nextConnID++
+		sc := &srvConn{
+			id:         s.nextConnID,
+			conn:       conn,
+			remoteAddr: remote,
+			connected:  now,
+			lastActive: now,
+			doneCh:     make(chan struct{}),
+			asduCh:     make(chan []byte, 64),
+			nextT3:     now.Add(time.Duration(cfg.T3) * time.Second),
+			selected:   make(map[sboKey]time.Time),
+		}
+		s.conns[sc.id] = sc
+		s.mu.Unlock()
+
+		if evicted != nil {
+			s.logSys(fmt.Sprintf("连接数达上限(%d)，关闭最老连接: %s", cfg.MaxConnections, evicted.remoteAddr), false)
+			_ = evicted.conn.Close()
+		}
+		s.logSys(fmt.Sprintf("主站 TCP 已连接: %s (ID=%d)", remote, sc.id), false)
+		s.connsDirty.Store(true)
+
+		s.wg.Add(1)
+		go s.serveConn(sc, stopCh)
+	}
+}
+
+func (s *Server) serveConn(sc *srvConn, stopCh chan struct{}) {
+	var innerWG sync.WaitGroup
+	innerWG.Add(2)
+	go s.timerLoop(sc, stopCh, &innerWG)
+	go s.asduWorker(sc, stopCh, &innerWG)
+
+	defer func() {
+		close(sc.doneCh)
+		_ = sc.conn.Close()
+		innerWG.Wait()
+		s.mu.Lock()
+		if cur, ok := s.conns[sc.id]; ok && cur == sc {
+			delete(s.conns, sc.id)
+		}
+		s.mu.Unlock()
+		s.connsDirty.Store(true)
+		s.logSys(fmt.Sprintf("主站已断开: %s (ID=%d)", sc.remoteAddr, sc.id), false)
+		s.wg.Done()
+	}()
+
+	for {
+		apdu, err := ReadAPDU(sc.conn)
+		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+			}
+			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+				s.logSys(fmt.Sprintf("读取错误 (%s): %v", sc.remoteAddr, err), true)
+			}
+			return
+		}
+		cfg := s.GetConfig()
+		now := time.Now()
+		sc.mu.Lock()
+		sc.rxFrames++
+		sc.lastActive = now
+		sc.nextT3 = now.Add(time.Duration(cfg.T3) * time.Second)
+		sc.mu.Unlock()
+		s.totalRx.Add(1)
+		s.connsDirty.Store(true)
+		s.logAPDU(core.DirRX, sc.remoteAddr, apdu)
+
+		switch apdu.Format {
+		case FrameU:
+			switch apdu.UFunc {
+			case UStartDTAct:
+				if err := sc.sendU(s, UStartDTCon); err != nil {
+					return
+				}
+				sc.mu.Lock()
+				wasActive := sc.dataActive
+				sc.dataActive = true
+				sc.mu.Unlock()
+				if !wasActive && cfg.SendInitEnd {
+					ei, _ := EncodeASDU(ASDU{
+						TypeID:  M_EI_NA_1,
+						COT:     COTInitialized,
+						OA:      cfg.AppParams.OA,
+						CA:      cfg.CommonAddress,
+						Objects: []InfoObject{{IOA: 0, Qualifier: 0}},
+					}, cfg.AppParams)
+					_ = sc.sendI(s, ei, stopCh)
+				}
+
+			case UStopDTAct:
+				_ = sc.sendS(s)
+				sc.mu.Lock()
+				sc.dataActive = false
+				sc.mu.Unlock()
+				if err := sc.sendU(s, UStopDTCon); err != nil {
+					return
+				}
+
+			case UTestFRAct:
+				if err := sc.sendU(s, UTestFRCon); err != nil {
+					return
+				}
+
+			case UTestFRCon:
+				sc.mu.Lock()
+				sc.testFRDeadline = time.Time{}
+				sc.pendingTestFR = 0
+				sc.mu.Unlock()
+			}
+
+		case FrameS:
+			if !sc.ackSent(apdu.RecvNo) {
+				s.totalErr.Add(1)
+				sc.mu.Lock()
+				sc.errCount++
+				sc.mu.Unlock()
+				s.logSys(fmt.Sprintf("S 帧确认序号非法 N(R)=%d (%s)", apdu.RecvNo, sc.remoteAddr), true)
+				return
+			}
+
+		case FrameI:
+			if !sc.ackSent(apdu.RecvNo) {
+				s.totalErr.Add(1)
+				sc.mu.Lock()
+				sc.errCount++
+				sc.mu.Unlock()
+				s.logSys(fmt.Sprintf("I 帧 N(R)=%d 非法 (%s)", apdu.RecvNo, sc.remoteAddr), true)
+				return
+			}
+			sc.mu.Lock()
+			expected := sc.recvSeq
+			if apdu.SendNo != expected {
+				sc.errCount++
+				sc.mu.Unlock()
+				s.totalErr.Add(1)
+				s.logSys(fmt.Sprintf("I 帧序号失步: 期望 N(S)=%d, 收到 %d (%s)", expected, apdu.SendNo, sc.remoteAddr), true)
+				return
+			}
+			sc.recvSeq = SeqNext(expected)
+			sc.unackedRecv++
+			needAck := sc.unackedRecv >= cfg.W
+			if sc.t2Deadline.IsZero() && !needAck {
+				sc.t2Deadline = time.Now().Add(time.Duration(cfg.T2) * time.Second)
+			}
+			sc.mu.Unlock()
+			if needAck {
+				_ = sc.sendS(s)
+			}
+			if len(apdu.ASDU) > 0 {
+				select {
+				case sc.asduCh <- apdu.ASDU:
+				case <-sc.doneCh:
+					return
+				case <-stopCh:
+					return
+				}
+			}
+		}
+	}
+}
+
+func (s *Server) timerLoop(sc *srvConn, stopCh chan struct{}, wg *sync.WaitGroup) {
+	defer wg.Done()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-sc.doneCh:
+			return
+		case <-stopCh:
+			return
+		case now := <-ticker.C:
+			cfg := s.GetConfig()
+			var needS, needTest, closeConn bool
+			var reason string
+			sc.mu.Lock()
+			if !sc.t2Deadline.IsZero() && now.After(sc.t2Deadline) {
+				needS = true
+			}
+			if !sc.testFRDeadline.IsZero() && now.After(sc.testFRDeadline) {
+				closeConn = true
+				reason = "t1 超时: 未收到 TESTFR con"
+			} else if len(sc.unackedSent) > 0 && now.Sub(sc.unackedSent[0].sentAt) >= time.Duration(cfg.T1)*time.Second {
+				closeConn = true
+				reason = "t1 超时: I 帧未收到确认"
+			} else if now.After(sc.nextT3) {
+				if sc.pendingTestFR >= 3 {
+					closeConn = true
+					reason = "TESTFR 连续无响应"
+				} else {
+					needTest = true
+					sc.nextT3 = now.Add(time.Duration(cfg.T3) * time.Second)
+				}
+			}
+			sc.mu.Unlock()
+			if closeConn {
+				s.logSys(fmt.Sprintf("%s (%s)", reason, sc.remoteAddr), true)
+				_ = sc.conn.Close()
+				return
+			}
+			if needS {
+				_ = sc.sendS(s)
+			}
+			if needTest {
+				if err := sc.sendU(s, UTestFRAct); err != nil {
+					return
+				}
+			}
+		}
+	}
+}
+
+func (s *Server) asduWorker(sc *srvConn, stopCh chan struct{}, wg *sync.WaitGroup) {
+	defer wg.Done()
+	for {
+		select {
+		case <-sc.doneCh:
+			return
+		case <-stopCh:
+			return
+		case raw := <-sc.asduCh:
+			cfg := s.GetConfig()
+			if cfg.ResponseDelayMs > 0 {
+				t := time.NewTimer(time.Duration(cfg.ResponseDelayMs) * time.Millisecond)
+				select {
+				case <-t.C:
+				case <-sc.doneCh:
+					t.Stop()
+					return
+				case <-stopCh:
+					t.Stop()
+					return
+				}
+			}
+			s.handleASDU(sc, raw, cfg, stopCh)
+		}
+	}
+}
+
+func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh chan struct{}) {
+	asdu, err := DecodeASDU(raw, cfg.AppParams)
+	if err != nil {
+		s.totalErr.Add(1)
+		s.logSys(fmt.Sprintf("ASDU 解析失败: %v", err), true)
+		return
+	}
+	sendConfirm := func(cot uint8, neg bool, obj InfoObject) {
+		b, e := EncodeASDU(ASDU{
+			TypeID:   asdu.TypeID,
+			COT:      cot,
+			Negative: neg,
+			OA:       asdu.OA,
+			CA:       asdu.CA,
+			Objects:  []InfoObject{obj},
+		}, cfg.AppParams)
+		if e == nil {
+			_ = sc.sendI(s, b, stopCh)
+		}
+	}
+	var firstObj InfoObject
+	if len(asdu.Objects) > 0 {
+		firstObj = asdu.Objects[0]
+	}
+
+	if cfg.StrictCA && !s.store.HasCA(asdu.CA) && asdu.CA != cfg.CommonAddress {
+		s.totalErr.Add(1)
+		sendConfirm(COTUnknownCA, true, firstObj)
+		return
+	}
+
+	switch asdu.TypeID {
+	case C_IC_NA_1:
+		qoi := firstObj.Qualifier
+		if qoi == 0 {
+			qoi = 20
+		}
+		sendConfirm(COTActivationCon, false, InfoObject{IOA: firstObj.IOA, Qualifier: qoi})
+		pts := s.store.ListByCA(asdu.CA)
+		groups := make(map[uint8][]InfoObject)
+		var order []uint8
+		for _, p := range pts {
+			if p.Kind == "it" {
+				continue // integrated totals answered by C_CI_NA_1
+			}
+			tid := p.monitorTypeID(cfg.UseTimeTagOnGI)
+			if _, ok := groups[tid]; !ok {
+				order = append(order, tid)
+			}
+			groups[tid] = append(groups[tid], p.toInfoObject(cfg.UseTimeTagOnGI))
+		}
+		for _, tid := range order {
+			frames, perr := PackASDUs(tid, COTInterrogated, asdu.CA, cfg.AppParams, groups[tid])
+			if perr != nil {
+				continue
+			}
+			for _, f := range frames {
+				if err := sc.sendI(s, f, stopCh); err != nil {
+					return
+				}
+			}
+		}
+		sendConfirm(COTActTerm, false, InfoObject{IOA: firstObj.IOA, Qualifier: qoi})
+
+	case C_CI_NA_1:
+		sendConfirm(COTActivationCon, false, firstObj)
+		pts := s.store.ListByCA(asdu.CA)
+		var items []InfoObject
+		var tid uint8 = M_IT_NA_1
+		if cfg.UseTimeTagOnGI {
+			tid = M_IT_TB_1
+		}
+		for _, p := range pts {
+			if p.Kind == "it" {
+				items = append(items, p.toInfoObject(cfg.UseTimeTagOnGI))
+			}
+		}
+		if len(items) > 0 {
+			frames, _ := PackASDUs(tid, COTCounterGI, asdu.CA, cfg.AppParams, items)
+			for _, f := range frames {
+				if err := sc.sendI(s, f, stopCh); err != nil {
+					return
+				}
+			}
+		}
+		sendConfirm(COTActTerm, false, firstObj)
+
+	case C_CS_NA_1:
+		if firstObj.HasTime {
+			s.mu.Lock()
+			s.lastSync = firstObj.TimeText
+			s.mu.Unlock()
+			s.connsDirty.Store(true)
+			s.logSys(fmt.Sprintf("收到时钟同步: %s (%s)", firstObj.TimeText, sc.remoteAddr), false)
+		}
+		sendConfirm(COTActivationCon, false, firstObj)
+
+	case C_RD_NA_1:
+		p, ok := s.store.Get(asdu.CA, firstObj.IOA)
+		if !ok {
+			s.totalErr.Add(1)
+			sendConfirm(COTUnknownIOA, true, firstObj)
+			return
+		}
+		b, err := EncodeASDU(ASDU{
+			TypeID:  p.monitorTypeID(false),
+			COT:     COTRequest,
+			OA:      asdu.OA,
+			CA:      p.CA,
+			Objects: []InfoObject{p.toInfoObject(false)},
+		}, cfg.AppParams)
+		if err == nil {
+			_ = sc.sendI(s, b, stopCh)
+		}
+
+	case C_TS_NA_1, C_TS_TA_1:
+		sendConfirm(COTActivationCon, false, firstObj)
+
+	case C_RP_NA_1:
+		sendConfirm(COTActivationCon, false, firstObj)
+		s.logSys(fmt.Sprintf("收到复位进程命令 QRP=%d (%s)", firstObj.Qualifier, sc.remoteAddr), false)
+
+	case C_SC_NA_1, C_SC_TA_1, C_DC_NA_1, C_DC_TA_1, C_RC_NA_1, C_SE_NA_1, C_SE_NB_1, C_SE_NC_1, C_SE_TC_1:
+		s.handleControl(sc, asdu, firstObj, cfg, stopCh)
+
+	default:
+		s.totalErr.Add(1)
+		sendConfirm(COTUnknownTypeID, true, firstObj)
+	}
+}
+
+func (s *Server) handleControl(sc *srvConn, asdu ASDU, obj InfoObject, cfg ServerConfig, stopCh chan struct{}) {
+	reply := func(cot uint8, neg bool) {
+		b, e := EncodeASDU(ASDU{
+			TypeID:   asdu.TypeID,
+			COT:      cot,
+			Negative: neg,
+			OA:       asdu.OA,
+			CA:       asdu.CA,
+			Objects:  []InfoObject{obj},
+		}, cfg.AppParams)
+		if e == nil {
+			_ = sc.sendI(s, b, stopCh)
+		}
+	}
+	p, ok := s.store.Get(asdu.CA, obj.IOA)
+	if !ok {
+		s.totalErr.Add(1)
+		reply(COTUnknownIOA, true)
+		return
+	}
+	if !p.Writable {
+		s.totalErr.Add(1)
+		reply(COTActivationCon, true)
+		return
+	}
+
+	key := sboKey{ca: asdu.CA, ioa: obj.IOA}
+	// Deactivation cancels pending selection.
+	if asdu.COT == COTDeactivation {
+		sc.mu.Lock()
+		delete(sc.selected, key)
+		sc.mu.Unlock()
+		reply(COTDeactCon, false)
+		return
+	}
+	// Select phase (S/E = 1)
+	if obj.SelectExec {
+		sc.mu.Lock()
+		sc.selected[key] = time.Now().Add(30 * time.Second)
+		sc.mu.Unlock()
+		reply(COTActivationCon, false)
+		return
+	}
+
+	// Execute phase (S/E = 0): clear any prior selection and apply value.
+	sc.mu.Lock()
+	delete(sc.selected, key)
+	sc.mu.Unlock()
+
+	updated, ok := s.store.UpdateValue(asdu.CA, obj.IOA, func(pt *PointEntry) {
+		switch asdu.TypeID {
+		case C_SC_NA_1, C_SC_TA_1:
+			pt.BoolVal = obj.BoolVal
+		case C_DC_NA_1, C_DC_TA_1, C_RC_NA_1:
+			pt.DPI = obj.DPI
+		case C_SE_NA_1:
+			pt.FloatVal = obj.FloatVal
+		case C_SE_NB_1:
+			pt.IntVal = obj.IntVal
+		case C_SE_NC_1, C_SE_TC_1:
+			pt.FloatVal = obj.FloatVal
+		}
+	})
+	if !ok {
+		reply(COTUnknownIOA, true)
+		return
+	}
+	s.dataDirty.Store(true)
+	reply(COTActivationCon, false)
+
+	// Emit spontaneous update with CP56Time2a timestamp.
+	if spont, err := EncodeASDU(ASDU{
+		TypeID:  updated.monitorTypeID(true),
+		COT:     COTSpontaneous,
+		OA:      cfg.AppParams.OA,
+		CA:      updated.CA,
+		Objects: []InfoObject{updated.toInfoObject(true)},
+	}, cfg.AppParams); err == nil {
+		_ = sc.sendI(s, spont, stopCh)
+		s.totalSpont.Add(1)
+	}
+	reply(COTActTerm, false)
+}
+
+var simSine32 = [32]float64{
+	0.500, 0.598, 0.691, 0.778, 0.854, 0.916, 0.962, 0.990,
+	1.000, 0.990, 0.962, 0.916, 0.854, 0.778, 0.691, 0.598,
+	0.500, 0.402, 0.309, 0.222, 0.146, 0.084, 0.038, 0.010,
+	0.000, 0.010, 0.038, 0.084, 0.146, 0.222, 0.309, 0.402,
+}
+
+func (s *Server) simLoop(stopCh chan struct{}) {
+	defer s.wg.Done()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	last := make(map[string]time.Time)
+	ticks := make(map[string]int)
+	seed := uint32(time.Now().UnixNano())
+	randF := func() float64 {
+		seed = seed*1664525 + 1013904223
+		return float64(seed) / float64(^uint32(0))
+	}
+	for {
+		select {
+		case <-stopCh:
+			return
+		case now := <-ticker.C:
+			cfg := s.GetConfig()
+			for _, r := range cfg.SimRules {
+				if !r.Enabled {
+					continue
+				}
+				iv := r.IntervalMs
+				if iv < 200 {
+					iv = 1000
+				}
+				if prev, ok := last[r.ID]; ok && now.Sub(prev) < time.Duration(iv)*time.Millisecond {
+					continue
+				}
+				last[r.ID] = now
+				ticks[r.ID]++
+				lo, hi := r.Min, r.Max
+				if hi < lo {
+					lo, hi = hi, lo
+				}
+				step := r.Step
+				if step == 0 {
+					step = 1
+				}
+				updated, ok := s.store.UpdateValue(r.CA, r.IOA, func(p *PointEntry) {
+					switch p.Kind {
+					case "sp":
+						if r.Mode == "random" {
+							p.BoolVal = randF() >= 0.5
+						} else {
+							p.BoolVal = !p.BoolVal
+						}
+					case "dp":
+						if p.DPI == 1 {
+							p.DPI = 2
+						} else {
+							p.DPI = 1
+						}
+					case "me_sva", "it":
+						switch r.Mode {
+						case "random":
+							p.IntVal = int32(lo + randF()*(hi-lo))
+						case "sine":
+							p.IntVal = int32(lo + (hi-lo)*simSine32[ticks[r.ID]%32])
+						default:
+							next := float64(p.IntVal) + step
+							if next > hi || next < lo {
+								next = lo
+							}
+							p.IntVal = int32(next)
+						}
+					case "me_nva", "me_short":
+						switch r.Mode {
+						case "random":
+							p.FloatVal = float32(int((lo+randF()*(hi-lo))*100)) / 100
+						case "sine":
+							p.FloatVal = float32(int((lo+(hi-lo)*simSine32[ticks[r.ID]%32])*100)) / 100
+						default:
+							next := float64(p.FloatVal) + step
+							if next > hi || next < lo {
+								next = lo
+							}
+							p.FloatVal = float32(int(next*100)) / 100
+						}
+					}
+				})
+				if !ok {
+					continue
+				}
+				s.dataDirty.Store(true)
+				if r.AutoPush {
+					_, _ = s.PushPointSpontaneous(updated.CA, updated.IOA, true)
+				}
+			}
+		}
+	}
+}
+
+func (s *Server) notifyLoop(stopCh chan struct{}) {
+	defer s.wg.Done()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stopCh:
+			return
+		case <-ticker.C:
+			if s.dataDirty.Swap(false) {
+				s.host.Emit("iec104:points", s.store.Snapshot())
+			}
+			if s.connsDirty.Swap(false) {
+				s.emitConns()
+			}
+		}
+	}
+}
+
+func (s *Server) emitConns() {
+	s.host.Emit("iec104:conns", map[string]any{
+		"conns": s.ListConns(),
+		"stats": s.Stats(),
+	})
+}
+
+func (s *Server) logAPDU(dir core.Direction, peer string, apdu APDU) {
+	cfg := s.GetConfig()
+	sum, tx, fc, fields, isErr := DescribeAPDU(apdu, cfg.AppParams)
+	s.host.Log(core.FrameLog{
+		Direction: dir,
+		Peer:      peer,
+		TxID:      tx,
+		FC:        fc,
+		Summary:   sum,
+		RawHex:    FormatHex(apdu.Raw),
+		Fields:    fields,
+		IsError:   isErr,
+	})
+}
+
+func (s *Server) logSys(msg string, isErr bool) {
+	s.host.Log(core.FrameLog{
+		Direction: core.DirSYS,
+		Summary:   msg,
+		IsError:   isErr,
+	})
+}

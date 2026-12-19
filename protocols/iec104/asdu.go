@@ -1,0 +1,822 @@
+package iec104
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"math"
+	"time"
+)
+
+// IEC 60870-5-101/104 Type Identifiers (aligned with lib60870 iec60870_common.h).
+const (
+	M_SP_NA_1 uint8 = 1   // Single-point information
+	M_DP_NA_1 uint8 = 3   // Double-point information
+	M_ST_NA_1 uint8 = 5   // Step position information
+	M_BO_NA_1 uint8 = 7   // Bitstring of 32 bit
+	M_ME_NA_1 uint8 = 9   // Measured value, normalized
+	M_ME_NB_1 uint8 = 11  // Measured value, scaled
+	M_ME_NC_1 uint8 = 13  // Measured value, short floating point
+	M_IT_NA_1 uint8 = 15  // Integrated totals
+	M_ME_ND_1 uint8 = 21  // Measured value, normalized without quality
+	M_SP_TB_1 uint8 = 30  // Single-point with CP56Time2a
+	M_DP_TB_1 uint8 = 31  // Double-point with CP56Time2a
+	M_ME_TD_1 uint8 = 34  // Normalized value with CP56Time2a
+	M_ME_TE_1 uint8 = 35  // Scaled value with CP56Time2a
+	M_ME_TF_1 uint8 = 36  // Short float with CP56Time2a
+	M_IT_TB_1 uint8 = 37  // Integrated totals with CP56Time2a
+	C_SC_NA_1 uint8 = 45  // Single command
+	C_DC_NA_1 uint8 = 46  // Double command
+	C_RC_NA_1 uint8 = 47  // Regulating step command
+	C_SE_NA_1 uint8 = 48  // Set-point command, normalized
+	C_SE_NB_1 uint8 = 49  // Set-point command, scaled
+	C_SE_NC_1 uint8 = 50  // Set-point command, short float
+	C_SC_TA_1 uint8 = 58  // Single command with CP56Time2a
+	C_DC_TA_1 uint8 = 59  // Double command with CP56Time2a
+	C_SE_TC_1 uint8 = 63  // Set-point short float with CP56Time2a
+	M_EI_NA_1 uint8 = 70  // End of initialization
+	C_IC_NA_1 uint8 = 100 // Interrogation command
+	C_CI_NA_1 uint8 = 101 // Counter interrogation command
+	C_RD_NA_1 uint8 = 102 // Read command
+	C_CS_NA_1 uint8 = 103 // Clock synchronization command
+	C_TS_NA_1 uint8 = 104 // Test command
+	C_RP_NA_1 uint8 = 105 // Reset process command
+	C_TS_TA_1 uint8 = 107 // Test command with CP56Time2a
+)
+
+// Cause of Transmission (COT) codes.
+const (
+	COTPeriodic      uint8 = 1
+	COTBackground    uint8 = 2
+	COTSpontaneous   uint8 = 3
+	COTInitialized   uint8 = 4
+	COTRequest       uint8 = 5
+	COTActivation    uint8 = 6
+	COTActivationCon uint8 = 7
+	COTDeactivation  uint8 = 8
+	COTDeactCon      uint8 = 9
+	COTActTerm       uint8 = 10
+	COTReturnRemote  uint8 = 11
+	COTReturnLocal   uint8 = 12
+	COTInterrogated  uint8 = 20
+	COTCounterGI     uint8 = 37
+	COTUnknownTypeID uint8 = 44
+	COTUnknownCOT    uint8 = 45
+	COTUnknownCA     uint8 = 46
+	COTUnknownIOA    uint8 = 47
+)
+
+// Quality bits (SIQ / DIQ / QDS).
+const (
+	QualOV byte = 0x01
+	QualBL byte = 0x10
+	QualSB byte = 0x20
+	QualNT byte = 0x40
+	QualIV byte = 0x80
+)
+
+// AppParams specifies ASDU header field sizes.
+type AppParams struct {
+	SizeCOT int   `json:"sizeCot"` // 1 or 2 (default 2)
+	SizeCA  int   `json:"sizeCa"`  // 1 or 2 (default 2)
+	SizeIOA int   `json:"sizeIoa"` // 1, 2 or 3 (default 3)
+	OA      uint8 `json:"oa"`      // Originator address
+}
+
+func DefaultAppParams() AppParams {
+	return AppParams{SizeCOT: 2, SizeCA: 2, SizeIOA: 3, OA: 0}
+}
+
+func (p AppParams) normalized() AppParams {
+	if p.SizeCOT != 1 && p.SizeCOT != 2 {
+		p.SizeCOT = 2
+	}
+	if p.SizeCA != 1 && p.SizeCA != 2 {
+		p.SizeCA = 2
+	}
+	if p.SizeIOA < 1 || p.SizeIOA > 3 {
+		p.SizeIOA = 3
+	}
+	return p
+}
+
+func (p AppParams) headerLen() int {
+	p = p.normalized()
+	return 2 + p.SizeCOT + p.SizeCA
+}
+
+// InfoObject holds one decoded or outgoing IEC 104 information object.
+type InfoObject struct {
+	IOA        uint32  `json:"ioa"`
+	BoolVal    bool    `json:"boolVal,omitempty"`
+	DPI        uint8   `json:"dpi,omitempty"`      // 0..3 for double point / double command
+	StepVal    int8    `json:"stepVal,omitempty"`  // -64..63 for M_ST_NA_1
+	IntVal     int32   `json:"intVal,omitempty"`   // SVA / BCR / bitstring
+	FloatVal   float32 `json:"floatVal,omitempty"` // NVA / short float
+	UintVal    uint32  `json:"uintVal,omitempty"`  // M_BO_NA_1 / TSC
+	Quality    uint8   `json:"quality,omitempty"`  // QDS or upper flags
+	Qualifier  uint8   `json:"qualifier,omitempty"` // QOI / QCC / QRP / COI / QU / QL / BCR flags
+	SelectExec bool    `json:"selectExec,omitempty"` // S/E bit: true=Select, false=Execute
+	HasTime    bool    `json:"hasTime,omitempty"`
+	TimeMs     int64   `json:"timeMs,omitempty"`
+	TimeText   string  `json:"timeText,omitempty"`
+	RawHex     string  `json:"rawHex,omitempty"`
+}
+
+// ASDU represents a decoded or outgoing IEC 104 Application Service Data Unit.
+type ASDU struct {
+	TypeID     uint8        `json:"typeId"`
+	TypeName   string       `json:"typeName"`
+	IsSequence bool         `json:"isSequence"`
+	COT        uint8        `json:"cot"`
+	COTName    string       `json:"cotName"`
+	Test       bool         `json:"test"`
+	Negative   bool         `json:"negative"`
+	OA         uint8        `json:"oa"`
+	CA         uint16       `json:"ca"`
+	Objects    []InfoObject `json:"objects"`
+	RawPayload []byte       `json:"-"`
+}
+
+func TypeIDName(id uint8) string {
+	switch id {
+	case M_SP_NA_1:
+		return "M_SP_NA_1 (单点信息)"
+	case M_DP_NA_1:
+		return "M_DP_NA_1 (双点信息)"
+	case M_ST_NA_1:
+		return "M_ST_NA_1 (步位置信息)"
+	case M_BO_NA_1:
+		return "M_BO_NA_1 (32位比特串)"
+	case M_ME_NA_1:
+		return "M_ME_NA_1 (归一化测量值)"
+	case M_ME_NB_1:
+		return "M_ME_NB_1 (标度化测量值)"
+	case M_ME_NC_1:
+		return "M_ME_NC_1 (短浮点数测量值)"
+	case M_IT_NA_1:
+		return "M_IT_NA_1 (累计量)"
+	case M_ME_ND_1:
+		return "M_ME_ND_1 (无品质归一化值)"
+	case M_SP_TB_1:
+		return "M_SP_TB_1 (带时标单点)"
+	case M_DP_TB_1:
+		return "M_DP_TB_1 (带时标双点)"
+	case M_ME_TD_1:
+		return "M_ME_TD_1 (带时标归一化)"
+	case M_ME_TE_1:
+		return "M_ME_TE_1 (带时标标度化)"
+	case M_ME_TF_1:
+		return "M_ME_TF_1 (带时标短浮点)"
+	case M_IT_TB_1:
+		return "M_IT_TB_1 (带时标累计量)"
+	case C_SC_NA_1:
+		return "C_SC_NA_1 (单点遥控)"
+	case C_DC_NA_1:
+		return "C_DC_NA_1 (双点遥控)"
+	case C_RC_NA_1:
+		return "C_RC_NA_1 (升降步命令)"
+	case C_SE_NA_1:
+		return "C_SE_NA_1 (归一化设点)"
+	case C_SE_NB_1:
+		return "C_SE_NB_1 (标度化设点)"
+	case C_SE_NC_1:
+		return "C_SE_NC_1 (短浮点设点)"
+	case C_SC_TA_1:
+		return "C_SC_TA_1 (带时标单点遥控)"
+	case C_DC_TA_1:
+		return "C_DC_TA_1 (带时标双点遥控)"
+	case C_SE_TC_1:
+		return "C_SE_TC_1 (带时标短浮点设点)"
+	case M_EI_NA_1:
+		return "M_EI_NA_1 (初始化结束)"
+	case C_IC_NA_1:
+		return "C_IC_NA_1 (总召唤)"
+	case C_CI_NA_1:
+		return "C_CI_NA_1 (计数量召唤)"
+	case C_RD_NA_1:
+		return "C_RD_NA_1 (读命令)"
+	case C_CS_NA_1:
+		return "C_CS_NA_1 (时钟同步)"
+	case C_TS_NA_1:
+		return "C_TS_NA_1 (测试命令)"
+	case C_RP_NA_1:
+		return "C_RP_NA_1 (复位进程)"
+	case C_TS_TA_1:
+		return "C_TS_TA_1 (带时标测试)"
+	default:
+		return fmt.Sprintf("TYPE_%d", id)
+	}
+}
+
+func COTName(cot uint8) string {
+	switch cot {
+	case COTPeriodic:
+		return "周期/循环 (1)"
+	case COTBackground:
+		return "背景扫描 (2)"
+	case COTSpontaneous:
+		return "突发/自发 (3)"
+	case COTInitialized:
+		return "初始化 (4)"
+	case COTRequest:
+		return "请求/被请求 (5)"
+	case COTActivation:
+		return "激活 (6)"
+	case COTActivationCon:
+		return "激活确认 (7)"
+	case COTDeactivation:
+		return "停止激活 (8)"
+	case COTDeactCon:
+		return "停止激活确认 (9)"
+	case COTActTerm:
+		return "激活终止 (10)"
+	case COTReturnRemote:
+		return "远方命令反馈 (11)"
+	case COTReturnLocal:
+		return "当地命令反馈 (12)"
+	case COTInterrogated:
+		return "响应站召唤 (20)"
+	case COTCounterGI:
+		return "响应计数量总召 (37)"
+	case COTUnknownTypeID:
+		return "未知类型标识 (44)"
+	case COTUnknownCOT:
+		return "未知传送原因 (45)"
+	case COTUnknownCA:
+		return "未知公共地址 (46)"
+	case COTUnknownIOA:
+		return "未知信息体地址 (47)"
+	default:
+		if cot >= 21 && cot <= 36 {
+			return fmt.Sprintf("响应第%d组召唤 (%d)", cot-20, cot)
+		}
+		if cot >= 38 && cot <= 41 {
+			return fmt.Sprintf("响应第%d组计数 (%d)", cot-37, cot)
+		}
+		return fmt.Sprintf("COT(%d)", cot)
+	}
+}
+
+// ElementDataSize returns the fixed byte size per object excluding IOA, or -1 if unknown.
+func ElementDataSize(typeID uint8) int {
+	switch typeID {
+	case M_SP_NA_1, M_DP_NA_1, C_SC_NA_1, C_DC_NA_1, C_RC_NA_1, M_EI_NA_1, C_IC_NA_1, C_CI_NA_1, C_RP_NA_1:
+		return 1
+	case M_ST_NA_1, M_ME_ND_1, C_TS_NA_1:
+		return 2
+	case M_ME_NA_1, M_ME_NB_1, C_SE_NA_1, C_SE_NB_1:
+		return 3
+	case M_BO_NA_1, M_ME_NC_1, M_IT_NA_1, C_SE_NC_1:
+		return 5
+	case C_RD_NA_1:
+		return 0
+	case C_CS_NA_1:
+		return 7
+	case M_SP_TB_1, M_DP_TB_1, C_SC_TA_1, C_DC_TA_1:
+		return 8
+	case C_TS_TA_1:
+		return 9
+	case M_ME_TD_1, M_ME_TE_1:
+		return 10
+	case M_ME_TF_1, M_IT_TB_1, C_SE_TC_1:
+		return 12
+	default:
+		return -1
+	}
+}
+
+// --- CP56Time2a (7 bytes) ---
+
+func EncodeCP56Time2a(t time.Time) [7]byte {
+	var b [7]byte
+	if t.IsZero() {
+		t = time.Now()
+	}
+	ms := t.Second()*1000 + t.Nanosecond()/1_000_000
+	binary.LittleEndian.PutUint16(b[0:2], uint16(ms))
+	b[2] = byte(t.Minute() & 0x3F)
+	b[3] = byte(t.Hour() & 0x1F)
+	if _, off := t.Zone(); off == 0 {
+		// keep SU=0 unless DST; Go stdlib doesn't expose isDST directly
+	}
+	dow := int(t.Weekday())
+	if dow == 0 {
+		dow = 7 // Sunday = 7 in IEC 60870
+	}
+	b[4] = byte((t.Day() & 0x1F) | ((dow & 0x07) << 5))
+	b[5] = byte(int(t.Month()) & 0x0F)
+	yr := t.Year() - 2000
+	if yr < 0 {
+		yr = 0
+	}
+	if yr > 99 {
+		yr = yr % 100
+	}
+	b[6] = byte(yr & 0x7F)
+	return b
+}
+
+func DecodeCP56Time2a(b []byte) (t time.Time, invalid bool, summer bool) {
+	if len(b) < 7 {
+		return time.Time{}, true, false
+	}
+	msTotal := int(binary.LittleEndian.Uint16(b[0:2]))
+	sec := msTotal / 1000
+	ms := msTotal % 1000
+	invalid = (b[2] & 0x80) != 0
+	min := int(b[2] & 0x3F)
+	summer = (b[3] & 0x80) != 0
+	hour := int(b[3] & 0x1F)
+	day := int(b[4] & 0x1F)
+	month := int(b[5] & 0x0F)
+	year := 2000 + int(b[6]&0x7F)
+	if month < 1 || month > 12 {
+		month = 1
+	}
+	if day < 1 || day > 31 {
+		day = 1
+	}
+	if hour > 23 {
+		hour = 0
+	}
+	if min > 59 {
+		min = 0
+	}
+	if sec > 59 {
+		sec = 0
+	}
+	t = time.Date(year, time.Month(month), day, hour, min, sec, ms*1_000_000, time.Local)
+	return t, invalid, summer
+}
+
+func normalizedToInt16(v float32) int16 {
+	if v >= 32767.0/32768.0 {
+		return 32767
+	}
+	if v <= -1.0 {
+		return -32768
+	}
+	s := float64(v) * 32768.0
+	if s < 0 {
+		return int16(s - 0.5)
+	}
+	return int16(s + 0.5)
+}
+
+func int16ToNormalized(s int16) float32 {
+	return float32(s) / 32768.0
+}
+
+func appendIOA(buf []byte, ioa uint32, size int) []byte {
+	buf = append(buf, byte(ioa&0xFF))
+	if size > 1 {
+		buf = append(buf, byte((ioa>>8)&0xFF))
+	}
+	if size > 2 {
+		buf = append(buf, byte((ioa>>16)&0xFF))
+	}
+	return buf
+}
+
+func readIOA(buf []byte, off, size int) uint32 {
+	v := uint32(buf[off])
+	if size > 1 {
+		v |= uint32(buf[off+1]) << 8
+	}
+	if size > 2 {
+		v |= uint32(buf[off+2]) << 16
+	}
+	return v
+}
+
+func encodeObjectData(buf []byte, typeID uint8, o InfoObject) ([]byte, error) {
+	ts := func() []byte {
+		var t time.Time
+		if o.TimeMs > 0 {
+			t = time.UnixMilli(o.TimeMs)
+		} else {
+			t = time.Now()
+		}
+		cp := EncodeCP56Time2a(t)
+		return cp[:]
+	}
+	switch typeID {
+	case M_SP_NA_1:
+		v := o.Quality & 0xF0
+		if o.BoolVal {
+			v |= 0x01
+		}
+		return append(buf, v), nil
+	case M_SP_TB_1:
+		v := o.Quality & 0xF0
+		if o.BoolVal {
+			v |= 0x01
+		}
+		return append(append(buf, v), ts()...), nil
+	case M_DP_NA_1:
+		v := (o.Quality & 0xF0) | (o.DPI & 0x03)
+		return append(buf, v), nil
+	case M_DP_TB_1:
+		v := (o.Quality & 0xF0) | (o.DPI & 0x03)
+		return append(append(buf, v), ts()...), nil
+	case M_ST_NA_1:
+		v := byte(o.StepVal) & 0x7F
+		if o.BoolVal {
+			v |= 0x80 // transient bit
+		}
+		return append(buf, v, o.Quality), nil
+	case M_BO_NA_1:
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], o.UintVal)
+		return append(append(buf, b[:]...), o.Quality), nil
+	case M_ME_NA_1:
+		var b [2]byte
+		binary.LittleEndian.PutUint16(b[:], uint16(normalizedToInt16(o.FloatVal)))
+		return append(append(buf, b[:]...), o.Quality), nil
+	case M_ME_TD_1:
+		var b [2]byte
+		binary.LittleEndian.PutUint16(b[:], uint16(normalizedToInt16(o.FloatVal)))
+		return append(append(append(buf, b[:]...), o.Quality), ts()...), nil
+	case M_ME_ND_1:
+		var b [2]byte
+		binary.LittleEndian.PutUint16(b[:], uint16(normalizedToInt16(o.FloatVal)))
+		return append(buf, b[:]...), nil
+	case M_ME_NB_1:
+		var b [2]byte
+		binary.LittleEndian.PutUint16(b[:], uint16(int16(o.IntVal)))
+		return append(append(buf, b[:]...), o.Quality), nil
+	case M_ME_TE_1:
+		var b [2]byte
+		binary.LittleEndian.PutUint16(b[:], uint16(int16(o.IntVal)))
+		return append(append(append(buf, b[:]...), o.Quality), ts()...), nil
+	case M_ME_NC_1:
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], math.Float32bits(o.FloatVal))
+		return append(append(buf, b[:]...), o.Quality), nil
+	case M_ME_TF_1:
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], math.Float32bits(o.FloatVal))
+		return append(append(append(buf, b[:]...), o.Quality), ts()...), nil
+	case M_IT_NA_1:
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], uint32(o.IntVal))
+		return append(append(buf, b[:]...), o.Qualifier), nil
+	case M_IT_TB_1:
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], uint32(o.IntVal))
+		return append(append(append(buf, b[:]...), o.Qualifier), ts()...), nil
+	case C_SC_NA_1:
+		sco := (o.Qualifier & 0x1F) << 2
+		if o.BoolVal {
+			sco |= 0x01
+		}
+		if o.SelectExec {
+			sco |= 0x80
+		}
+		return append(buf, sco), nil
+	case C_SC_TA_1:
+		sco := (o.Qualifier & 0x1F) << 2
+		if o.BoolVal {
+			sco |= 0x01
+		}
+		if o.SelectExec {
+			sco |= 0x80
+		}
+		return append(append(buf, sco), ts()...), nil
+	case C_DC_NA_1:
+		dco := ((o.Qualifier & 0x1F) << 2) | (o.DPI & 0x03)
+		if o.SelectExec {
+			dco |= 0x80
+		}
+		return append(buf, dco), nil
+	case C_DC_TA_1:
+		dco := ((o.Qualifier & 0x1F) << 2) | (o.DPI & 0x03)
+		if o.SelectExec {
+			dco |= 0x80
+		}
+		return append(append(buf, dco), ts()...), nil
+	case C_RC_NA_1:
+		rco := ((o.Qualifier & 0x1F) << 2) | (o.DPI & 0x03)
+		if o.SelectExec {
+			rco |= 0x80
+		}
+		return append(buf, rco), nil
+	case C_SE_NA_1:
+		var b [2]byte
+		binary.LittleEndian.PutUint16(b[:], uint16(normalizedToInt16(o.FloatVal)))
+		qos := o.Qualifier & 0x7F
+		if o.SelectExec {
+			qos |= 0x80
+		}
+		return append(append(buf, b[:]...), qos), nil
+	case C_SE_NB_1:
+		var b [2]byte
+		binary.LittleEndian.PutUint16(b[:], uint16(int16(o.IntVal)))
+		qos := o.Qualifier & 0x7F
+		if o.SelectExec {
+			qos |= 0x80
+		}
+		return append(append(buf, b[:]...), qos), nil
+	case C_SE_NC_1:
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], math.Float32bits(o.FloatVal))
+		qos := o.Qualifier & 0x7F
+		if o.SelectExec {
+			qos |= 0x80
+		}
+		return append(append(buf, b[:]...), qos), nil
+	case C_SE_TC_1:
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], math.Float32bits(o.FloatVal))
+		qos := o.Qualifier & 0x7F
+		if o.SelectExec {
+			qos |= 0x80
+		}
+		return append(append(append(buf, b[:]...), qos), ts()...), nil
+	case M_EI_NA_1, C_IC_NA_1, C_CI_NA_1, C_RP_NA_1:
+		return append(buf, o.Qualifier), nil
+	case C_RD_NA_1:
+		return buf, nil
+	case C_CS_NA_1:
+		return append(buf, ts()...), nil
+	case C_TS_NA_1:
+		tsc := uint16(0x55AA)
+		if o.UintVal != 0 {
+			tsc = uint16(o.UintVal)
+		}
+		var b [2]byte
+		binary.LittleEndian.PutUint16(b[:], tsc)
+		return append(buf, b[:]...), nil
+	case C_TS_TA_1:
+		tsc := uint16(0x55AA)
+		if o.UintVal != 0 {
+			tsc = uint16(o.UintVal)
+		}
+		var b [2]byte
+		binary.LittleEndian.PutUint16(b[:], tsc)
+		return append(append(buf, b[:]...), ts()...), nil
+	default:
+		return nil, fmt.Errorf("暂不支持编码 ASDU 类型 %d (%s)", typeID, TypeIDName(typeID))
+	}
+}
+
+func decodeObjectData(typeID uint8, data []byte, ioa uint32) (InfoObject, error) {
+	o := InfoObject{IOA: ioa, RawHex: FormatHex(data)}
+	applyTime := func(off int) {
+		if off+7 <= len(data) {
+			t, _, _ := DecodeCP56Time2a(data[off : off+7])
+			o.HasTime = true
+			o.TimeMs = t.UnixMilli()
+			o.TimeText = t.Format("2006-01-02 15:04:05.000")
+		}
+	}
+	switch typeID {
+	case M_SP_NA_1:
+		o.BoolVal = (data[0] & 0x01) != 0
+		o.Quality = data[0] & 0xF0
+	case M_SP_TB_1:
+		o.BoolVal = (data[0] & 0x01) != 0
+		o.Quality = data[0] & 0xF0
+		applyTime(1)
+	case M_DP_NA_1:
+		o.DPI = data[0] & 0x03
+		o.Quality = data[0] & 0xF0
+	case M_DP_TB_1:
+		o.DPI = data[0] & 0x03
+		o.Quality = data[0] & 0xF0
+		applyTime(1)
+	case M_ST_NA_1:
+		v := int8(data[0] << 1) >> 1 // sign-extend 7-bit step
+		o.StepVal = v
+		o.BoolVal = (data[0] & 0x80) != 0
+		o.Quality = data[1]
+	case M_BO_NA_1:
+		o.UintVal = binary.LittleEndian.Uint32(data[0:4])
+		o.Quality = data[4]
+	case M_ME_NA_1:
+		o.FloatVal = int16ToNormalized(int16(binary.LittleEndian.Uint16(data[0:2])))
+		o.Quality = data[2]
+	case M_ME_TD_1:
+		o.FloatVal = int16ToNormalized(int16(binary.LittleEndian.Uint16(data[0:2])))
+		o.Quality = data[2]
+		applyTime(3)
+	case M_ME_ND_1:
+		o.FloatVal = int16ToNormalized(int16(binary.LittleEndian.Uint16(data[0:2])))
+	case M_ME_NB_1:
+		o.IntVal = int32(int16(binary.LittleEndian.Uint16(data[0:2])))
+		o.Quality = data[2]
+	case M_ME_TE_1:
+		o.IntVal = int32(int16(binary.LittleEndian.Uint16(data[0:2])))
+		o.Quality = data[2]
+		applyTime(3)
+	case M_ME_NC_1:
+		o.FloatVal = math.Float32frombits(binary.LittleEndian.Uint32(data[0:4]))
+		o.Quality = data[4]
+	case M_ME_TF_1:
+		o.FloatVal = math.Float32frombits(binary.LittleEndian.Uint32(data[0:4]))
+		o.Quality = data[4]
+		applyTime(5)
+	case M_IT_NA_1:
+		o.IntVal = int32(binary.LittleEndian.Uint32(data[0:4]))
+		o.Qualifier = data[4]
+	case M_IT_TB_1:
+		o.IntVal = int32(binary.LittleEndian.Uint32(data[0:4]))
+		o.Qualifier = data[4]
+		applyTime(5)
+	case C_SC_NA_1:
+		o.BoolVal = (data[0] & 0x01) != 0
+		o.Qualifier = (data[0] >> 2) & 0x1F
+		o.SelectExec = (data[0] & 0x80) != 0
+	case C_SC_TA_1:
+		o.BoolVal = (data[0] & 0x01) != 0
+		o.Qualifier = (data[0] >> 2) & 0x1F
+		o.SelectExec = (data[0] & 0x80) != 0
+		applyTime(1)
+	case C_DC_NA_1:
+		o.DPI = data[0] & 0x03
+		o.Qualifier = (data[0] >> 2) & 0x1F
+		o.SelectExec = (data[0] & 0x80) != 0
+	case C_DC_TA_1:
+		o.DPI = data[0] & 0x03
+		o.Qualifier = (data[0] >> 2) & 0x1F
+		o.SelectExec = (data[0] & 0x80) != 0
+		applyTime(1)
+	case C_RC_NA_1:
+		o.DPI = data[0] & 0x03
+		o.Qualifier = (data[0] >> 2) & 0x1F
+		o.SelectExec = (data[0] & 0x80) != 0
+	case C_SE_NA_1:
+		o.FloatVal = int16ToNormalized(int16(binary.LittleEndian.Uint16(data[0:2])))
+		o.Qualifier = data[2] & 0x7F
+		o.SelectExec = (data[2] & 0x80) != 0
+	case C_SE_NB_1:
+		o.IntVal = int32(int16(binary.LittleEndian.Uint16(data[0:2])))
+		o.Qualifier = data[2] & 0x7F
+		o.SelectExec = (data[2] & 0x80) != 0
+	case C_SE_NC_1:
+		o.FloatVal = math.Float32frombits(binary.LittleEndian.Uint32(data[0:4]))
+		o.Qualifier = data[4] & 0x7F
+		o.SelectExec = (data[4] & 0x80) != 0
+	case C_SE_TC_1:
+		o.FloatVal = math.Float32frombits(binary.LittleEndian.Uint32(data[0:4]))
+		o.Qualifier = data[4] & 0x7F
+		o.SelectExec = (data[4] & 0x80) != 0
+		applyTime(5)
+	case M_EI_NA_1, C_IC_NA_1, C_CI_NA_1, C_RP_NA_1:
+		o.Qualifier = data[0]
+	case C_RD_NA_1:
+		// no payload
+	case C_CS_NA_1:
+		applyTime(0)
+	case C_TS_NA_1:
+		o.UintVal = uint32(binary.LittleEndian.Uint16(data[0:2]))
+	case C_TS_TA_1:
+		o.UintVal = uint32(binary.LittleEndian.Uint16(data[0:2]))
+		applyTime(2)
+	}
+	return o, nil
+}
+
+// EncodeASDU encodes an ASDU into raw bytes (<= MaxASDULen).
+func EncodeASDU(a ASDU, p AppParams) ([]byte, error) {
+	p = p.normalized()
+	if len(a.Objects) > 127 {
+		return nil, fmt.Errorf("ASDU 对象数超过 127: %d", len(a.Objects))
+	}
+	buf := make([]byte, 0, MaxASDULen)
+	buf = append(buf, a.TypeID)
+	vsq := byte(len(a.Objects) & 0x7F)
+	if a.IsSequence {
+		vsq |= 0x80
+	}
+	buf = append(buf, vsq)
+	cot := a.COT & 0x3F
+	if a.Negative {
+		cot |= 0x40
+	}
+	if a.Test {
+		cot |= 0x80
+	}
+	buf = append(buf, cot)
+	if p.SizeCOT == 2 {
+		buf = append(buf, a.OA)
+	}
+	buf = append(buf, byte(a.CA&0xFF))
+	if p.SizeCA == 2 {
+		buf = append(buf, byte((a.CA>>8)&0xFF))
+	}
+	for i, obj := range a.Objects {
+		if !a.IsSequence || i == 0 {
+			buf = appendIOA(buf, obj.IOA, p.SizeIOA)
+		}
+		var err error
+		buf, err = encodeObjectData(buf, a.TypeID, obj)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(buf) > MaxASDULen {
+		return nil, fmt.Errorf("ASDU 长度超出 %d 字节: %d", MaxASDULen, len(buf))
+	}
+	return buf, nil
+}
+
+// PackASDUs packs a slice of objects of the same typeID into 1..N ASDUs <= MaxASDULen.
+func PackASDUs(typeID, cot uint8, ca uint16, p AppParams, objs []InfoObject) ([][]byte, error) {
+	p = p.normalized()
+	if len(objs) == 0 {
+		return nil, nil
+	}
+	elemSize := ElementDataSize(typeID)
+	if elemSize < 0 {
+		return nil, fmt.Errorf("未知对象大小: typeID=%d", typeID)
+	}
+	perObj := p.SizeIOA + elemSize
+	maxPerASDU := (MaxASDULen - p.headerLen()) / perObj
+	if maxPerASDU < 1 {
+		return nil, errors.New("ASDU 空间不足")
+	}
+	if maxPerASDU > 127 {
+		maxPerASDU = 127
+	}
+	var out [][]byte
+	for i := 0; i < len(objs); i += maxPerASDU {
+		end := i + maxPerASDU
+		if end > len(objs) {
+			end = len(objs)
+		}
+		raw, err := EncodeASDU(ASDU{
+			TypeID:  typeID,
+			COT:     cot,
+			OA:      p.OA,
+			CA:      ca,
+			Objects: objs[i:end],
+		}, p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, raw)
+	}
+	return out, nil
+}
+
+// DecodeASDU decodes raw ASDU bytes into an ASDU struct.
+func DecodeASDU(raw []byte, p AppParams) (ASDU, error) {
+	p = p.normalized()
+	hLen := p.headerLen()
+	if len(raw) < hLen {
+		return ASDU{}, fmt.Errorf("ASDU 长度不足头部 %d 字节: %d", hLen, len(raw))
+	}
+	a := ASDU{
+		TypeID:     raw[0],
+		TypeName:   TypeIDName(raw[0]),
+		IsSequence: (raw[1] & 0x80) != 0,
+		COT:        raw[2] & 0x3F,
+		Negative:   (raw[2] & 0x40) != 0,
+		Test:       (raw[2] & 0x80) != 0,
+		RawPayload: raw,
+	}
+	a.COTName = COTName(a.COT)
+	count := int(raw[1] & 0x7F)
+	off := 3
+	if p.SizeCOT == 2 {
+		a.OA = raw[off]
+		off++
+	}
+	a.CA = uint16(raw[off])
+	if p.SizeCA == 2 {
+		a.CA |= uint16(raw[off+1]) << 8
+	}
+	off += p.SizeCA
+
+	elemSize := ElementDataSize(a.TypeID)
+	if elemSize < 0 || count == 0 {
+		return a, nil
+	}
+	a.Objects = make([]InfoObject, 0, count)
+	var baseIOA uint32
+	for i := 0; i < count; i++ {
+		var ioa uint32
+		if !a.IsSequence || i == 0 {
+			if off+p.SizeIOA > len(raw) {
+				return a, fmt.Errorf("ASDU IOA 越界 (type=%d idx=%d)", a.TypeID, i)
+			}
+			ioa = readIOA(raw, off, p.SizeIOA)
+			off += p.SizeIOA
+			baseIOA = ioa
+		} else {
+			ioa = baseIOA + uint32(i)
+		}
+		if off+elemSize > len(raw) {
+			return a, fmt.Errorf("ASDU 对象数据越界 (type=%d idx=%d)", a.TypeID, i)
+		}
+		obj, err := decodeObjectData(a.TypeID, raw[off:off+elemSize], ioa)
+		if err != nil {
+			return a, err
+		}
+		off += elemSize
+		a.Objects = append(a.Objects, obj)
+	}
+	return a, nil
+}

@@ -18,6 +18,8 @@ import ModbusServer from './components/ModbusServer.vue'
 import ModbusClient from './components/ModbusClient.vue'
 import MmsServer from './components/MmsServer.vue'
 import MmsClient from './components/MmsClient.vue'
+import Iec104Server from './components/Iec104Server.vue'
+import Iec104Client from './components/Iec104Client.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -214,6 +216,16 @@ onBeforeUnmount(() => {
         />
         <MmsClient
           v-else-if="state.selected === 'mms' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <Iec104Server
+          v-else-if="state.selected === 'iec104' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <Iec104Client
+          v-else-if="state.selected === 'iec104' && !isServer"
           ref="panelRef"
           :running="state.running"
         />

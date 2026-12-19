@@ -1,0 +1,1008 @@
+package iec104
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"sort"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"protosim/core"
+)
+
+// ClientConfig configures the IEC 60870-5-104 master / client.
+type ClientConfig struct {
+	Host                string    `json:"host"`
+	Port                int       `json:"port"`
+	CommonAddress       uint16    `json:"commonAddress"`
+	T0                  int       `json:"t0"` // TCP connect timeout (s)
+	T1                  int       `json:"t1"` // Send/test ACK timeout (s)
+	T2                  int       `json:"t2"` // Idle S-frame ACK delay (s)
+	T3                  int       `json:"t3"` // Idle TESTFR period (s)
+	K                   int       `json:"k"`
+	W                   int       `json:"w"`
+	AppParams           AppParams `json:"appParams"`
+	AutoStartDT         bool      `json:"autoStartDt"`
+	AutoGI              bool      `json:"autoGi"`
+	PeriodicGISec       int       `json:"periodicGiSec"`
+	AutoReconnect       bool      `json:"autoReconnect"`
+	ReconnectIntervalMs int       `json:"reconnectIntervalMs"`
+	KeepAliveSec        int       `json:"keepAliveSec"`
+}
+
+func DefaultClientConfig() ClientConfig {
+	return ClientConfig{
+		Host:                "127.0.0.1",
+		Port:                DefaultPort,
+		CommonAddress:       1,
+		T0:                  10,
+		T1:                  15,
+		T2:                  10,
+		T3:                  20,
+		K:                   12,
+		W:                   8,
+		AppParams:           DefaultAppParams(),
+		AutoStartDT:         true,
+		AutoGI:              false,
+		PeriodicGISec:       0,
+		AutoReconnect:       true,
+		ReconnectIntervalMs: 3000,
+		KeepAliveSec:        30,
+	}
+}
+
+func (c *ClientConfig) normalize() {
+	if c.Host == "" {
+		c.Host = "127.0.0.1"
+	}
+	if c.Port <= 0 || c.Port > 65535 {
+		c.Port = DefaultPort
+	}
+	if c.CommonAddress == 0 {
+		c.CommonAddress = 1
+	}
+	if c.T0 < 1 {
+		c.T0 = 10
+	}
+	if c.T1 < 1 {
+		c.T1 = 15
+	}
+	if c.T2 < 1 {
+		c.T2 = 10
+	}
+	if c.T2 >= c.T1 && c.T1 > 1 {
+		c.T2 = c.T1 - 1
+	}
+	if c.T3 < 1 {
+		c.T3 = 20
+	}
+	if c.K < 1 || c.K > 32767 {
+		c.K = 12
+	}
+	if c.W < 1 || c.W > c.K {
+		c.W = 8
+		if c.W > c.K {
+			c.W = c.K
+		}
+	}
+	if c.ReconnectIntervalMs < 500 {
+		c.ReconnectIntervalMs = 500
+	}
+	if c.KeepAliveSec <= 0 {
+		c.KeepAliveSec = 30
+	}
+	c.AppParams = c.AppParams.normalized()
+}
+
+// ClientStatus reports IEC 104 master association status & counters.
+type ClientStatus struct {
+	State       string `json:"state"` // "stopped" | "connected" | "active" | "reconnecting" | "disconnected"
+	DataActive  bool   `json:"dataActive"`
+	RemoteAddr  string `json:"remoteAddr"`
+	LocalAddr   string `json:"localAddr,omitempty"`
+	SendSeq     int    `json:"sendSeq"`
+	RecvSeq     int    `json:"recvSeq"`
+	UnackedSent int    `json:"unackedSent"`
+	LastError   string `json:"lastError,omitempty"`
+	TotalTx     uint64 `json:"totalTx"`
+	TotalRx     uint64 `json:"totalRx"`
+	TotalEvents uint64 `json:"totalEvents"`
+	TotalErrors uint64 `json:"totalErrors"`
+}
+
+// ClientPoint stores the latest value received from the outstation.
+type ClientPoint struct {
+	CA        uint16 `json:"ca"`
+	IOA       uint32 `json:"ioa"`
+	TypeID    uint8  `json:"typeId"`
+	TypeName  string `json:"typeName"`
+	ValueText string `json:"valueText"`
+	Quality   uint8  `json:"quality"`
+	COT       uint8  `json:"cot"`
+	TimeText  string `json:"timeText,omitempty"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+// EventRecord stores spontaneous updates, SOEs, and command confirmations.
+type EventRecord struct {
+	ID       uint64 `json:"id"`
+	Time     string `json:"time"`
+	TypeID   uint8  `json:"typeId"`
+	TypeName string `json:"typeName"`
+	CA       uint16 `json:"ca"`
+	IOA      uint32 `json:"ioa"`
+	COT      uint8  `json:"cot"`
+	COTName  string `json:"cotName"`
+	Negative bool   `json:"negative"`
+	Detail   string `json:"detail"`
+	TimeTag  string `json:"timeTag,omitempty"`
+}
+
+// Client implements an IEC 60870-5-104 master / client.
+type Client struct {
+	host core.Host
+
+	mu             sync.RWMutex
+	cfg            ClientConfig
+	running        bool
+	conn           net.Conn
+	connState      string
+	dataActive     bool
+	remoteAddr     string
+	localAddr      string
+	lastErr        string
+	sendSeq        int
+	recvSeq        int
+	unackedSent    []sentEntry
+	unackedRecv    int
+	t2Deadline     time.Time
+	nextT3         time.Time
+	testFRDeadline time.Time
+	pendingTestFR  int
+	writeMu        sync.Mutex
+	stopCh         chan struct{}
+
+	ptMu      sync.Mutex
+	points    map[pointKey]ClientPoint
+	evtMu     sync.Mutex
+	nextEvtID uint64
+	events    []EventRecord
+
+	totalTx   atomic.Uint64
+	totalRx   atomic.Uint64
+	totalEvt  atomic.Uint64
+	totalErr  atomic.Uint64
+	ptDirty   atomic.Bool
+	evtDirty  atomic.Bool
+	stDirty   atomic.Bool
+	wg        sync.WaitGroup
+}
+
+func NewClient(host core.Host) *Client {
+	return &Client{
+		host:      host,
+		cfg:       DefaultClientConfig(),
+		connState: "stopped",
+		points:    make(map[pointKey]ClientPoint),
+	}
+}
+
+func (c *Client) GetConfig() ClientConfig {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.cfg
+}
+
+func (c *Client) Status() ClientStatus {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return ClientStatus{
+		State:       c.connState,
+		DataActive:  c.dataActive,
+		RemoteAddr:  c.remoteAddr,
+		LocalAddr:   c.localAddr,
+		SendSeq:     c.sendSeq,
+		RecvSeq:     c.recvSeq,
+		UnackedSent: len(c.unackedSent),
+		LastError:   c.lastErr,
+		TotalTx:     c.totalTx.Load(),
+		TotalRx:     c.totalRx.Load(),
+		TotalEvents: c.totalEvt.Load(),
+		TotalErrors: c.totalErr.Load(),
+	}
+}
+
+func (c *Client) ListPoints() []ClientPoint {
+	c.ptMu.Lock()
+	out := make([]ClientPoint, 0, len(c.points))
+	for _, p := range c.points {
+		out = append(out, p)
+	}
+	c.ptMu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CA != out[j].CA {
+			return out[i].CA < out[j].CA
+		}
+		return out[i].IOA < out[j].IOA
+	})
+	return out
+}
+
+func (c *Client) ClearPoints() {
+	c.ptMu.Lock()
+	c.points = make(map[pointKey]ClientPoint)
+	c.ptMu.Unlock()
+	c.host.Emit("iec104:client_points", []ClientPoint{})
+}
+
+func (c *Client) ListEvents() []EventRecord {
+	c.evtMu.Lock()
+	defer c.evtMu.Unlock()
+	out := make([]EventRecord, len(c.events))
+	copy(out, c.events)
+	return out
+}
+
+func (c *Client) ClearEvents() {
+	c.evtMu.Lock()
+	c.events = nil
+	c.evtMu.Unlock()
+	c.host.Emit("iec104:client_events", []EventRecord{})
+}
+
+func (c *Client) ClearStats() {
+	c.totalTx.Store(0)
+	c.totalRx.Store(0)
+	c.totalEvt.Store(0)
+	c.totalErr.Store(0)
+	c.emitStatus()
+}
+
+func (c *Client) Start(cfg ClientConfig) error {
+	cfg.normalize()
+	c.mu.Lock()
+	if c.running {
+		c.mu.Unlock()
+		return errors.New("IEC 104 客户端已在运行")
+	}
+	c.cfg = cfg
+	c.remoteAddr = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	c.stopCh = make(chan struct{})
+	stopCh := c.stopCh
+	c.mu.Unlock()
+
+	conn, err := c.dial(cfg)
+	if err != nil {
+		c.mu.Lock()
+		c.lastErr = err.Error()
+		c.connState = "stopped"
+		c.mu.Unlock()
+		return err
+	}
+
+	now := time.Now()
+	c.mu.Lock()
+	c.running = true
+	c.conn = conn
+	c.localAddr = conn.LocalAddr().String()
+	c.connState = "connected"
+	c.dataActive = false
+	c.lastErr = ""
+	c.sendSeq = 0
+	c.recvSeq = 0
+	c.unackedSent = nil
+	c.unackedRecv = 0
+	c.t2Deadline = time.Time{}
+	c.nextT3 = now.Add(time.Duration(cfg.T3) * time.Second)
+	c.testFRDeadline = time.Time{}
+	c.pendingTestFR = 0
+	c.mu.Unlock()
+
+	c.logSys(fmt.Sprintf("已建立 IEC 104 TCP 连接: %s", c.remoteAddr), false)
+	c.emitStatus()
+
+	c.wg.Add(2)
+	go c.connManagerLoop(conn, stopCh)
+	go c.notifyLoop(stopCh)
+
+	if cfg.AutoStartDT {
+		_ = c.StartDT()
+	}
+	return nil
+}
+
+func (c *Client) Stop() error {
+	c.mu.Lock()
+	if !c.running {
+		c.mu.Unlock()
+		return nil
+	}
+	c.running = false
+	close(c.stopCh)
+	conn := c.conn
+	active := c.dataActive
+	c.conn = nil
+	c.dataActive = false
+	c.connState = "stopped"
+	c.localAddr = ""
+	c.mu.Unlock()
+
+	if conn != nil {
+		if active {
+			c.writeMu.Lock()
+			_ = conn.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
+			_, _ = conn.Write(EncodeUFrame(UStopDTAct))
+			c.writeMu.Unlock()
+		}
+		_ = conn.Close()
+	}
+	c.wg.Wait()
+	c.logSys("IEC 104 客户端已断开", false)
+	c.emitStatus()
+	return nil
+}
+
+func (c *Client) Reconnect() error {
+	c.mu.RLock()
+	conn := c.conn
+	running := c.running
+	c.mu.RUnlock()
+	if !running {
+		return errors.New("客户端未启动")
+	}
+	if conn != nil {
+		_ = conn.Close()
+	}
+	return nil
+}
+
+func (c *Client) dial(cfg ClientConfig) (net.Conn, error) {
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	d := net.Dialer{
+		Timeout:   time.Duration(cfg.T0) * time.Second,
+		KeepAlive: time.Duration(cfg.KeepAliveSec) * time.Second,
+	}
+	conn, err := d.Dial("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("连接 %s 失败: %w", addr, err)
+	}
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.SetNoDelay(true)
+		_ = tc.SetKeepAlive(true)
+		_ = tc.SetKeepAlivePeriod(time.Duration(cfg.KeepAliveSec) * time.Second)
+	}
+	return conn, nil
+}
+
+func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
+	defer c.wg.Done()
+	conn := initial
+	for {
+		connDone := make(chan struct{})
+		var subWG sync.WaitGroup
+		subWG.Add(1)
+		go c.timerLoop(conn, connDone, stopCh, &subWG)
+
+		c.readLoop(conn, stopCh)
+		close(connDone)
+		_ = conn.Close()
+		subWG.Wait()
+
+		select {
+		case <-stopCh:
+			return
+		default:
+		}
+
+		c.mu.Lock()
+		c.conn = nil
+		c.dataActive = false
+		c.localAddr = ""
+		cfg := c.cfg
+		if cfg.AutoReconnect {
+			c.connState = "reconnecting"
+		} else {
+			c.connState = "disconnected"
+		}
+		c.mu.Unlock()
+		c.emitStatus()
+		c.logSys(fmt.Sprintf("IEC 104 连接已断开: %s", c.remoteAddr), true)
+		if !cfg.AutoReconnect {
+			return
+		}
+
+		for {
+			t := time.NewTimer(time.Duration(cfg.ReconnectIntervalMs) * time.Millisecond)
+			select {
+			case <-stopCh:
+				t.Stop()
+				return
+			case <-t.C:
+			}
+			next, err := c.dial(cfg)
+			if err != nil {
+				c.mu.Lock()
+				c.lastErr = err.Error()
+				c.mu.Unlock()
+				c.emitStatus()
+				continue
+			}
+			conn = next
+			now := time.Now()
+			c.mu.Lock()
+			c.conn = conn
+			c.localAddr = conn.LocalAddr().String()
+			c.connState = "connected"
+			c.dataActive = false
+			c.lastErr = ""
+			c.sendSeq = 0
+			c.recvSeq = 0
+			c.unackedSent = nil
+			c.unackedRecv = 0
+			c.t2Deadline = time.Time{}
+			c.nextT3 = now.Add(time.Duration(cfg.T3) * time.Second)
+			c.testFRDeadline = time.Time{}
+			c.pendingTestFR = 0
+			c.mu.Unlock()
+			c.emitStatus()
+			c.logSys("IEC 104 重新连接成功", false)
+			if cfg.AutoStartDT {
+				_ = c.StartDT()
+			}
+			break
+		}
+	}
+}
+
+func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
+	for {
+		apdu, err := ReadAPDU(conn)
+		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+			}
+			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+				c.mu.Lock()
+				c.lastErr = err.Error()
+				c.mu.Unlock()
+			}
+			return
+		}
+		cfg := c.GetConfig()
+		now := time.Now()
+		c.mu.Lock()
+		c.lastActiveResetLocked(now, cfg.T3)
+		c.mu.Unlock()
+		c.totalRx.Add(1)
+		c.stDirty.Store(true)
+		c.logAPDU(core.DirRX, c.remoteAddr, apdu)
+
+		switch apdu.Format {
+		case FrameU:
+			switch apdu.UFunc {
+			case UStartDTCon:
+				c.mu.Lock()
+				c.dataActive = true
+				c.connState = "active"
+				c.mu.Unlock()
+				c.emitStatus()
+				if cfg.AutoGI {
+					go func() {
+						time.Sleep(100 * time.Millisecond)
+						_, _ = c.GeneralInterrogation(cfg.CommonAddress, 20)
+					}()
+				}
+			case UStopDTCon:
+				c.mu.Lock()
+				c.dataActive = false
+				c.connState = "connected"
+				c.mu.Unlock()
+				c.emitStatus()
+			case UTestFRAct:
+				_ = c.sendU(UTestFRCon)
+			case UTestFRCon:
+				c.mu.Lock()
+				c.testFRDeadline = time.Time{}
+				c.pendingTestFR = 0
+				c.mu.Unlock()
+			}
+
+		case FrameS:
+			if !c.ackSent(apdu.RecvNo) {
+				c.totalErr.Add(1)
+				c.logSys(fmt.Sprintf("收到非法 S 帧确认 N(R)=%d", apdu.RecvNo), true)
+				return
+			}
+
+		case FrameI:
+			if !c.ackSent(apdu.RecvNo) {
+				c.totalErr.Add(1)
+				c.logSys(fmt.Sprintf("收到非法 I 帧 N(R)=%d", apdu.RecvNo), true)
+				return
+			}
+			c.mu.Lock()
+			if apdu.SendNo != c.recvSeq {
+				exp := c.recvSeq
+				c.mu.Unlock()
+				c.totalErr.Add(1)
+				c.logSys(fmt.Sprintf("I 帧序号失步: 期望 %d, 收到 %d", exp, apdu.SendNo), true)
+				return
+			}
+			c.recvSeq = SeqNext(c.recvSeq)
+			c.unackedRecv++
+			needS := c.unackedRecv >= cfg.W
+			if c.t2Deadline.IsZero() && !needS {
+				c.t2Deadline = time.Now().Add(time.Duration(cfg.T2) * time.Second)
+			}
+			c.mu.Unlock()
+			if needS {
+				_ = c.sendS()
+			}
+			if len(apdu.ASDU) > 0 {
+				c.handleIncomingASDU(apdu.ASDU, cfg.AppParams)
+			}
+		}
+	}
+}
+
+func (c *Client) lastActiveResetLocked(now time.Time, t3 int) {
+	c.nextT3 = now.Add(time.Duration(t3) * time.Second)
+}
+
+func (c *Client) timerLoop(conn net.Conn, connDone, stopCh chan struct{}, wg *sync.WaitGroup) {
+	defer wg.Done()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	var lastGI time.Time
+	for {
+		select {
+		case <-connDone:
+			return
+		case <-stopCh:
+			return
+		case now := <-ticker.C:
+			cfg := c.GetConfig()
+			var needS, needTest, closeConn, needGI bool
+			var reason string
+			c.mu.Lock()
+			if !c.t2Deadline.IsZero() && now.After(c.t2Deadline) {
+				needS = true
+			}
+			if !c.testFRDeadline.IsZero() && now.After(c.testFRDeadline) {
+				closeConn = true
+				reason = "t1 超时: 未收到 TESTFR con"
+			} else if len(c.unackedSent) > 0 && now.Sub(c.unackedSent[0].sentAt) >= time.Duration(cfg.T1)*time.Second {
+				closeConn = true
+				reason = "t1 超时: I 帧未收到确认"
+			} else if now.After(c.nextT3) {
+				if c.pendingTestFR >= 3 {
+					closeConn = true
+					reason = "TESTFR 连续无响应"
+				} else {
+					needTest = true
+					c.nextT3 = now.Add(time.Duration(cfg.T3) * time.Second)
+				}
+			}
+			if cfg.PeriodicGISec > 0 && c.dataActive && (lastGI.IsZero() || now.Sub(lastGI) >= time.Duration(cfg.PeriodicGISec)*time.Second) {
+				needGI = true
+				lastGI = now
+			}
+			c.mu.Unlock()
+			if closeConn {
+				c.logSys(reason, true)
+				_ = conn.Close()
+				return
+			}
+			if needS {
+				_ = c.sendS()
+			}
+			if needTest {
+				_ = c.TestFR()
+			}
+			if needGI {
+				_, _ = c.GeneralInterrogation(cfg.CommonAddress, 20)
+			}
+		}
+	}
+}
+
+func (c *Client) ackSent(nr int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.unackedSent) == 0 {
+		return nr == c.sendSeq
+	}
+	oldestExpected := (c.unackedSent[0].ackSeq + SeqMod - 1) % SeqMod
+	if !SeqAckValid(oldestExpected, c.sendSeq, nr) {
+		return false
+	}
+	cut := 0
+	for i, e := range c.unackedSent {
+		if SeqDistance(oldestExpected, e.ackSeq) <= SeqDistance(oldestExpected, nr) {
+			cut = i + 1
+		} else {
+			break
+		}
+	}
+	if cut > 0 {
+		c.unackedSent = append([]sentEntry(nil), c.unackedSent[cut:]...)
+	}
+	return true
+}
+
+func (c *Client) handleIncomingASDU(raw []byte, p AppParams) {
+	asdu, err := DecodeASDU(raw, p)
+	if err != nil {
+		c.totalErr.Add(1)
+		return
+	}
+	nowStr := time.Now().Format("15:04:05.000")
+	isMonitor := false
+	switch asdu.TypeID {
+	case M_SP_NA_1, M_DP_NA_1, M_ST_NA_1, M_BO_NA_1, M_ME_NA_1, M_ME_NB_1, M_ME_NC_1, M_IT_NA_1, M_ME_ND_1,
+		M_SP_TB_1, M_DP_TB_1, M_ME_TD_1, M_ME_TE_1, M_ME_TF_1, M_IT_TB_1:
+		isMonitor = true
+	}
+	if isMonitor {
+		c.ptMu.Lock()
+		for _, o := range asdu.Objects {
+			c.points[pointKey{ca: asdu.CA, ioa: o.IOA}] = ClientPoint{
+				CA:        asdu.CA,
+				IOA:       o.IOA,
+				TypeID:    asdu.TypeID,
+				TypeName:  asdu.TypeName,
+				ValueText: formatObjectBrief(asdu.TypeID, o),
+				Quality:   o.Quality,
+				COT:       asdu.COT,
+				TimeText:  o.TimeText,
+				UpdatedAt: nowStr,
+			}
+		}
+		c.ptMu.Unlock()
+		c.ptDirty.Store(true)
+	}
+
+	// Record spontaneous updates, SOEs, init-end, and command confirmations.
+	if asdu.COT == COTSpontaneous || asdu.COT == COTInitialized || asdu.COT == COTActivationCon ||
+		asdu.COT == COTActTerm || asdu.COT == COTDeactCon || asdu.Negative || asdu.COT >= 44 {
+		c.evtMu.Lock()
+		objs := asdu.Objects
+		if len(objs) == 0 {
+			objs = []InfoObject{{}}
+		}
+		for _, o := range objs {
+			c.nextEvtID++
+			c.events = append(c.events, EventRecord{
+				ID:       c.nextEvtID,
+				Time:     nowStr,
+				TypeID:   asdu.TypeID,
+				TypeName: asdu.TypeName,
+				CA:       asdu.CA,
+				IOA:      o.IOA,
+				COT:      asdu.COT,
+				COTName:  asdu.COTName,
+				Negative: asdu.Negative,
+				Detail:   formatObjectBrief(asdu.TypeID, o),
+				TimeTag:  o.TimeText,
+			})
+		}
+		if len(c.events) > 300 {
+			c.events = c.events[len(c.events)-300:]
+		}
+		c.evtMu.Unlock()
+		c.totalEvt.Add(uint64(len(objs)))
+		c.evtDirty.Store(true)
+	}
+}
+
+func (c *Client) sendU(uFunc byte) error {
+	c.mu.RLock()
+	conn := c.conn
+	t1 := c.cfg.T1
+	c.mu.RUnlock()
+	if conn == nil {
+		return errors.New("当前未建立 IEC 104 连接")
+	}
+	raw := EncodeUFrame(uFunc)
+	c.writeMu.Lock()
+	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_, err := conn.Write(raw)
+	c.writeMu.Unlock()
+	if err != nil {
+		c.totalErr.Add(1)
+		return err
+	}
+	c.mu.Lock()
+	if uFunc == UTestFRAct {
+		c.testFRDeadline = time.Now().Add(time.Duration(t1) * time.Second)
+		c.pendingTestFR++
+	}
+	c.mu.Unlock()
+	c.totalTx.Add(1)
+	c.stDirty.Store(true)
+	if apdu, derr := DecodeAPDU(raw); derr == nil {
+		c.logAPDU(core.DirTX, c.remoteAddr, apdu)
+	}
+	return nil
+}
+
+func (c *Client) sendS() error {
+	c.mu.Lock()
+	conn := c.conn
+	if conn == nil || c.unackedRecv == 0 {
+		c.mu.Unlock()
+		return nil
+	}
+	raw := EncodeSFrame(c.recvSeq)
+	c.unackedRecv = 0
+	c.t2Deadline = time.Time{}
+	c.mu.Unlock()
+	c.writeMu.Lock()
+	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_, err := conn.Write(raw)
+	c.writeMu.Unlock()
+	if err != nil {
+		return err
+	}
+	c.totalTx.Add(1)
+	c.stDirty.Store(true)
+	if apdu, derr := DecodeAPDU(raw); derr == nil {
+		c.logAPDU(core.DirTX, c.remoteAddr, apdu)
+	}
+	return nil
+}
+
+func (c *Client) sendASDU(asdu ASDU) (map[string]any, error) {
+	cfg := c.GetConfig()
+	if asdu.CA == 0 {
+		asdu.CA = cfg.CommonAddress
+	}
+	asdu.OA = cfg.AppParams.OA
+	rawASDU, err := EncodeASDU(asdu, cfg.AppParams)
+	if err != nil {
+		return nil, err
+	}
+	c.mu.RLock()
+	stopCh := c.stopCh
+	c.mu.RUnlock()
+	deadline := time.Now().Add(time.Duration(cfg.T1) * time.Second)
+	var ns int
+	var rawFrame []byte
+	for {
+		c.mu.Lock()
+		conn := c.conn
+		if conn == nil {
+			c.mu.Unlock()
+			return nil, errors.New("当前未建立 IEC 104 连接，请先点击“启动连接”")
+		}
+		if len(c.unackedSent) < cfg.K {
+			ns = c.sendSeq
+			nr := c.recvSeq
+			rawFrame, err = EncodeIFrame(ns, nr, rawASDU)
+			if err != nil {
+				c.mu.Unlock()
+				return nil, err
+			}
+			c.writeMu.Lock()
+			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			_, werr := conn.Write(rawFrame)
+			c.writeMu.Unlock()
+			if werr != nil {
+				c.mu.Unlock()
+				c.totalErr.Add(1)
+				return nil, werr
+			}
+			nextNS := SeqNext(ns)
+			c.sendSeq = nextNS
+			c.unackedSent = append(c.unackedSent, sentEntry{ackSeq: nextNS, sentAt: time.Now()})
+			c.unackedRecv = 0
+			c.t2Deadline = time.Time{}
+			c.mu.Unlock()
+			break
+		}
+		c.mu.Unlock()
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("发送窗口已满 (k=%d)，等待子站确认超时", cfg.K)
+		}
+		select {
+		case <-stopCh:
+			return nil, errors.New("客户端已停止")
+		case <-time.After(15 * time.Millisecond):
+		}
+	}
+
+	c.totalTx.Add(1)
+	c.stDirty.Store(true)
+	if apdu, derr := DecodeAPDU(rawFrame); derr == nil {
+		c.logAPDU(core.DirTX, c.remoteAddr, apdu)
+	}
+	return map[string]any{"ok": true, "sendSeq": ns, "rawHex": FormatHex(rawFrame)}, nil
+}
+
+// --- High-level Master Commands ---
+
+func (c *Client) StartDT() error { return c.sendU(UStartDTAct) }
+func (c *Client) StopDT() error  { return c.sendU(UStopDTAct) }
+func (c *Client) TestFR() error  { return c.sendU(UTestFRAct) }
+
+func (c *Client) GeneralInterrogation(ca uint16, qoi uint8) (map[string]any, error) {
+	if qoi == 0 {
+		qoi = 20
+	}
+	return c.sendASDU(ASDU{
+		TypeID:  C_IC_NA_1,
+		COT:     COTActivation,
+		CA:      ca,
+		Objects: []InfoObject{{IOA: 0, Qualifier: qoi}},
+	})
+}
+
+func (c *Client) CounterInterrogation(ca uint16, qcc uint8) (map[string]any, error) {
+	if qcc == 0 {
+		qcc = 5
+	}
+	return c.sendASDU(ASDU{
+		TypeID:  C_CI_NA_1,
+		COT:     COTActivation,
+		CA:      ca,
+		Objects: []InfoObject{{IOA: 0, Qualifier: qcc}},
+	})
+}
+
+func (c *Client) ClockSync(ca uint16, timeMs int64) (map[string]any, error) {
+	if timeMs <= 0 {
+		timeMs = time.Now().UnixMilli()
+	}
+	return c.sendASDU(ASDU{
+		TypeID:  C_CS_NA_1,
+		COT:     COTActivation,
+		CA:      ca,
+		Objects: []InfoObject{{IOA: 0, HasTime: true, TimeMs: timeMs}},
+	})
+}
+
+func (c *Client) ReadPoint(ca uint16, ioa uint32) (map[string]any, error) {
+	return c.sendASDU(ASDU{
+		TypeID:  C_RD_NA_1,
+		COT:     COTRequest,
+		CA:      ca,
+		Objects: []InfoObject{{IOA: ioa}},
+	})
+}
+
+func (c *Client) TestCommand(ca uint16, tsc uint16) (map[string]any, error) {
+	if tsc == 0 {
+		tsc = 0x55AA
+	}
+	return c.sendASDU(ASDU{
+		TypeID:  C_TS_NA_1,
+		COT:     COTActivation,
+		CA:      ca,
+		Objects: []InfoObject{{IOA: 0, UintVal: uint32(tsc)}},
+	})
+}
+
+func (c *Client) ResetProcess(ca uint16, qrp uint8) (map[string]any, error) {
+	if qrp == 0 {
+		qrp = 1
+	}
+	return c.sendASDU(ASDU{
+		TypeID:  C_RP_NA_1,
+		COT:     COTActivation,
+		CA:      ca,
+		Objects: []InfoObject{{IOA: 0, Qualifier: qrp}},
+	})
+}
+
+func (c *Client) SendSingleCommand(ca uint16, ioa uint32, on, selectExec bool, qu uint8) (map[string]any, error) {
+	return c.sendASDU(ASDU{
+		TypeID:  C_SC_NA_1,
+		COT:     COTActivation,
+		CA:      ca,
+		Objects: []InfoObject{{IOA: ioa, BoolVal: on, SelectExec: selectExec, Qualifier: qu}},
+	})
+}
+
+func (c *Client) SendDoubleCommand(ca uint16, ioa uint32, dpi uint8, selectExec bool, qu uint8) (map[string]any, error) {
+	return c.sendASDU(ASDU{
+		TypeID:  C_DC_NA_1,
+		COT:     COTActivation,
+		CA:      ca,
+		Objects: []InfoObject{{IOA: ioa, DPI: dpi & 0x03, SelectExec: selectExec, Qualifier: qu}},
+	})
+}
+
+func (c *Client) SendSetpoint(ca uint16, ioa uint32, typeID uint8, floatVal float32, intVal int32, selectExec bool, ql uint8) (map[string]any, error) {
+	if typeID == 0 {
+		typeID = C_SE_NC_1
+	}
+	return c.sendASDU(ASDU{
+		TypeID:  typeID,
+		COT:     COTActivation,
+		CA:      ca,
+		Objects: []InfoObject{{IOA: ioa, FloatVal: floatVal, IntVal: intVal, SelectExec: selectExec, Qualifier: ql}},
+	})
+}
+
+func (c *Client) SendRawAPDU(hexStr string) (map[string]any, error) {
+	raw, err := ParseHexString(hexStr)
+	if err != nil {
+		return nil, err
+	}
+	apdu, err := DecodeAPDU(raw)
+	if err != nil {
+		return nil, err
+	}
+	c.mu.RLock()
+	conn := c.conn
+	c.mu.RUnlock()
+	if conn == nil {
+		return nil, errors.New("当前未建立 IEC 104 连接")
+	}
+	c.writeMu.Lock()
+	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_, err = conn.Write(apdu.Raw)
+	c.writeMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	c.totalTx.Add(1)
+	c.logAPDU(core.DirTX, c.remoteAddr, apdu)
+	return map[string]any{"ok": true, "rawHex": FormatHex(apdu.Raw)}, nil
+}
+
+func (c *Client) notifyLoop(stopCh chan struct{}) {
+	defer c.wg.Done()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stopCh:
+			return
+		case <-ticker.C:
+			if c.ptDirty.Swap(false) {
+				c.host.Emit("iec104:client_points", c.ListPoints())
+			}
+			if c.evtDirty.Swap(false) {
+				c.host.Emit("iec104:client_events", c.ListEvents())
+			}
+			if c.stDirty.Swap(false) {
+				c.emitStatus()
+			}
+		}
+	}
+}
+
+func (c *Client) emitStatus() {
+	c.host.Emit("iec104:client_status", c.Status())
+}
+
+func (c *Client) logAPDU(dir core.Direction, peer string, apdu APDU) {
+	cfg := c.GetConfig()
+	sum, tx, fc, fields, isErr := DescribeAPDU(apdu, cfg.AppParams)
+	s := core.FrameLog{
+		Direction: dir,
+		Peer:      peer,
+		TxID:      tx,
+		FC:        fc,
+		Summary:   sum,
+		RawHex:    FormatHex(apdu.Raw),
+		Fields:    fields,
+		IsError:   isErr,
+	}
+	c.host.Log(s)
+}
+
+func (c *Client) logSys(msg string, isErr bool) {
+	c.host.Log(core.FrameLog{
+		Direction: core.DirSYS,
+		Summary:   msg,
+		IsError:   isErr,
+	})
+}

@@ -1,0 +1,311 @@
+<script setup>
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Refresh, Promotion, Search, Delete } from '@element-plus/icons-vue'
+import { invoke, onEvent, formatError } from '../api'
+
+const props = defineProps({
+  running: Boolean,
+})
+
+const tab = ref('points')
+const showAdv = ref(false)
+
+const config = reactive({
+  host: '127.0.0.1',
+  port: 2404,
+  commonAddress: 1,
+  t0: 10,
+  t1: 15,
+  t2: 10,
+  t3: 20,
+  k: 12,
+  w: 8,
+  appParams: { sizeCot: 2, sizeCa: 2, sizeIoa: 3, oa: 0 },
+  autoStartDt: true,
+  autoGi: false,
+  periodicGiSec: 0,
+  autoReconnect: true,
+  reconnectIntervalMs: 3000,
+  keepAliveSec: 30,
+})
+
+const status = reactive({
+  state: 'stopped',
+  dataActive: false,
+  remoteAddr: '',
+  localAddr: '',
+  sendSeq: 0,
+  recvSeq: 0,
+  unackedSent: 0,
+  lastError: '',
+  totalTx: 0,
+  totalRx: 0,
+  totalEvents: 0,
+  totalErrors: 0,
+})
+
+const points = ref([])
+const events = ref([])
+
+const cmdForm = reactive({
+  ca: 1,
+  ioa: 1,
+  scOn: true,
+  dcDpi: 2,
+  seType: 50,
+  seFloat: 120.5,
+  seInt: 6,
+  selectExec: false,
+  qu: 0,
+  rawHex: '68 04 43 00 00 00',
+})
+const lastRaw = ref('')
+
+const statusLabel = computed(() => {
+  switch (status.state) {
+    case 'active': return '已激活 (STARTDT)'
+    case 'connected': return '已连接 (未激活)'
+    case 'reconnecting': return '重连中'
+    case 'disconnected': return '已断开'
+    default: return '未连接'
+  }
+})
+
+function buildConfigPayload() {
+  return { ...config, appParams: { ...config.appParams } }
+}
+defineExpose({ buildConfigPayload })
+
+async function loadSnapshot() {
+  try {
+    const snap = await invoke('get_snapshot')
+    if (!snap) return
+    if (snap.config) {
+      Object.assign(config, snap.config)
+      config.appParams = { sizeCot: 2, sizeCa: 2, sizeIoa: 3, oa: 0, ...(snap.config.appParams || {}) }
+      cmdForm.ca = config.commonAddress || 1
+    }
+    if (snap.status) Object.assign(status, snap.status)
+    points.value = Array.isArray(snap.points) ? snap.points : []
+    events.value = Array.isArray(snap.events) ? snap.events : []
+  } catch (e) {
+    ElMessage.error(`加载 IEC 104 客户端状态失败: ${formatError(e)}`)
+  }
+}
+
+function requireConnected() {
+  if (!props.running) {
+    ElMessage.warning('请先点击右上角“启动连接”建立 IEC 104 连接')
+    return false
+  }
+  return true
+}
+
+async function runCmd(name, payload, okMsg) {
+  if (!requireConnected()) return
+  try {
+    const res = await invoke(name, payload)
+    if (res?.rawHex) lastRaw.value = res.rawHex
+    if (okMsg) ElMessage.success(okMsg)
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+const onStartDT = () => runCmd('start_dt', {}, '已发送 STARTDT act')
+const onStopDT = () => runCmd('stop_dt', {}, '已发送 STOPDT act')
+const onTestFR = () => runCmd('test_fr', {}, '已发送 TESTFR act')
+const onGI = () => runCmd('general_interrogation', { ca: config.commonAddress, qoi: 20 }, '已发送总召唤 C_IC_NA_1 (QOI=20)')
+const onCI = () => runCmd('counter_interrogation', { ca: config.commonAddress, qcc: 5 }, '已发送计数量总召 C_CI_NA_1')
+const onClockSync = () => runCmd('clock_sync', { ca: config.commonAddress, timeMs: Date.now() }, '已发送时钟同步 C_CS_NA_1')
+const onTestCmd = () => runCmd('test_command', { ca: config.commonAddress, tsc: 0x55aa }, '已发送测试命令 C_TS_NA_1')
+const onResetProc = () => runCmd('reset_process', { ca: config.commonAddress, qrp: 1 }, '已发送复位进程 C_RP_NA_1')
+const onReadPoint = () => runCmd('read_point', { ca: cmdForm.ca, ioa: cmdForm.ioa }, `已发送读命令 IOA=${cmdForm.ioa}`)
+const onSingleCmd = () => runCmd('single_command', { ca: cmdForm.ca, ioa: cmdForm.ioa, on: cmdForm.scOn, selectExec: cmdForm.selectExec, qu: cmdForm.qu }, '已发送单点遥控 C_SC_NA_1')
+const onDoubleCmd = () => runCmd('double_command', { ca: cmdForm.ca, ioa: cmdForm.ioa, dpi: cmdForm.dcDpi, selectExec: cmdForm.selectExec, qu: cmdForm.qu }, '已发送双点遥控 C_DC_NA_1')
+const onSetpoint = () => runCmd('setpoint', { ca: cmdForm.ca, ioa: cmdForm.ioa, typeId: cmdForm.seType, floatVal: cmdForm.seFloat, intVal: cmdForm.seInt, selectExec: cmdForm.selectExec, ql: 0 }, '已发送设点命令')
+const onSendRaw = () => runCmd('send_raw', { hex: cmdForm.rawHex }, '已发送原始 APDU')
+
+async function onClearPoints() {
+  await invoke('clear_points')
+  points.value = []
+}
+async function onClearEvents() {
+  await invoke('clear_events')
+  events.value = []
+}
+async function onClearStats() {
+  await invoke('clear_stats')
+}
+async function onReconnect() {
+  try {
+    await invoke('reconnect')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+const unsubs = []
+onMounted(async () => {
+  await loadSnapshot()
+  unsubs.push(onEvent('iec104:client_status', (st) => { if (st) Object.assign(status, st) }))
+  unsubs.push(onEvent('iec104:client_points', (list) => { if (Array.isArray(list)) points.value = list }))
+  unsubs.push(onEvent('iec104:client_events', (list) => { if (Array.isArray(list)) events.value = list }))
+})
+onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
+</script>
+
+<template>
+  <el-tabs v-model="tab" class="pane-tabs">
+    <!-- Tab 1: Connection & Live Point Table -->
+    <el-tab-pane :label="`连接与实时点表 (${points.length})`" name="points">
+      <div style="display: flex; flex-direction: column; gap: 8px; height: 100%; overflow: hidden">
+        <div class="section-card" style="margin-bottom: 0; padding: 10px 12px">
+          <div class="toolbar" style="margin-bottom: 6px">
+            <div class="toolbar-group">
+              <span class="muted">子站IP</span><el-input v-model="config.host" :disabled="running" style="width: 130px" class="mono" />
+              <span class="muted">端口</span><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" controls-position="right" style="width: 86px" />
+              <span class="muted">CA</span><el-input-number v-model="config.commonAddress" :min="1" :max="65534" controls-position="right" style="width: 76px" />
+              <el-checkbox v-model="config.autoStartDt" :disabled="running" label="自动STARTDT" />
+              <el-checkbox v-model="config.autoGi" :disabled="running" label="自动总召" />
+              <el-checkbox v-model="config.autoReconnect" :disabled="running" label="自动重连" />
+              <el-button link type="primary" @click="showAdv = !showAdv">{{ showAdv ? '收起 APCI 参数' : '展开 APCI/ASDU 参数' }}</el-button>
+            </div>
+          </div>
+
+          <div v-if="showAdv" style="padding: 8px 0; border-top: 1px dashed var(--border)">
+            <el-form inline label-width="64px">
+              <el-form-item label="k"><el-input-number v-model="config.k" :min="1" :max="32767" :disabled="running" style="width: 90px" /></el-form-item>
+              <el-form-item label="w"><el-input-number v-model="config.w" :min="1" :max="32767" :disabled="running" style="width: 90px" /></el-form-item>
+              <el-form-item label="t1(s)"><el-input-number v-model="config.t1" :min="1" :max="255" :disabled="running" style="width: 84px" /></el-form-item>
+              <el-form-item label="t2(s)"><el-input-number v-model="config.t2" :min="1" :max="254" :disabled="running" style="width: 84px" /></el-form-item>
+              <el-form-item label="t3(s)"><el-input-number v-model="config.t3" :min="1" :max="3600" :disabled="running" style="width: 90px" /></el-form-item>
+              <el-form-item label="周期总召"><el-input-number v-model="config.periodicGiSec" :min="0" :max="3600" placeholder="秒(0关闭)" style="width: 100px" /></el-form-item>
+            </el-form>
+          </div>
+
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-top: 6px; border-top: 1px dashed var(--border)">
+            <div class="toolbar-group">
+              <span class="status-pill" :class="{ running: status.state === 'active', reconnecting: status.state === 'reconnecting' }">
+                <span class="dot"></span>{{ statusLabel }}
+              </span>
+              <span class="muted mono">N(S)={{ status.sendSeq }} N(R)={{ status.recvSeq }} 未确认={{ status.unackedSent }}</span>
+              <span class="muted mono">TX:<strong>{{ status.totalTx }}</strong> RX:<strong>{{ status.totalRx }}</strong> 事件:<strong>{{ status.totalEvents }}</strong></span>
+            </div>
+            <div class="toolbar-group">
+              <el-button @click="onStartDT">STARTDT</el-button>
+              <el-button @click="onStopDT">STOPDT</el-button>
+              <el-button @click="onTestFR">TESTFR</el-button>
+              <el-button type="primary" :icon="Search" @click="onGI">总召 (C_IC)</el-button>
+              <el-button @click="onCI">计数召 (C_CI)</el-button>
+              <el-button @click="onClockSync">对时 (C_CS)</el-button>
+              <el-button :icon="Refresh" :disabled="!running" @click="onReconnect">重连</el-button>
+              <el-button @click="onClearStats">清零</el-button>
+            </div>
+          </div>
+        </div>
+
+        <div class="toolbar" style="margin-bottom: 0">
+          <span class="muted">汇总来自总召、计数量总召、读命令与突发上送的实时点值</span>
+          <el-button :icon="Delete" @click="onClearPoints">清空点表</el-button>
+        </div>
+        <div class="table-scroll">
+          <el-table :data="points" height="100%" border stripe size="small" empty-text="连接并执行总召 (C_IC) 后显示子站点值">
+            <el-table-column prop="ca" label="CA" width="60" align="center" class-name="mono" />
+            <el-table-column prop="ioa" label="IOA" width="82" align="right" class-name="mono" />
+            <el-table-column prop="typeName" label="ASDU 类型" min-width="180" class-name="mono" />
+            <el-table-column prop="valueText" label="最新值" min-width="220" class-name="mono" />
+            <el-table-column prop="cot" label="COT" width="60" align="center" class-name="mono" />
+            <el-table-column prop="timeText" label="CP56 时标" width="168" class-name="mono" />
+            <el-table-column prop="updatedAt" label="接收时间" width="96" class-name="mono" />
+          </el-table>
+        </div>
+      </div>
+    </el-tab-pane>
+
+    <!-- Tab 2: Control Commands & Raw APDU -->
+    <el-tab-pane label="遥控 / 遥调 / 原始APDU" name="cmd">
+      <div style="overflow: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 8px">
+        <div class="section-card" style="margin-bottom: 0">
+          <div class="section-title">目标地址与选择/执行模式</div>
+          <el-form inline label-width="80px">
+            <el-form-item label="公共地址CA"><el-input-number v-model="cmdForm.ca" :min="1" :max="65534" /></el-form-item>
+            <el-form-item label="信息体IOA"><el-input-number v-model="cmdForm.ioa" :min="0" :max="16777215" /></el-form-item>
+            <el-form-item label="S/E 模式"><el-switch v-model="cmdForm.selectExec" active-text="选择 (S=1)" inactive-text="执行 (E=0)" /></el-form-item>
+            <el-form-item><el-button :icon="Promotion" @click="onReadPoint">读点 (C_RD_NA_1)</el-button></el-form-item>
+          </el-form>
+        </div>
+
+        <div class="section-card" style="margin-bottom: 0">
+          <div class="section-title">单点 / 双点遥控</div>
+          <el-form inline label-width="80px">
+            <el-form-item label="单点状态"><el-switch v-model="cmdForm.scOn" active-text="合(1)" inactive-text="分(0)" /></el-form-item>
+            <el-form-item><el-button type="warning" @click="onSingleCmd">发送单点遥控 (C_SC_NA_1)</el-button></el-form-item>
+          </el-form>
+          <el-form inline label-width="80px" style="margin-top: 6px">
+            <el-form-item label="双点状态">
+              <el-select v-model="cmdForm.dcDpi" style="width: 140px">
+                <el-option :value="1" label="1 — 分" />
+                <el-option :value="2" label="2 — 合" />
+              </el-select>
+            </el-form-item>
+            <el-form-item><el-button type="warning" @click="onDoubleCmd">发送双点遥控 (C_DC_NA_1)</el-button></el-form-item>
+          </el-form>
+        </div>
+
+        <div class="section-card" style="margin-bottom: 0">
+          <div class="section-title">设点遥调 / 系统命令</div>
+          <el-form inline label-width="80px">
+            <el-form-item label="设点类型">
+              <el-select v-model="cmdForm.seType" style="width: 190px">
+                <el-option :value="48" label="C_SE_NA_1 (归一化)" />
+                <el-option :value="49" label="C_SE_NB_1 (标度化)" />
+                <el-option :value="50" label="C_SE_NC_1 (短浮点)" />
+              </el-select>
+            </el-form-item>
+            <el-form-item v-if="cmdForm.seType === 49" label="整数值"><el-input-number v-model="cmdForm.seInt" /></el-form-item>
+            <el-form-item v-else label="浮点值"><el-input-number v-model="cmdForm.seFloat" :precision="3" :step="0.5" /></el-form-item>
+            <el-form-item><el-button type="primary" @click="onSetpoint">发送设点命令</el-button></el-form-item>
+          </el-form>
+          <div style="display: flex; gap: 8px; margin-top: 8px">
+            <el-button @click="onTestCmd">测试命令 (C_TS_NA_1)</el-button>
+            <el-button @click="onResetProc">复位进程 (C_RP_NA_1)</el-button>
+          </div>
+        </div>
+
+        <div class="section-card" style="margin-bottom: 0">
+          <div class="section-title">自定义原始 APDU (Hex)</div>
+          <div style="display: flex; gap: 8px; align-items: center">
+            <el-input v-model="cmdForm.rawHex" class="mono" style="flex: 1" placeholder="例如 68 04 43 00 00 00" />
+            <el-button @click="onSendRaw">发送 Raw</el-button>
+          </div>
+          <div v-if="lastRaw" class="hex-box" style="margin-top: 6px; font-size: 11px">{{ lastRaw }}</div>
+        </div>
+      </div>
+    </el-tab-pane>
+
+    <!-- Tab 3: SOE / Spontaneous Events -->
+    <el-tab-pane :label="`变位事件与 SOE (${events.length})`" name="events">
+      <div class="toolbar">
+        <span class="muted">记录初始化结束、突发变位 (SOE)、命令确认/终止与否定应答</span>
+        <el-button :icon="Delete" @click="onClearEvents">清空事件</el-button>
+      </div>
+      <div class="table-scroll">
+        <el-table :data="events" height="100%" border stripe size="small" empty-text="暂无事件记录">
+          <el-table-column prop="time" label="接收时间" width="96" class-name="mono" />
+          <el-table-column prop="typeName" label="类型" min-width="160" class-name="mono" />
+          <el-table-column prop="ca" label="CA" width="54" align="center" class-name="mono" />
+          <el-table-column prop="ioa" label="IOA" width="76" align="right" class-name="mono" />
+          <el-table-column label="COT" width="130">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.negative || row.cot >= 44 ? 'danger' : 'info'">{{ row.cotName }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="detail" label="详情" min-width="220" class-name="mono" />
+          <el-table-column prop="timeTag" label="时标" width="160" class-name="mono" />
+        </el-table>
+      </div>
+    </el-tab-pane>
+  </el-tabs>
+</template>

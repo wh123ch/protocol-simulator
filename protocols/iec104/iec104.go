@@ -3,38 +3,499 @@ package iec104
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
 
 	"protosim/core"
 )
 
+const ProtocolID = "iec104"
+
 func init() {
-	core.Register(&placeholderFactory{})
+	core.Register(&factory{})
 }
 
-type placeholderFactory struct{}
+type factory struct{}
 
-func (f *placeholderFactory) Info() core.Info {
+func (f *factory) Info() core.Info {
 	return core.Info{
-		ID:          "iec104",
+		ID:          ProtocolID,
 		Name:        "IEC 60870-5-104",
-		Description: "计划下一阶段实现（占位）",
+		Description: "完整 APCI (I/S/U, t0/t1/t2/t3, k/w) 与常用遥信/遥测/遥脉/遥控/遥调/总召/对时 ASDU",
 		Roles:       []core.Role{core.RoleServer, core.RoleClient},
-		Available:   false,
-		Version:     "待开发",
-		DefaultPort: 2404,
+		Available:   true,
+		Version:     "Ed.2 (2006)",
+		DefaultPort: DefaultPort,
 	}
 }
 
-func (f *placeholderFactory) New(role core.Role, host core.Host) (core.Instance, error) {
-	return &placeholderInstance{}, nil
+func (f *factory) DefaultConfigFileName(role core.Role) string {
+	if role == core.RoleServer {
+		return ServerConfigFileName
+	}
+	return ""
 }
 
-type placeholderInstance struct{}
-
-func (p *placeholderInstance) Start(cfg json.RawMessage) error {
-	return errors.New("IEC 60870-5-104 尚未实现")
+func (f *factory) DefaultConfigJSON(role core.Role) ([]byte, error) {
+	if role != core.RoleServer {
+		return nil, fmt.Errorf("不支持的角色: %s", role)
+	}
+	return marshalServerFileConfig(DefaultServerFileConfig())
 }
-func (p *placeholderInstance) Stop() error { return nil }
-func (p *placeholderInstance) Invoke(method string, params json.RawMessage) (any, error) {
-	return nil, errors.New("IEC 60870-5-104 尚未实现")
+
+func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
+	switch role {
+	case core.RoleServer:
+		store := NewPointStore()
+		si := &serverInstance{
+			host:   host,
+			store:  store,
+			server: NewServer(host, store),
+		}
+		if cfgDir := host.ConfigDir(); cfgDir != "" {
+			defPath := filepath.Join(cfgDir, ServerConfigFileName)
+			si.defaultConfigPath = defPath
+			si.configPath = defPath
+			if _, err := os.Stat(defPath); errors.Is(err, os.ErrNotExist) {
+				if werr := si.persistConfig(); werr != nil {
+					host.Log(core.FrameLog{
+						Direction: core.DirSYS,
+						Summary:   fmt.Sprintf("写入默认 IEC 104 配置文件失败 (%s): %v", defPath, werr),
+						IsError:   true,
+					})
+				} else {
+					host.Log(core.FrameLog{
+						Direction: core.DirSYS,
+						Summary:   fmt.Sprintf("已生成默认配置文件: %s", defPath),
+					})
+				}
+			} else if err == nil {
+				fc, lerr := loadServerFileConfig(defPath)
+				if lerr != nil {
+					host.Log(core.FrameLog{
+						Direction: core.DirSYS,
+						Summary:   fmt.Sprintf("加载 IEC 104 配置文件失败，已保留默认配置 (%s): %v", defPath, lerr),
+						IsError:   true,
+					})
+				} else {
+					si.applyFileConfig(fc)
+					host.Log(core.FrameLog{
+						Direction: core.DirSYS,
+						Summary:   fmt.Sprintf("已加载配置文件: %s", defPath),
+					})
+				}
+			}
+		}
+		return si, nil
+	case core.RoleClient:
+		return &clientInstance{client: NewClient(host)}, nil
+	default:
+		return nil, fmt.Errorf("不支持的角色: %s", role)
+	}
+}
+
+// --- Server Plugin Adapter ---
+
+type serverInstance struct {
+	host              core.Host
+	store             *PointStore
+	server            *Server
+	cfgMu             sync.RWMutex
+	defaultConfigPath string
+	configPath        string
+}
+
+func (si *serverInstance) applyFileConfig(fc ServerFileConfig) {
+	fc.normalize()
+	si.server.ApplyConfig(fc.Server)
+	if len(fc.Points) > 0 {
+		si.store.ApplySnapshot(fc.Points)
+	}
+}
+
+func (si *serverInstance) buildFileConfig() ServerFileConfig {
+	fc := ServerFileConfig{
+		Version: 1,
+		Server:  si.server.GetConfig(),
+		Points:  si.store.Snapshot(),
+	}
+	fc.normalize()
+	return fc
+}
+
+func (si *serverInstance) persistConfig() error {
+	si.cfgMu.RLock()
+	path := si.configPath
+	si.cfgMu.RUnlock()
+	if path == "" {
+		return nil
+	}
+	return saveServerFileConfig(path, si.buildFileConfig())
+}
+
+func (si *serverInstance) Start(cfgRaw json.RawMessage) error {
+	cfg := si.server.GetConfig()
+	if len(cfgRaw) > 0 {
+		if err := json.Unmarshal(cfgRaw, &cfg); err != nil {
+			return fmt.Errorf("解析 IEC 104 服务端配置失败: %w", err)
+		}
+	}
+	if err := si.server.Start(cfg); err != nil {
+		return err
+	}
+	_ = si.persistConfig()
+	return nil
+}
+
+func (si *serverInstance) Stop() error {
+	return si.server.Stop()
+}
+
+func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, error) {
+	switch method {
+	case "get_snapshot":
+		si.cfgMu.RLock()
+		cfgPath := si.configPath
+		defPath := si.defaultConfigPath
+		si.cfgMu.RUnlock()
+		return map[string]any{
+			"config":            si.server.GetConfig(),
+			"configPath":        cfgPath,
+			"defaultConfigPath": defPath,
+			"listenAddr":        si.server.ListenAddr(),
+			"conns":             si.server.ListConns(),
+			"stats":             si.server.Stats(),
+			"points":            si.store.Snapshot(),
+		}, nil
+
+	case "update_config":
+		var cfg ServerConfig
+		if err := json.Unmarshal(params, &cfg); err != nil {
+			return nil, err
+		}
+		si.server.ApplyConfig(cfg)
+		if err := si.persistConfig(); err != nil {
+			return nil, err
+		}
+		return si.server.GetConfig(), nil
+
+	case "save_config_file":
+		var p struct {
+			Path   string        `json:"path"`
+			Config *ServerConfig `json:"config,omitempty"`
+		}
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
+		if p.Config != nil {
+			si.server.ApplyConfig(*p.Config)
+		}
+		si.cfgMu.RLock()
+		target := si.configPath
+		si.cfgMu.RUnlock()
+		if p.Path != "" {
+			target = p.Path
+		}
+		if err := saveServerFileConfig(target, si.buildFileConfig()); err != nil {
+			return nil, err
+		}
+		si.cfgMu.Lock()
+		si.configPath = target
+		si.cfgMu.Unlock()
+		si.host.Log(core.FrameLog{Direction: core.DirSYS, Summary: fmt.Sprintf("已保存配置文件: %s", target)})
+		return map[string]any{"configPath": target}, nil
+
+	case "load_config_file":
+		var p struct {
+			Path string `json:"path"`
+		}
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
+		si.cfgMu.RLock()
+		target := si.configPath
+		si.cfgMu.RUnlock()
+		if p.Path != "" {
+			target = p.Path
+		}
+		fc, err := loadServerFileConfig(target)
+		if err != nil {
+			return nil, err
+		}
+		si.applyFileConfig(fc)
+		si.cfgMu.Lock()
+		si.configPath = target
+		si.cfgMu.Unlock()
+		si.host.Log(core.FrameLog{Direction: core.DirSYS, Summary: fmt.Sprintf("已加载配置文件: %s", target)})
+		return si.Invoke("get_snapshot", nil)
+
+	case "reset_config_path":
+		si.cfgMu.RLock()
+		defPath := si.defaultConfigPath
+		si.cfgMu.RUnlock()
+		if defPath == "" {
+			return nil, errors.New("未设置默认配置文件路径")
+		}
+		if _, err := os.Stat(defPath); errors.Is(err, os.ErrNotExist) {
+			if err := saveServerFileConfig(defPath, DefaultServerFileConfig()); err != nil {
+				return nil, err
+			}
+		}
+		fc, err := loadServerFileConfig(defPath)
+		if err != nil {
+			return nil, err
+		}
+		si.applyFileConfig(fc)
+		si.cfgMu.Lock()
+		si.configPath = defPath
+		si.cfgMu.Unlock()
+		si.host.Log(core.FrameLog{Direction: core.DirSYS, Summary: fmt.Sprintf("已恢复默认配置文件: %s", defPath)})
+		return si.Invoke("get_snapshot", nil)
+
+	case "get_points":
+		return si.store.Snapshot(), nil
+
+	case "upsert_point":
+		var p PointEntry
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := si.store.Upsert(p); err != nil {
+			return nil, err
+		}
+		_ = si.persistConfig()
+		return si.store.Snapshot(), nil
+
+	case "delete_point":
+		var p struct {
+			CA  uint16 `json:"ca"`
+			IOA uint32 `json:"ioa"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		si.store.Delete(p.CA, p.IOA)
+		_ = si.persistConfig()
+		return si.store.Snapshot(), nil
+
+	case "push_point":
+		var p struct {
+			CA       uint16 `json:"ca"`
+			IOA      uint32 `json:"ioa"`
+			WithTime bool   `json:"withTime"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		cnt, err := si.server.PushPointSpontaneous(p.CA, p.IOA, p.WithTime)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"sent": cnt}, nil
+
+	case "set_sim_rules":
+		var rules []SimRule
+		if err := json.Unmarshal(params, &rules); err != nil {
+			return nil, err
+		}
+		cfg := si.server.GetConfig()
+		cfg.SimRules = rules
+		si.server.ApplyConfig(cfg)
+		if err := si.persistConfig(); err != nil {
+			return nil, err
+		}
+		return cfg.SimRules, nil
+
+	case "load_demo":
+		si.store.LoadDemo()
+		_ = si.persistConfig()
+		return si.store.Snapshot(), nil
+
+	case "disconnect_conn":
+		var p struct {
+			ID uint64 `json:"id"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return map[string]any{"closed": si.server.DisconnectConn(p.ID)}, nil
+
+	default:
+		return nil, fmt.Errorf("未知的 IEC 104 服务端指令: %s", method)
+	}
+}
+
+// --- Client Plugin Adapter ---
+
+type clientInstance struct {
+	client *Client
+}
+
+func (ci *clientInstance) Start(cfgRaw json.RawMessage) error {
+	cfg := ci.client.GetConfig()
+	if len(cfgRaw) > 0 {
+		if err := json.Unmarshal(cfgRaw, &cfg); err != nil {
+			return fmt.Errorf("解析 IEC 104 客户端配置失败: %w", err)
+		}
+	}
+	return ci.client.Start(cfg)
+}
+
+func (ci *clientInstance) Stop() error {
+	return ci.client.Stop()
+}
+
+func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, error) {
+	switch method {
+	case "get_snapshot":
+		return map[string]any{
+			"config": ci.client.GetConfig(),
+			"status": ci.client.Status(),
+			"points": ci.client.ListPoints(),
+			"events": ci.client.ListEvents(),
+		}, nil
+
+	case "start_dt":
+		return map[string]any{"ok": true}, ci.client.StartDT()
+
+	case "stop_dt":
+		return map[string]any{"ok": true}, ci.client.StopDT()
+
+	case "test_fr":
+		return map[string]any{"ok": true}, ci.client.TestFR()
+
+	case "general_interrogation":
+		var p struct {
+			CA  uint16 `json:"ca"`
+			QOI uint8  `json:"qoi"`
+		}
+		if len(params) > 0 {
+			_ = json.Unmarshal(params, &p)
+		}
+		return ci.client.GeneralInterrogation(p.CA, p.QOI)
+
+	case "counter_interrogation":
+		var p struct {
+			CA  uint16 `json:"ca"`
+			QCC uint8  `json:"qcc"`
+		}
+		if len(params) > 0 {
+			_ = json.Unmarshal(params, &p)
+		}
+		return ci.client.CounterInterrogation(p.CA, p.QCC)
+
+	case "clock_sync":
+		var p struct {
+			CA     uint16 `json:"ca"`
+			TimeMs int64  `json:"timeMs"`
+		}
+		if len(params) > 0 {
+			_ = json.Unmarshal(params, &p)
+		}
+		return ci.client.ClockSync(p.CA, p.TimeMs)
+
+	case "read_point":
+		var p struct {
+			CA  uint16 `json:"ca"`
+			IOA uint32 `json:"ioa"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.ReadPoint(p.CA, p.IOA)
+
+	case "test_command":
+		var p struct {
+			CA  uint16 `json:"ca"`
+			TSC uint16 `json:"tsc"`
+		}
+		if len(params) > 0 {
+			_ = json.Unmarshal(params, &p)
+		}
+		return ci.client.TestCommand(p.CA, p.TSC)
+
+	case "reset_process":
+		var p struct {
+			CA  uint16 `json:"ca"`
+			QRP uint8  `json:"qrp"`
+		}
+		if len(params) > 0 {
+			_ = json.Unmarshal(params, &p)
+		}
+		return ci.client.ResetProcess(p.CA, p.QRP)
+
+	case "single_command":
+		var p struct {
+			CA         uint16 `json:"ca"`
+			IOA        uint32 `json:"ioa"`
+			On         bool   `json:"on"`
+			SelectExec bool   `json:"selectExec"`
+			QU         uint8  `json:"qu"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.SendSingleCommand(p.CA, p.IOA, p.On, p.SelectExec, p.QU)
+
+	case "double_command":
+		var p struct {
+			CA         uint16 `json:"ca"`
+			IOA        uint32 `json:"ioa"`
+			DPI        uint8  `json:"dpi"`
+			SelectExec bool   `json:"selectExec"`
+			QU         uint8  `json:"qu"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.SendDoubleCommand(p.CA, p.IOA, p.DPI, p.SelectExec, p.QU)
+
+	case "setpoint":
+		var p struct {
+			CA         uint16  `json:"ca"`
+			IOA        uint32  `json:"ioa"`
+			TypeID     uint8   `json:"typeId"`
+			FloatVal   float32 `json:"floatVal"`
+			IntVal     int32   `json:"intVal"`
+			SelectExec bool    `json:"selectExec"`
+			QL         uint8   `json:"ql"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.SendSetpoint(p.CA, p.IOA, p.TypeID, p.FloatVal, p.IntVal, p.SelectExec, p.QL)
+
+	case "send_raw":
+		var p struct {
+			Hex string `json:"hex"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.SendRawAPDU(p.Hex)
+
+	case "clear_points":
+		ci.client.ClearPoints()
+		return map[string]any{"ok": true}, nil
+
+	case "clear_events":
+		ci.client.ClearEvents()
+		return map[string]any{"ok": true}, nil
+
+	case "clear_stats":
+		ci.client.ClearStats()
+		return map[string]any{"ok": true}, nil
+
+	case "reconnect":
+		return map[string]any{"ok": ci.client.Reconnect() == nil}, nil
+
+	default:
+		return nil, fmt.Errorf("未知的 IEC 104 客户端指令: %s", method)
+	}
 }

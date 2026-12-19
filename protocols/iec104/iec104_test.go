@@ -1,0 +1,291 @@
+package iec104
+
+import (
+	"bytes"
+	"encoding/json"
+	"math"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"protosim/core"
+)
+
+type testHost struct {
+	mu     sync.Mutex
+	logs   []core.FrameLog
+	cfgDir string
+}
+
+func (h *testHost) Emit(event string, payload any) {}
+func (h *testHost) Log(entry core.FrameLog) {
+	h.mu.Lock()
+	h.logs = append(h.logs, entry)
+	h.mu.Unlock()
+}
+func (h *testHost) NotifyStopped(reason string) {}
+func (h *testHost) ConfigDir() string           { return h.cfgDir }
+
+func TestAPCIAndSeqMath(t *testing.T) {
+	// Exact standard U-frame bytes verified against lib60870.
+	if got := FormatHex(EncodeUFrame(UStartDTAct)); got != "68 04 07 00 00 00" {
+		t.Fatalf("unexpected STARTDT act: %s", got)
+	}
+	if got := FormatHex(EncodeUFrame(UStartDTCon)); got != "68 04 0B 00 00 00" {
+		t.Fatalf("unexpected STARTDT con: %s", got)
+	}
+	if got := FormatHex(EncodeUFrame(UTestFRAct)); got != "68 04 43 00 00 00" {
+		t.Fatalf("unexpected TESTFR act: %s", got)
+	}
+	if got := FormatHex(EncodeUFrame(UTestFRCon)); got != "68 04 83 00 00 00" {
+		t.Fatalf("unexpected TESTFR con: %s", got)
+	}
+
+	// Sequence wraparound at 32767 -> 0.
+	if SeqNext(32767) != 0 {
+		t.Fatalf("expected wrap to 0")
+	}
+	if !SeqAckValid(32765, 2, 32767) || !SeqAckValid(32765, 2, 1) || SeqAckValid(32765, 2, 5) {
+		t.Fatalf("SeqAckValid wraparound check failed")
+	}
+
+	// I/S frame encode + ReadAPDU stream resync past junk bytes.
+	fI, err := EncodeIFrame(32767, 128, []byte{0x64, 0x01, 0x06, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x14})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fS := EncodeSFrame(300)
+	stream := append([]byte{0xAA, 0xBB}, append(fI, fS...)...)
+	r := bytes.NewReader(stream)
+	a1, err := ReadAPDU(r)
+	if err != nil || a1.Format != FrameI || a1.SendNo != 32767 || a1.RecvNo != 128 {
+		t.Fatalf("ReadAPDU I failed: %+v err=%v", a1, err)
+	}
+	a2, err := ReadAPDU(r)
+	if err != nil || a2.Format != FrameS || a2.RecvNo != 300 {
+		t.Fatalf("ReadAPDU S failed: %+v err=%v", a2, err)
+	}
+}
+
+func TestASDUAndCP56Time2a(t *testing.T) {
+	ts := time.Date(2026, 12, 20, 1, 23, 45, 678_000_000, time.Local)
+	cp := EncodeCP56Time2a(ts)
+	gotTS, inv, _ := DecodeCP56Time2a(cp[:])
+	if inv || gotTS.UnixMilli() != ts.UnixMilli() {
+		t.Fatalf("CP56Time2a mismatch: got=%v want=%v inv=%v", gotTS, ts, inv)
+	}
+
+	p := DefaultAppParams()
+	raw, err := EncodeASDU(ASDU{
+		TypeID:     M_ME_TF_1,
+		IsSequence: true,
+		COT:        COTSpontaneous,
+		OA:         5,
+		CA:         2,
+		Objects: []InfoObject{
+			{IOA: 16385, FloatVal: 12.5, Quality: QualNT, TimeMs: ts.UnixMilli()},
+			{IOA: 16386, FloatVal: -3.25, Quality: 0, TimeMs: ts.UnixMilli()},
+		},
+	}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, err := DecodeASDU(raw, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.TypeID != M_ME_TF_1 || !dec.IsSequence || dec.OA != 5 || dec.CA != 2 || len(dec.Objects) != 2 {
+		t.Fatalf("unexpected decoded ASDU: %+v", dec)
+	}
+	if dec.Objects[1].IOA != 16386 || math.Abs(float64(dec.Objects[1].FloatVal-(-3.25))) > 0.001 {
+		t.Fatalf("unexpected second object: %+v", dec.Objects[1])
+	}
+}
+
+func TestEndToEndIEC104ServerClient(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	store := NewPointStore()
+	srv := NewServer(&testHost{}, store)
+	sCfg := DefaultServerConfig()
+	sCfg.Host = "127.0.0.1"
+	sCfg.Port = port
+	sCfg.K = 6
+	sCfg.W = 2 // force frequent S-frames
+	sCfg.T2 = 1
+	sCfg.SendInitEnd = true
+	if err := srv.Start(sCfg); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+
+	cli := NewClient(&testHost{})
+	cCfg := DefaultClientConfig()
+	cCfg.Host = "127.0.0.1"
+	cCfg.Port = port
+	cCfg.K = 6
+	cCfg.W = 2
+	cCfg.T2 = 1
+	cCfg.AutoStartDT = true
+	cCfg.AutoReconnect = false
+	if err := cli.Start(cCfg); err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Stop()
+
+	// Wait for STARTDT con + M_EI_NA_1.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cli.Status().DataActive {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !cli.Status().DataActive {
+		t.Fatalf("expected STARTDT active")
+	}
+
+	// General Interrogation (C_IC_NA_1).
+	if _, err := cli.GeneralInterrogation(1, 20); err != nil {
+		t.Fatalf("GI failed: %v", err)
+	}
+	// Counter Interrogation (C_CI_NA_1).
+	if _, err := cli.CounterInterrogation(1, 5); err != nil {
+		t.Fatalf("CI failed: %v", err)
+	}
+	// Clock Sync (C_CS_NA_1).
+	if _, err := cli.ClockSync(1, time.Now().UnixMilli()); err != nil {
+		t.Fatalf("ClockSync failed: %v", err)
+	}
+	// Read point (C_RD_NA_1) + Unknown CA/IOA negative tests.
+	if _, err := cli.ReadPoint(1, 16385); err != nil {
+		t.Fatalf("ReadPoint failed: %v", err)
+	}
+	if _, err := cli.ReadPoint(99, 1); err != nil {
+		t.Fatalf("ReadPoint unknown CA send failed: %v", err)
+	}
+	if _, err := cli.ReadPoint(1, 99999); err != nil {
+		t.Fatalf("ReadPoint unknown IOA send failed: %v", err)
+	}
+
+	// SBO Single Command (Select then Execute) on IOA=1.
+	if _, err := cli.SendSingleCommand(1, 1, false, true, 0); err != nil {
+		t.Fatalf("SingleCommand Select failed: %v", err)
+	}
+	if _, err := cli.SendSingleCommand(1, 1, false, false, 0); err != nil {
+		t.Fatalf("SingleCommand Execute failed: %v", err)
+	}
+	// Double Command on IOA=101 (set DPI=1).
+	if _, err := cli.SendDoubleCommand(1, 101, 1, false, 0); err != nil {
+		t.Fatalf("DoubleCommand failed: %v", err)
+	}
+	// Short-float Setpoint on IOA=16386.
+	if _, err := cli.SendSetpoint(1, 16386, C_SE_NC_1, 222.5, 0, false, 0); err != nil {
+		t.Fatalf("Setpoint failed: %v", err)
+	}
+	// TESTFR heartbeat.
+	if err := cli.TestFR(); err != nil {
+		t.Fatalf("TestFR failed: %v", err)
+	}
+
+	time.Sleep(400 * time.Millisecond)
+
+	// Verify server applied control commands.
+	if p, ok := store.Get(1, 1); !ok || p.BoolVal {
+		t.Fatalf("expected IOA=1 to become false after C_SC_NA_1, got %+v", p)
+	}
+	if p, ok := store.Get(1, 101); !ok || p.DPI != 1 {
+		t.Fatalf("expected IOA=101 DPI=1 after C_DC_NA_1, got %+v", p)
+	}
+	if p, ok := store.Get(1, 16386); !ok || math.Abs(float64(p.FloatVal-222.5)) > 0.01 {
+		t.Fatalf("expected IOA=16386 floatVal=222.5 after C_SE_NC_1, got %+v", p)
+	}
+
+	// Verify client populated all 13 demo points from GI + CI.
+	pts := cli.ListPoints()
+	if len(pts) < 13 {
+		t.Fatalf("expected >=13 points from GI+CI, got %d", len(pts))
+	}
+
+	// Verify negative COT=46 and COT=47 events received.
+	has46, has47, hasInit := false, false, false
+	for _, ev := range cli.ListEvents() {
+		if ev.COT == COTUnknownCA && ev.Negative {
+			has46 = true
+		}
+		if ev.COT == COTUnknownIOA && ev.Negative {
+			has47 = true
+		}
+		if ev.TypeID == M_EI_NA_1 && ev.COT == COTInitialized {
+			hasInit = true
+		}
+	}
+	if !hasInit || !has46 || !has47 {
+		t.Fatalf("missing expected events: init=%v cot46=%v cot47=%v", hasInit, has46, has47)
+	}
+
+	// Manual spontaneous push.
+	sent, err := srv.PushPointSpontaneous(1, 16387, true)
+	if err != nil || sent != 1 {
+		t.Fatalf("PushPointSpontaneous failed: sent=%d err=%v", sent, err)
+	}
+	time.Sleep(150 * time.Millisecond)
+
+	// STOPDT.
+	if err := cli.StopDT(); err != nil {
+		t.Fatalf("StopDT failed: %v", err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if cli.Status().DataActive {
+		t.Fatalf("expected DataActive=false after STOPDT")
+	}
+}
+
+func TestIEC104ConfigFileAutoGenerateAndReload(t *testing.T) {
+	dir := t.TempDir()
+	host := &testHost{cfgDir: dir}
+	f := &factory{}
+
+	inst1, err := f.New(core.RoleServer, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, ServerConfigFileName)
+	if _, err := os.Stat(cfgPath); err != nil {
+		t.Fatalf("expected %s to be generated: %v", cfgPath, err)
+	}
+	if _, err := inst1.Invoke("update_config", json.RawMessage(`{"host":"127.0.0.1","port":12404,"commonAddress":7,"k":10,"w":6}`)); err != nil {
+		t.Fatalf("update_config failed: %v", err)
+	}
+
+	inst2, err := f.New(core.RoleServer, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := inst2.Invoke("get_snapshot", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(snap)
+	var got struct {
+		Config ServerConfig `json:"config"`
+		Points []PointEntry `json:"points"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Config.Port != 12404 || got.Config.CommonAddress != 7 || got.Config.K != 10 || got.Config.W != 6 {
+		t.Fatalf("unexpected reloaded IEC 104 config: %+v", got.Config)
+	}
+	if len(got.Points) != 13 {
+		t.Fatalf("expected 13 demo points reloaded, got %d", len(got.Points))
+	}
+}

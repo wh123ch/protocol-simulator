@@ -1,0 +1,514 @@
+<script setup>
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus, Delete, Refresh, Download, FolderOpened, DocumentChecked, Promotion } from '@element-plus/icons-vue'
+import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
+
+const props = defineProps({
+  running: Boolean,
+})
+
+const tab = ref('points')
+const kindFilter = ref('__ALL__')
+const configPath = ref('')
+const defaultConfigPath = ref('')
+const listenAddr = ref('')
+
+const KIND_OPTIONS = [
+  { value: 'sp', label: '单点遥信 (SP / T1)' },
+  { value: 'dp', label: '双点遥信 (DP / T3)' },
+  { value: 'me_short', label: '短浮点遥测 (ME_NC / T13)' },
+  { value: 'me_sva', label: '标度化遥测 (ME_NB / T11)' },
+  { value: 'me_nva', label: '归一化遥测 (ME_NA / T9)' },
+  { value: 'it', label: '累计量/遥脉 (IT / T15)' },
+]
+
+const config = reactive({
+  host: '0.0.0.0',
+  port: 2404,
+  commonAddress: 1,
+  strictCa: true,
+  maxConnections: 16,
+  k: 12,
+  w: 8,
+  t1: 15,
+  t2: 10,
+  t3: 20,
+  sendInitEnd: true,
+  useTimeTagOnGi: false,
+  appParams: { sizeCot: 2, sizeCa: 2, sizeIoa: 3, oa: 0 },
+  ipWhitelistEnabled: false,
+  ipWhitelist: ['127.0.0.1', '::1'],
+  responseDelayMs: 0,
+  keepAliveSec: 30,
+  simRules: [],
+})
+const whitelistText = ref('127.0.0.1\n::1')
+const points = ref([])
+const conns = ref([])
+const stats = reactive({
+  activeConns: 0,
+  dataActiveCnt: 0,
+  totalRx: 0,
+  totalTx: 0,
+  totalSpont: 0,
+  totalErrors: 0,
+  rejectedConns: 0,
+  lastClockSync: '',
+})
+
+const pointDlg = ref(false)
+const pointForm = reactive({
+  ca: 1,
+  ioa: 1,
+  kind: 'sp',
+  name: '',
+  boolVal: false,
+  dpi: 1,
+  intVal: 0,
+  floatVal: 0,
+  quality: 0,
+  writable: true,
+  description: '',
+})
+
+const filteredPoints = computed(() => {
+  if (kindFilter.value === '__ALL__') return points.value
+  return points.value.filter((p) => p.kind === kindFilter.value)
+})
+
+function kindLabel(k) {
+  return {
+    sp: '单点遥信',
+    dp: '双点遥信',
+    me_short: '短浮点',
+    me_sva: '标度化',
+    me_nva: '归一化',
+    it: '累计量',
+  }[k] || k
+}
+
+function formatPointValue(p) {
+  switch (p.kind) {
+    case 'sp': return p.boolVal ? '合 / 1 (ON)' : '分 / 0 (OFF)'
+    case 'dp': return ({ 0: '不确定(0)', 1: '分(1)', 2: '合(2)', 3: '中间(3)' }[p.dpi] ?? String(p.dpi))
+    case 'me_sva':
+    case 'it': return String(p.intVal ?? 0)
+    case 'me_nva': return Number(p.floatVal ?? 0).toFixed(4)
+    default: return Number(p.floatVal ?? 0).toFixed(2)
+  }
+}
+
+function buildConfigPayload() {
+  return {
+    ...config,
+    appParams: { ...config.appParams },
+    ipWhitelist: whitelistText.value.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean),
+    simRules: config.simRules.map((r) => ({ ...r })),
+  }
+}
+defineExpose({ buildConfigPayload })
+
+function applySnapshot(snap) {
+  if (!snap) return
+  if (snap.config) {
+    Object.assign(config, snap.config)
+    config.appParams = { sizeCot: 2, sizeCa: 2, sizeIoa: 3, oa: 0, ...(snap.config.appParams || {}) }
+    whitelistText.value = (snap.config.ipWhitelist || []).join('\n')
+    config.simRules = Array.isArray(snap.config.simRules) ? snap.config.simRules : []
+  }
+  configPath.value = snap.configPath || ''
+  defaultConfigPath.value = snap.defaultConfigPath || ''
+  listenAddr.value = snap.listenAddr || ''
+  points.value = Array.isArray(snap.points) ? snap.points : []
+  conns.value = Array.isArray(snap.conns) ? snap.conns : []
+  if (snap.stats) Object.assign(stats, snap.stats)
+}
+
+async function loadSnapshot() {
+  try {
+    applySnapshot(await invoke('get_snapshot'))
+  } catch (e) {
+    ElMessage.error(`加载 IEC 104 服务端状态失败: ${formatError(e)}`)
+  }
+}
+
+async function refreshPoints() {
+  try {
+    points.value = (await invoke('get_points')) || []
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+function openNewPoint() {
+  Object.assign(pointForm, {
+    ca: config.commonAddress || 1,
+    ioa: 1001,
+    kind: 'me_short',
+    name: '',
+    boolVal: false,
+    dpi: 1,
+    intVal: 0,
+    floatVal: 0,
+    quality: 0,
+    writable: true,
+    description: '',
+  })
+  pointDlg.value = true
+}
+
+function openEditPoint(row) {
+  Object.assign(pointForm, { ...row })
+  pointDlg.value = true
+}
+
+async function submitPoint() {
+  try {
+    points.value = (await invoke('upsert_point', { ...pointForm })) || []
+    pointDlg.value = false
+    ElMessage.success('点位已保存')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onDeletePoint(row) {
+  try {
+    await ElMessageBox.confirm(`确认删除点位 CA=${row.ca} IOA=${row.ioa} (${row.name})？`, '确认', { type: 'warning' })
+    points.value = (await invoke('delete_point', { ca: row.ca, ioa: row.ioa })) || []
+  } catch {}
+}
+
+async function onPushPoint(row, withTime = true) {
+  try {
+    const res = await invoke('push_point', { ca: row.ca, ioa: row.ioa, withTime })
+    ElMessage.success(`已向 ${res?.sent ?? 0} 个已激活主站突发上送`)
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onLoadDemo() {
+  try {
+    points.value = (await invoke('load_demo')) || []
+    ElMessage.success('已重新加载 IEC 104 示例点表')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onApplyConfig() {
+  try {
+    await invoke('update_config', buildConfigPayload())
+    ElMessage.success('IEC 104 服务端参数已应用并保存')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onSaveConfigFile() {
+  try {
+    const res = await invoke('save_config_file', { path: configPath.value.trim(), config: buildConfigPayload() })
+    if (res?.configPath) configPath.value = res.configPath
+    ElMessage.success(`已保存配置文件: ${configPath.value}`)
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onReloadConfigFile() {
+  try {
+    applySnapshot(await invoke('load_config_file', { path: configPath.value.trim() }))
+    ElMessage.success('已重新加载配置文件')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onBrowseConfigFile() {
+  try {
+    const chosen = await pickOpenFile('选择 IEC 104 服务端配置文件', '*.json')
+    if (!chosen) return
+    applySnapshot(await invoke('load_config_file', { path: chosen }))
+    ElMessage.success(`已切换配置: ${chosen}`)
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onSaveAsConfigFile() {
+  try {
+    const chosen = await pickSaveFile('iec104-server.json', '*.json')
+    if (!chosen) return
+    const res = await invoke('save_config_file', { path: chosen, config: buildConfigPayload() })
+    if (res?.configPath) configPath.value = res.configPath
+    ElMessage.success(`已另存配置: ${configPath.value}`)
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onResetConfigPath() {
+  try {
+    applySnapshot(await invoke('reset_config_path'))
+    ElMessage.success('已恢复默认配置文件')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+function addSimRule() {
+  const sample = points.value.find((p) => p.kind === 'me_short') || points.value[0]
+  config.simRules.push({
+    id: `sim-${Date.now()}`,
+    enabled: true,
+    ca: sample?.ca || 1,
+    ioa: sample?.ioa || 16385,
+    mode: 'sine',
+    min: 10,
+    max: 15,
+    step: 1,
+    intervalMs: 2000,
+    autoPush: true,
+  })
+}
+
+async function saveSimRules() {
+  try {
+    await invoke('set_sim_rules', config.simRules)
+    ElMessage.success('IEC 104 仿真规则已应用')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onDisconnectConn(id) {
+  await invoke('disconnect_conn', { id })
+}
+
+const unsubs = []
+onMounted(async () => {
+  await loadSnapshot()
+  unsubs.push(onEvent('iec104:points', (list) => { if (Array.isArray(list)) points.value = list }))
+  unsubs.push(onEvent('iec104:conns', (payload) => {
+    if (!payload) return
+    conns.value = payload.conns || []
+    if (payload.stats) Object.assign(stats, payload.stats)
+  }))
+})
+onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
+</script>
+
+<template>
+  <el-tabs v-model="tab" class="pane-tabs">
+    <!-- Tab 1: Point Table & Spontaneous Push -->
+    <el-tab-pane :label="`点表与突发上送 (${points.length})`" name="points">
+      <div style="display: flex; flex-direction: column; gap: 8px; height: 100%; overflow: hidden">
+        <div class="toolbar" style="margin-bottom: 0">
+          <div class="toolbar-group">
+            <span class="muted">类型筛选:</span>
+            <el-select v-model="kindFilter" style="width: 170px">
+              <el-option value="__ALL__" label="全部点位" />
+              <el-option v-for="o in KIND_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
+            </el-select>
+            <el-button :icon="Refresh" @click="refreshPoints">刷新</el-button>
+            <el-button @click="onLoadDemo">加载示例点表</el-button>
+          </div>
+          <div class="toolbar-group">
+            <el-button type="primary" :icon="Plus" @click="openNewPoint">新增点位</el-button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <el-table :data="filteredPoints" height="100%" border stripe size="small" empty-text="暂无点位">
+            <el-table-column prop="ca" label="CA" width="60" align="center" class-name="mono" />
+            <el-table-column prop="ioa" label="IOA" width="82" align="right" class-name="mono" />
+            <el-table-column label="类型" width="90" align="center">
+              <template #default="{ row }"><el-tag size="small" type="info">{{ kindLabel(row.kind) }}</el-tag></template>
+            </el-table-column>
+            <el-table-column prop="name" label="点位名称" min-width="170" />
+            <el-table-column label="当前值" width="130" class-name="mono">
+              <template #default="{ row }">{{ formatPointValue(row) }}</template>
+            </el-table-column>
+            <el-table-column label="遥控/设点" width="86" align="center">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.writable ? 'success' : 'info'">{{ row.writable ? '允许' : '只读' }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="updatedAt" label="更新时间" width="82" class-name="mono" />
+            <el-table-column prop="description" label="说明" min-width="140" show-overflow-tooltip />
+            <el-table-column label="操作" width="190" align="center">
+              <template #default="{ row }">
+                <el-button type="primary" link :icon="Promotion" @click="onPushPoint(row, true)">上送SOE</el-button>
+                <el-button link type="warning" @click="openEditPoint(row)">编辑</el-button>
+                <el-button link type="danger" @click="onDeletePoint(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </div>
+    </el-tab-pane>
+
+    <!-- Tab 2: Connections & Stats -->
+    <el-tab-pane label="连接与统计" name="conns">
+      <div class="stat-grid">
+        <div class="stat-card"><div class="stat-label">TCP 连接数</div><div class="stat-val ok">{{ stats.activeConns }}</div></div>
+        <div class="stat-card"><div class="stat-label">STARTDT 激活</div><div class="stat-val ok">{{ stats.dataActiveCnt }}</div></div>
+        <div class="stat-card"><div class="stat-label">接收帧</div><div class="stat-val">{{ stats.totalRx }}</div></div>
+        <div class="stat-card"><div class="stat-label">发送帧</div><div class="stat-val ok">{{ stats.totalTx }}</div></div>
+        <div class="stat-card"><div class="stat-label">突发/SOE</div><div class="stat-val">{{ stats.totalSpont }}</div></div>
+        <div class="stat-card"><div class="stat-label">异常/否定</div><div class="stat-val warn">{{ stats.totalErrors }}</div></div>
+        <div class="stat-card"><div class="stat-label">拒绝连接</div><div class="stat-val err">{{ stats.rejectedConns }}</div></div>
+      </div>
+      <div class="section-title">
+        <span>已连接主站 ({{ conns.length }})</span>
+        <span class="muted mono">
+          <template v-if="listenAddr">监听: {{ listenAddr }}</template>
+          <template v-if="stats.lastClockSync"> · 最近对时: {{ stats.lastClockSync }}</template>
+        </span>
+      </div>
+      <div class="table-scroll">
+        <el-table :data="conns" height="100%" border stripe empty-text="暂无主站连接">
+          <el-table-column prop="id" label="ID" width="54" align="center" class-name="mono" />
+          <el-table-column prop="remoteAddr" label="主站地址" min-width="150" class-name="mono" />
+          <el-table-column label="数据链路" width="94" align="center">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.dataActive ? 'success' : 'info'">{{ row.dataActive ? '已激活' : '未激活' }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="sendSeq" label="N(S)" width="68" align="right" class-name="mono" />
+          <el-table-column prop="recvSeq" label="N(R)" width="68" align="right" class-name="mono" />
+          <el-table-column prop="unackedSent" label="未确认" width="72" align="right" class-name="mono" />
+          <el-table-column prop="rxFrames" label="RX" width="68" align="right" class-name="mono" />
+          <el-table-column prop="txFrames" label="TX" width="68" align="right" class-name="mono" />
+          <el-table-column prop="errors" label="错误" width="60" align="right" class-name="mono" />
+          <el-table-column label="操作" width="70" align="center">
+            <template #default="{ row }"><el-button type="danger" link @click="onDisconnectConn(row.id)">断开</el-button></template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </el-tab-pane>
+
+    <!-- Tab 3: Config -->
+    <el-tab-pane label="服务配置" name="config">
+      <div style="overflow: auto; padding-right: 4px">
+        <div class="section-card">
+          <div class="section-title">
+            <span>配置文件</span>
+            <span class="muted" style="font-weight: 400">默认与服务端程序同级目录 (iec104-server.json)，启动不存在自动生成</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px">
+            <el-input v-model="configPath" class="mono" style="flex: 1; min-width: 280px" />
+            <el-button type="primary" :icon="DocumentChecked" @click="onSaveConfigFile">保存</el-button>
+            <el-button :icon="Refresh" @click="onReloadConfigFile">重新加载</el-button>
+            <el-button :icon="FolderOpened" @click="onBrowseConfigFile">打开其他配置</el-button>
+            <el-button :icon="Download" @click="onSaveAsConfigFile">另存为</el-button>
+            <el-button @click="onResetConfigPath">恢复默认</el-button>
+          </div>
+          <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px">默认路径：{{ defaultConfigPath }}</div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-title">监听与 APCI / ASDU 参数</div>
+          <el-form label-width="145px" style="max-width: 820px">
+            <el-row :gutter="16">
+              <el-col :span="12"><el-form-item label="监听地址"><el-input v-model="config.host" :disabled="running" class="mono" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="监听端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="默认公共地址 (CA)"><el-input-number v-model="config.commonAddress" :min="1" :max="65534" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="最大并发连接"><el-input-number v-model="config.maxConnections" :min="1" :max="256" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="发送窗口 k"><el-input-number v-model="config.k" :min="1" :max="32767" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="确认阈值 w"><el-input-number v-model="config.w" :min="1" :max="32767" /></el-form-item></el-col>
+              <el-col :span="8"><el-form-item label="t1 超时(s)"><el-input-number v-model="config.t1" :min="1" :max="255" /></el-form-item></el-col>
+              <el-col :span="8"><el-form-item label="t2 确认(s)"><el-input-number v-model="config.t2" :min="1" :max="254" /></el-form-item></el-col>
+              <el-col :span="8"><el-form-item label="t3 心跳(s)"><el-input-number v-model="config.t3" :min="1" :max="3600" /></el-form-item></el-col>
+              <el-col :span="8"><el-form-item label="COT 字节"><el-select v-model="config.appParams.sizeCot" style="width: 90px"><el-option :value="1" label="1" /><el-option :value="2" label="2" /></el-select></el-form-item></el-col>
+              <el-col :span="8"><el-form-item label="CA 字节"><el-select v-model="config.appParams.sizeCa" style="width: 90px"><el-option :value="1" label="1" /><el-option :value="2" label="2" /></el-select></el-form-item></el-col>
+              <el-col :span="8"><el-form-item label="IOA 字节"><el-select v-model="config.appParams.sizeIoa" style="width: 90px"><el-option :value="1" label="1" /><el-option :value="2" label="2" /><el-option :value="3" label="3" /></el-select></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="应答延时 (ms)"><el-input-number v-model="config.responseDelayMs" :min="0" :max="30000" :step="50" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="严格校验 CA"><el-switch v-model="config.strictCa" active-text="未知返回 COT=46" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="启动发 M_EI_NA_1"><el-switch v-model="config.sendInitEnd" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="总召带 CP56 时标"><el-switch v-model="config.useTimeTagOnGi" /></el-form-item></el-col>
+            </el-row>
+            <el-form-item label="IP 访问控制白名单">
+              <div style="display: flex; flex-direction: column; gap: 6px; width: 100%">
+                <el-switch v-model="config.ipWhitelistEnabled" active-text="启用白名单" />
+                <el-input v-if="config.ipWhitelistEnabled" v-model="whitelistText" type="textarea" :rows="3" class="mono" />
+              </div>
+            </el-form-item>
+          </el-form>
+          <el-button type="primary" @click="onApplyConfig">应用配置并保存</el-button>
+        </div>
+      </div>
+    </el-tab-pane>
+
+    <!-- Tab 4: Simulation Rules -->
+    <el-tab-pane label="自动仿真与变位上送" name="sim">
+      <div style="overflow: auto; padding-right: 4px">
+        <div class="section-card">
+          <div class="section-title">
+            <span>点位自动仿真规则</span>
+            <div class="toolbar-group">
+              <el-button :icon="Plus" @click="addSimRule">新增规则</el-button>
+              <el-button type="primary" @click="saveSimRules">应用仿真规则</el-button>
+            </div>
+          </div>
+          <el-table :data="config.simRules" border size="small" empty-text="暂无仿真规则">
+            <el-table-column label="启用" width="56" align="center"><template #default="{ row }"><el-switch v-model="row.enabled" /></template></el-table-column>
+            <el-table-column label="CA" width="66"><template #default="{ row }"><el-input-number v-model="row.ca" :controls="false" style="width: 100%" /></template></el-table-column>
+            <el-table-column label="IOA" width="90"><template #default="{ row }"><el-input-number v-model="row.ioa" :controls="false" style="width: 100%" /></template></el-table-column>
+            <el-table-column label="模式" width="102">
+              <template #default="{ row }">
+                <el-select v-model="row.mode" style="width: 100%">
+                  <el-option value="sine" label="正弦波" />
+                  <el-option value="ramp" label="递增" />
+                  <el-option value="random" label="随机" />
+                  <el-option value="toggle" label="翻转" />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column label="Min" width="80"><template #default="{ row }"><el-input-number v-model="row.min" :controls="false" style="width: 100%" /></template></el-table-column>
+            <el-table-column label="Max" width="80"><template #default="{ row }"><el-input-number v-model="row.max" :controls="false" style="width: 100%" /></template></el-table-column>
+            <el-table-column label="Step" width="70"><template #default="{ row }"><el-input-number v-model="row.step" :controls="false" style="width: 100%" /></template></el-table-column>
+            <el-table-column label="周期(ms)" width="90"><template #default="{ row }"><el-input-number v-model="row.intervalMs" :min="200" :step="200" :controls="false" style="width: 100%" /></template></el-table-column>
+            <el-table-column label="自动上送" width="76" align="center"><template #default="{ row }"><el-switch v-model="row.autoPush" /></template></el-table-column>
+            <el-table-column width="46" align="center"><template #default="{ $index }"><el-button :icon="Delete" type="danger" link @click="config.simRules.splice($index, 1)" /></template></el-table-column>
+          </el-table>
+        </div>
+      </div>
+    </el-tab-pane>
+  </el-tabs>
+
+  <el-dialog v-model="pointDlg" title="编辑 IEC 104 点位" width="480px">
+    <el-form label-width="96px">
+      <el-form-item label="公共地址 CA"><el-input-number v-model="pointForm.ca" :min="1" :max="65534" /></el-form-item>
+      <el-form-item label="信息体 IOA"><el-input-number v-model="pointForm.ioa" :min="0" :max="16777215" /></el-form-item>
+      <el-form-item label="点位类型">
+        <el-select v-model="pointForm.kind" style="width: 100%">
+          <el-option v-for="o in KIND_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="名称"><el-input v-model="pointForm.name" /></el-form-item>
+      <el-form-item v-if="pointForm.kind === 'sp'" label="当前状态"><el-switch v-model="pointForm.boolVal" active-text="合(1)" inactive-text="分(0)" /></el-form-item>
+      <el-form-item v-else-if="pointForm.kind === 'dp'" label="双点状态">
+        <el-select v-model="pointForm.dpi" style="width: 100%">
+          <el-option :value="0" label="0 — 不确定" />
+          <el-option :value="1" label="1 — 分" />
+          <el-option :value="2" label="2 — 合" />
+          <el-option :value="3" label="3 — 中间" />
+        </el-select>
+      </el-form-item>
+      <el-form-item v-else-if="pointForm.kind === 'me_sva' || pointForm.kind === 'it'" label="整数值">
+        <el-input-number v-model="pointForm.intVal" style="width: 100%" />
+      </el-form-item>
+      <el-form-item v-else label="浮点值">
+        <el-input-number v-model="pointForm.floatVal" :precision="4" :step="0.1" style="width: 100%" />
+      </el-form-item>
+      <el-form-item label="允许遥控设点"><el-switch v-model="pointForm.writable" /></el-form-item>
+      <el-form-item label="说明"><el-input v-model="pointForm.description" /></el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="pointDlg = false">取消</el-button>
+      <el-button type="primary" @click="submitPoint">保存</el-button>
+    </template>
+  </el-dialog>
+</template>
