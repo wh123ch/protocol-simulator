@@ -2,6 +2,12 @@
 package all
 
 import (
+	"protosim/core"
 	_ "protosim/protocols/iec104"
+	_ "protosim/protocols/mms"
 	_ "protosim/protocols/modbustcp"
 )
+
+func init() {
+	core.SetOrder("modbus-tcp", "mms", "iec104")
+}

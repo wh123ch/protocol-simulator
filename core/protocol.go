@@ -110,6 +110,28 @@ func Register(f Factory) {
 	factories[info.ID] = f
 }
 
+// SetOrder sets the preferred display and default-selection ordering for
+// registered protocol IDs. Any registered IDs not listed keep their relative
+// registration order after the preferred ones.
+func SetOrder(ids ...string) {
+	regMu.Lock()
+	defer regMu.Unlock()
+	seen := make(map[string]bool, len(ids))
+	next := make([]string, 0, len(order))
+	for _, id := range ids {
+		if _, exists := factories[id]; exists && !seen[id] {
+			next = append(next, id)
+			seen[id] = true
+		}
+	}
+	for _, id := range order {
+		if !seen[id] {
+			next = append(next, id)
+		}
+	}
+	order = next
+}
+
 // Lookup returns a registered factory by protocol ID.
 func Lookup(id string) (Factory, bool) {
 	regMu.RLock()

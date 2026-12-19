@@ -124,9 +124,11 @@ func TestServerEngineCreatesDefaultConfigFiles(t *testing.T) {
 	eng := core.NewEngineWithConfigDir(core.RoleServer, dir, nil)
 	defer eng.Close()
 
-	cfgPath := filepath.Join(dir, "modbus-tcp-server.json")
-	if _, err := os.Stat(cfgPath); err != nil {
-		t.Fatalf("expected %s to be generated on server startup: %v", cfgPath, err)
+	for _, name := range []string{"modbus-tcp-server.json", "mms-server.json"} {
+		cfgPath := filepath.Join(dir, name)
+		if _, err := os.Stat(cfgPath); err != nil {
+			t.Fatalf("expected %s to be generated on server startup: %v", cfgPath, err)
+		}
 	}
 	logs := eng.GetLogs(20)
 	if len(logs) == 0 {

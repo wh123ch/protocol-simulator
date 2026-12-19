@@ -16,6 +16,8 @@ import {
 } from './api'
 import ModbusServer from './components/ModbusServer.vue'
 import ModbusClient from './components/ModbusClient.vue'
+import MmsServer from './components/MmsServer.vue'
+import MmsClient from './components/MmsClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -202,6 +204,16 @@ onBeforeUnmount(() => {
         />
         <ModbusClient
           v-else-if="state.selected === 'modbus-tcp' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <MmsServer
+          v-else-if="state.selected === 'mms' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <MmsClient
+          v-else-if="state.selected === 'mms' && !isServer"
           ref="panelRef"
           :running="state.running"
         />
