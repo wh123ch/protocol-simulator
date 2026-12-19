@@ -3,6 +3,7 @@ package iec104
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"protosim/core"
 )
@@ -17,12 +18,18 @@ func formatObjectBrief(typeID uint8, o InfoObject) string {
 		return fmt.Sprintf("IOA=%d step=%d t=%v q=0x%02X", o.IOA, o.StepVal, o.BoolVal, o.Quality)
 	case M_BO_NA_1, M_BO_TA_1, M_BO_TB_1:
 		return fmt.Sprintf("IOA=%d bits=0x%08X q=0x%02X", o.IOA, o.UintVal, o.Quality)
-	case M_ME_NA_1, M_ME_TA_1, M_ME_TD_1, M_ME_ND_1, P_ME_NA_1:
+	case M_ME_NA_1, M_ME_TA_1, M_ME_TD_1, M_ME_ND_1:
 		return fmt.Sprintf("IOA=%d nva=%.4f", o.IOA, o.FloatVal)
-	case M_ME_NB_1, M_ME_TB_1, M_ME_TE_1, P_ME_NB_1:
+	case P_ME_NA_1:
+		return fmt.Sprintf("IOA=%d nva=%.4f QPM=0x%02X(KPA=%d LPC=%d POP=%d)", o.IOA, o.FloatVal, o.Qualifier, o.Qualifier&0x3F, (o.Qualifier>>6)&1, (o.Qualifier>>7)&1)
+	case M_ME_NB_1, M_ME_TB_1, M_ME_TE_1:
 		return fmt.Sprintf("IOA=%d sva=%d", o.IOA, o.IntVal)
-	case M_ME_NC_1, M_ME_TC_1, M_ME_TF_1, P_ME_NC_1:
+	case P_ME_NB_1:
+		return fmt.Sprintf("IOA=%d sva=%d QPM=0x%02X(KPA=%d LPC=%d POP=%d)", o.IOA, o.IntVal, o.Qualifier, o.Qualifier&0x3F, (o.Qualifier>>6)&1, (o.Qualifier>>7)&1)
+	case M_ME_NC_1, M_ME_TC_1, M_ME_TF_1:
 		return fmt.Sprintf("IOA=%d val=%.3f", o.IOA, o.FloatVal)
+	case P_ME_NC_1:
+		return fmt.Sprintf("IOA=%d val=%.3f QPM=0x%02X(KPA=%d LPC=%d POP=%d)", o.IOA, o.FloatVal, o.Qualifier, o.Qualifier&0x3F, (o.Qualifier>>6)&1, (o.Qualifier>>7)&1)
 	case M_IT_NA_1, M_IT_TA_1, M_IT_TB_1:
 		return fmt.Sprintf("IOA=%d cnt=%d flg=0x%02X", o.IOA, o.IntVal, o.Qualifier)
 	case M_EP_TA_1, M_EP_TB_1, M_EP_TC_1, M_EP_TD_1, M_EP_TE_1, M_EP_TF_1:
@@ -60,11 +67,14 @@ func formatObjectBrief(typeID uint8, o InfoObject) string {
 	case P_AC_NA_1:
 		return fmt.Sprintf("IOA=%d QPA=%d", o.IOA, o.Qualifier)
 	case F_SC_NB_1:
+		if o.StopTimeMs > 0 {
+			return fmt.Sprintf("IOA=%d NOF=%d QueryLog ~%s", o.IOA, o.NOF, time.UnixMilli(o.StopTimeMs).Format("2006-01-02 15:04:05"))
+		}
 		return fmt.Sprintf("IOA=%d NOF=%d QueryLog", o.IOA, o.NOF)
 	case C_IC_NA_1:
 		return fmt.Sprintf("IOA=%d QOI=%d", o.IOA, o.Qualifier)
 	case C_CI_NA_1:
-		return fmt.Sprintf("IOA=%d QCC=0x%02X", o.IOA, o.Qualifier)
+		return fmt.Sprintf("IOA=%d QCC=0x%02X(RQT=%d FRZ=%d)", o.IOA, o.Qualifier, o.Qualifier&0x3F, (o.Qualifier>>6)&0x03)
 	case C_CS_NA_1:
 		return fmt.Sprintf("IOA=%d time=%s", o.IOA, o.TimeText)
 	case M_EI_NA_1:

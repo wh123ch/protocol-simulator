@@ -183,6 +183,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			"conns":             si.server.ListConns(),
 			"stats":             si.server.Stats(),
 			"points":            si.store.Snapshot(),
+			"params":            si.server.ListParams(),
 			"fileStoreDir":      si.server.FileStore().RootDir(),
 			"files":             files,
 		}, nil
@@ -306,15 +307,43 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			CA       uint16 `json:"ca"`
 			IOA      uint32 `json:"ioa"`
 			WithTime bool   `json:"withTime"`
+			TimeMode string `json:"timeMode"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
-		cnt, err := si.server.PushPointSpontaneous(p.CA, p.IOA, p.WithTime)
+		mode := p.TimeMode
+		if mode == "" {
+			if p.WithTime {
+				mode = "cp56"
+			} else {
+				mode = "none"
+			}
+		}
+		cnt, err := si.server.PushPointWithMode(p.CA, p.IOA, mode)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"sent": cnt}, nil
+
+	case "push_custom_asdu":
+		var p struct {
+			CA     uint16     `json:"ca"`
+			TypeID uint8      `json:"typeId"`
+			COT    uint8      `json:"cot"`
+			Object InfoObject `json:"object"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		cnt, err := si.server.PushCustomASDU(p.CA, p.TypeID, p.COT, p.Object)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"sent": cnt}, nil
+
+	case "get_params":
+		return si.server.ListParams(), nil
 
 	case "set_sim_rules":
 		var rules []SimRule
@@ -532,11 +561,12 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 			On         bool   `json:"on"`
 			SelectExec bool   `json:"selectExec"`
 			QU         uint8  `json:"qu"`
+			WithTime   bool   `json:"withTime"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
-		return ci.client.SendSingleCommand(p.CA, p.IOA, p.On, p.SelectExec, p.QU)
+		return ci.client.SendSingleCommandEx(p.CA, p.IOA, p.On, p.SelectExec, p.QU, p.WithTime)
 
 	case "double_command":
 		var p struct {
@@ -545,11 +575,38 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 			DPI        uint8  `json:"dpi"`
 			SelectExec bool   `json:"selectExec"`
 			QU         uint8  `json:"qu"`
+			WithTime   bool   `json:"withTime"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
-		return ci.client.SendDoubleCommand(p.CA, p.IOA, p.DPI, p.SelectExec, p.QU)
+		return ci.client.SendDoubleCommandEx(p.CA, p.IOA, p.DPI, p.SelectExec, p.QU, p.WithTime)
+
+	case "regulating_command":
+		var p struct {
+			CA         uint16 `json:"ca"`
+			IOA        uint32 `json:"ioa"`
+			DPI        uint8  `json:"dpi"`
+			SelectExec bool   `json:"selectExec"`
+			QU         uint8  `json:"qu"`
+			WithTime   bool   `json:"withTime"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.SendRegulatingStepCommand(p.CA, p.IOA, p.DPI, p.SelectExec, p.QU, p.WithTime)
+
+	case "bitstring_command":
+		var p struct {
+			CA       uint16 `json:"ca"`
+			IOA      uint32 `json:"ioa"`
+			UintVal  uint32 `json:"uintVal"`
+			WithTime bool   `json:"withTime"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.SendBitstringCommand(p.CA, p.IOA, p.UintVal, p.WithTime)
 
 	case "setpoint":
 		var p struct {
@@ -560,11 +617,86 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 			IntVal     int32   `json:"intVal"`
 			SelectExec bool    `json:"selectExec"`
 			QL         uint8   `json:"ql"`
+			WithTime   bool    `json:"withTime"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
-		return ci.client.SendSetpoint(p.CA, p.IOA, p.TypeID, p.FloatVal, p.IntVal, p.SelectExec, p.QL)
+		return ci.client.SendSetpointEx(p.CA, p.IOA, p.TypeID, p.FloatVal, p.IntVal, p.SelectExec, p.QL, p.WithTime)
+
+	case "deactivate_command":
+		var p struct {
+			CA       uint16  `json:"ca"`
+			IOA      uint32  `json:"ioa"`
+			TypeID   uint8   `json:"typeId"`
+			On       bool    `json:"on"`
+			DPI      uint8   `json:"dpi"`
+			FloatVal float32 `json:"floatVal"`
+			IntVal   int32   `json:"intVal"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.SendDeactivateCommand(p.CA, p.IOA, p.TypeID, p.On, p.DPI, p.FloatVal, p.IntVal)
+
+	case "test_command_time":
+		var p struct {
+			CA     uint16 `json:"ca"`
+			TSC    uint16 `json:"tsc"`
+			TimeMs int64  `json:"timeMs"`
+		}
+		if len(params) > 0 {
+			_ = json.Unmarshal(params, &p)
+		}
+		return ci.client.TestCommandWithTime(p.CA, p.TSC, p.TimeMs)
+
+	case "delay_acquisition":
+		var p struct {
+			CA        uint16 `json:"ca"`
+			ElapsedMs uint16 `json:"elapsedMs"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.SendDelayAcquisition(p.CA, p.ElapsedMs)
+
+	case "send_parameter":
+		var p struct {
+			CA       uint16  `json:"ca"`
+			IOA      uint32  `json:"ioa"`
+			TypeID   uint8   `json:"typeId"`
+			FloatVal float32 `json:"floatVal"`
+			IntVal   int32   `json:"intVal"`
+			QPM      uint8   `json:"qpm"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.SendParameter(p.CA, p.IOA, p.TypeID, p.FloatVal, p.IntVal, p.QPM)
+
+	case "activate_parameter":
+		var p struct {
+			CA    uint16 `json:"ca"`
+			IOA   uint32 `json:"ioa"`
+			QPA   uint8  `json:"qpa"`
+			Deact bool   `json:"deact"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.ActivateParameter(p.CA, p.IOA, p.QPA, p.Deact)
+
+	case "query_log":
+		var p struct {
+			CA      uint16 `json:"ca"`
+			NOF     uint16 `json:"nof"`
+			StartMs int64  `json:"startMs"`
+			StopMs  int64  `json:"stopMs"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.QueryLog(p.CA, p.NOF, p.StartMs, p.StopMs)
 
 	case "send_raw":
 		var p struct {

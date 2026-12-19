@@ -7,77 +7,181 @@ import (
 	"time"
 )
 
-// PointKind groups IEC 104 point types stored in the station table.
-// Values: "sp" | "dp" | "me_nva" | "me_sva" | "me_short" | "it"
+// PointEntry represents a station point stored in the IEC 104 point table.
+// Values for Kind:
+// "sp" | "dp" | "st" | "bo" | "ps" | "me_nva" | "me_sva" | "me_short" | "it" | "ep_event" | "ep_start" | "ep_output"
 type PointEntry struct {
 	CA          uint16  `json:"ca"`
 	IOA         uint32  `json:"ioa"`
-	Kind        string  `json:"kind"` // "sp" | "dp" | "me_nva" | "me_sva" | "me_short" | "it"
+	Kind        string  `json:"kind"`
 	Name        string  `json:"name"`
 	BoolVal     bool    `json:"boolVal"`
 	DPI         uint8   `json:"dpi"`
+	StepVal     int8    `json:"stepVal"`
 	IntVal      int32   `json:"intVal"`
 	FloatVal    float32 `json:"floatVal"`
+	UintVal     uint32  `json:"uintVal"`
+	CDn         uint16  `json:"cdn"`
+	ElapsedMs   uint16  `json:"elapsedMs"`
+	Qualifier   uint8   `json:"qualifier"`
 	Quality     uint8   `json:"quality"`
-	Writable    bool    `json:"writable"` // Allows remote control/setpoint commands
+	Group       uint8   `json:"group,omitempty"` // 0 = GI only, 1..16 = GI + group interrogation (QOI=20+Group)
+	Writable    bool    `json:"writable"`        // Allows remote control/setpoint commands
 	Description string  `json:"description,omitempty"`
 	UpdatedAt   string  `json:"updatedAt,omitempty"`
 }
 
 func (p PointEntry) monitorTypeID(withTime bool) uint8 {
+	if withTime {
+		return p.monitorTypeIDForMode("cp56")
+	}
+	return p.monitorTypeIDForMode("none")
+}
+
+func (p PointEntry) monitorTypeIDForMode(mode string) uint8 {
 	switch p.Kind {
 	case "sp":
-		if withTime {
+		switch mode {
+		case "cp24":
+			return M_SP_TA_1
+		case "cp56":
 			return M_SP_TB_1
+		default:
+			return M_SP_NA_1
 		}
-		return M_SP_NA_1
 	case "dp":
-		if withTime {
+		switch mode {
+		case "cp24":
+			return M_DP_TA_1
+		case "cp56":
 			return M_DP_TB_1
+		default:
+			return M_DP_NA_1
 		}
-		return M_DP_NA_1
+	case "st":
+		switch mode {
+		case "cp24":
+			return M_ST_TA_1
+		case "cp56":
+			return M_ST_TB_1
+		default:
+			return M_ST_NA_1
+		}
+	case "bo":
+		switch mode {
+		case "cp24":
+			return M_BO_TA_1
+		case "cp56":
+			return M_BO_TB_1
+		default:
+			return M_BO_NA_1
+		}
+	case "ps":
+		return M_PS_NA_1
 	case "me_nva":
-		if withTime {
+		switch mode {
+		case "nd":
+			return M_ME_ND_1
+		case "cp24":
+			return M_ME_TA_1
+		case "cp56":
 			return M_ME_TD_1
+		default:
+			return M_ME_NA_1
 		}
-		return M_ME_NA_1
 	case "me_sva":
-		if withTime {
+		switch mode {
+		case "cp24":
+			return M_ME_TB_1
+		case "cp56":
 			return M_ME_TE_1
+		default:
+			return M_ME_NB_1
 		}
-		return M_ME_NB_1
 	case "me_short":
-		if withTime {
+		switch mode {
+		case "cp24":
+			return M_ME_TC_1
+		case "cp56":
 			return M_ME_TF_1
+		default:
+			return M_ME_NC_1
 		}
-		return M_ME_NC_1
 	case "it":
-		if withTime {
+		switch mode {
+		case "cp24":
+			return M_IT_TA_1
+		case "cp56":
 			return M_IT_TB_1
+		default:
+			return M_IT_NA_1
 		}
-		return M_IT_NA_1
+	case "ep_event":
+		if mode == "cp24" {
+			return M_EP_TA_1
+		}
+		return M_EP_TD_1
+	case "ep_start":
+		if mode == "cp24" {
+			return M_EP_TB_1
+		}
+		return M_EP_TE_1
+	case "ep_output":
+		if mode == "cp24" {
+			return M_EP_TC_1
+		}
+		return M_EP_TF_1
 	default:
 		return M_ME_NC_1
 	}
 }
 
+func (p PointEntry) isGIEligible() bool {
+	switch p.Kind {
+	case "it", "ep_event", "ep_start", "ep_output":
+		return false
+	default:
+		return true
+	}
+}
+
 func (p PointEntry) toInfoObject(withTime bool) InfoObject {
+	if withTime {
+		return p.toInfoObjectForMode("cp56")
+	}
+	return p.toInfoObjectForMode("none")
+}
+
+func (p PointEntry) toInfoObjectForMode(mode string) InfoObject {
 	now := time.Now()
 	o := InfoObject{
-		IOA:      p.IOA,
-		BoolVal:  p.BoolVal,
-		DPI:      p.DPI,
-		IntVal:   p.IntVal,
-		FloatVal: p.FloatVal,
-		Quality:  p.Quality,
+		IOA:       p.IOA,
+		BoolVal:   p.BoolVal,
+		DPI:       p.DPI,
+		StepVal:   p.StepVal,
+		IntVal:    p.IntVal,
+		FloatVal:  p.FloatVal,
+		UintVal:   p.UintVal,
+		CDn:       p.CDn,
+		ElapsedMs: p.ElapsedMs,
+		Qualifier: p.Qualifier,
+		Quality:   p.Quality,
 	}
-	if p.Kind == "it" {
+	if p.Kind == "it" && o.Qualifier == 0 {
 		o.Qualifier = p.Quality
 	}
-	if withTime {
+	needTime := mode == "cp24" || mode == "cp56" || p.Kind == "ep_event" || p.Kind == "ep_start" || p.Kind == "ep_output"
+	if p.Kind == "ps" || mode == "nd" {
+		needTime = false
+	}
+	if needTime {
 		o.HasTime = true
 		o.TimeMs = now.UnixMilli()
-		o.TimeText = now.Format("2006-01-02 15:04:05.000")
+		if mode == "cp24" {
+			o.TimeText = fmt.Sprintf("%02d:%02d.%03d", now.Minute(), now.Second(), now.Nanosecond()/1_000_000)
+		} else {
+			o.TimeText = now.Format("2006-01-02 15:04:05.000")
+		}
 	}
 	return o
 }
@@ -117,8 +221,15 @@ func (s *PointStore) LoadDemo() {
 		{CA: 1, IOA: 16388, Kind: "me_sva", Name: "变压器档位", IntVal: 5, Writable: true, Description: "标度化遥测 M_ME_NB_1，支持 C_SE_NB_1", UpdatedAt: now},
 		{CA: 1, IOA: 16389, Kind: "me_nva", Name: "负载率(归一化)", FloatVal: 0.625, Writable: true, Description: "归一化遥测 M_ME_NA_1，范围 -1..+1", UpdatedAt: now},
 		// Integrated totals / counters (遥脉 YM)
-		{CA: 1, IOA: 25601, Kind: "it", Name: "正向有功电能 (kWh)", IntVal: 128450, Writable: false, Description: "累计量 M_IT_NA_1", UpdatedAt: now},
-		{CA: 1, IOA: 25602, Kind: "it", Name: "反向有功电能 (kWh)", IntVal: 320, Writable: false, Description: "累计量 M_IT_NA_1", UpdatedAt: now},
+		{CA: 1, IOA: 25601, Kind: "it", Name: "正向有功电能 (kWh)", IntVal: 128450, Group: 1, Writable: false, Description: "累计量 M_IT_NA_1 (计数第1组)", UpdatedAt: now},
+		{CA: 1, IOA: 25602, Kind: "it", Name: "反向有功电能 (kWh)", IntVal: 320, Group: 1, Writable: false, Description: "累计量 M_IT_NA_1 (计数第1组)", UpdatedAt: now},
+		// Extended IEC 104 types (Step, Bitstring, Packed SP, Protection events)
+		{CA: 1, IOA: 201, Kind: "st", Name: "主变有载调压档位", StepVal: 3, Writable: true, Description: "步位置 M_ST_NA_1，支持 C_RC_NA/TA_1 升降步", UpdatedAt: now},
+		{CA: 1, IOA: 301, Kind: "bo", Name: "保护压板状态字 (32位)", UintVal: 0x000500A3, Writable: true, Description: "32位比特串 M_BO_NA_1，支持 C_BO_NA/TA_1", UpdatedAt: now},
+		{CA: 1, IOA: 401, Kind: "ps", Name: "成组遥信带变位检出", UintVal: 0x00A5, CDn: 0x0004, Writable: false, Description: "成组单点 M_PS_NA_1 (SCD)", UpdatedAt: now},
+		{CA: 1, IOA: 501, Kind: "ep_event", Name: "继电保护动作事件", Qualifier: 0x02, ElapsedMs: 45, Writable: false, Description: "保护事件 M_EP_TA/TD_1 (SEP)", UpdatedAt: now},
+		{CA: 1, IOA: 502, Kind: "ep_start", Name: "继电保护启动成组", Qualifier: 0x07, ElapsedMs: 120, Writable: false, Description: "保护启动 M_EP_TB/TE_1 (SPE+QDP)", UpdatedAt: now},
+		{CA: 1, IOA: 503, Kind: "ep_output", Name: "继电保护出口成组", Qualifier: 0x03, ElapsedMs: 85, Writable: false, Description: "保护出口 M_EP_TC/TF_1 (OCI+QDP)", UpdatedAt: now},
 	}
 	s.mu.Lock()
 	s.points = make(map[pointKey]PointEntry, len(demos))
@@ -161,7 +272,7 @@ func (s *PointStore) Upsert(p PointEntry) error {
 		return fmt.Errorf("点位类型不能为空")
 	}
 	switch p.Kind {
-	case "sp", "dp", "me_nva", "me_sva", "me_short", "it":
+	case "sp", "dp", "st", "bo", "ps", "me_nva", "me_sva", "me_short", "it", "ep_event", "ep_start", "ep_output":
 	default:
 		return fmt.Errorf("不支持的点位类型: %s", p.Kind)
 	}

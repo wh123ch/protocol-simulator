@@ -164,6 +164,32 @@ type sboKey struct {
 	ioa uint32
 }
 
+type sboEntry struct {
+	typeID  uint8
+	expires time.Time
+}
+
+type paramKey struct {
+	ca  uint16
+	ioa uint32
+	kpa uint8
+}
+
+// ParamEntry tracks loaded/activated measured-value parameters (P_ME_* + P_AC_NA_1).
+type ParamEntry struct {
+	CA        uint16  `json:"ca"`
+	IOA       uint32  `json:"ioa"`
+	TypeID    uint8   `json:"typeId"`
+	TypeName  string  `json:"typeName"`
+	KPA       uint8   `json:"kpa"`
+	QPM       uint8   `json:"qpm"`
+	FloatVal  float32 `json:"floatVal"`
+	IntVal    int32   `json:"intVal"`
+	Active    bool    `json:"active"`
+	QPA       uint8   `json:"qpa"`
+	UpdatedAt string  `json:"updatedAt"`
+}
+
 type serverFileDL struct {
 	nof  uint16
 	data []byte
@@ -186,23 +212,24 @@ type srvConn struct {
 
 	writeMu sync.Mutex
 
-	mu             sync.Mutex
-	dataActive     bool
-	sendSeq        int
-	recvSeq        int
-	unackedSent    []sentEntry
-	unackedRecv    int
-	t2Deadline     time.Time
-	nextT3         time.Time
-	testFRDeadline time.Time
-	pendingTestFR  int
-	lastActive     time.Time
-	selected       map[sboKey]time.Time
-	dlFile         *serverFileDL
-	ulFile         *serverFileUL
-	rxFrames       uint64
-	txFrames       uint64
-	errCount       uint64
+	mu              sync.Mutex
+	dataActive      bool
+	unconfirmedStop bool
+	sendSeq         int
+	recvSeq         int
+	unackedSent     []sentEntry
+	unackedRecv     int
+	t2Deadline      time.Time
+	nextT3          time.Time
+	testFRDeadline  time.Time
+	pendingTestFR   int
+	lastActive      time.Time
+	selected        map[sboKey]sboEntry
+	dlFile          *serverFileDL
+	ulFile          *serverFileUL
+	rxFrames        uint64
+	txFrames        uint64
+	errCount        uint64
 }
 
 func (sc *srvConn) info() ConnInfo {
@@ -374,18 +401,20 @@ type Server struct {
 	listenAddr  string
 	stopCh      chan struct{}
 	conns       map[uint64]*srvConn
+	params      map[paramKey]ParamEntry
 	nextConnID  uint64
 	lastSync    string
 
-	totalRx    atomic.Uint64
-	totalTx    atomic.Uint64
-	totalSpont atomic.Uint64
-	totalErr   atomic.Uint64
-	rejected   atomic.Uint64
-	dataDirty  atomic.Bool
-	connsDirty atomic.Bool
-	filesDirty atomic.Bool
-	wg         sync.WaitGroup
+	totalRx     atomic.Uint64
+	totalTx     atomic.Uint64
+	totalSpont  atomic.Uint64
+	totalErr    atomic.Uint64
+	rejected    atomic.Uint64
+	dataDirty   atomic.Bool
+	connsDirty  atomic.Bool
+	filesDirty  atomic.Bool
+	paramsDirty atomic.Bool
+	wg          sync.WaitGroup
 }
 
 func NewServer(host core.Host, store *PointStore) *Server {
@@ -394,9 +423,36 @@ func NewServer(host core.Host, store *PointStore) *Server {
 		store:     store,
 		fileStore: NewFileStore(""),
 		conns:     make(map[uint64]*srvConn),
+		params:    make(map[paramKey]ParamEntry),
 	}
 	s.ApplyConfig(DefaultServerConfig())
 	return s
+}
+
+func (s *Server) ListParams() []ParamEntry {
+	s.mu.RLock()
+	out := make([]ParamEntry, 0, len(s.params))
+	for _, p := range s.params {
+		out = append(out, p)
+	}
+	s.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CA != out[j].CA {
+			return out[i].CA < out[j].CA
+		}
+		if out[i].IOA != out[j].IOA {
+			return out[i].IOA < out[j].IOA
+		}
+		return out[i].KPA < out[j].KPA
+	})
+	return out
+}
+
+func isBroadcastCA(ca uint16, p AppParams) bool {
+	if p.normalized().SizeCA == 1 {
+		return ca == 0xFF
+	}
+	return ca == 0xFFFF
 }
 
 func (s *Server) FileStore() *FileStore {
@@ -555,22 +611,60 @@ func (s *Server) Stop() error {
 
 // PushPointSpontaneous sends a spontaneous (COT=3) I-frame for a point to all STARTDT-active clients.
 func (s *Server) PushPointSpontaneous(ca uint16, ioa uint32, withTime bool) (int, error) {
+	mode := "none"
+	if withTime {
+		mode = "cp56"
+	}
+	return s.PushPointWithMode(ca, ioa, mode)
+}
+
+// PushPointWithMode sends a spontaneous (COT=3) I-frame using timestamp mode "none" | "cp24" | "cp56" | "nd".
+func (s *Server) PushPointWithMode(ca uint16, ioa uint32, mode string) (int, error) {
 	p, ok := s.store.Get(ca, ioa)
 	if !ok {
 		return 0, fmt.Errorf("点位 CA=%d IOA=%d 不存在", ca, ioa)
 	}
 	cfg := s.GetConfig()
 	rawASDU, err := EncodeASDU(ASDU{
-		TypeID:  p.monitorTypeID(withTime),
+		TypeID:  p.monitorTypeIDForMode(mode),
 		COT:     COTSpontaneous,
 		OA:      cfg.AppParams.OA,
 		CA:      p.CA,
-		Objects: []InfoObject{p.toInfoObject(withTime)},
+		Objects: []InfoObject{p.toInfoObjectForMode(mode)},
 	}, cfg.AppParams)
 	if err != nil {
 		return 0, err
 	}
 	return s.broadcastASDU(rawASDU, true), nil
+}
+
+// PushCustomASDU encodes and broadcasts a user-constructed ASDU (monitor/protection/init) to all active clients.
+func (s *Server) PushCustomASDU(ca uint16, typeID uint8, cot uint8, obj InfoObject) (int, error) {
+	cfg := s.GetConfig()
+	if ca == 0 {
+		ca = cfg.CommonAddress
+	}
+	if cot == 0 {
+		if typeID == M_EI_NA_1 {
+			cot = COTInitialized
+		} else {
+			cot = COTSpontaneous
+		}
+	}
+	if obj.HasTime && obj.TimeMs <= 0 {
+		obj.TimeMs = time.Now().UnixMilli()
+	}
+	rawASDU, err := EncodeASDU(ASDU{
+		TypeID:  typeID,
+		COT:     cot,
+		OA:      cfg.AppParams.OA,
+		CA:      ca,
+		Objects: []InfoObject{obj},
+	}, cfg.AppParams)
+	if err != nil {
+		return 0, err
+	}
+	return s.broadcastASDU(rawASDU, cot == COTSpontaneous), nil
 }
 
 func (s *Server) broadcastASDU(rawASDU []byte, countSpont bool) int {
@@ -694,7 +788,7 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 			doneCh:     make(chan struct{}),
 			asduCh:     make(chan []byte, 64),
 			nextT3:     now.Add(time.Duration(cfg.T3) * time.Second),
-			selected:   make(map[sboKey]time.Time),
+			selected:   make(map[sboKey]sboEntry),
 		}
 		s.conns[sc.id] = sc
 		s.mu.Unlock()
@@ -759,13 +853,14 @@ func (s *Server) serveConn(sc *srvConn, stopCh chan struct{}) {
 		case FrameU:
 			switch apdu.UFunc {
 			case UStartDTAct:
-				if err := sc.sendU(s, UStartDTCon); err != nil {
-					return
-				}
 				sc.mu.Lock()
 				wasActive := sc.dataActive
 				sc.dataActive = true
+				sc.unconfirmedStop = false
 				sc.mu.Unlock()
+				if err := sc.sendU(s, UStartDTCon); err != nil {
+					return
+				}
 				if !wasActive && cfg.SendInitEnd {
 					ei, _ := EncodeASDU(ASDU{
 						TypeID:  M_EI_NA_1,
@@ -781,9 +876,13 @@ func (s *Server) serveConn(sc *srvConn, stopCh chan struct{}) {
 				_ = sc.sendS(s)
 				sc.mu.Lock()
 				sc.dataActive = false
+				hasUnacked := len(sc.unackedSent) > 0
+				sc.unconfirmedStop = hasUnacked
 				sc.mu.Unlock()
-				if err := sc.sendU(s, UStopDTCon); err != nil {
-					return
+				if !hasUnacked {
+					if err := sc.sendU(s, UStopDTCon); err != nil {
+						return
+					}
 				}
 
 			case UTestFRAct:
@@ -807,8 +906,37 @@ func (s *Server) serveConn(sc *srvConn, stopCh chan struct{}) {
 				s.logSys(fmt.Sprintf("S 帧确认序号非法 N(R)=%d (%s)", apdu.RecvNo, sc.remoteAddr), true)
 				return
 			}
+			sc.mu.Lock()
+			sendStopCon := false
+			if sc.unconfirmedStop && len(sc.unackedSent) == 0 {
+				sc.unconfirmedStop = false
+				sendStopCon = true
+			} else if !sc.dataActive && !sc.unconfirmedStop {
+				sc.errCount++
+				sc.mu.Unlock()
+				s.totalErr.Add(1)
+				s.logSys(fmt.Sprintf("未激活状态收到 S 帧，断开连接 (%s)", sc.remoteAddr), true)
+				return
+			}
+			sc.mu.Unlock()
+			if sendStopCon {
+				if err := sc.sendU(s, UStopDTCon); err != nil {
+					return
+				}
+			}
 
 		case FrameI:
+			sc.mu.Lock()
+			active := sc.dataActive
+			sc.mu.Unlock()
+			if !active {
+				s.totalErr.Add(1)
+				sc.mu.Lock()
+				sc.errCount++
+				sc.mu.Unlock()
+				s.logSys(fmt.Sprintf("未激活(STOPPED)状态收到 I 帧，按 IEC 104 规范断开 (%s)", sc.remoteAddr), true)
+				return
+			}
 			if !sc.ackSent(apdu.RecvNo) {
 				s.totalErr.Add(1)
 				sc.mu.Lock()
@@ -952,25 +1080,60 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 		firstObj = asdu.Objects[0]
 	}
 
-	if cfg.StrictCA && !s.store.HasCA(asdu.CA) && asdu.CA != cfg.CommonAddress {
+	bcast := isBroadcastCA(asdu.CA, cfg.AppParams)
+	if cfg.StrictCA && !bcast && !s.store.HasCA(asdu.CA) && asdu.CA != cfg.CommonAddress {
 		s.totalErr.Add(1)
 		sendConfirm(COTUnknownCA, true, firstObj)
 		return
 	}
 
+	requireIOAZero := func() bool {
+		if firstObj.IOA != 0 {
+			s.totalErr.Add(1)
+			sendConfirm(COTUnknownIOA, true, firstObj)
+			return false
+		}
+		return true
+	}
+	rejectBroadcast := func() bool {
+		if bcast {
+			s.totalErr.Add(1)
+			sendConfirm(COTUnknownCA, true, firstObj)
+			return true
+		}
+		return false
+	}
+
 	switch asdu.TypeID {
 	case C_IC_NA_1:
-		qoi := firstObj.Qualifier
-		if qoi == 0 {
-			qoi = 20
+		if asdu.COT != COTActivation && asdu.COT != COTDeactivation {
+			s.totalErr.Add(1)
+			sendConfirm(COTUnknownCOT, true, firstObj)
+			return
 		}
-		sendConfirm(COTActivationCon, false, InfoObject{IOA: firstObj.IOA, Qualifier: qoi})
+		if !requireIOAZero() {
+			return
+		}
+		if asdu.COT == COTDeactivation {
+			sendConfirm(COTDeactCon, false, firstObj)
+			return
+		}
+		qoi := firstObj.Qualifier
+		if qoi < 20 || qoi > 36 {
+			s.totalErr.Add(1)
+			sendConfirm(COTActivationCon, true, firstObj)
+			return
+		}
+		sendConfirm(COTActivationCon, false, InfoObject{IOA: 0, Qualifier: qoi})
 		pts := s.store.ListByCA(asdu.CA)
 		groups := make(map[uint8][]InfoObject)
 		var order []uint8
 		for _, p := range pts {
-			if p.Kind == "it" {
-				continue // integrated totals answered by C_CI_NA_1
+			if !p.isGIEligible() {
+				continue // counters answered by C_CI_NA_1; protection events are SOE-only
+			}
+			if qoi >= 21 && p.Group != qoi-20 {
+				continue
 			}
 			tid := p.monitorTypeID(cfg.UseTimeTagOnGI)
 			if _, ok := groups[tid]; !ok {
@@ -979,7 +1142,7 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 			groups[tid] = append(groups[tid], p.toInfoObject(cfg.UseTimeTagOnGI))
 		}
 		for _, tid := range order {
-			frames, perr := PackASDUs(tid, COTInterrogated, asdu.CA, cfg.AppParams, groups[tid])
+			frames, perr := PackASDUs(tid, qoi, asdu.CA, cfg.AppParams, groups[tid])
 			if perr != nil {
 				continue
 			}
@@ -989,32 +1152,81 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 				}
 			}
 		}
-		sendConfirm(COTActTerm, false, InfoObject{IOA: firstObj.IOA, Qualifier: qoi})
+		sendConfirm(COTActTerm, false, InfoObject{IOA: 0, Qualifier: qoi})
 
 	case C_CI_NA_1:
+		if asdu.COT != COTActivation && asdu.COT != COTDeactivation {
+			s.totalErr.Add(1)
+			sendConfirm(COTUnknownCOT, true, firstObj)
+			return
+		}
+		if !requireIOAZero() {
+			return
+		}
+		if asdu.COT == COTDeactivation {
+			sendConfirm(COTDeactCon, false, firstObj)
+			return
+		}
+		rqt := firstObj.Qualifier & 0x3F
+		frz := (firstObj.Qualifier >> 6) & 0x03
+		if rqt < 1 || rqt > 5 {
+			s.totalErr.Add(1)
+			sendConfirm(COTActivationCon, true, firstObj)
+			return
+		}
+		respCOT := uint8(COTCounterGI) // rqt==5
+		if rqt <= 4 {
+			respCOT = uint8(37 + rqt) // 38..41
+		}
 		sendConfirm(COTActivationCon, false, firstObj)
 		pts := s.store.ListByCA(asdu.CA)
 		var items []InfoObject
+		var resetKeys []pointKey
 		var tid uint8 = M_IT_NA_1
 		if cfg.UseTimeTagOnGI {
 			tid = M_IT_TB_1
 		}
 		for _, p := range pts {
-			if p.Kind == "it" {
+			if p.Kind != "it" {
+				continue
+			}
+			if rqt <= 4 && p.Group != rqt {
+				continue
+			}
+			if frz != 3 { // frz==3 is reset-only
 				items = append(items, p.toInfoObject(cfg.UseTimeTagOnGI))
+			}
+			if frz == 2 || frz == 3 {
+				resetKeys = append(resetKeys, pointKey{ca: p.CA, ioa: p.IOA})
 			}
 		}
 		if len(items) > 0 {
-			frames, _ := PackASDUs(tid, COTCounterGI, asdu.CA, cfg.AppParams, items)
+			frames, _ := PackASDUs(tid, respCOT, asdu.CA, cfg.AppParams, items)
 			for _, f := range frames {
 				if err := sc.sendI(s, f, stopCh); err != nil {
 					return
 				}
 			}
 		}
+		if len(resetKeys) > 0 {
+			for _, rk := range resetKeys {
+				s.store.UpdateValue(rk.ca, rk.ioa, func(pt *PointEntry) {
+					pt.IntVal = 0
+				})
+			}
+			s.dataDirty.Store(true)
+		}
 		sendConfirm(COTActTerm, false, firstObj)
 
 	case C_CS_NA_1:
+		if asdu.COT != COTActivation {
+			s.totalErr.Add(1)
+			sendConfirm(COTUnknownCOT, true, firstObj)
+			return
+		}
+		if !requireIOAZero() {
+			return
+		}
 		if firstObj.HasTime {
 			s.mu.Lock()
 			s.lastSync = firstObj.TimeText
@@ -1025,6 +1237,14 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 		sendConfirm(COTActivationCon, false, firstObj)
 
 	case C_RD_NA_1:
+		if rejectBroadcast() {
+			return
+		}
+		if asdu.COT != COTRequest {
+			s.totalErr.Add(1)
+			sendConfirm(COTUnknownCOT, true, firstObj)
+			return
+		}
 		p, ok := s.store.Get(asdu.CA, firstObj.IOA)
 		if !ok {
 			s.totalErr.Add(1)
@@ -1043,27 +1263,162 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 		}
 
 	case C_TS_NA_1, C_TS_TA_1:
+		if rejectBroadcast() {
+			return
+		}
+		if asdu.COT != COTActivation {
+			s.totalErr.Add(1)
+			sendConfirm(COTUnknownCOT, true, firstObj)
+			return
+		}
+		if !requireIOAZero() {
+			return
+		}
 		sendConfirm(COTActivationCon, false, firstObj)
 
 	case C_RP_NA_1:
+		if asdu.COT != COTActivation {
+			s.totalErr.Add(1)
+			sendConfirm(COTUnknownCOT, true, firstObj)
+			return
+		}
+		if !requireIOAZero() {
+			return
+		}
+		if firstObj.Qualifier != 1 && firstObj.Qualifier != 2 {
+			s.totalErr.Add(1)
+			sendConfirm(COTActivationCon, true, firstObj)
+			return
+		}
 		sendConfirm(COTActivationCon, false, firstObj)
 		s.logSys(fmt.Sprintf("收到复位进程命令 QRP=%d (%s)", firstObj.Qualifier, sc.remoteAddr), false)
 
-	case C_SC_NA_1, C_SC_TA_1, C_DC_NA_1, C_DC_TA_1, C_RC_NA_1, C_RC_TA_1, C_SE_NA_1, C_SE_TA_1, C_SE_NB_1, C_SE_TB_1, C_SE_NC_1, C_SE_TC_1:
+	case C_SC_NA_1, C_SC_TA_1, C_DC_NA_1, C_DC_TA_1, C_RC_NA_1, C_RC_TA_1,
+		C_SE_NA_1, C_SE_TA_1, C_SE_NB_1, C_SE_TB_1, C_SE_NC_1, C_SE_TC_1,
+		C_BO_NA_1, C_BO_TA_1:
+		if rejectBroadcast() {
+			return
+		}
 		s.handleControl(sc, asdu, firstObj, cfg, stopCh)
 
 	case C_CD_NA_1:
-		sendConfirm(COTActivationCon, false, firstObj)
+		if rejectBroadcast() {
+			return
+		}
+		if asdu.COT != COTActivation && asdu.COT != COTSpontaneous {
+			s.totalErr.Add(1)
+			sendConfirm(COTUnknownCOT, true, firstObj)
+			return
+		}
+		if !requireIOAZero() {
+			return
+		}
+		if asdu.COT == COTActivation {
+			sendConfirm(COTActivationCon, false, firstObj)
+		}
 
 	case P_ME_NA_1, P_ME_NB_1, P_ME_NC_1, P_AC_NA_1:
-		sendConfirm(COTActivationCon, false, firstObj)
+		if rejectBroadcast() {
+			return
+		}
+		s.handleParamASDU(sc, asdu, firstObj, cfg, stopCh)
 
-	case F_SC_NA_1, F_AF_NA_1, F_FR_NA_1, F_SR_NA_1, F_SG_NA_1, F_LS_NA_1:
+	case F_SC_NA_1, F_SC_NB_1, F_AF_NA_1, F_FR_NA_1, F_SR_NA_1, F_SG_NA_1, F_LS_NA_1:
+		if rejectBroadcast() {
+			return
+		}
 		s.handleFileASDU(sc, asdu, firstObj, cfg, stopCh)
 
 	default:
 		s.totalErr.Add(1)
 		sendConfirm(COTUnknownTypeID, true, firstObj)
+	}
+}
+
+func (s *Server) handleParamASDU(sc *srvConn, asdu ASDU, obj InfoObject, cfg ServerConfig, stopCh chan struct{}) {
+	reply := func(cot uint8, neg bool, o InfoObject) {
+		b, e := EncodeASDU(ASDU{
+			TypeID:   asdu.TypeID,
+			COT:      cot,
+			Negative: neg,
+			OA:       asdu.OA,
+			CA:       asdu.CA,
+			Objects:  []InfoObject{o},
+		}, cfg.AppParams)
+		if e == nil {
+			_ = sc.sendI(s, b, stopCh)
+		}
+	}
+	now := time.Now().Format("15:04:05")
+	switch asdu.TypeID {
+	case P_ME_NA_1, P_ME_NB_1, P_ME_NC_1:
+		if asdu.COT != COTActivation {
+			s.totalErr.Add(1)
+			reply(COTUnknownCOT, true, obj)
+			return
+		}
+		if _, ok := s.store.Get(asdu.CA, obj.IOA); !ok {
+			s.totalErr.Add(1)
+			reply(COTUnknownIOA, true, obj)
+			return
+		}
+		kpa := obj.Qualifier & 0x3F
+		s.mu.Lock()
+		s.params[paramKey{ca: asdu.CA, ioa: obj.IOA, kpa: kpa}] = ParamEntry{
+			CA:        asdu.CA,
+			IOA:       obj.IOA,
+			TypeID:    asdu.TypeID,
+			TypeName:  TypeIDName(asdu.TypeID),
+			KPA:       kpa,
+			QPM:       obj.Qualifier,
+			FloatVal:  obj.FloatVal,
+			IntVal:    obj.IntVal,
+			Active:    (obj.Qualifier & 0x80) == 0, // POP=0 means in operation
+			UpdatedAt: now,
+		}
+		s.mu.Unlock()
+		s.paramsDirty.Store(true)
+		echo := obj
+		echo.Qualifier &^= 0x40 // clear LPC in confirmation
+		reply(COTActivationCon, false, echo)
+
+	case P_AC_NA_1:
+		if asdu.COT != COTActivation && asdu.COT != COTDeactivation {
+			s.totalErr.Add(1)
+			reply(COTUnknownCOT, true, obj)
+			return
+		}
+		qpa := obj.Qualifier
+		if qpa < 1 || qpa > 3 {
+			s.totalErr.Add(1)
+			reply(COTActivationCon, true, obj)
+			return
+		}
+		active := asdu.COT == COTActivation
+		cnt := 0
+		s.mu.Lock()
+		for k, pe := range s.params {
+			if pe.CA != asdu.CA {
+				continue
+			}
+			if obj.IOA != 0 && pe.IOA != obj.IOA {
+				continue
+			}
+			pe.Active = active
+			pe.QPA = qpa
+			pe.UpdatedAt = now
+			s.params[k] = pe
+			cnt++
+		}
+		s.mu.Unlock()
+		s.paramsDirty.Store(true)
+		if asdu.COT == COTDeactivation {
+			s.logSys(fmt.Sprintf("收到参数停止激活 P_AC_NA_1 QPA=%d 影响=%d 项 (%s)", qpa, cnt, sc.remoteAddr), false)
+			reply(COTDeactCon, false, obj)
+			return
+		}
+		s.logSys(fmt.Sprintf("收到参数激活 P_AC_NA_1 QPA=%d 影响=%d 项 (%s)", qpa, cnt, sc.remoteAddr), false)
+		reply(COTActivationCon, false, obj)
 	}
 }
 
@@ -1082,10 +1437,40 @@ func (s *Server) handleFileASDU(sc *srvConn, asdu ASDU, obj InfoObject, cfg Serv
 	}
 
 	switch asdu.TypeID {
+	case F_SC_NB_1:
+		if asdu.COT != COTRequest {
+			s.totalErr.Add(1)
+			raw, _ := EncodeASDU(ASDU{TypeID: F_SC_NB_1, COT: COTUnknownCOT, Negative: true, OA: asdu.OA, CA: asdu.CA, Objects: []InfoObject{obj}}, cfg.AppParams)
+			_ = sc.sendI(s, raw, stopCh)
+			return
+		}
+		if obj.IOA != 0 {
+			s.totalErr.Add(1)
+			raw, _ := EncodeASDU(ASDU{TypeID: F_SC_NB_1, COT: COTUnknownIOA, Negative: true, OA: asdu.OA, CA: asdu.CA, Objects: []InfoObject{obj}}, cfg.AppParams)
+			_ = sc.sendI(s, raw, stopCh)
+			return
+		}
+		data, _, err := s.fileStore.ReadBytes(obj.NOF)
+		if err != nil {
+			s.totalErr.Add(1)
+			sendFile(F_FR_NA_1, COTFileTransfer, InfoObject{NOF: obj.NOF, FileLen: 0, Qualifier: 0x80})
+			return
+		}
+		sc.mu.Lock()
+		sc.dlFile = &serverFileDL{nof: obj.NOF, data: data, chs: fileChecksum(data)}
+		sc.mu.Unlock()
+		sendFile(F_FR_NA_1, COTFileTransfer, InfoObject{NOF: obj.NOF, FileLen: uint32(len(data)), Qualifier: 0})
+
 	case F_SC_NA_1:
 		scq := obj.Qualifier & 0x0F
-		// Call Directory (COT=5 or NOF=0 & SCQ=0).
+		// Call Directory requires COT=5 (or NOF=0 & SCQ=0).
 		if asdu.COT == COTRequest || (obj.NOF == 0 && scq == SCQDefault) {
+			if asdu.COT != COTRequest && asdu.COT != COTFileTransfer {
+				s.totalErr.Add(1)
+				raw, _ := EncodeASDU(ASDU{TypeID: F_SC_NA_1, COT: COTUnknownCOT, Negative: true, OA: asdu.OA, CA: asdu.CA, Objects: []InfoObject{obj}}, cfg.AppParams)
+				_ = sc.sendI(s, raw, stopCh)
+				return
+			}
 			list, err := s.fileStore.List()
 			if err != nil {
 				s.logSys("读取文件目录失败: "+err.Error(), true)
@@ -1326,6 +1711,11 @@ func (s *Server) handleControl(sc *srvConn, asdu ASDU, obj InfoObject, cfg Serve
 			_ = sc.sendI(s, b, stopCh)
 		}
 	}
+	if asdu.COT != COTActivation && asdu.COT != COTDeactivation {
+		s.totalErr.Add(1)
+		reply(COTUnknownCOT, true)
+		return
+	}
 	p, ok := s.store.Get(asdu.CA, obj.IOA)
 	if !ok {
 		s.totalErr.Add(1)
@@ -1347,32 +1737,59 @@ func (s *Server) handleControl(sc *srvConn, asdu ASDU, obj InfoObject, cfg Serve
 		reply(COTDeactCon, false)
 		return
 	}
-	// Select phase (S/E = 1)
-	if obj.SelectExec {
+	// Validate DCS/RCS values (0 and 3 are not permitted per IEC 60870-5-101 7.2.6.16/17).
+	if (asdu.TypeID == C_DC_NA_1 || asdu.TypeID == C_DC_TA_1 || asdu.TypeID == C_RC_NA_1 || asdu.TypeID == C_RC_TA_1) &&
+		(obj.DPI != 1 && obj.DPI != 2) {
+		s.totalErr.Add(1)
+		reply(COTActivationCon, true)
+		return
+	}
+	// Select phase (S/E = 1); C_BO_* has no S/E bit and executes directly.
+	if obj.SelectExec && asdu.TypeID != C_BO_NA_1 && asdu.TypeID != C_BO_TA_1 {
 		sc.mu.Lock()
-		sc.selected[key] = time.Now().Add(30 * time.Second)
+		sc.selected[key] = sboEntry{typeID: asdu.TypeID, expires: time.Now().Add(30 * time.Second)}
 		sc.mu.Unlock()
 		reply(COTActivationCon, false)
 		return
 	}
 
-	// Execute phase (S/E = 0): clear any prior selection and apply value.
+	// Execute phase (S/E = 0): if selected, ensure matching command type and clear selection.
 	sc.mu.Lock()
-	delete(sc.selected, key)
+	if sel, hasSel := sc.selected[key]; hasSel {
+		delete(sc.selected, key)
+		if time.Now().Before(sel.expires) && sel.typeID != asdu.TypeID {
+			sc.mu.Unlock()
+			s.totalErr.Add(1)
+			reply(COTActivationCon, true)
+			return
+		}
+	}
 	sc.mu.Unlock()
 
 	updated, ok := s.store.UpdateValue(asdu.CA, obj.IOA, func(pt *PointEntry) {
 		switch asdu.TypeID {
 		case C_SC_NA_1, C_SC_TA_1:
 			pt.BoolVal = obj.BoolVal
-		case C_DC_NA_1, C_DC_TA_1, C_RC_NA_1, C_RC_TA_1:
+		case C_DC_NA_1, C_DC_TA_1:
 			pt.DPI = obj.DPI
+		case C_RC_NA_1, C_RC_TA_1:
+			if pt.Kind == "st" {
+				if obj.DPI == 1 && pt.StepVal > -64 {
+					pt.StepVal--
+				} else if obj.DPI == 2 && pt.StepVal < 63 {
+					pt.StepVal++
+				}
+			} else {
+				pt.DPI = obj.DPI
+			}
 		case C_SE_NA_1, C_SE_TA_1:
 			pt.FloatVal = obj.FloatVal
 		case C_SE_NB_1, C_SE_TB_1:
 			pt.IntVal = obj.IntVal
 		case C_SE_NC_1, C_SE_TC_1:
 			pt.FloatVal = obj.FloatVal
+		case C_BO_NA_1, C_BO_TA_1:
+			pt.UintVal = obj.UintVal
 		}
 	})
 	if !ok {
@@ -1455,6 +1872,33 @@ func (s *Server) simLoop(stopCh chan struct{}) {
 						} else {
 							p.DPI = 1
 						}
+					case "st":
+						next := int(p.StepVal) + int(step)
+						if r.Mode == "random" {
+							next = int(lo + randF()*(hi-lo))
+						} else if r.Mode == "sine" {
+							next = int(lo + (hi-lo)*simSine32[ticks[r.ID]%32])
+						} else if next > int(hi) || next < int(lo) {
+							next = int(lo)
+						}
+						if next < -64 {
+							next = -64
+						}
+						if next > 63 {
+							next = 63
+						}
+						p.StepVal = int8(next)
+					case "bo":
+						if r.Mode == "random" {
+							p.UintVal = uint32(randF() * float64(^uint32(0)))
+						} else {
+							p.UintVal = (p.UintVal << 1) | (p.UintVal >> 31)
+						}
+					case "ps":
+						old := uint16(p.UintVal)
+						next := old ^ 0x0001
+						p.UintVal = uint32(next)
+						p.CDn = old ^ next
 					case "me_sva", "it":
 						switch r.Mode {
 						case "random":
@@ -1517,6 +1961,9 @@ func (s *Server) notifyLoop(stopCh chan struct{}) {
 						"files": list,
 					})
 				}
+			}
+			if s.paramsDirty.Swap(false) {
+				s.host.Emit("iec104:params", s.ListParams())
 			}
 		}
 	}

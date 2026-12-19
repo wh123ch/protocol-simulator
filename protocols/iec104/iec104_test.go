@@ -285,8 +285,8 @@ func TestIEC104ConfigFileAutoGenerateAndReload(t *testing.T) {
 	if got.Config.Port != 12404 || got.Config.CommonAddress != 7 || got.Config.K != 10 || got.Config.W != 6 {
 		t.Fatalf("unexpected reloaded IEC 104 config: %+v", got.Config)
 	}
-	if len(got.Points) != 13 {
-		t.Fatalf("expected 13 demo points reloaded, got %d", len(got.Points))
+	if len(got.Points) != 19 {
+		t.Fatalf("expected 19 demo points reloaded, got %d", len(got.Points))
 	}
 }
 
@@ -436,6 +436,7 @@ func TestExtendedIEC104TypeIDsRoundTrip(t *testing.T) {
 		{M_IT_TA_1, InfoObject{IOA: 10, IntVal: 98765, Qualifier: 0x01, TimeMs: ts.UnixMilli()}},
 		{M_EP_TA_1, InfoObject{IOA: 11, Qualifier: 0x02, ElapsedMs: 320, TimeMs: ts.UnixMilli()}},
 		{M_EP_TB_1, InfoObject{IOA: 12, Qualifier: 0x07, Quality: QualNT, ElapsedMs: 120, TimeMs: ts.UnixMilli()}},
+		{M_EP_TC_1, InfoObject{IOA: 25, Qualifier: 0x03, Quality: QualSB, ElapsedMs: 85, TimeMs: ts.UnixMilli()}},
 		{M_EP_TD_1, InfoObject{IOA: 13, Qualifier: 0x01, ElapsedMs: 55, TimeMs: ts.UnixMilli()}},
 		{M_EP_TE_1, InfoObject{IOA: 14, Qualifier: 0x05, Quality: 0, ElapsedMs: 77, TimeMs: ts.UnixMilli()}},
 		{M_EP_TF_1, InfoObject{IOA: 15, Qualifier: 0x03, Quality: QualIV, ElapsedMs: 99, TimeMs: ts.UnixMilli()}},
@@ -446,9 +447,9 @@ func TestExtendedIEC104TypeIDsRoundTrip(t *testing.T) {
 		{C_SE_TA_1, InfoObject{IOA: 20, FloatVal: 0.25, SelectExec: true, TimeMs: ts.UnixMilli()}},
 		{C_SE_TB_1, InfoObject{IOA: 21, IntVal: 42, TimeMs: ts.UnixMilli()}},
 		{C_CD_NA_1, InfoObject{IOA: 0, ElapsedMs: 456}},
-		{P_ME_NA_1, InfoObject{IOA: 22, FloatVal: 0.75, Qualifier: 1}},
-		{P_ME_NB_1, InfoObject{IOA: 23, IntVal: 300, Qualifier: 2}},
-		{P_ME_NC_1, InfoObject{IOA: 24, FloatVal: 1.5, Qualifier: 3}},
+		{P_ME_NA_1, InfoObject{IOA: 22, FloatVal: 0.75, Qualifier: 0x81}},
+		{P_ME_NB_1, InfoObject{IOA: 23, IntVal: 300, Qualifier: 0xC2}},
+		{P_ME_NC_1, InfoObject{IOA: 24, FloatVal: 1.5, Qualifier: 0x83}},
 		{P_AC_NA_1, InfoObject{IOA: 0, Qualifier: 3}},
 		{F_SC_NB_1, InfoObject{IOA: 0, NOF: 9, TimeMs: ts.UnixMilli(), StopTimeMs: ts.Add(time.Hour).UnixMilli()}},
 	}
@@ -464,5 +465,178 @@ func TestExtendedIEC104TypeIDsRoundTrip(t *testing.T) {
 		if dec.TypeID != tc.tid || len(dec.Objects) != 1 || dec.Objects[0].IOA != tc.obj.IOA {
 			t.Fatalf("DecodeASDU(T%d) mismatch: %+v", tc.tid, dec)
 		}
+		if (tc.tid == P_ME_NA_1 || tc.tid == P_ME_NB_1 || tc.tid == P_ME_NC_1) && dec.Objects[0].Qualifier != tc.obj.Qualifier {
+			t.Fatalf("QPM POP/LPC bits lost on T%d: got=0x%02X want=0x%02X", tc.tid, dec.Objects[0].Qualifier, tc.obj.Qualifier)
+		}
+	}
+}
+
+func TestIEC104SpecComplianceEndToEnd(t *testing.T) {
+	srvDir := t.TempDir()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	store := NewPointStore()
+	srv := NewServer(&testHost{cfgDir: srvDir}, store)
+	sCfg := DefaultServerConfig()
+	sCfg.Host = "127.0.0.1"
+	sCfg.Port = port
+	sCfg.K = 12
+	sCfg.W = 4
+	sCfg.FileStoreDir = filepath.Join(srvDir, "iec104-files")
+	if err := srv.Start(sCfg); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+	if err := srv.FileStore().EnsureDemoFiles(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. STOPPED state must reject I-frames per IEC 60870-5-104 5.1.
+	rawConn, err := net.DialTimeout("tcp", srv.ListenAddr(), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	giRaw, _ := EncodeASDU(ASDU{TypeID: C_IC_NA_1, COT: COTActivation, CA: 1, Objects: []InfoObject{{IOA: 0, Qualifier: 20}}}, DefaultAppParams())
+	badFrame, _ := EncodeIFrame(0, 0, giRaw)
+	_, _ = rawConn.Write(badFrame)
+	_ = rawConn.SetReadDeadline(time.Now().Add(1 * time.Second))
+	buf := make([]byte, 64)
+	if _, rerr := rawConn.Read(buf); rerr == nil {
+		_ = rawConn.Close()
+		t.Fatalf("expected server to close STOPPED connection on unexpected I-frame")
+	}
+	_ = rawConn.Close()
+
+	// 2. Full active master compliance checks.
+	cli := NewClient(&testHost{})
+	cCfg := DefaultClientConfig()
+	cCfg.Host = "127.0.0.1"
+	cCfg.Port = port
+	cCfg.AutoStartDT = true
+	cCfg.AutoReconnect = false
+	if err := cli.Start(cCfg); err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Stop()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !cli.Status().DataActive {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !cli.Status().DataActive {
+		t.Fatalf("expected STARTDT active")
+	}
+
+	// C_RC_NA_1 / C_RC_TA_1 on step point IOA=201 (3 -> 4 -> 5) and invalid RCS=0.
+	if _, err := cli.SendRegulatingStepCommand(1, 201, 2, false, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.SendRegulatingStepCommand(1, 201, 2, false, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.SendRegulatingStepCommand(1, 201, 0, false, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	// C_BO_NA_1 / C_BO_TA_1 on bitstring IOA=301.
+	if _, err := cli.SendBitstringCommand(1, 301, 0x11223344, true); err != nil {
+		t.Fatal(err)
+	}
+	// Invalid COT=3 on C_IC_NA_1 -> COT=45; IOA!=0 on C_IC_NA_1 -> COT=47; Broadcast CA on C_RD_NA_1 -> COT=46.
+	if _, err := cli.sendASDU(ASDU{TypeID: C_IC_NA_1, COT: COTSpontaneous, CA: 1, Objects: []InfoObject{{IOA: 0, Qualifier: 20}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.sendASDU(ASDU{TypeID: C_IC_NA_1, COT: COTActivation, CA: 1, Objects: []InfoObject{{IOA: 9, Qualifier: 20}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.ReadPoint(0xFFFF, 1); err != nil {
+		t.Fatal(err)
+	}
+	// SBO Select + DEACT (COT=8 -> COT=9), then Select C_SC + mismatched Execute C_DC -> neg COT=7.
+	if _, err := cli.SendSingleCommandEx(1, 1, false, true, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.SendDeactivateCommand(1, 1, C_SC_NA_1, false, 0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.SendSingleCommandEx(1, 1, false, true, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.SendDoubleCommandEx(1, 1, 2, false, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	// P_ME_NC_1 (POP=1 -> staged inactive) + P_AC_NA_1 (QPA=3 -> active).
+	if _, err := cli.SendParameter(1, 16386, P_ME_NC_1, 1.25, 0, 0xC1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.ActivateParameter(1, 16386, 3, false); err != nil {
+		t.Fatal(err)
+	}
+	// C_CD_NA_1, C_TS_TA_1, F_SC_NB_1 (NOF=1 exists, NOF=999 missing).
+	if _, err := cli.SendDelayAcquisition(1, 250); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.TestCommandWithTime(1, 0xABCD, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.QueryLog(1, 1, time.Now().Add(-time.Hour).UnixMilli(), time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.QueryLog(1, 999, time.Now().Add(-time.Hour).UnixMilli(), time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	// PushCustomASDU for M_EP_TD_1 (38).
+	if sent, err := srv.PushCustomASDU(1, M_EP_TD_1, COTSpontaneous, InfoObject{IOA: 501, Qualifier: 2, ElapsedMs: 44, HasTime: true}); err != nil || sent != 1 {
+		t.Fatalf("PushCustomASDU failed: sent=%d err=%v", sent, err)
+	}
+
+	time.Sleep(500 * time.Millisecond)
+
+	if p, ok := store.Get(1, 201); !ok || p.StepVal != 5 {
+		t.Fatalf("expected IOA=201 stepVal=5 after two C_RC higher cmds, got %+v", p)
+	}
+	if p, ok := store.Get(1, 301); !ok || p.UintVal != 0x11223344 {
+		t.Fatalf("expected IOA=301 uintVal=0x11223344 after C_BO_TA_1, got %+v", p)
+	}
+	params := srv.ListParams()
+	if len(params) != 1 || !params[0].Active || params[0].QPA != 3 {
+		t.Fatalf("expected 1 activated parameter, got %+v", params)
+	}
+
+	var has45, has46, has47, hasDeact, hasLogReady, hasLogMiss, hasEP bool
+	for _, ev := range cli.ListEvents() {
+		if ev.COT == COTUnknownCOT && ev.Negative {
+			has45 = true
+		}
+		if ev.COT == COTUnknownCA && ev.Negative {
+			has46 = true
+		}
+		if ev.COT == COTUnknownIOA && ev.Negative {
+			has47 = true
+		}
+		if ev.COT == COTDeactCon && !ev.Negative {
+			hasDeact = true
+		}
+		if ev.TypeID == F_FR_NA_1 && ev.Detail != "" {
+			if ev.COT == COTFileTransfer {
+				if bytes.Contains([]byte(ev.Detail), []byte("NOF=1 ")) && bytes.Contains([]byte(ev.Detail), []byte("FRQ=0x00")) {
+					hasLogReady = true
+				}
+				if bytes.Contains([]byte(ev.Detail), []byte("NOF=999 ")) && bytes.Contains([]byte(ev.Detail), []byte("FRQ=0x80")) {
+					hasLogMiss = true
+				}
+			}
+		}
+		if ev.TypeID == M_EP_TD_1 {
+			hasEP = true
+		}
+	}
+	if !has45 || !has46 || !has47 || !hasDeact || !hasLogReady || !hasLogMiss || !hasEP {
+		t.Fatalf("missing compliance events: cot45=%v cot46=%v cot47=%v deact=%v logReady=%v logMiss=%v ep=%v",
+			has45, has46, has47, hasDeact, hasLogReady, hasLogMiss, hasEP)
 	}
 }

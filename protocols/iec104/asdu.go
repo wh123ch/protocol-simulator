@@ -780,9 +780,12 @@ func encodeObjectData(buf []byte, typeID uint8, o InfoObject) ([]byte, error) {
 		}
 		return append(append(buf, rco), ts()...), nil
 	case C_SE_NA_1, P_ME_NA_1:
-		qos := o.Qualifier & 0x7F
-		if o.SelectExec && typeID == C_SE_NA_1 {
-			qos |= 0x80
+		qos := o.Qualifier
+		if typeID == C_SE_NA_1 {
+			qos &= 0x7F
+			if o.SelectExec {
+				qos |= 0x80
+			}
 		}
 		return append(append(buf, putU16(uint16(normalizedToInt16(o.FloatVal)))...), qos), nil
 	case C_SE_TA_1:
@@ -792,9 +795,12 @@ func encodeObjectData(buf []byte, typeID uint8, o InfoObject) ([]byte, error) {
 		}
 		return append(append(append(buf, putU16(uint16(normalizedToInt16(o.FloatVal)))...), qos), ts()...), nil
 	case C_SE_NB_1, P_ME_NB_1:
-		qos := o.Qualifier & 0x7F
-		if o.SelectExec && typeID == C_SE_NB_1 {
-			qos |= 0x80
+		qos := o.Qualifier
+		if typeID == C_SE_NB_1 {
+			qos &= 0x7F
+			if o.SelectExec {
+				qos |= 0x80
+			}
 		}
 		return append(append(buf, putU16(uint16(int16(o.IntVal)))...), qos), nil
 	case C_SE_TB_1:
@@ -804,9 +810,12 @@ func encodeObjectData(buf []byte, typeID uint8, o InfoObject) ([]byte, error) {
 		}
 		return append(append(append(buf, putU16(uint16(int16(o.IntVal)))...), qos), ts()...), nil
 	case C_SE_NC_1, P_ME_NC_1:
-		qos := o.Qualifier & 0x7F
-		if o.SelectExec && typeID == C_SE_NC_1 {
-			qos |= 0x80
+		qos := o.Qualifier
+		if typeID == C_SE_NC_1 {
+			qos &= 0x7F
+			if o.SelectExec {
+				qos |= 0x80
+			}
 		}
 		return append(append(buf, putU32(math.Float32bits(o.FloatVal))...), qos), nil
 	case C_SE_TC_1:
@@ -1053,8 +1062,12 @@ func decodeObjectData(typeID uint8, data []byte, ioa uint32) (InfoObject, error)
 		applyTime(1)
 	case C_SE_NA_1, P_ME_NA_1:
 		o.FloatVal = int16ToNormalized(int16(binary.LittleEndian.Uint16(data[0:2])))
-		o.Qualifier = data[2] & 0x7F
-		o.SelectExec = typeID == C_SE_NA_1 && (data[2]&0x80) != 0
+		if typeID == P_ME_NA_1 {
+			o.Qualifier = data[2] // QPM keeps bit7=POP
+		} else {
+			o.Qualifier = data[2] & 0x7F
+			o.SelectExec = (data[2] & 0x80) != 0
+		}
 	case C_SE_TA_1:
 		o.FloatVal = int16ToNormalized(int16(binary.LittleEndian.Uint16(data[0:2])))
 		o.Qualifier = data[2] & 0x7F
@@ -1062,8 +1075,12 @@ func decodeObjectData(typeID uint8, data []byte, ioa uint32) (InfoObject, error)
 		applyTime(3)
 	case C_SE_NB_1, P_ME_NB_1:
 		o.IntVal = int32(int16(binary.LittleEndian.Uint16(data[0:2])))
-		o.Qualifier = data[2] & 0x7F
-		o.SelectExec = typeID == C_SE_NB_1 && (data[2]&0x80) != 0
+		if typeID == P_ME_NB_1 {
+			o.Qualifier = data[2] // QPM keeps bit7=POP
+		} else {
+			o.Qualifier = data[2] & 0x7F
+			o.SelectExec = (data[2] & 0x80) != 0
+		}
 	case C_SE_TB_1:
 		o.IntVal = int32(int16(binary.LittleEndian.Uint16(data[0:2])))
 		o.Qualifier = data[2] & 0x7F
@@ -1071,8 +1088,12 @@ func decodeObjectData(typeID uint8, data []byte, ioa uint32) (InfoObject, error)
 		applyTime(3)
 	case C_SE_NC_1, P_ME_NC_1:
 		o.FloatVal = math.Float32frombits(binary.LittleEndian.Uint32(data[0:4]))
-		o.Qualifier = data[4] & 0x7F
-		o.SelectExec = typeID == C_SE_NC_1 && (data[4]&0x80) != 0
+		if typeID == P_ME_NC_1 {
+			o.Qualifier = data[4] // QPM keeps bit7=POP
+		} else {
+			o.Qualifier = data[4] & 0x7F
+			o.SelectExec = (data[4] & 0x80) != 0
+		}
 	case C_SE_TC_1:
 		o.FloatVal = math.Float32frombits(binary.LittleEndian.Uint32(data[0:4]))
 		o.Qualifier = data[4] & 0x7F

@@ -723,7 +723,39 @@ func (c *Client) handleIncomingASDU(raw []byte, p AppParams) {
 			case ch <- asdu:
 			default:
 			}
+			if !asdu.Negative && asdu.COT < 44 {
+				return
+			}
 		}
+		// Record idle file responses (e.g. QueryLog F_FR_NA_1) and negative confirmations into events.
+		nowStr := time.Now().Format("15:04:05.000")
+		c.evtMu.Lock()
+		objs := asdu.Objects
+		if len(objs) == 0 {
+			objs = []InfoObject{{}}
+		}
+		for _, o := range objs {
+			c.nextEvtID++
+			c.events = append(c.events, EventRecord{
+				ID:       c.nextEvtID,
+				Time:     nowStr,
+				TypeID:   asdu.TypeID,
+				TypeName: asdu.TypeName,
+				CA:       asdu.CA,
+				IOA:      o.IOA,
+				COT:      asdu.COT,
+				COTName:  asdu.COTName,
+				Negative: asdu.Negative,
+				Detail:   formatObjectBrief(asdu.TypeID, o),
+				TimeTag:  o.TimeText,
+			})
+		}
+		if len(c.events) > 300 {
+			c.events = c.events[len(c.events)-300:]
+		}
+		c.evtMu.Unlock()
+		c.totalEvt.Add(uint64(len(objs)))
+		c.evtDirty.Store(true)
 		return
 	}
 	nowStr := time.Now().Format("15:04:05.000")
@@ -988,32 +1020,163 @@ func (c *Client) ResetProcess(ca uint16, qrp uint8) (map[string]any, error) {
 }
 
 func (c *Client) SendSingleCommand(ca uint16, ioa uint32, on, selectExec bool, qu uint8) (map[string]any, error) {
-	return c.sendASDU(ASDU{
-		TypeID:  C_SC_NA_1,
-		COT:     COTActivation,
-		CA:      ca,
-		Objects: []InfoObject{{IOA: ioa, BoolVal: on, SelectExec: selectExec, Qualifier: qu}},
-	})
+	return c.SendSingleCommandEx(ca, ioa, on, selectExec, qu, false)
+}
+
+func (c *Client) SendSingleCommandEx(ca uint16, ioa uint32, on, selectExec bool, qu uint8, withTime bool) (map[string]any, error) {
+	tid := C_SC_NA_1
+	obj := InfoObject{IOA: ioa, BoolVal: on, SelectExec: selectExec, Qualifier: qu}
+	if withTime {
+		tid = C_SC_TA_1
+		obj.HasTime = true
+		obj.TimeMs = time.Now().UnixMilli()
+	}
+	return c.sendASDU(ASDU{TypeID: tid, COT: COTActivation, CA: ca, Objects: []InfoObject{obj}})
 }
 
 func (c *Client) SendDoubleCommand(ca uint16, ioa uint32, dpi uint8, selectExec bool, qu uint8) (map[string]any, error) {
-	return c.sendASDU(ASDU{
-		TypeID:  C_DC_NA_1,
-		COT:     COTActivation,
-		CA:      ca,
-		Objects: []InfoObject{{IOA: ioa, DPI: dpi & 0x03, SelectExec: selectExec, Qualifier: qu}},
-	})
+	return c.SendDoubleCommandEx(ca, ioa, dpi, selectExec, qu, false)
+}
+
+func (c *Client) SendDoubleCommandEx(ca uint16, ioa uint32, dpi uint8, selectExec bool, qu uint8, withTime bool) (map[string]any, error) {
+	tid := C_DC_NA_1
+	obj := InfoObject{IOA: ioa, DPI: dpi & 0x03, SelectExec: selectExec, Qualifier: qu}
+	if withTime {
+		tid = C_DC_TA_1
+		obj.HasTime = true
+		obj.TimeMs = time.Now().UnixMilli()
+	}
+	return c.sendASDU(ASDU{TypeID: tid, COT: COTActivation, CA: ca, Objects: []InfoObject{obj}})
+}
+
+func (c *Client) SendRegulatingStepCommand(ca uint16, ioa uint32, rcs uint8, selectExec bool, qu uint8, withTime bool) (map[string]any, error) {
+	tid := C_RC_NA_1
+	obj := InfoObject{IOA: ioa, DPI: rcs & 0x03, SelectExec: selectExec, Qualifier: qu}
+	if withTime {
+		tid = C_RC_TA_1
+		obj.HasTime = true
+		obj.TimeMs = time.Now().UnixMilli()
+	}
+	return c.sendASDU(ASDU{TypeID: tid, COT: COTActivation, CA: ca, Objects: []InfoObject{obj}})
+}
+
+func (c *Client) SendBitstringCommand(ca uint16, ioa uint32, val uint32, withTime bool) (map[string]any, error) {
+	tid := C_BO_NA_1
+	obj := InfoObject{IOA: ioa, UintVal: val}
+	if withTime {
+		tid = C_BO_TA_1
+		obj.HasTime = true
+		obj.TimeMs = time.Now().UnixMilli()
+	}
+	return c.sendASDU(ASDU{TypeID: tid, COT: COTActivation, CA: ca, Objects: []InfoObject{obj}})
 }
 
 func (c *Client) SendSetpoint(ca uint16, ioa uint32, typeID uint8, floatVal float32, intVal int32, selectExec bool, ql uint8) (map[string]any, error) {
+	return c.SendSetpointEx(ca, ioa, typeID, floatVal, intVal, selectExec, ql, false)
+}
+
+func (c *Client) SendSetpointEx(ca uint16, ioa uint32, typeID uint8, floatVal float32, intVal int32, selectExec bool, ql uint8, withTime bool) (map[string]any, error) {
 	if typeID == 0 {
 		typeID = C_SE_NC_1
+	}
+	if withTime {
+		switch typeID {
+		case C_SE_NA_1:
+			typeID = C_SE_TA_1
+		case C_SE_NB_1:
+			typeID = C_SE_TB_1
+		case C_SE_NC_1:
+			typeID = C_SE_TC_1
+		}
+	}
+	obj := InfoObject{IOA: ioa, FloatVal: floatVal, IntVal: intVal, SelectExec: selectExec, Qualifier: ql}
+	if typeID == C_SE_TA_1 || typeID == C_SE_TB_1 || typeID == C_SE_TC_1 {
+		obj.HasTime = true
+		obj.TimeMs = time.Now().UnixMilli()
+	}
+	return c.sendASDU(ASDU{TypeID: typeID, COT: COTActivation, CA: ca, Objects: []InfoObject{obj}})
+}
+
+func (c *Client) SendDeactivateCommand(ca uint16, ioa uint32, typeID uint8, on bool, dpi uint8, floatVal float32, intVal int32) (map[string]any, error) {
+	if typeID == 0 {
+		typeID = C_SC_NA_1
+	}
+	obj := InfoObject{IOA: ioa, BoolVal: on, DPI: dpi & 0x03, FloatVal: floatVal, IntVal: intVal, SelectExec: true}
+	if typeID == C_SC_TA_1 || typeID == C_DC_TA_1 || typeID == C_RC_TA_1 || typeID == C_SE_TA_1 || typeID == C_SE_TB_1 || typeID == C_SE_TC_1 {
+		obj.HasTime = true
+		obj.TimeMs = time.Now().UnixMilli()
+	}
+	return c.sendASDU(ASDU{TypeID: typeID, COT: COTDeactivation, CA: ca, Objects: []InfoObject{obj}})
+}
+
+func (c *Client) TestCommandWithTime(ca uint16, tsc uint16, timeMs int64) (map[string]any, error) {
+	if tsc == 0 {
+		tsc = 0x55AA
+	}
+	if timeMs <= 0 {
+		timeMs = time.Now().UnixMilli()
+	}
+	return c.sendASDU(ASDU{
+		TypeID:  C_TS_TA_1,
+		COT:     COTActivation,
+		CA:      ca,
+		Objects: []InfoObject{{IOA: 0, UintVal: uint32(tsc), HasTime: true, TimeMs: timeMs}},
+	})
+}
+
+func (c *Client) SendDelayAcquisition(ca uint16, elapsedMs uint16) (map[string]any, error) {
+	return c.sendASDU(ASDU{
+		TypeID:  C_CD_NA_1,
+		COT:     COTActivation,
+		CA:      ca,
+		Objects: []InfoObject{{IOA: 0, ElapsedMs: elapsedMs}},
+	})
+}
+
+func (c *Client) SendParameter(ca uint16, ioa uint32, typeID uint8, floatVal float32, intVal int32, qpm uint8) (map[string]any, error) {
+	if typeID != P_ME_NA_1 && typeID != P_ME_NB_1 && typeID != P_ME_NC_1 {
+		typeID = P_ME_NC_1
 	}
 	return c.sendASDU(ASDU{
 		TypeID:  typeID,
 		COT:     COTActivation,
 		CA:      ca,
-		Objects: []InfoObject{{IOA: ioa, FloatVal: floatVal, IntVal: intVal, SelectExec: selectExec, Qualifier: ql}},
+		Objects: []InfoObject{{IOA: ioa, FloatVal: floatVal, IntVal: intVal, Qualifier: qpm}},
+	})
+}
+
+func (c *Client) ActivateParameter(ca uint16, ioa uint32, qpa uint8, deact bool) (map[string]any, error) {
+	cot := COTActivation
+	if deact {
+		cot = COTDeactivation
+	}
+	if qpa == 0 {
+		qpa = 3
+	}
+	return c.sendASDU(ASDU{
+		TypeID:  P_AC_NA_1,
+		COT:     cot,
+		CA:      ca,
+		Objects: []InfoObject{{IOA: ioa, Qualifier: qpa}},
+	})
+}
+
+func (c *Client) QueryLog(ca uint16, nof uint16, startMs, stopMs int64) (map[string]any, error) {
+	if nof == 0 {
+		return nil, errors.New("NOF 必须大于 0")
+	}
+	now := time.Now()
+	if startMs <= 0 {
+		startMs = now.Add(-1 * time.Hour).UnixMilli()
+	}
+	if stopMs <= 0 {
+		stopMs = now.UnixMilli()
+	}
+	return c.sendASDU(ASDU{
+		TypeID:  F_SC_NB_1,
+		COT:     COTRequest,
+		CA:      ca,
+		Objects: []InfoObject{{IOA: 0, NOF: nof, HasTime: true, TimeMs: startMs, StopTimeMs: stopMs}},
 	})
 }
 

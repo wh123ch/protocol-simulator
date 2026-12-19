@@ -60,16 +60,40 @@ const lastFileResult = ref(null)
 const cmdForm = reactive({
   ca: 1,
   ioa: 1,
+  withTime: false,
   scOn: true,
   dcDpi: 2,
+  rcDpi: 2,
+  boHex: '000500A3',
   seType: 50,
   seFloat: 120.5,
   seInt: 6,
   selectExec: false,
   qu: 0,
+  deactType: 45,
+  qoi: 20,
+  ciRqt: 5,
+  ciFrz: 0,
+  qrp: 1,
+  delayMs: 250,
+  tscHex: '55AA',
+  pmType: 112,
+  pmKpa: 1,
+  pmLpc: false,
+  pmPop: false,
+  pmFloat: 0.5,
+  pmInt: 10,
+  paQpa: 3,
+  logNof: 1,
   rawHex: '68 04 43 00 00 00',
 })
 const lastRaw = ref('')
+
+function parseHexU32(s) {
+  const clean = String(s || '').replace(/^0x/i, '').replace(/[^0-9a-fA-F]/g, '')
+  const v = Number.parseInt(clean || '0', 16)
+  return Number.isFinite(v) ? (v >>> 0) : 0
+}
 
 const statusLabel = computed(() => {
   switch (status.state) {
@@ -126,15 +150,29 @@ async function runCmd(name, payload, okMsg) {
 const onStartDT = () => runCmd('start_dt', {}, '已发送 STARTDT act')
 const onStopDT = () => runCmd('stop_dt', {}, '已发送 STOPDT act')
 const onTestFR = () => runCmd('test_fr', {}, '已发送 TESTFR act')
-const onGI = () => runCmd('general_interrogation', { ca: config.commonAddress, qoi: 20 }, '已发送总召唤 C_IC_NA_1 (QOI=20)')
-const onCI = () => runCmd('counter_interrogation', { ca: config.commonAddress, qcc: 5 }, '已发送计数量总召 C_CI_NA_1')
+const onGI = () => runCmd('general_interrogation', { ca: config.commonAddress, qoi: cmdForm.qoi }, `已发送召唤 C_IC_NA_1 (QOI=${cmdForm.qoi})`)
+const onCI = () => {
+  const qcc = (cmdForm.ciRqt & 0x3F) | ((cmdForm.ciFrz & 0x03) << 6)
+  return runCmd('counter_interrogation', { ca: config.commonAddress, qcc }, `已发送计数召 C_CI_NA_1 (QCC=0x${qcc.toString(16).toUpperCase()})`)
+}
 const onClockSync = () => runCmd('clock_sync', { ca: config.commonAddress, timeMs: Date.now() }, '已发送时钟同步 C_CS_NA_1')
-const onTestCmd = () => runCmd('test_command', { ca: config.commonAddress, tsc: 0x55aa }, '已发送测试命令 C_TS_NA_1')
-const onResetProc = () => runCmd('reset_process', { ca: config.commonAddress, qrp: 1 }, '已发送复位进程 C_RP_NA_1')
+const onTestCmd = () => runCmd('test_command', { ca: config.commonAddress, tsc: parseHexU32(cmdForm.tscHex) & 0xFFFF }, '已发送测试命令 C_TS_NA_1 (T104)')
+const onTestCmdTime = () => runCmd('test_command_time', { ca: config.commonAddress, tsc: parseHexU32(cmdForm.tscHex) & 0xFFFF, timeMs: Date.now() }, '已发送带时标测试 C_TS_TA_1 (T107)')
+const onDelayAcq = () => runCmd('delay_acquisition', { ca: cmdForm.ca, elapsedMs: cmdForm.delayMs }, `已发送延时获得 C_CD_NA_1 (${cmdForm.delayMs}ms)`)
+const onResetProc = () => runCmd('reset_process', { ca: config.commonAddress, qrp: cmdForm.qrp }, `已发送复位进程 C_RP_NA_1 (QRP=${cmdForm.qrp})`)
 const onReadPoint = () => runCmd('read_point', { ca: cmdForm.ca, ioa: cmdForm.ioa }, `已发送读命令 IOA=${cmdForm.ioa}`)
-const onSingleCmd = () => runCmd('single_command', { ca: cmdForm.ca, ioa: cmdForm.ioa, on: cmdForm.scOn, selectExec: cmdForm.selectExec, qu: cmdForm.qu }, '已发送单点遥控 C_SC_NA_1')
-const onDoubleCmd = () => runCmd('double_command', { ca: cmdForm.ca, ioa: cmdForm.ioa, dpi: cmdForm.dcDpi, selectExec: cmdForm.selectExec, qu: cmdForm.qu }, '已发送双点遥控 C_DC_NA_1')
-const onSetpoint = () => runCmd('setpoint', { ca: cmdForm.ca, ioa: cmdForm.ioa, typeId: cmdForm.seType, floatVal: cmdForm.seFloat, intVal: cmdForm.seInt, selectExec: cmdForm.selectExec, ql: 0 }, '已发送设点命令')
+const onSingleCmd = () => runCmd('single_command', { ca: cmdForm.ca, ioa: cmdForm.ioa, on: cmdForm.scOn, selectExec: cmdForm.selectExec, qu: cmdForm.qu, withTime: cmdForm.withTime }, `已发送单点遥控 ${cmdForm.withTime ? 'C_SC_TA_1 (T58)' : 'C_SC_NA_1 (T45)'}`)
+const onDoubleCmd = () => runCmd('double_command', { ca: cmdForm.ca, ioa: cmdForm.ioa, dpi: cmdForm.dcDpi, selectExec: cmdForm.selectExec, qu: cmdForm.qu, withTime: cmdForm.withTime }, `已发送双点遥控 ${cmdForm.withTime ? 'C_DC_TA_1 (T59)' : 'C_DC_NA_1 (T46)'}`)
+const onRegulatingCmd = () => runCmd('regulating_command', { ca: cmdForm.ca, ioa: cmdForm.ioa, dpi: cmdForm.rcDpi, selectExec: cmdForm.selectExec, qu: cmdForm.qu, withTime: cmdForm.withTime }, `已发送升降步命令 ${cmdForm.withTime ? 'C_RC_TA_1 (T60)' : 'C_RC_NA_1 (T47)'}`)
+const onBitstringCmd = () => runCmd('bitstring_command', { ca: cmdForm.ca, ioa: cmdForm.ioa, uintVal: parseHexU32(cmdForm.boHex), withTime: cmdForm.withTime }, `已发送比特串命令 ${cmdForm.withTime ? 'C_BO_TA_1 (T64)' : 'C_BO_NA_1 (T51)'}`)
+const onSetpoint = () => runCmd('setpoint', { ca: cmdForm.ca, ioa: cmdForm.ioa, typeId: cmdForm.seType, floatVal: cmdForm.seFloat, intVal: cmdForm.seInt, selectExec: cmdForm.selectExec, ql: 0, withTime: cmdForm.withTime }, '已发送设点命令')
+const onDeactivateCmd = () => runCmd('deactivate_command', { ca: cmdForm.ca, ioa: cmdForm.ioa, typeId: cmdForm.deactType, on: cmdForm.scOn, dpi: cmdForm.dcDpi, floatVal: cmdForm.seFloat, intVal: cmdForm.seInt }, `已发送停止激活 COT=8 (T${cmdForm.deactType})`)
+const onSendParam = () => {
+  const qpm = (cmdForm.pmKpa & 0x3F) | (cmdForm.pmLpc ? 0x40 : 0) | (cmdForm.pmPop ? 0x80 : 0)
+  return runCmd('send_parameter', { ca: cmdForm.ca, ioa: cmdForm.ioa, typeId: cmdForm.pmType, floatVal: cmdForm.pmFloat, intVal: cmdForm.pmInt, qpm }, `已发送参数命令 T${cmdForm.pmType} (QPM=0x${qpm.toString(16).toUpperCase()})`)
+}
+const onActivateParam = (deact = false) => runCmd('activate_parameter', { ca: cmdForm.ca, ioa: cmdForm.ioa, qpa: cmdForm.paQpa, deact }, `已发送 P_AC_NA_1 (T113) ${deact ? '停止激活' : '激活'}`)
+const onQueryLog = () => runCmd('query_log', { ca: cmdForm.ca, nof: cmdForm.logNof, startMs: Date.now() - 3600_000, stopMs: Date.now() }, `已发送查询日志 F_SC_NB_1 (T127, NOF=${cmdForm.logNof})`)
 const onSendRaw = () => runCmd('send_raw', { hex: cmdForm.rawHex }, '已发送原始 APDU')
 
 async function onClearPoints() {
@@ -386,54 +424,160 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
       </div>
     </el-tab-pane>
 
-    <!-- Tab 2: Control Commands & Raw APDU -->
-    <el-tab-pane label="遥控 / 遥调 / 原始APDU" name="cmd">
+    <!-- Tab 2: Control Commands, Parameters, System & Raw APDU -->
+    <el-tab-pane label="遥控 / 遥调 / 参数 / 原始APDU" name="cmd">
       <div style="overflow: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 8px">
         <div class="section-card" style="margin-bottom: 0">
-          <div class="section-title">目标地址与选择/执行模式</div>
+          <div class="section-title">目标地址与模式（勾选 CP56 时标自动切换 T45~51 → T58~64）</div>
           <el-form inline label-width="80px">
-            <el-form-item label="公共地址CA"><el-input-number v-model="cmdForm.ca" :min="1" :max="65534" /></el-form-item>
-            <el-form-item label="信息体IOA"><el-input-number v-model="cmdForm.ioa" :min="0" :max="16777215" /></el-form-item>
+            <el-form-item label="公共地址CA"><el-input-number v-model="cmdForm.ca" :min="1" :max="65534" style="width: 110px" /></el-form-item>
+            <el-form-item label="信息体IOA"><el-input-number v-model="cmdForm.ioa" :min="0" :max="16777215" style="width: 130px" /></el-form-item>
             <el-form-item label="S/E 模式"><el-switch v-model="cmdForm.selectExec" active-text="选择 (S=1)" inactive-text="执行 (E=0)" /></el-form-item>
-            <el-form-item><el-button :icon="Promotion" @click="onReadPoint">读点 (C_RD_NA_1)</el-button></el-form-item>
+            <el-form-item label="CP56时标"><el-switch v-model="cmdForm.withTime" active-text="带时标" inactive-text="无时标" /></el-form-item>
+            <el-form-item><el-button :icon="Promotion" @click="onReadPoint">读点 (C_RD / T102)</el-button></el-form-item>
+          </el-form>
+          <el-form inline label-width="80px" style="margin-top: 4px">
+            <el-form-item label="撤销类型">
+              <el-select v-model="cmdForm.deactType" style="width: 165px">
+                <el-option :value="45" label="T45 C_SC_NA_1" />
+                <el-option :value="46" label="T46 C_DC_NA_1" />
+                <el-option :value="47" label="T47 C_RC_NA_1" />
+                <el-option :value="48" label="T48 C_SE_NA_1" />
+                <el-option :value="49" label="T49 C_SE_NB_1" />
+                <el-option :value="50" label="T50 C_SE_NC_1" />
+              </el-select>
+            </el-form-item>
+            <el-form-item><el-button @click="onDeactivateCmd">撤销选择 (COT=8 DEACT)</el-button></el-form-item>
           </el-form>
         </div>
 
         <div class="section-card" style="margin-bottom: 0">
-          <div class="section-title">单点 / 双点遥控</div>
+          <div class="section-title">开关 / 档位 / 比特串遥控（T45~47, T51 / 带时标 T58~60, T64）</div>
           <el-form inline label-width="80px">
             <el-form-item label="单点状态"><el-switch v-model="cmdForm.scOn" active-text="合(1)" inactive-text="分(0)" /></el-form-item>
-            <el-form-item><el-button type="warning" @click="onSingleCmd">发送单点遥控 (C_SC_NA_1)</el-button></el-form-item>
-          </el-form>
-          <el-form inline label-width="80px" style="margin-top: 6px">
+            <el-form-item><el-button type="warning" @click="onSingleCmd">单点遥控 ({{ cmdForm.withTime ? 'C_SC_TA_1 / T58' : 'C_SC_NA_1 / T45' }})</el-button></el-form-item>
             <el-form-item label="双点状态">
-              <el-select v-model="cmdForm.dcDpi" style="width: 140px">
+              <el-select v-model="cmdForm.dcDpi" style="width: 112px">
                 <el-option :value="1" label="1 — 分" />
                 <el-option :value="2" label="2 — 合" />
               </el-select>
             </el-form-item>
-            <el-form-item><el-button type="warning" @click="onDoubleCmd">发送双点遥控 (C_DC_NA_1)</el-button></el-form-item>
+            <el-form-item><el-button type="warning" @click="onDoubleCmd">双点遥控 ({{ cmdForm.withTime ? 'T59' : 'T46' }})</el-button></el-form-item>
+          </el-form>
+          <el-form inline label-width="80px" style="margin-top: 6px">
+            <el-form-item label="升降步">
+              <el-select v-model="cmdForm.rcDpi" style="width: 112px">
+                <el-option :value="1" label="1 — 降一步" />
+                <el-option :value="2" label="2 — 升一步" />
+              </el-select>
+            </el-form-item>
+            <el-form-item><el-button type="warning" @click="onRegulatingCmd">升降步 ({{ cmdForm.withTime ? 'C_RC_TA_1 / T60' : 'C_RC_NA_1 / T47' }})</el-button></el-form-item>
+            <el-form-item label="比特串Hex"><el-input v-model="cmdForm.boHex" class="mono" style="width: 120px" placeholder="000500A3" /></el-form-item>
+            <el-form-item><el-button type="warning" @click="onBitstringCmd">比特串 ({{ cmdForm.withTime ? 'C_BO_TA_1 / T64' : 'C_BO_NA_1 / T51' }})</el-button></el-form-item>
           </el-form>
         </div>
 
         <div class="section-card" style="margin-bottom: 0">
-          <div class="section-title">设点遥调 / 系统命令</div>
+          <div class="section-title">设点遥调（T48~50 / 带时标 T61~63）</div>
           <el-form inline label-width="80px">
             <el-form-item label="设点类型">
-              <el-select v-model="cmdForm.seType" style="width: 190px">
-                <el-option :value="48" label="C_SE_NA_1 (归一化)" />
-                <el-option :value="49" label="C_SE_NB_1 (标度化)" />
-                <el-option :value="50" label="C_SE_NC_1 (短浮点)" />
+              <el-select v-model="cmdForm.seType" style="width: 215px">
+                <el-option :value="48" :label="cmdForm.withTime ? 'C_SE_TA_1 / T61 (归一化)' : 'C_SE_NA_1 / T48 (归一化)'" />
+                <el-option :value="49" :label="cmdForm.withTime ? 'C_SE_TB_1 / T62 (标度化)' : 'C_SE_NB_1 / T49 (标度化)'" />
+                <el-option :value="50" :label="cmdForm.withTime ? 'C_SE_TC_1 / T63 (短浮点)' : 'C_SE_NC_1 / T50 (短浮点)'" />
               </el-select>
             </el-form-item>
             <el-form-item v-if="cmdForm.seType === 49" label="整数值"><el-input-number v-model="cmdForm.seInt" /></el-form-item>
             <el-form-item v-else label="浮点值"><el-input-number v-model="cmdForm.seFloat" :precision="3" :step="0.5" /></el-form-item>
             <el-form-item><el-button type="primary" @click="onSetpoint">发送设点命令</el-button></el-form-item>
           </el-form>
-          <div style="display: flex; gap: 8px; margin-top: 8px">
-            <el-button @click="onTestCmd">测试命令 (C_TS_NA_1)</el-button>
-            <el-button @click="onResetProc">复位进程 (C_RP_NA_1)</el-button>
-          </div>
+        </div>
+
+        <div class="section-card" style="margin-bottom: 0">
+          <div class="section-title">测量值参数加载与激活（T110~113）</div>
+          <el-form inline label-width="72px">
+            <el-form-item label="参数类型">
+              <el-select v-model="cmdForm.pmType" style="width: 175px">
+                <el-option :value="110" label="T110 P_ME_NA_1 (归一化)" />
+                <el-option :value="111" label="T111 P_ME_NB_1 (标度化)" />
+                <el-option :value="112" label="T112 P_ME_NC_1 (短浮点)" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="KPA">
+              <el-select v-model="cmdForm.pmKpa" style="width: 120px">
+                <el-option :value="1" label="1 阈值" />
+                <el-option :value="2" label="2 平滑系数" />
+                <el-option :value="3" label="3 下限" />
+                <el-option :value="4" label="4 上限" />
+              </el-select>
+            </el-form-item>
+            <el-form-item v-if="cmdForm.pmType === 111" label="整数值"><el-input-number v-model="cmdForm.pmInt" style="width: 110px" /></el-form-item>
+            <el-form-item v-else label="浮点值"><el-input-number v-model="cmdForm.pmFloat" :precision="4" :step="0.1" style="width: 120px" /></el-form-item>
+            <el-form-item><el-checkbox v-model="cmdForm.pmLpc" label="LPC" /><el-checkbox v-model="cmdForm.pmPop" label="POP(未启用)" /></el-form-item>
+            <el-form-item><el-button type="primary" @click="onSendParam">发送 P_ME</el-button></el-form-item>
+          </el-form>
+          <el-form inline label-width="72px" style="margin-top: 6px">
+            <el-form-item label="QPA">
+              <el-select v-model="cmdForm.paQpa" style="width: 175px">
+                <el-option :value="1" label="1 启/停已加载参数" />
+                <el-option :value="2" label="2 启/停指定对象参数" />
+                <el-option :value="3" label="3 持久激活参数" />
+              </el-select>
+            </el-form-item>
+            <el-form-item>
+              <el-button type="success" @click="onActivateParam(false)">激活参数 (P_AC / T113)</el-button>
+              <el-button @click="onActivateParam(true)">停止激活 (COT=8)</el-button>
+            </el-form-item>
+            <span class="muted" style="font-size: 12px">IOA=0 表示作用于该 CA 下全部参数</span>
+          </el-form>
+        </div>
+
+        <div class="section-card" style="margin-bottom: 0">
+          <div class="section-title">系统命令与日志查询（T100, T101, T104~107, T127）</div>
+          <el-form inline label-width="64px">
+            <el-form-item label="QOI">
+              <el-input-number v-model="cmdForm.qoi" :min="20" :max="36" style="width: 90px" />
+              <el-button style="margin-left: 6px" @click="onGI">召唤 (T100)</el-button>
+            </el-form-item>
+            <el-form-item label="RQT/FRZ">
+              <el-select v-model="cmdForm.ciRqt" style="width: 96px">
+                <el-option :value="5" label="5 通用" />
+                <el-option :value="1" label="1 组1" />
+                <el-option :value="2" label="2 组2" />
+                <el-option :value="3" label="3 组3" />
+                <el-option :value="4" label="4 组4" />
+              </el-select>
+              <el-select v-model="cmdForm.ciFrz" style="width: 112px; margin-left: 4px">
+                <el-option :value="0" label="0 读不冻结" />
+                <el-option :value="1" label="1 冻结不复位" />
+                <el-option :value="2" label="2 冻结并复位" />
+                <el-option :value="3" label="3 仅复位" />
+              </el-select>
+              <el-button style="margin-left: 6px" @click="onCI">计数召 (T101)</el-button>
+            </el-form-item>
+          </el-form>
+          <el-form inline label-width="64px" style="margin-top: 6px">
+            <el-form-item label="TSC Hex"><el-input v-model="cmdForm.tscHex" class="mono" style="width: 90px" /></el-form-item>
+            <el-form-item>
+              <el-button @click="onTestCmd">测试 (T104)</el-button>
+              <el-button @click="onTestCmdTime">带时标测试 (T107)</el-button>
+            </el-form-item>
+            <el-form-item label="QRP">
+              <el-select v-model="cmdForm.qrp" style="width: 110px">
+                <el-option :value="1" label="1 总复位" />
+                <el-option :value="2" label="2 清SOE缓存" />
+              </el-select>
+              <el-button style="margin-left: 6px" @click="onResetProc">复位 (T105)</el-button>
+            </el-form-item>
+            <el-form-item label="延时ms">
+              <el-input-number v-model="cmdForm.delayMs" :min="0" :max="65535" style="width: 100px" />
+              <el-button style="margin-left: 6px" @click="onDelayAcq">延时获得 (T106)</el-button>
+            </el-form-item>
+            <el-form-item label="日志NOF">
+              <el-input-number v-model="cmdForm.logNof" :min="1" :max="65535" style="width: 96px" />
+              <el-button style="margin-left: 6px" @click="onQueryLog">查询日志 (T127)</el-button>
+            </el-form-item>
+          </el-form>
         </div>
 
         <div class="section-card" style="margin-bottom: 0">

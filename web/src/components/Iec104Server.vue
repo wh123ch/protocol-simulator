@@ -15,12 +15,54 @@ const defaultConfigPath = ref('')
 const listenAddr = ref('')
 
 const KIND_OPTIONS = [
-  { value: 'sp', label: '单点遥信 (SP / T1)' },
-  { value: 'dp', label: '双点遥信 (DP / T3)' },
-  { value: 'me_short', label: '短浮点遥测 (ME_NC / T13)' },
-  { value: 'me_sva', label: '标度化遥测 (ME_NB / T11)' },
-  { value: 'me_nva', label: '归一化遥测 (ME_NA / T9)' },
-  { value: 'it', label: '累计量/遥脉 (IT / T15)' },
+  { value: 'sp', label: '单点遥信 (SP / T1,2,30)' },
+  { value: 'dp', label: '双点遥信 (DP / T3,4,31)' },
+  { value: 'st', label: '步位置 (ST / T5,6,32)' },
+  { value: 'bo', label: '32位比特串 (BO / T7,8,33)' },
+  { value: 'ps', label: '成组单点带变位 (PS / T20)' },
+  { value: 'me_nva', label: '归一化遥测 (ME_NA / T9,10,21,34)' },
+  { value: 'me_sva', label: '标度化遥测 (ME_NB / T11,12,35)' },
+  { value: 'me_short', label: '短浮点遥测 (ME_NC / T13,14,36)' },
+  { value: 'it', label: '累计量/遥脉 (IT / T15,16,37)' },
+  { value: 'ep_event', label: '保护事件 (EP / T17,38)' },
+  { value: 'ep_start', label: '保护启动成组 (EP / T18,39)' },
+  { value: 'ep_output', label: '保护出口成组 (EP / T19,40)' },
+]
+
+const CUSTOM_ASDU_TYPES = [
+  { value: 1, label: 'T1 M_SP_NA_1 (单点无时标)', grp: 'sp' },
+  { value: 2, label: 'T2 M_SP_TA_1 (单点 CP24)', grp: 'sp', time: 'cp24' },
+  { value: 30, label: 'T30 M_SP_TB_1 (单点 CP56)', grp: 'sp', time: 'cp56' },
+  { value: 3, label: 'T3 M_DP_NA_1 (双点无时标)', grp: 'dp' },
+  { value: 4, label: 'T4 M_DP_TA_1 (双点 CP24)', grp: 'dp', time: 'cp24' },
+  { value: 31, label: 'T31 M_DP_TB_1 (双点 CP56)', grp: 'dp', time: 'cp56' },
+  { value: 5, label: 'T5 M_ST_NA_1 (步位置无时标)', grp: 'st' },
+  { value: 6, label: 'T6 M_ST_TA_1 (步位置 CP24)', grp: 'st', time: 'cp24' },
+  { value: 32, label: 'T32 M_ST_TB_1 (步位置 CP56)', grp: 'st', time: 'cp56' },
+  { value: 7, label: 'T7 M_BO_NA_1 (比特串无时标)', grp: 'bo' },
+  { value: 8, label: 'T8 M_BO_TA_1 (比特串 CP24)', grp: 'bo', time: 'cp24' },
+  { value: 33, label: 'T33 M_BO_TB_1 (比特串 CP56)', grp: 'bo', time: 'cp56' },
+  { value: 20, label: 'T20 M_PS_NA_1 (成组单点 SCD)', grp: 'ps' },
+  { value: 9, label: 'T9 M_ME_NA_1 (归一化无时标)', grp: 'float' },
+  { value: 10, label: 'T10 M_ME_TA_1 (归一化 CP24)', grp: 'float', time: 'cp24' },
+  { value: 21, label: 'T21 M_ME_ND_1 (无品质归一化)', grp: 'float' },
+  { value: 34, label: 'T34 M_ME_TD_1 (归一化 CP56)', grp: 'float', time: 'cp56' },
+  { value: 11, label: 'T11 M_ME_NB_1 (标度化无时标)', grp: 'int' },
+  { value: 12, label: 'T12 M_ME_TB_1 (标度化 CP24)', grp: 'int', time: 'cp24' },
+  { value: 35, label: 'T35 M_ME_TE_1 (标度化 CP56)', grp: 'int', time: 'cp56' },
+  { value: 13, label: 'T13 M_ME_NC_1 (短浮点无时标)', grp: 'float' },
+  { value: 14, label: 'T14 M_ME_TC_1 (短浮点 CP24)', grp: 'float', time: 'cp24' },
+  { value: 36, label: 'T36 M_ME_TF_1 (短浮点 CP56)', grp: 'float', time: 'cp56' },
+  { value: 15, label: 'T15 M_IT_NA_1 (累计量无时标)', grp: 'it' },
+  { value: 16, label: 'T16 M_IT_TA_1 (累计量 CP24)', grp: 'it', time: 'cp24' },
+  { value: 37, label: 'T37 M_IT_TB_1 (累计量 CP56)', grp: 'it', time: 'cp56' },
+  { value: 17, label: 'T17 M_EP_TA_1 (保护事件 CP24)', grp: 'ep', time: 'cp24' },
+  { value: 18, label: 'T18 M_EP_TB_1 (保护启动 CP24)', grp: 'ep', time: 'cp24' },
+  { value: 19, label: 'T19 M_EP_TC_1 (保护出口 CP24)', grp: 'ep', time: 'cp24' },
+  { value: 38, label: 'T38 M_EP_TD_1 (保护事件 CP56)', grp: 'ep', time: 'cp56' },
+  { value: 39, label: 'T39 M_EP_TE_1 (保护启动 CP56)', grp: 'ep', time: 'cp56' },
+  { value: 40, label: 'T40 M_EP_TF_1 (保护出口 CP56)', grp: 'ep', time: 'cp56' },
+  { value: 70, label: 'T70 M_EI_NA_1 (初始化结束)', grp: 'ei' },
 ]
 
 const config = reactive({
@@ -49,6 +91,7 @@ const whitelistText = ref('127.0.0.1\n::1')
 const serverFiles = ref([])
 const fileStoreDirInput = ref('')
 const points = ref([])
+const loadedParams = ref([])
 const conns = ref([])
 const stats = reactive({
   activeConns: 0,
@@ -69,12 +112,46 @@ const pointForm = reactive({
   name: '',
   boolVal: false,
   dpi: 1,
+  stepVal: 0,
   intVal: 0,
   floatVal: 0,
+  uintHex: '00000000',
+  cdnHex: '0000',
+  elapsedMs: 50,
+  qualifierHex: '00',
   quality: 0,
+  group: 0,
   writable: true,
   description: '',
 })
+
+const customForm = reactive({
+  ca: 1,
+  typeId: 38,
+  cot: 3,
+  ioa: 501,
+  boolVal: true,
+  dpi: 2,
+  stepVal: 5,
+  uintHex: '000500A3',
+  cdnHex: '0004',
+  floatVal: 12.5,
+  intVal: 100,
+  qualityHex: '00',
+  qualifierHex: '02',
+  elapsedMs: 45,
+})
+
+const customMeta = computed(() => CUSTOM_ASDU_TYPES.find((t) => t.value === customForm.typeId) || CUSTOM_ASDU_TYPES[0])
+
+function parseHexU32(s) {
+  const clean = String(s || '').replace(/^0x/i, '').replace(/[^0-9a-fA-F]/g, '')
+  const v = Number.parseInt(clean || '0', 16)
+  return Number.isFinite(v) ? (v >>> 0) : 0
+}
+function hexPad(v, digits) {
+  return (Number(v || 0) >>> 0).toString(16).toUpperCase().padStart(digits, '0')
+}
 
 const filteredPoints = computed(() => {
   if (kindFilter.value === '__ALL__') return points.value
@@ -85,10 +162,16 @@ function kindLabel(k) {
   return {
     sp: '单点遥信',
     dp: '双点遥信',
+    st: '步位置',
+    bo: '32位比特串',
+    ps: '成组单点',
     me_short: '短浮点',
     me_sva: '标度化',
     me_nva: '归一化',
     it: '累计量',
+    ep_event: '保护事件',
+    ep_start: '保护启动',
+    ep_output: '保护出口',
   }[k] || k
 }
 
@@ -96,6 +179,12 @@ function formatPointValue(p) {
   switch (p.kind) {
     case 'sp': return p.boolVal ? '合 / 1 (ON)' : '分 / 0 (OFF)'
     case 'dp': return ({ 0: '不确定(0)', 1: '分(1)', 2: '合(2)', 3: '中间(3)' }[p.dpi] ?? String(p.dpi))
+    case 'st': return `档位 ${p.stepVal ?? 0}${p.boolVal ? ' (瞬)' : ''}`
+    case 'bo': return `0x${hexPad(p.uintVal, 8)}`
+    case 'ps': return `ST=0x${hexPad(p.uintVal, 4)} CD=0x${hexPad(p.cdn, 4)}`
+    case 'ep_event':
+    case 'ep_start':
+    case 'ep_output': return `ev=0x${hexPad(p.qualifier, 2)} ${p.elapsedMs ?? 0}ms`
     case 'me_sva':
     case 'it': return String(p.intVal ?? 0)
     case 'me_nva': return Number(p.floatVal ?? 0).toFixed(4)
@@ -125,7 +214,9 @@ function applySnapshot(snap) {
   defaultConfigPath.value = snap.defaultConfigPath || ''
   listenAddr.value = snap.listenAddr || ''
   points.value = Array.isArray(snap.points) ? snap.points : []
+  loadedParams.value = Array.isArray(snap.params) ? snap.params : []
   conns.value = Array.isArray(snap.conns) ? snap.conns : []
+  customForm.ca = config.commonAddress || 1
   if (snap.stats) Object.assign(stats, snap.stats)
   serverFiles.value = Array.isArray(snap.files) ? snap.files : []
   fileStoreDirInput.value = snap.fileStoreDir || snap.config?.fileStoreDir || ''
@@ -155,9 +246,15 @@ function openNewPoint() {
     name: '',
     boolVal: false,
     dpi: 1,
+    stepVal: 0,
     intVal: 0,
     floatVal: 0,
+    uintHex: '00000000',
+    cdnHex: '0000',
+    elapsedMs: 50,
+    qualifierHex: '00',
     quality: 0,
+    group: 0,
     writable: true,
     description: '',
   })
@@ -165,13 +262,40 @@ function openNewPoint() {
 }
 
 function openEditPoint(row) {
-  Object.assign(pointForm, { ...row })
+  Object.assign(pointForm, {
+    ...row,
+    uintHex: hexPad(row.uintVal, row.kind === 'ps' ? 4 : 8),
+    cdnHex: hexPad(row.cdn, 4),
+    qualifierHex: hexPad(row.qualifier, 2),
+    stepVal: row.stepVal ?? 0,
+    elapsedMs: row.elapsedMs ?? 0,
+    group: row.group ?? 0,
+  })
   pointDlg.value = true
 }
 
 async function submitPoint() {
   try {
-    points.value = (await invoke('upsert_point', { ...pointForm })) || []
+    const payload = {
+      ca: Number(pointForm.ca),
+      ioa: Number(pointForm.ioa),
+      kind: pointForm.kind,
+      name: pointForm.name,
+      boolVal: !!pointForm.boolVal,
+      dpi: Number(pointForm.dpi) || 0,
+      stepVal: Number(pointForm.stepVal) || 0,
+      intVal: Number(pointForm.intVal) || 0,
+      floatVal: Number(pointForm.floatVal) || 0,
+      uintVal: parseHexU32(pointForm.uintHex),
+      cdn: parseHexU32(pointForm.cdnHex) & 0xFFFF,
+      elapsedMs: Number(pointForm.elapsedMs) || 0,
+      qualifier: parseHexU32(pointForm.qualifierHex) & 0xFF,
+      quality: Number(pointForm.quality) & 0xFF,
+      group: Number(pointForm.group) || 0,
+      writable: !!pointForm.writable,
+      description: pointForm.description,
+    }
+    points.value = (await invoke('upsert_point', payload)) || []
     pointDlg.value = false
     ElMessage.success('点位已保存')
   } catch (e) {
@@ -186,10 +310,40 @@ async function onDeletePoint(row) {
   } catch {}
 }
 
-async function onPushPoint(row, withTime = true) {
+async function onPushPointMode(row, timeMode = 'cp56') {
   try {
-    const res = await invoke('push_point', { ca: row.ca, ioa: row.ioa, withTime })
-    ElMessage.success(`已向 ${res?.sent ?? 0} 个已激活主站突发上送`)
+    const res = await invoke('push_point', { ca: row.ca, ioa: row.ioa, timeMode })
+    ElMessage.success(`已向 ${res?.sent ?? 0} 个已激活主站突发上送 (${timeMode.toUpperCase()})`)
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onSendCustomASDU() {
+  try {
+    const m = customMeta.value
+    const obj = {
+      ioa: m.value === 70 ? 0 : Number(customForm.ioa) || 0,
+      boolVal: !!customForm.boolVal,
+      dpi: Number(customForm.dpi) & 0x03,
+      stepVal: Number(customForm.stepVal) || 0,
+      uintVal: parseHexU32(customForm.uintHex),
+      cdn: parseHexU32(customForm.cdnHex) & 0xFFFF,
+      floatVal: Number(customForm.floatVal) || 0,
+      intVal: Number(customForm.intVal) || 0,
+      quality: parseHexU32(customForm.qualityHex) & 0xFF,
+      qualifier: parseHexU32(customForm.qualifierHex) & 0xFF,
+      elapsedMs: Number(customForm.elapsedMs) || 0,
+      hasTime: !!m.time,
+      timeMs: m.time ? Date.now() : 0,
+    }
+    const res = await invoke('push_custom_asdu', {
+      ca: Number(customForm.ca) || config.commonAddress || 1,
+      typeId: customForm.typeId,
+      cot: Number(customForm.cot) || 3,
+      object: obj,
+    })
+    ElMessage.success(`已发送 T${customForm.typeId} 至 ${res?.sent ?? 0} 个已激活主站`)
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -376,6 +530,7 @@ const unsubs = []
 onMounted(async () => {
   await loadSnapshot()
   unsubs.push(onEvent('iec104:points', (list) => { if (Array.isArray(list)) points.value = list }))
+  unsubs.push(onEvent('iec104:params', (list) => { if (Array.isArray(list)) loadedParams.value = list }))
   unsubs.push(onEvent('iec104:files', (payload) => applyFileList(payload)))
   unsubs.push(onEvent('iec104:conns', (payload) => {
     if (!payload) return
@@ -423,10 +578,20 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
             </el-table-column>
             <el-table-column prop="updatedAt" label="更新时间" width="82" class-name="mono" />
             <el-table-column prop="description" label="说明" min-width="140" show-overflow-tooltip />
-            <el-table-column label="操作" width="190" align="center">
+            <el-table-column label="操作" width="235" align="center">
               <template #default="{ row }">
-                <el-button type="primary" link :icon="Promotion" @click="onPushPoint(row, true)">上送SOE</el-button>
-                <el-button link type="warning" @click="openEditPoint(row)">编辑</el-button>
+                <el-dropdown trigger="click" split-button size="small" type="primary" @click="onPushPointMode(row, row.kind === 'ps' ? 'none' : 'cp56')" @command="(m) => onPushPointMode(row, m)">
+                  {{ row.kind === 'ps' ? '上送T20' : 'CP56上送' }}
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item v-if="!row.kind.startsWith('ep_')" command="none">无时标上送</el-dropdown-item>
+                      <el-dropdown-item v-if="row.kind !== 'ps'" command="cp24">CP24 短时标上送</el-dropdown-item>
+                      <el-dropdown-item v-if="row.kind !== 'ps'" command="cp56">CP56 长时标上送</el-dropdown-item>
+                      <el-dropdown-item v-if="row.kind === 'me_nva'" command="nd">M_ME_ND_1 (T21 无品质)</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+                <el-button link type="warning" style="margin-left: 6px" @click="openEditPoint(row)">编辑</el-button>
                 <el-button link type="danger" @click="onDeletePoint(row)">删除</el-button>
               </template>
             </el-table-column>
@@ -602,6 +767,83 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
         </div>
       </div>
     </el-tab-pane>
+    <!-- Tab 6: Extended ASDU Sender & Parameters -->
+    <el-tab-pane :label="`扩展 ASDU 与参数 (${loadedParams.length})`" name="custom">
+      <div style="overflow: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 8px">
+        <div class="section-card" style="margin-bottom: 0">
+          <div class="section-title">按 TypeID 发送测试 / 突发 ASDU（覆盖 T1~T21、T30~T40、T70）</div>
+          <el-form inline label-width="76px">
+            <el-form-item label="TypeID">
+              <el-select v-model="customForm.typeId" style="width: 265px" filterable>
+                <el-option v-for="t in CUSTOM_ASDU_TYPES" :key="t.value" :value="t.value" :label="t.label" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="COT">
+              <el-select v-model="customForm.cot" style="width: 150px">
+                <el-option :value="1" label="1 周期" />
+                <el-option :value="2" label="2 背景扫描" />
+                <el-option :value="3" label="3 突发/SOE" />
+                <el-option :value="4" label="4 初始化" />
+                <el-option :value="5" label="5 被请求" />
+                <el-option :value="20" label="20 站召唤" />
+                <el-option :value="37" label="37 计数总召" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="CA"><el-input-number v-model="customForm.ca" :min="1" :max="65534" style="width: 100px" /></el-form-item>
+            <el-form-item v-if="customForm.typeId !== 70" label="IOA"><el-input-number v-model="customForm.ioa" :min="0" :max="16777215" style="width: 120px" /></el-form-item>
+          </el-form>
+          <el-form inline label-width="76px" style="margin-top: 4px">
+            <el-form-item v-if="customMeta.grp === 'sp'" label="单点状态"><el-switch v-model="customForm.boolVal" active-text="合(1)" inactive-text="分(0)" /></el-form-item>
+            <el-form-item v-if="customMeta.grp === 'dp'" label="双点 DPI">
+              <el-select v-model="customForm.dpi" style="width: 120px">
+                <el-option :value="0" label="0 不确定" />
+                <el-option :value="1" label="1 分" />
+                <el-option :value="2" label="2 合" />
+                <el-option :value="3" label="3 中间" />
+              </el-select>
+            </el-form-item>
+            <template v-if="customMeta.grp === 'st'">
+              <el-form-item label="步位置"><el-input-number v-model="customForm.stepVal" :min="-64" :max="63" style="width: 110px" /></el-form-item>
+              <el-form-item label="瞬态位T"><el-switch v-model="customForm.boolVal" /></el-form-item>
+            </template>
+            <el-form-item v-if="customMeta.grp === 'bo' || customMeta.grp === 'ps'" label="值(Hex)"><el-input v-model="customForm.uintHex" class="mono" style="width: 130px" /></el-form-item>
+            <el-form-item v-if="customMeta.grp === 'ps'" label="CDn(Hex)"><el-input v-model="customForm.cdnHex" class="mono" style="width: 100px" /></el-form-item>
+            <el-form-item v-if="customMeta.grp === 'float'" label="浮点值"><el-input-number v-model="customForm.floatVal" :precision="4" :step="0.5" style="width: 130px" /></el-form-item>
+            <el-form-item v-if="customMeta.grp === 'int' || customMeta.grp === 'it'" label="整数值"><el-input-number v-model="customForm.intVal" style="width: 130px" /></el-form-item>
+            <template v-if="customMeta.grp === 'ep'">
+              <el-form-item label="事件/Hex"><el-input v-model="customForm.qualifierHex" class="mono" style="width: 90px" /></el-form-item>
+              <el-form-item label="延时(ms)"><el-input-number v-model="customForm.elapsedMs" :min="0" :max="65535" style="width: 110px" /></el-form-item>
+            </template>
+            <el-form-item v-if="customMeta.grp === 'it' || customMeta.grp === 'ei'" :label="customMeta.grp === 'ei' ? 'COI(Hex)' : 'BCR标志'"><el-input v-model="customForm.qualifierHex" class="mono" style="width: 90px" /></el-form-item>
+            <el-form-item v-if="customForm.typeId !== 21 && customMeta.grp !== 'ei' && customMeta.grp !== 'it'" label="品质(Hex)"><el-input v-model="customForm.qualityHex" class="mono" style="width: 80px" /></el-form-item>
+            <el-form-item><el-button type="primary" :icon="Promotion" @click="onSendCustomASDU">发送 ASDU</el-button></el-form-item>
+          </el-form>
+        </div>
+
+        <div class="section-card" style="margin-bottom: 0">
+          <div class="section-title">主站下发的参数表（P_ME_NA/NB/NC_1 与 P_AC_NA_1 激活状态）</div>
+          <el-table :data="loadedParams" border stripe size="small" empty-text="暂未收到主站下发的 P_ME_* 参数">
+            <el-table-column prop="ca" label="CA" width="60" align="center" class-name="mono" />
+            <el-table-column prop="ioa" label="IOA" width="82" align="right" class-name="mono" />
+            <el-table-column prop="typeName" label="类型" min-width="160" class-name="mono" />
+            <el-table-column prop="kpa" label="KPA" width="60" align="center" class-name="mono" />
+            <el-table-column label="QPM" width="76" align="center" class-name="mono">
+              <template #default="{ row }">0x{{ hexPad(row.qpm, 2) }}</template>
+            </el-table-column>
+            <el-table-column label="参数值" width="110" align="right" class-name="mono">
+              <template #default="{ row }">{{ row.typeId === 111 ? row.intVal : Number(row.floatVal ?? 0).toFixed(4) }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="90" align="center">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.active ? 'success' : 'warning'">{{ row.active ? '已激活' : '待激活' }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="qpa" label="QPA" width="60" align="center" class-name="mono" />
+            <el-table-column prop="updatedAt" label="更新时间" width="92" class-name="mono" />
+          </el-table>
+        </div>
+      </div>
+    </el-tab-pane>
   </el-tabs>
 
   <el-dialog v-model="pointDlg" title="编辑 IEC 104 点位" width="480px">
@@ -614,6 +856,10 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
         </el-select>
       </el-form-item>
       <el-form-item label="名称"><el-input v-model="pointForm.name" /></el-form-item>
+      <el-form-item label="召唤组别">
+        <el-input-number v-model="pointForm.group" :min="0" :max="16" style="width: 120px" />
+        <span class="muted" style="margin-left: 8px; font-size: 12px">0=仅总召(QOI=20)；1~16=响应组召</span>
+      </el-form-item>
       <el-form-item v-if="pointForm.kind === 'sp'" label="当前状态"><el-switch v-model="pointForm.boolVal" active-text="合(1)" inactive-text="分(0)" /></el-form-item>
       <el-form-item v-else-if="pointForm.kind === 'dp'" label="双点状态">
         <el-select v-model="pointForm.dpi" style="width: 100%">
@@ -623,12 +869,26 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
           <el-option :value="3" label="3 — 中间" />
         </el-select>
       </el-form-item>
-      <el-form-item v-else-if="pointForm.kind === 'me_sva' || pointForm.kind === 'it'" label="整数值">
-        <el-input-number v-model="pointForm.intVal" style="width: 100%" />
-      </el-form-item>
+      <template v-else-if="pointForm.kind === 'st'">
+        <el-form-item label="步位置(-64..63)"><el-input-number v-model="pointForm.stepVal" :min="-64" :max="63" style="width: 100%" /></el-form-item>
+        <el-form-item label="瞬态位 (T)"><el-switch v-model="pointForm.boolVal" /></el-form-item>
+      </template>
+      <template v-else-if="pointForm.kind === 'bo' || pointForm.kind === 'ps'">
+        <el-form-item :label="pointForm.kind === 'ps' ? 'STn (16位Hex)' : '比特串 (Hex)'"><el-input v-model="pointForm.uintHex" class="mono" /></el-form-item>
+        <el-form-item v-if="pointForm.kind === 'ps'" label="CDn (16位Hex)"><el-input v-model="pointForm.cdnHex" class="mono" /></el-form-item>
+      </template>
+      <template v-else-if="pointForm.kind.startsWith('ep_')">
+        <el-form-item label="事件/状态(Hex)"><el-input v-model="pointForm.qualifierHex" class="mono" /></el-form-item>
+        <el-form-item label="动作时间(ms)"><el-input-number v-model="pointForm.elapsedMs" :min="0" :max="65535" style="width: 100%" /></el-form-item>
+      </template>
+      <template v-else-if="pointForm.kind === 'me_sva' || pointForm.kind === 'it'">
+        <el-form-item label="整数值"><el-input-number v-model="pointForm.intVal" style="width: 100%" /></el-form-item>
+        <el-form-item v-if="pointForm.kind === 'it'" label="BCR标志(Hex)"><el-input v-model="pointForm.qualifierHex" class="mono" /></el-form-item>
+      </template>
       <el-form-item v-else label="浮点值">
         <el-input-number v-model="pointForm.floatVal" :precision="4" :step="0.1" style="width: 100%" />
       </el-form-item>
+      <el-form-item label="品质字节"><el-input-number v-model="pointForm.quality" :min="0" :max="255" style="width: 120px" /></el-form-item>
       <el-form-item label="允许遥控设点"><el-switch v-model="pointForm.writable" /></el-form-item>
       <el-form-item label="说明"><el-input v-model="pointForm.description" /></el-form-item>
     </el-form>
