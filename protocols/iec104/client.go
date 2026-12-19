@@ -787,8 +787,9 @@ func (c *Client) handleIncomingASDU(raw []byte, p AppParams) {
 		c.ptDirty.Store(true)
 	}
 
-	// Record spontaneous updates, SOEs, init-end, and command confirmations.
-	if asdu.COT == COTSpontaneous || asdu.COT == COTInitialized || asdu.COT == COTActivationCon ||
+	// Record spontaneous updates, remote/local command feedback, SOEs, init-end, and command confirmations.
+	if asdu.COT == COTSpontaneous || asdu.COT == COTReturnRemote || asdu.COT == COTReturnLocal ||
+		asdu.COT == COTInitialized || asdu.COT == COTActivationCon ||
 		asdu.COT == COTActTerm || asdu.COT == COTDeactCon || asdu.Negative || asdu.COT >= 44 {
 		c.evtMu.Lock()
 		objs := asdu.Objects

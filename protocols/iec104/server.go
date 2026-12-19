@@ -41,8 +41,9 @@ type ServerConfig struct {
 	T1                 int       `json:"t1"`
 	T2                 int       `json:"t2"`
 	T3                 int       `json:"t3"`
-	SendInitEnd        bool      `json:"sendInitEnd"` // Emit M_EI_NA_1 after STARTDT con
-	UseTimeTagOnGI     bool      `json:"useTimeTagOnGi"`
+	SendInitEnd        bool      `json:"sendInitEnd"`       // Emit M_EI_NA_1 after STARTDT con
+	UseTimeTagOnGI     bool      `json:"useTimeTagOnGi"`    // Non-standard override: emit CP56 tags during GI
+	AllowIEC101Legacy  bool      `json:"allowIec101Legacy"` // Allow IEC 101-only CP24 / T104 / T106 types (default false per IEC 104)
 	AppParams          AppParams `json:"appParams"`
 	IPWhitelistEnabled bool      `json:"ipWhitelistEnabled"`
 	IPWhitelist        []string  `json:"ipWhitelist"`
@@ -625,6 +626,9 @@ func (s *Server) PushPointWithMode(ca uint16, ioa uint32, mode string) (int, err
 		return 0, fmt.Errorf("点位 CA=%d IOA=%d 不存在", ca, ioa)
 	}
 	cfg := s.GetConfig()
+	if mode == "cp24" && !cfg.AllowIEC101Legacy {
+		return 0, errors.New("IEC 60870-5-104 规范禁止 CP24Time2a 短时标；如需测试请在服务配置中开启“兼容 IEC 101 遗留类型”")
+	}
 	rawASDU, err := EncodeASDU(ASDU{
 		TypeID:  p.monitorTypeIDForMode(mode),
 		COT:     COTSpontaneous,
@@ -653,6 +657,9 @@ func (s *Server) PushCustomASDU(ca uint16, typeID uint8, cot uint8, obj InfoObje
 	}
 	if obj.HasTime && obj.TimeMs <= 0 {
 		obj.TimeMs = time.Now().UnixMilli()
+	}
+	if !cfg.AllowIEC101Legacy && typeIDTimeMode(typeID) == "cp24" {
+		return 0, fmt.Errorf("IEC 60870-5-104 规范禁止 T%d (CP24Time2a)；如需测试请在服务配置中开启“兼容 IEC 101 遗留类型”", typeID)
 	}
 	rawASDU, err := EncodeASDU(ASDU{
 		TypeID:  typeID,
@@ -1135,7 +1142,12 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 			if qoi >= 21 && p.Group != qoi-20 {
 				continue
 			}
-			mode := "default"
+			// Per IEC 60870-5-104 Interoperability pp. 10-11, station/group GI (COT=20..36)
+			// must only transmit non-time-tagged types (T1,3,5,7,9,11,13,20,21) unless non-standard override is enabled.
+			mode := "none"
+			if p.DefaultTypeID == M_ME_ND_1 {
+				mode = "nd"
+			}
 			if cfg.UseTimeTagOnGI {
 				mode = "cp56"
 			}
@@ -1198,6 +1210,8 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 				mode := "default"
 				if cfg.UseTimeTagOnGI {
 					mode = "cp56"
+				} else if !cfg.AllowIEC101Legacy && p.DefaultTypeID == M_IT_TA_1 {
+					mode = "none"
 				}
 				tid := p.monitorTypeIDForMode(mode)
 				if _, ok := groups[tid]; !ok {
@@ -1260,6 +1274,13 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 			sendConfirm(COTUnknownIOA, true, firstObj)
 			return
 		}
+		// Per IEC 60870-5-104 Interoperability pp. 10-11, counters (M_IT_*) and protection events (M_EP_*)
+		// do not permit COT=5 (read request).
+		if !p.isGIEligible() {
+			s.totalErr.Add(1)
+			sendConfirm(COTActivationCon, true, firstObj)
+			return
+		}
 		mode := "none"
 		if p.DefaultTypeID == M_ME_ND_1 {
 			mode = "nd"
@@ -1275,7 +1296,26 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 			_ = sc.sendI(s, b, stopCh)
 		}
 
-	case C_TS_NA_1, C_TS_TA_1:
+	case C_TS_NA_1:
+		if !cfg.AllowIEC101Legacy {
+			s.totalErr.Add(1)
+			sendConfirm(COTUnknownTypeID, true, firstObj)
+			return
+		}
+		if rejectBroadcast() {
+			return
+		}
+		if asdu.COT != COTActivation {
+			s.totalErr.Add(1)
+			sendConfirm(COTUnknownCOT, true, firstObj)
+			return
+		}
+		if !requireIOAZero() {
+			return
+		}
+		sendConfirm(COTActivationCon, false, firstObj)
+
+	case C_TS_TA_1:
 		if rejectBroadcast() {
 			return
 		}
@@ -1315,6 +1355,11 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 		s.handleControl(sc, asdu, firstObj, cfg, stopCh)
 
 	case C_CD_NA_1:
+		if !cfg.AllowIEC101Legacy {
+			s.totalErr.Add(1)
+			sendConfirm(COTUnknownTypeID, true, firstObj)
+			return
+		}
 		if rejectBroadcast() {
 			return
 		}
@@ -1370,9 +1415,20 @@ func (s *Server) handleParamASDU(sc *srvConn, asdu ASDU, obj InfoObject, cfg Ser
 			reply(COTUnknownCOT, true, obj)
 			return
 		}
-		if _, ok := s.store.Get(asdu.CA, obj.IOA); !ok {
+		pt, ok := s.store.Get(asdu.CA, obj.IOA)
+		if !ok {
 			s.totalErr.Add(1)
 			reply(COTUnknownIOA, true, obj)
+			return
+		}
+		expectedKind := map[uint8]string{
+			P_ME_NA_1: "me_nva",
+			P_ME_NB_1: "me_sva",
+			P_ME_NC_1: "me_short",
+		}[asdu.TypeID]
+		if pt.Kind != expectedKind {
+			s.totalErr.Add(1)
+			reply(COTActivationCon, true, obj)
 			return
 		}
 		kpa := obj.Qualifier & 0x3F
@@ -1724,7 +1780,9 @@ func (s *Server) handleControl(sc *srvConn, asdu ASDU, obj InfoObject, cfg Serve
 			_ = sc.sendI(s, b, stopCh)
 		}
 	}
-	if asdu.COT != COTActivation && asdu.COT != COTDeactivation {
+	// C_BO_NA_1 / C_BO_TA_1 do not allow COT=8/9 per IEC 60870-5-104 Interoperability p. 11.
+	isBitstringCmd := asdu.TypeID == C_BO_NA_1 || asdu.TypeID == C_BO_TA_1
+	if asdu.COT != COTActivation && (isBitstringCmd || asdu.COT != COTDeactivation) {
 		s.totalErr.Add(1)
 		reply(COTUnknownCOT, true)
 		return
@@ -1736,6 +1794,20 @@ func (s *Server) handleControl(sc *srvConn, asdu ASDU, obj InfoObject, cfg Serve
 		return
 	}
 	if !p.Writable {
+		s.totalErr.Add(1)
+		reply(COTActivationCon, true)
+		return
+	}
+	expectedKind := map[uint8]string{
+		C_SC_NA_1: "sp", C_SC_TA_1: "sp",
+		C_DC_NA_1: "dp", C_DC_TA_1: "dp",
+		C_RC_NA_1: "st", C_RC_TA_1: "st",
+		C_BO_NA_1: "bo", C_BO_TA_1: "bo",
+		C_SE_NA_1: "me_nva", C_SE_TA_1: "me_nva",
+		C_SE_NB_1: "me_sva", C_SE_TB_1: "me_sva",
+		C_SE_NC_1: "me_short", C_SE_TC_1: "me_short",
+	}[asdu.TypeID]
+	if p.Kind != expectedKind {
 		s.totalErr.Add(1)
 		reply(COTActivationCon, true)
 		return
@@ -1812,10 +1884,15 @@ func (s *Server) handleControl(sc *srvConn, asdu ASDU, obj InfoObject, cfg Serve
 	s.dataDirty.Store(true)
 	reply(COTActivationCon, false)
 
-	// Emit spontaneous update with CP56Time2a timestamp.
+	// Emit feedback monitor update: COT=11 (return info caused by remote cmd) for M_SP/M_DP/M_ST,
+	// COT=3 (spontaneous) for M_BO/M_ME per IEC 60870-5-104 Interoperability pp. 10-11.
+	fbCOT := COTSpontaneous
+	if updated.Kind == "sp" || updated.Kind == "dp" || updated.Kind == "st" {
+		fbCOT = COTReturnRemote
+	}
 	if spont, err := EncodeASDU(ASDU{
 		TypeID:  updated.monitorTypeID(true),
-		COT:     COTSpontaneous,
+		COT:     fbCOT,
 		OA:      cfg.AppParams.OA,
 		CA:      updated.CA,
 		Objects: []InfoObject{updated.toInfoObject(true)},

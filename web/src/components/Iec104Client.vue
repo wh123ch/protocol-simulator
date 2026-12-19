@@ -428,7 +428,7 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
     <el-tab-pane label="遥控 / 遥调 / 参数 / 原始APDU" name="cmd">
       <div style="overflow: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 8px">
         <div class="section-card" style="margin-bottom: 0">
-          <div class="section-title">目标地址与模式（勾选 CP56 时标自动切换 T45~51 → T58~64）</div>
+          <div class="section-title">目标地址与模式（规范规定无时标 T45~51 与带时标 T58~64 二选一；C_BO 不支持 COT=8）</div>
           <el-form inline label-width="80px">
             <el-form-item label="公共地址CA"><el-input-number v-model="cmdForm.ca" :min="1" :max="65534" style="width: 110px" /></el-form-item>
             <el-form-item label="信息体IOA"><el-input-number v-model="cmdForm.ioa" :min="0" :max="16777215" style="width: 130px" /></el-form-item>
@@ -559,8 +559,8 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
           <el-form inline label-width="64px" style="margin-top: 6px">
             <el-form-item label="TSC Hex"><el-input v-model="cmdForm.tscHex" class="mono" style="width: 90px" /></el-form-item>
             <el-form-item>
-              <el-button @click="onTestCmd">测试 (T104)</el-button>
-              <el-button @click="onTestCmdTime">带时标测试 (T107)</el-button>
+              <el-button @click="onTestCmd">测试 T104 [101遗留]</el-button>
+              <el-button type="primary" @click="onTestCmdTime">带时标测试 (T107)</el-button>
             </el-form-item>
             <el-form-item label="QRP">
               <el-select v-model="cmdForm.qrp" style="width: 110px">
@@ -571,7 +571,7 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
             </el-form-item>
             <el-form-item label="延时ms">
               <el-input-number v-model="cmdForm.delayMs" :min="0" :max="65535" style="width: 100px" />
-              <el-button style="margin-left: 6px" @click="onDelayAcq">延时获得 (T106)</el-button>
+              <el-button style="margin-left: 6px" @click="onDelayAcq">延时 T106 [101遗留]</el-button>
             </el-form-item>
             <el-form-item label="日志NOF">
               <el-input-number v-model="cmdForm.logNof" :min="1" :max="65535" style="width: 96px" />

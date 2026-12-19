@@ -30,40 +30,56 @@ const KIND_OPTIONS = [
 ]
 
 const CUSTOM_ASDU_TYPES = [
-  { value: 1, label: 'T1 M_SP_NA_1 (单点无时标)', grp: 'sp' },
-  { value: 2, label: 'T2 M_SP_TA_1 (单点 CP24)', grp: 'sp', time: 'cp24' },
-  { value: 30, label: 'T30 M_SP_TB_1 (单点 CP56)', grp: 'sp', time: 'cp56' },
-  { value: 3, label: 'T3 M_DP_NA_1 (双点无时标)', grp: 'dp' },
-  { value: 4, label: 'T4 M_DP_TA_1 (双点 CP24)', grp: 'dp', time: 'cp24' },
-  { value: 31, label: 'T31 M_DP_TB_1 (双点 CP56)', grp: 'dp', time: 'cp56' },
-  { value: 5, label: 'T5 M_ST_NA_1 (步位置无时标)', grp: 'st' },
-  { value: 6, label: 'T6 M_ST_TA_1 (步位置 CP24)', grp: 'st', time: 'cp24' },
-  { value: 32, label: 'T32 M_ST_TB_1 (步位置 CP56)', grp: 'st', time: 'cp56' },
-  { value: 7, label: 'T7 M_BO_NA_1 (比特串无时标)', grp: 'bo' },
-  { value: 8, label: 'T8 M_BO_TA_1 (比特串 CP24)', grp: 'bo', time: 'cp24' },
-  { value: 33, label: 'T33 M_BO_TB_1 (比特串 CP56)', grp: 'bo', time: 'cp56' },
-  { value: 20, label: 'T20 M_PS_NA_1 (成组单点 SCD)', grp: 'ps' },
-  { value: 9, label: 'T9 M_ME_NA_1 (归一化无时标)', grp: 'float' },
-  { value: 10, label: 'T10 M_ME_TA_1 (归一化 CP24)', grp: 'float', time: 'cp24' },
-  { value: 21, label: 'T21 M_ME_ND_1 (无品质归一化)', grp: 'float' },
-  { value: 34, label: 'T34 M_ME_TD_1 (归一化 CP56)', grp: 'float', time: 'cp56' },
-  { value: 11, label: 'T11 M_ME_NB_1 (标度化无时标)', grp: 'int' },
-  { value: 12, label: 'T12 M_ME_TB_1 (标度化 CP24)', grp: 'int', time: 'cp24' },
-  { value: 35, label: 'T35 M_ME_TE_1 (标度化 CP56)', grp: 'int', time: 'cp56' },
-  { value: 13, label: 'T13 M_ME_NC_1 (短浮点无时标)', grp: 'float' },
-  { value: 14, label: 'T14 M_ME_TC_1 (短浮点 CP24)', grp: 'float', time: 'cp24' },
-  { value: 36, label: 'T36 M_ME_TF_1 (短浮点 CP56)', grp: 'float', time: 'cp56' },
-  { value: 15, label: 'T15 M_IT_NA_1 (累计量无时标)', grp: 'it' },
-  { value: 16, label: 'T16 M_IT_TA_1 (累计量 CP24)', grp: 'it', time: 'cp24' },
-  { value: 37, label: 'T37 M_IT_TB_1 (累计量 CP56)', grp: 'it', time: 'cp56' },
-  { value: 17, label: 'T17 M_EP_TA_1 (保护事件 CP24)', grp: 'ep', time: 'cp24' },
-  { value: 18, label: 'T18 M_EP_TB_1 (保护启动 CP24)', grp: 'ep', time: 'cp24' },
-  { value: 19, label: 'T19 M_EP_TC_1 (保护出口 CP24)', grp: 'ep', time: 'cp24' },
-  { value: 38, label: 'T38 M_EP_TD_1 (保护事件 CP56)', grp: 'ep', time: 'cp56' },
-  { value: 39, label: 'T39 M_EP_TE_1 (保护启动 CP56)', grp: 'ep', time: 'cp56' },
-  { value: 40, label: 'T40 M_EP_TF_1 (保护出口 CP56)', grp: 'ep', time: 'cp56' },
-  { value: 70, label: 'T70 M_EI_NA_1 (初始化结束)', grp: 'ei' },
+  { value: 1, label: 'T1 M_SP_NA_1 (单点无时标)', grp: 'sp', cots: [2, 3, 5, 11, 12, 20] },
+  { value: 2, label: 'T2 M_SP_TA_1 [101遗留/104禁用]', grp: 'sp', time: 'cp24', legacy: true, cots: [3, 5, 11, 12] },
+  { value: 30, label: 'T30 M_SP_TB_1 (单点 CP56)', grp: 'sp', time: 'cp56', cots: [3, 5, 11, 12] },
+  { value: 3, label: 'T3 M_DP_NA_1 (双点无时标)', grp: 'dp', cots: [2, 3, 5, 11, 12, 20] },
+  { value: 4, label: 'T4 M_DP_TA_1 [101遗留/104禁用]', grp: 'dp', time: 'cp24', legacy: true, cots: [3, 5, 11, 12] },
+  { value: 31, label: 'T31 M_DP_TB_1 (双点 CP56)', grp: 'dp', time: 'cp56', cots: [3, 5, 11, 12] },
+  { value: 5, label: 'T5 M_ST_NA_1 (步位置无时标)', grp: 'st', cots: [2, 3, 5, 11, 12, 20] },
+  { value: 6, label: 'T6 M_ST_TA_1 [101遗留/104禁用]', grp: 'st', time: 'cp24', legacy: true, cots: [3, 5, 11, 12] },
+  { value: 32, label: 'T32 M_ST_TB_1 (步位置 CP56)', grp: 'st', time: 'cp56', cots: [3, 5, 11, 12] },
+  { value: 7, label: 'T7 M_BO_NA_1 (比特串无时标)', grp: 'bo', cots: [2, 3, 5, 20] },
+  { value: 8, label: 'T8 M_BO_TA_1 [101遗留/104禁用]', grp: 'bo', time: 'cp24', legacy: true, cots: [3, 5] },
+  { value: 33, label: 'T33 M_BO_TB_1 (比特串 CP56)', grp: 'bo', time: 'cp56', cots: [3, 5] },
+  { value: 20, label: 'T20 M_PS_NA_1 (成组单点 SCD)', grp: 'ps', cots: [2, 3, 5, 20] },
+  { value: 9, label: 'T9 M_ME_NA_1 (归一化无时标)', grp: 'float', cots: [1, 2, 3, 5, 20] },
+  { value: 10, label: 'T10 M_ME_TA_1 [101遗留/104禁用]', grp: 'float', time: 'cp24', legacy: true, cots: [3, 5] },
+  { value: 21, label: 'T21 M_ME_ND_1 (无品质归一化)', grp: 'float', cots: [1, 2, 3, 5, 20] },
+  { value: 34, label: 'T34 M_ME_TD_1 (归一化 CP56)', grp: 'float', time: 'cp56', cots: [3, 5] },
+  { value: 11, label: 'T11 M_ME_NB_1 (标度化无时标)', grp: 'int', cots: [1, 2, 3, 5, 20] },
+  { value: 12, label: 'T12 M_ME_TB_1 [101遗留/104禁用]', grp: 'int', time: 'cp24', legacy: true, cots: [3, 5] },
+  { value: 35, label: 'T35 M_ME_TE_1 (标度化 CP56)', grp: 'int', time: 'cp56', cots: [3, 5] },
+  { value: 13, label: 'T13 M_ME_NC_1 (短浮点无时标)', grp: 'float', cots: [1, 2, 3, 5, 20] },
+  { value: 14, label: 'T14 M_ME_TC_1 [101遗留/104禁用]', grp: 'float', time: 'cp24', legacy: true, cots: [3, 5] },
+  { value: 36, label: 'T36 M_ME_TF_1 (短浮点 CP56)', grp: 'float', time: 'cp56', cots: [3, 5] },
+  { value: 15, label: 'T15 M_IT_NA_1 (累计量无时标)', grp: 'it', cots: [3, 37, 38, 39, 40, 41] },
+  { value: 16, label: 'T16 M_IT_TA_1 [101遗留/104禁用]', grp: 'it', time: 'cp24', legacy: true, cots: [3, 37] },
+  { value: 37, label: 'T37 M_IT_TB_1 (累计量 CP56)', grp: 'it', time: 'cp56', cots: [3, 37, 38, 39, 40, 41] },
+  { value: 17, label: 'T17 M_EP_TA_1 [101遗留/104禁用]', grp: 'ep', time: 'cp24', legacy: true, cots: [3] },
+  { value: 18, label: 'T18 M_EP_TB_1 [101遗留/104禁用]', grp: 'ep', time: 'cp24', legacy: true, cots: [3] },
+  { value: 19, label: 'T19 M_EP_TC_1 [101遗留/104禁用]', grp: 'ep', time: 'cp24', legacy: true, cots: [3] },
+  { value: 38, label: 'T38 M_EP_TD_1 (保护事件 CP56)', grp: 'ep', time: 'cp56', cots: [3] },
+  { value: 39, label: 'T39 M_EP_TE_1 (保护启动 CP56)', grp: 'ep', time: 'cp56', cots: [3] },
+  { value: 40, label: 'T40 M_EP_TF_1 (保护出口 CP56)', grp: 'ep', time: 'cp56', cots: [3] },
+  { value: 70, label: 'T70 M_EI_NA_1 (初始化结束)', grp: 'ei', cots: [4] },
 ]
+
+const COT_LABEL_MAP = {
+  1: '1 周期/循环',
+  2: '2 背景扫描',
+  3: '3 突发/SOE',
+  4: '4 初始化',
+  5: '5 被请求',
+  11: '11 远方命令反馈',
+  12: '12 当地命令反馈',
+  20: '20 站召唤',
+  37: '37 计数总召',
+  38: '38 计数第1组',
+  39: '39 计数第2组',
+  40: '40 计数第3组',
+  41: '41 计数第4组',
+}
 
 const config = reactive({
   host: '0.0.0.0',
@@ -78,6 +94,7 @@ const config = reactive({
   t3: 20,
   sendInitEnd: true,
   useTimeTagOnGi: false,
+  allowIec101Legacy: false,
   appParams: { sizeCot: 2, sizeCa: 2, sizeIoa: 3, oa: 0 },
   ipWhitelistEnabled: false,
   ipWhitelist: ['127.0.0.1', '::1'],
@@ -193,9 +210,14 @@ const DEFAULT_TYPE_OPTIONS = {
   ],
 }
 
-const defaultTypeOptions = computed(() => DEFAULT_TYPE_OPTIONS[pointForm.kind] || [])
-function onPointKindChange() {
+const defaultTypeOptions = computed(() => {
   const opts = DEFAULT_TYPE_OPTIONS[pointForm.kind] || []
+  if (config.allowIec101Legacy) return opts
+  const legacySet = new Set([2, 4, 6, 8, 10, 12, 14, 16, 17, 18, 19])
+  return opts.filter((o) => !legacySet.has(o.value))
+})
+function onPointKindChange() {
+  const opts = defaultTypeOptions.value
   pointForm.defaultTypeId = opts.length > 0 ? opts[0].value : 0
 }
 
@@ -217,6 +239,16 @@ const customForm = reactive({
 })
 
 const customMeta = computed(() => CUSTOM_ASDU_TYPES.find((t) => t.value === customForm.typeId) || CUSTOM_ASDU_TYPES[0])
+const visibleCustomTypes = computed(() =>
+  config.allowIec101Legacy ? CUSTOM_ASDU_TYPES : CUSTOM_ASDU_TYPES.filter((t) => !t.legacy),
+)
+const allowedCustomCots = computed(() => (customMeta.value.cots || [3]).map((v) => ({ value: v, label: COT_LABEL_MAP[v] || String(v) })))
+function onCustomTypeChange() {
+  const cots = customMeta.value.cots || [3]
+  if (!cots.includes(customForm.cot)) {
+    customForm.cot = cots.includes(3) ? 3 : cots[0]
+  }
+}
 
 function parseHexU32(s) {
   const clean = String(s || '').replace(/^0x/i, '').replace(/[^0-9a-fA-F]/g, '')
@@ -668,7 +700,7 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
                     <el-dropdown-menu>
                       <el-dropdown-item command="default">按默认 TypeID 上送</el-dropdown-item>
                       <el-dropdown-item v-if="!row.kind.startsWith('ep_')" command="none">无时标上送</el-dropdown-item>
-                      <el-dropdown-item v-if="row.kind !== 'ps'" command="cp24">CP24 短时标上送</el-dropdown-item>
+                      <el-dropdown-item v-if="config.allowIec101Legacy && row.kind !== 'ps'" command="cp24">CP24 短时标 [101遗留]</el-dropdown-item>
                       <el-dropdown-item v-if="row.kind !== 'ps'" command="cp56">CP56 长时标上送</el-dropdown-item>
                       <el-dropdown-item v-if="row.kind === 'me_nva'" command="nd">M_ME_ND_1 (T21 无品质)</el-dropdown-item>
                     </el-dropdown-menu>
@@ -758,10 +790,12 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
               <el-col :span="8"><el-form-item label="COT 字节"><el-select v-model="config.appParams.sizeCot" style="width: 90px"><el-option :value="1" label="1" /><el-option :value="2" label="2" /></el-select></el-form-item></el-col>
               <el-col :span="8"><el-form-item label="CA 字节"><el-select v-model="config.appParams.sizeCa" style="width: 90px"><el-option :value="1" label="1" /><el-option :value="2" label="2" /></el-select></el-form-item></el-col>
               <el-col :span="8"><el-form-item label="IOA 字节"><el-select v-model="config.appParams.sizeIoa" style="width: 90px"><el-option :value="1" label="1" /><el-option :value="2" label="2" /><el-option :value="3" label="3" /></el-select></el-form-item></el-col>
+              <el-col :span="24"><span class="muted" style="font-size: 11px">提示：IEC 60870-5-104 规范固定 COT=2、CA=2、IOA=3；其余长度仅用于 IEC 101 兼容调试。</span></el-col>
               <el-col :span="12"><el-form-item label="应答延时 (ms)"><el-input-number v-model="config.responseDelayMs" :min="0" :max="30000" :step="50" /></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="严格校验 CA"><el-switch v-model="config.strictCa" active-text="未知返回 COT=46" /></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="启动发 M_EI_NA_1"><el-switch v-model="config.sendInitEnd" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="总召带 CP56 时标"><el-switch v-model="config.useTimeTagOnGi" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="总召带时标(非标)"><el-switch v-model="config.useTimeTagOnGi" active-text="偏离104规范" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="兼容101遗留类型"><el-switch v-model="config.allowIec101Legacy" active-text="CP24/T104/T106" /></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="允许文件写删"><el-switch v-model="config.allowFileWrite" active-text="允许上传/删除" /></el-form-item></el-col>
             </el-row>
             <el-form-item label="IP 访问控制白名单">
@@ -854,22 +888,16 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
     <el-tab-pane :label="`扩展 ASDU 与参数 (${loadedParams.length})`" name="custom">
       <div style="overflow: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 8px">
         <div class="section-card" style="margin-bottom: 0">
-          <div class="section-title">按 TypeID 发送测试 / 突发 ASDU（覆盖 T1~T21、T30~T40、T70）</div>
+          <div class="section-title">按 TypeID 发送测试 / 突发 ASDU（默认仅显示 IEC 104 合法监视/保护/初始化类型，按规范限制合法 COT）</div>
           <el-form inline label-width="76px">
             <el-form-item label="TypeID">
-              <el-select v-model="customForm.typeId" style="width: 265px" filterable>
-                <el-option v-for="t in CUSTOM_ASDU_TYPES" :key="t.value" :value="t.value" :label="t.label" />
+              <el-select v-model="customForm.typeId" style="width: 265px" filterable @change="onCustomTypeChange">
+                <el-option v-for="t in visibleCustomTypes" :key="t.value" :value="t.value" :label="t.label" />
               </el-select>
             </el-form-item>
             <el-form-item label="COT">
-              <el-select v-model="customForm.cot" style="width: 150px">
-                <el-option :value="1" label="1 周期" />
-                <el-option :value="2" label="2 背景扫描" />
-                <el-option :value="3" label="3 突发/SOE" />
-                <el-option :value="4" label="4 初始化" />
-                <el-option :value="5" label="5 被请求" />
-                <el-option :value="20" label="20 站召唤" />
-                <el-option :value="37" label="37 计数总召" />
+              <el-select v-model="customForm.cot" style="width: 165px">
+                <el-option v-for="c in allowedCustomCots" :key="c.value" :value="c.value" :label="c.label" />
               </el-select>
             </el-form-item>
             <el-form-item label="CA"><el-input-number v-model="customForm.ca" :min="1" :max="65534" style="width: 100px" /></el-form-item>

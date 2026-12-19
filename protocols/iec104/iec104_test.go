@@ -285,8 +285,8 @@ func TestIEC104ConfigFileAutoGenerateAndReload(t *testing.T) {
 	if got.Config.Port != 12404 || got.Config.CommonAddress != 7 || got.Config.K != 10 || got.Config.W != 6 {
 		t.Fatalf("unexpected reloaded IEC 104 config: %+v", got.Config)
 	}
-	if len(got.Points) != 33 {
-		t.Fatalf("expected 33 demo points reloaded, got %d", len(got.Points))
+	if len(got.Points) != 22 {
+		t.Fatalf("expected 22 IEC 104 demo points reloaded, got %d", len(got.Points))
 	}
 	seen := make(map[uint8]bool)
 	for _, pt := range got.Points {
@@ -294,9 +294,14 @@ func TestIEC104ConfigFileAutoGenerateAndReload(t *testing.T) {
 			seen[pt.DefaultTypeID] = true
 		}
 	}
-	for _, want := range []uint8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40} {
+	for _, want := range []uint8{1, 3, 5, 7, 9, 11, 13, 15, 20, 21, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40} {
 		if !seen[want] {
-			t.Fatalf("default demo points missing monitor/protection TypeID T%d", want)
+			t.Fatalf("default demo points missing IEC 104 permitted TypeID T%d", want)
+		}
+	}
+	for _, forbidden := range []uint8{2, 4, 6, 8, 10, 12, 14, 16, 17, 18, 19} {
+		if seen[forbidden] {
+			t.Fatalf("default demo points must not contain forbidden CP24Time2a TypeID T%d", forbidden)
 		}
 	}
 }
@@ -587,25 +592,74 @@ func TestIEC104SpecComplianceEndToEnd(t *testing.T) {
 	if _, err := cli.ActivateParameter(1, 16386, 3, false); err != nil {
 		t.Fatal(err)
 	}
-	// C_CD_NA_1, C_TS_TA_1, F_SC_NB_1 (NOF=1 exists, NOF=999 missing).
+	// Strict IEC 104 GI must return ONLY non-time-tagged types (T1,3,5,7,9,11,13,20,21), never T30..T36 or CP24.
+	if _, err := cli.GeneralInterrogation(1, 20); err != nil {
+		t.Fatal(err)
+	}
+	// C_RD_NA_1 on counter (IOA=25601) must be rejected (M_IT_* does not allow COT=5).
+	if _, err := cli.ReadPoint(1, 25601); err != nil {
+		t.Fatal(err)
+	}
+	// C_SC_NA_1 on float point (IOA=16386) must be rejected (type mismatch -> neg COT=7).
+	if _, err := cli.SendSingleCommandEx(1, 16386, true, false, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	// C_BO_NA_1 with COT=8 (DEACT) must be rejected with COT=45.
+	if _, err := cli.SendDeactivateCommand(1, 301, C_BO_NA_1, false, 0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	// T104 and T106 must be rejected with COT=44 in strict IEC 104 mode.
+	if _, err := cli.TestCommand(1, 0x55AA); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := cli.SendDelayAcquisition(1, 250); err != nil {
 		t.Fatal(err)
 	}
+	// C_TS_TA_1 (T107) must succeed in strict IEC 104 mode.
 	if _, err := cli.TestCommandWithTime(1, 0xABCD, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
+	// Valid C_SC_NA_1 on IOA=1 must produce remote-command return info with COT=11.
+	if _, err := cli.SendSingleCommandEx(1, 1, false, false, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	// QueryLog F_SC_NB_1 (NOF=1 exists, NOF=999 missing).
 	if _, err := cli.QueryLog(1, 1, time.Now().Add(-time.Hour).UnixMilli(), time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := cli.QueryLog(1, 999, time.Now().Add(-time.Hour).UnixMilli(), time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	// PushCustomASDU for M_EP_TD_1 (38).
+	// PushCustomASDU for M_EP_TD_1 (38) works; CP24 M_SP_TA_1 (2) rejected in strict mode.
+	if _, err := srv.PushCustomASDU(1, M_SP_TA_1, COTSpontaneous, InfoObject{IOA: 1, BoolVal: true, HasTime: true}); err == nil {
+		t.Fatalf("expected PushCustomASDU to reject CP24 T2 when allowIec101Legacy=false")
+	}
 	if sent, err := srv.PushCustomASDU(1, M_EP_TD_1, COTSpontaneous, InfoObject{IOA: 501, Qualifier: 2, ElapsedMs: 44, HasTime: true}); err != nil || sent != 1 {
 		t.Fatalf("PushCustomASDU failed: sent=%d err=%v", sent, err)
 	}
 
 	time.Sleep(500 * time.Millisecond)
+
+	// Confirm GI populated only non-time-tagged types (T1,3,5,7,9,11,13,20,21).
+	for _, pt := range cli.ListPoints() {
+		if pt.COT == COTInterrogated {
+			if pt.TypeID >= 30 && pt.TypeID <= 36 {
+				t.Fatalf("GI COT=20 must not emit time-tagged TypeID T%d (IOA=%d)", pt.TypeID, pt.IOA)
+			}
+			if pt.TypeID == 2 || pt.TypeID == 4 || pt.TypeID == 6 || pt.TypeID == 8 || pt.TypeID == 10 || pt.TypeID == 12 || pt.TypeID == 14 {
+				t.Fatalf("GI COT=20 must not emit CP24 TypeID T%d (IOA=%d)", pt.TypeID, pt.IOA)
+			}
+		}
+	}
+
+	// Enable IEC 101 legacy compatibility and verify C_CD_NA_1 now gets positive COT=7.
+	legCfg := srv.GetConfig()
+	legCfg.AllowIEC101Legacy = true
+	srv.ApplyConfig(legCfg)
+	if _, err := cli.SendDelayAcquisition(1, 333); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
 
 	if p, ok := store.Get(1, 201); !ok || p.StepVal != 5 {
 		t.Fatalf("expected IOA=201 stepVal=5 after two C_RC higher cmds, got %+v", p)
@@ -618,8 +672,11 @@ func TestIEC104SpecComplianceEndToEnd(t *testing.T) {
 		t.Fatalf("expected 1 activated parameter, got %+v", params)
 	}
 
-	var has45, has46, has47, hasDeact, hasLogReady, hasLogMiss, hasEP bool
+	var has44, has45, has46, has47, hasDeact, hasCOT11, hasCDPos, hasLogReady, hasLogMiss, hasEP bool
 	for _, ev := range cli.ListEvents() {
+		if ev.COT == COTUnknownTypeID && ev.Negative && (ev.TypeID == C_TS_NA_1 || ev.TypeID == C_CD_NA_1) {
+			has44 = true
+		}
 		if ev.COT == COTUnknownCOT && ev.Negative {
 			has45 = true
 		}
@@ -631,6 +688,12 @@ func TestIEC104SpecComplianceEndToEnd(t *testing.T) {
 		}
 		if ev.COT == COTDeactCon && !ev.Negative {
 			hasDeact = true
+		}
+		if ev.COT == COTReturnRemote && ev.IOA == 1 {
+			hasCOT11 = true
+		}
+		if ev.TypeID == C_CD_NA_1 && ev.COT == COTActivationCon && !ev.Negative {
+			hasCDPos = true
 		}
 		if ev.TypeID == F_FR_NA_1 && ev.Detail != "" {
 			if ev.COT == COTFileTransfer {
@@ -646,8 +709,8 @@ func TestIEC104SpecComplianceEndToEnd(t *testing.T) {
 			hasEP = true
 		}
 	}
-	if !has45 || !has46 || !has47 || !hasDeact || !hasLogReady || !hasLogMiss || !hasEP {
-		t.Fatalf("missing compliance events: cot45=%v cot46=%v cot47=%v deact=%v logReady=%v logMiss=%v ep=%v",
-			has45, has46, has47, hasDeact, hasLogReady, hasLogMiss, hasEP)
+	if !has44 || !has45 || !has46 || !has47 || !hasDeact || !hasCOT11 || !hasCDPos || !hasLogReady || !hasLogMiss || !hasEP {
+		t.Fatalf("missing compliance events: cot44=%v cot45=%v cot46=%v cot47=%v deact=%v cot11=%v cdPos=%v logReady=%v logMiss=%v ep=%v",
+			has44, has45, has46, has47, hasDeact, hasCOT11, hasCDPos, hasLogReady, hasLogMiss, hasEP)
 	}
 }
