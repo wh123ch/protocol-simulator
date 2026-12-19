@@ -1,8 +1,8 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh, Promotion, Search, Delete, Download, Upload, FolderOpened } from '@element-plus/icons-vue'
-import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
+import { Refresh, Promotion, Search, Delete, Download, Upload, FolderOpened, Plus } from '@element-plus/icons-vue'
+import { invoke, onEvent, pickOpenFile, pickSaveFile, saveTextFile, openTextFile, formatError } from '../api'
 
 const props = defineProps({
   running: Boolean,
@@ -63,6 +63,7 @@ const browsed = reactive({
 const selectedDomain = ref('__ALL__')
 const lastInfo = ref(null)
 const reports = ref([])
+const polls = ref([])
 
 // File services state
 const fileSpec = ref('')
@@ -170,6 +171,7 @@ async function loadSnapshot() {
     if (snap.config) Object.assign(config, snap.config)
     if (snap.status) Object.assign(status, snap.status)
     reports.value = Array.isArray(snap.reports) ? snap.reports : []
+    polls.value = Array.isArray(snap.polls) ? snap.polls : []
   } catch (e) {
     ElMessage.error(`加载 MMS 客户端状态失败: ${formatError(e)}`)
   }
@@ -323,6 +325,68 @@ async function onClearStats() {
   await invoke('clear_stats')
 }
 
+function addPollTask() {
+  polls.value.push({
+    id: `mms-poll-${Date.now()}`,
+    name: `轮询${polls.value.length + 1}`,
+    enabled: false,
+    isListName: false,
+    scope: 'domain',
+    domainId: 'IED1_MEAS',
+    itemId: 'MMXU1$MX$TotW$mag$f',
+    intervalMs: 1000,
+    okCount: 0,
+    errCount: 0,
+    lastLatencyMs: 0,
+    lastValue: '',
+    lastError: '',
+  })
+}
+
+async function savePolls() {
+  try {
+    const clean = polls.value.map((t) => ({
+      id: t.id,
+      name: t.name,
+      enabled: !!t.enabled,
+      isListName: !!t.isListName,
+      scope: t.scope || 'domain',
+      domainId: String(t.domainId || '').trim(),
+      itemId: String(t.itemId || '').trim(),
+      intervalMs: Number(t.intervalMs) || 1000,
+    }))
+    polls.value = (await invoke('set_polls', clean)) || []
+    ElMessage.success('MMS 轮询任务已保存并生效')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function setAllPolls(enabled) {
+  polls.value.forEach((t) => { t.enabled = enabled })
+  await savePolls()
+}
+
+async function exportPolls() {
+  const clean = polls.value.map(({ id, name, enabled, isListName, scope, domainId, itemId, intervalMs }) => ({
+    id, name, enabled, isListName, scope, domainId, itemId, intervalMs,
+  }))
+  const saved = await saveTextFile('mms-poll-tasks.json', JSON.stringify(clean, null, 2))
+  if (saved) ElMessage.success(`已导出到 ${saved}`)
+}
+
+async function importPolls() {
+  try {
+    const text = await openTextFile('导入 MMS 轮询任务 JSON', '*.json')
+    if (!text) return
+    const list = JSON.parse(text)
+    polls.value = (await invoke('set_polls', list)) || []
+    ElMessage.success('已导入 MMS 轮询任务')
+  } catch (e) {
+    ElMessage.error(`导入失败: ${formatError(e)}`)
+  }
+}
+
 async function onReconnect() {
   try {
     await invoke('reconnect')
@@ -446,6 +510,7 @@ onMounted(async () => {
   await loadSnapshot()
   unsubs.push(onEvent('mms:client_status', (st) => { if (st) Object.assign(status, st) }))
   unsubs.push(onEvent('mms:reports', (list) => { if (Array.isArray(list)) reports.value = list }))
+  unsubs.push(onEvent('mms:polls', (list) => { if (Array.isArray(list)) polls.value = list }))
   unsubs.push(onEvent('mms:file_progress', (p) => { if (p) fileProgress.value = p }))
 })
 onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
@@ -698,7 +763,69 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
       </div>
     </el-tab-pane>
 
-    <!-- Tab 4: Unsolicited Reports -->
+    <!-- Tab 4: Periodic Polling -->
+    <el-tab-pane :label="`周期轮询 (${polls.length})`" name="polls">
+      <div class="toolbar">
+        <div class="toolbar-group">
+          <el-button :icon="Plus" @click="addPollTask">新增任务</el-button>
+          <el-button type="primary" @click="savePolls">保存并生效</el-button>
+          <el-button @click="setAllPolls(true)">全部启用</el-button>
+          <el-button @click="setAllPolls(false)">全部暂停</el-button>
+        </div>
+        <div class="toolbar-group">
+          <el-button :icon="Upload" @click="importPolls">导入JSON</el-button>
+          <el-button :icon="Download" @click="exportPolls">导出JSON</el-button>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <el-table :data="polls" height="100%" border stripe size="small" empty-text="暂无轮询任务，可点击“新增任务”周期读取变量或数据集">
+          <el-table-column label="启用" width="56" align="center">
+            <template #default="{ row }"><el-switch v-model="row.enabled" @change="savePolls" /></template>
+          </el-table-column>
+          <el-table-column label="任务名" width="110">
+            <template #default="{ row }"><el-input v-model="row.name" /></template>
+          </el-table-column>
+          <el-table-column label="类型" width="90">
+            <template #default="{ row }">
+              <el-select v-model="row.isListName" style="width: 100%">
+                <el-option :value="false" label="变量" />
+                <el-option :value="true" label="数据集" />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="Domain" width="115">
+            <template #default="{ row }"><el-input v-model="row.domainId" placeholder="空=VMD" class="mono" /></template>
+          </el-table-column>
+          <el-table-column label="ItemID / 数据集名" min-width="190">
+            <template #default="{ row }"><el-input v-model="row.itemId" class="mono" /></template>
+          </el-table-column>
+          <el-table-column label="周期(ms)" width="90">
+            <template #default="{ row }"><el-input-number v-model="row.intervalMs" :min="100" :max="60000" :step="200" controls-position="right" style="width: 100%" /></template>
+          </el-table-column>
+          <el-table-column label="成功/错误" width="82" align="center" class-name="mono">
+            <template #default="{ row }">
+              <span style="color: var(--ok)">{{ row.okCount || 0 }}</span> / <span style="color: var(--err)">{{ row.errCount || 0 }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="延时" width="68" align="right" class-name="mono">
+            <template #default="{ row }">{{ row.lastLatencyMs ? `${row.lastLatencyMs.toFixed(1)}ms` : '-' }}</template>
+          </el-table-column>
+          <el-table-column label="最新值 / 错误" min-width="220" class-name="mono">
+            <template #default="{ row }">
+              <div style="white-space: normal; word-break: break-word; overflow-wrap: anywhere; line-height: 1.45">
+                <span v-if="row.lastError" style="color: var(--err)">{{ row.lastError }}</span>
+                <span v-else>{{ row.lastValue || '-' }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column width="46" align="center">
+            <template #default="{ $index }"><el-button :icon="Delete" type="danger" link @click="polls.splice($index, 1)" /></template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </el-tab-pane>
+
+    <!-- Tab 5: Unsolicited Reports -->
     <el-tab-pane :label="`主动报告接收 (${reports.length})`" name="reports">
       <div class="toolbar">
         <span class="muted">实时接收服务端推送的 MMS Unconfirmed InformationReport</span>

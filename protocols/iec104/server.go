@@ -1049,8 +1049,14 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 		sendConfirm(COTActivationCon, false, firstObj)
 		s.logSys(fmt.Sprintf("收到复位进程命令 QRP=%d (%s)", firstObj.Qualifier, sc.remoteAddr), false)
 
-	case C_SC_NA_1, C_SC_TA_1, C_DC_NA_1, C_DC_TA_1, C_RC_NA_1, C_SE_NA_1, C_SE_NB_1, C_SE_NC_1, C_SE_TC_1:
+	case C_SC_NA_1, C_SC_TA_1, C_DC_NA_1, C_DC_TA_1, C_RC_NA_1, C_RC_TA_1, C_SE_NA_1, C_SE_TA_1, C_SE_NB_1, C_SE_TB_1, C_SE_NC_1, C_SE_TC_1:
 		s.handleControl(sc, asdu, firstObj, cfg, stopCh)
+
+	case C_CD_NA_1:
+		sendConfirm(COTActivationCon, false, firstObj)
+
+	case P_ME_NA_1, P_ME_NB_1, P_ME_NC_1, P_AC_NA_1:
+		sendConfirm(COTActivationCon, false, firstObj)
 
 	case F_SC_NA_1, F_AF_NA_1, F_FR_NA_1, F_SR_NA_1, F_SG_NA_1, F_LS_NA_1:
 		s.handleFileASDU(sc, asdu, firstObj, cfg, stopCh)
@@ -1359,11 +1365,11 @@ func (s *Server) handleControl(sc *srvConn, asdu ASDU, obj InfoObject, cfg Serve
 		switch asdu.TypeID {
 		case C_SC_NA_1, C_SC_TA_1:
 			pt.BoolVal = obj.BoolVal
-		case C_DC_NA_1, C_DC_TA_1, C_RC_NA_1:
+		case C_DC_NA_1, C_DC_TA_1, C_RC_NA_1, C_RC_TA_1:
 			pt.DPI = obj.DPI
-		case C_SE_NA_1:
+		case C_SE_NA_1, C_SE_TA_1:
 			pt.FloatVal = obj.FloatVal
-		case C_SE_NB_1:
+		case C_SE_NB_1, C_SE_TB_1:
 			pt.IntVal = obj.IntVal
 		case C_SE_NC_1, C_SE_TC_1:
 			pt.FloatVal = obj.FloatVal

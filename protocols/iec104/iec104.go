@@ -22,11 +22,11 @@ type factory struct{}
 func (f *factory) Info() core.Info {
 	return core.Info{
 		ID:          ProtocolID,
-		Name:        "IEC 60870-5-104",
-		Description: "完整 APCI (I/S/U, t0/t1/t2/t3, k/w) 与常用遥信/遥测/遥脉/遥控/遥调/总召/对时 ASDU",
+		Name:        "IEC104",
+		Description: "完整 APCI (I/S/U, t0/t1/t2/t3, k/w) 与全系列常用 ASDU 及文件传输",
 		Roles:       []core.Role{core.RoleServer, core.RoleClient},
 		Available:   true,
-		Version:     "Ed.2 (2006)",
+		Version:     "IEC 60870-5-104",
 		DefaultPort: DefaultPort,
 	}
 }
@@ -446,7 +446,15 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 			"status": ci.client.Status(),
 			"points": ci.client.ListPoints(),
 			"events": ci.client.ListEvents(),
+			"polls":  ci.client.ListPolls(),
 		}, nil
+
+	case "set_polls":
+		var tasks []PollTask
+		if err := json.Unmarshal(params, &tasks); err != nil {
+			return nil, err
+		}
+		return ci.client.SetPolls(tasks), nil
 
 	case "start_dt":
 		return map[string]any{"ok": true}, ci.client.StartDT()

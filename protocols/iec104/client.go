@@ -144,6 +144,23 @@ type EventRecord struct {
 	TimeTag  string `json:"timeTag,omitempty"`
 }
 
+// PollTask defines a periodic IEC 104 master polling task.
+type PollTask struct {
+	ID            string  `json:"id"`
+	Name          string  `json:"name"`
+	Enabled       bool    `json:"enabled"`
+	Action        string  `json:"action"` // "gi" | "ci" | "read" | "clock" | "test" | "test_fr"
+	CA            uint16  `json:"ca"`
+	IOA           uint32  `json:"ioa"`
+	IntervalMs    int     `json:"intervalMs"`
+	OkCount       uint64  `json:"okCount"`
+	ErrCount      uint64  `json:"errCount"`
+	LastLatencyMs float64 `json:"lastLatencyMs"`
+	LastValue     string  `json:"lastValue"`
+	LastError     string  `json:"lastError"`
+	LastAt        string  `json:"lastAt"`
+}
+
 // Client implements an IEC 60870-5-104 master / client.
 type Client struct {
 	host core.Host
@@ -176,6 +193,10 @@ type Client struct {
 
 	fileMu sync.Mutex
 	fileCh chan ASDU
+
+	pollMu    sync.Mutex
+	polls     []PollTask
+	pollDirty atomic.Bool
 
 	totalTx   atomic.Uint64
 	totalRx   atomic.Uint64
@@ -265,6 +286,52 @@ func (c *Client) ClearStats() {
 	c.totalEvt.Store(0)
 	c.totalErr.Store(0)
 	c.emitStatus()
+}
+
+func (c *Client) ListPolls() []PollTask {
+	c.pollMu.Lock()
+	defer c.pollMu.Unlock()
+	out := make([]PollTask, len(c.polls))
+	copy(out, c.polls)
+	return out
+}
+
+func (c *Client) SetPolls(tasks []PollTask) []PollTask {
+	c.pollMu.Lock()
+	prev := make(map[string]PollTask, len(c.polls))
+	for _, t := range c.polls {
+		prev[t.ID] = t
+	}
+	next := make([]PollTask, 0, len(tasks))
+	for i, t := range tasks {
+		if t.ID == "" {
+			t.ID = fmt.Sprintf("104-poll-%d-%d", time.Now().UnixNano(), i)
+		}
+		if t.Action == "" {
+			t.Action = "gi"
+		}
+		if t.CA == 0 {
+			t.CA = 1
+		}
+		if t.IntervalMs < 200 {
+			t.IntervalMs = 5000
+		}
+		if old, ok := prev[t.ID]; ok {
+			t.OkCount = old.OkCount
+			t.ErrCount = old.ErrCount
+			t.LastLatencyMs = old.LastLatencyMs
+			t.LastValue = old.LastValue
+			t.LastError = old.LastError
+			t.LastAt = old.LastAt
+		}
+		next = append(next, t)
+	}
+	c.polls = next
+	out := make([]PollTask, len(c.polls))
+	copy(out, c.polls)
+	c.pollMu.Unlock()
+	c.host.Emit("iec104:polls", out)
+	return out
 }
 
 func (c *Client) Start(cfg ClientConfig) error {
@@ -662,8 +729,11 @@ func (c *Client) handleIncomingASDU(raw []byte, p AppParams) {
 	nowStr := time.Now().Format("15:04:05.000")
 	isMonitor := false
 	switch asdu.TypeID {
-	case M_SP_NA_1, M_DP_NA_1, M_ST_NA_1, M_BO_NA_1, M_ME_NA_1, M_ME_NB_1, M_ME_NC_1, M_IT_NA_1, M_ME_ND_1,
-		M_SP_TB_1, M_DP_TB_1, M_ME_TD_1, M_ME_TE_1, M_ME_TF_1, M_IT_TB_1:
+	case M_SP_NA_1, M_SP_TA_1, M_DP_NA_1, M_DP_TA_1, M_ST_NA_1, M_ST_TA_1, M_BO_NA_1, M_BO_TA_1,
+		M_ME_NA_1, M_ME_TA_1, M_ME_NB_1, M_ME_TB_1, M_ME_NC_1, M_ME_TC_1, M_IT_NA_1, M_IT_TA_1,
+		M_EP_TA_1, M_EP_TB_1, M_EP_TC_1, M_PS_NA_1, M_ME_ND_1,
+		M_SP_TB_1, M_DP_TB_1, M_ST_TB_1, M_BO_TB_1, M_ME_TD_1, M_ME_TE_1, M_ME_TF_1, M_IT_TB_1,
+		M_EP_TD_1, M_EP_TE_1, M_EP_TF_1:
 		isMonitor = true
 	}
 	if isMonitor {
@@ -1336,11 +1406,12 @@ func (c *Client) notifyLoop(stopCh chan struct{}) {
 	defer c.wg.Done()
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
+	lastRun := make(map[string]time.Time)
 	for {
 		select {
 		case <-stopCh:
 			return
-		case <-ticker.C:
+		case now := <-ticker.C:
 			if c.ptDirty.Swap(false) {
 				c.host.Emit("iec104:client_points", c.ListPoints())
 			}
@@ -1349,6 +1420,85 @@ func (c *Client) notifyLoop(stopCh chan struct{}) {
 			}
 			if c.stDirty.Swap(false) {
 				c.emitStatus()
+			}
+			if c.pollDirty.Swap(false) {
+				c.host.Emit("iec104:polls", c.ListPolls())
+			}
+			c.mu.RLock()
+			connected := c.conn != nil
+			active := c.dataActive
+			c.mu.RUnlock()
+			if !connected {
+				continue
+			}
+			c.pollMu.Lock()
+			tasks := append([]PollTask(nil), c.polls...)
+			c.pollMu.Unlock()
+			for _, tk := range tasks {
+				if !tk.Enabled {
+					continue
+				}
+				if tk.Action != "test_fr" && !active {
+					continue
+				}
+				iv := time.Duration(tk.IntervalMs) * time.Millisecond
+				if iv < 200*time.Millisecond {
+					iv = 5 * time.Second
+				}
+				if prev, ok := lastRun[tk.ID]; ok && now.Sub(prev) < iv {
+					continue
+				}
+				lastRun[tk.ID] = now
+				start := time.Now()
+				var err error
+				var note string
+				switch tk.Action {
+				case "gi":
+					_, err = c.GeneralInterrogation(tk.CA, 20)
+					note = fmt.Sprintf("总召已发送 (CA=%d, 当前点位=%d)", tk.CA, len(c.ListPoints()))
+				case "ci":
+					_, err = c.CounterInterrogation(tk.CA, 5)
+					note = fmt.Sprintf("计数量总召已发送 (CA=%d)", tk.CA)
+				case "read":
+					_, err = c.ReadPoint(tk.CA, tk.IOA)
+					c.ptMu.Lock()
+					if pt, ok := c.points[pointKey{ca: tk.CA, ioa: tk.IOA}]; ok {
+						note = pt.ValueText
+					} else {
+						note = fmt.Sprintf("读点已发送 (CA=%d, IOA=%d)", tk.CA, tk.IOA)
+					}
+					c.ptMu.Unlock()
+				case "clock":
+					_, err = c.ClockSync(tk.CA, time.Now().UnixMilli())
+					note = "对时已发送 " + time.Now().Format("15:04:05")
+				case "test":
+					_, err = c.TestCommand(tk.CA, 0x55AA)
+					note = fmt.Sprintf("测试命令已发送 (CA=%d)", tk.CA)
+				case "test_fr":
+					err = c.TestFR()
+					note = "TESTFR 心跳已发送"
+				}
+				lat := float64(time.Since(start).Microseconds()) / 1000.0
+				at := time.Now().Format("15:04:05")
+				c.pollMu.Lock()
+				for i := range c.polls {
+					if c.polls[i].ID != tk.ID {
+						continue
+					}
+					c.polls[i].LastAt = at
+					c.polls[i].LastLatencyMs = lat
+					if err != nil {
+						c.polls[i].ErrCount++
+						c.polls[i].LastError = err.Error()
+					} else {
+						c.polls[i].OkCount++
+						c.polls[i].LastError = ""
+						c.polls[i].LastValue = note
+					}
+					break
+				}
+				c.pollMu.Unlock()
+				c.pollDirty.Store(true)
 			}
 		}
 	}

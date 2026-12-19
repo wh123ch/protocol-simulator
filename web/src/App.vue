@@ -154,11 +154,11 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="proto-switcher">
-          <span class="proto-label">当前协议:</span>
+          <span class="proto-label">协议:</span>
           <el-select
             :model-value="state.selected"
             :disabled="state.running"
-            style="width: 210px"
+            style="width: 270px"
             @change="onProtocolChange"
           >
             <el-option

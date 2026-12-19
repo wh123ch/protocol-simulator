@@ -416,3 +416,53 @@ func TestIEC104FileTransferEndToEnd(t *testing.T) {
 		t.Fatalf("expected delete rejected when allowFileWrite=false")
 	}
 }
+
+func TestExtendedIEC104TypeIDsRoundTrip(t *testing.T) {
+	p := DefaultAppParams()
+	ts := time.Date(2026, 12, 20, 1, 45, 30, 500_000_000, time.Local)
+	cases := []struct {
+		tid uint8
+		obj InfoObject
+	}{
+		{M_SP_TA_1, InfoObject{IOA: 1, BoolVal: true, Quality: QualNT, TimeMs: ts.UnixMilli()}},
+		{M_DP_TA_1, InfoObject{IOA: 2, DPI: 2, Quality: QualBL, TimeMs: ts.UnixMilli()}},
+		{M_ST_TA_1, InfoObject{IOA: 3, StepVal: -5, BoolVal: true, Quality: QualOV, TimeMs: ts.UnixMilli()}},
+		{M_ST_TB_1, InfoObject{IOA: 4, StepVal: 12, Quality: 0, TimeMs: ts.UnixMilli()}},
+		{M_BO_TA_1, InfoObject{IOA: 5, UintVal: 0xDEADBEEF, Quality: QualSB, TimeMs: ts.UnixMilli()}},
+		{M_BO_TB_1, InfoObject{IOA: 6, UintVal: 0x12345678, Quality: 0, TimeMs: ts.UnixMilli()}},
+		{M_ME_TA_1, InfoObject{IOA: 7, FloatVal: 0.5, Quality: 0, TimeMs: ts.UnixMilli()}},
+		{M_ME_TB_1, InfoObject{IOA: 8, IntVal: -123, Quality: 0, TimeMs: ts.UnixMilli()}},
+		{M_ME_TC_1, InfoObject{IOA: 9, FloatVal: 22.75, Quality: QualOV, TimeMs: ts.UnixMilli()}},
+		{M_IT_TA_1, InfoObject{IOA: 10, IntVal: 98765, Qualifier: 0x01, TimeMs: ts.UnixMilli()}},
+		{M_EP_TA_1, InfoObject{IOA: 11, Qualifier: 0x02, ElapsedMs: 320, TimeMs: ts.UnixMilli()}},
+		{M_EP_TB_1, InfoObject{IOA: 12, Qualifier: 0x07, Quality: QualNT, ElapsedMs: 120, TimeMs: ts.UnixMilli()}},
+		{M_EP_TD_1, InfoObject{IOA: 13, Qualifier: 0x01, ElapsedMs: 55, TimeMs: ts.UnixMilli()}},
+		{M_EP_TE_1, InfoObject{IOA: 14, Qualifier: 0x05, Quality: 0, ElapsedMs: 77, TimeMs: ts.UnixMilli()}},
+		{M_EP_TF_1, InfoObject{IOA: 15, Qualifier: 0x03, Quality: QualIV, ElapsedMs: 99, TimeMs: ts.UnixMilli()}},
+		{M_PS_NA_1, InfoObject{IOA: 16, UintVal: 0x00AA, CDn: 0x0055, Quality: QualSB}},
+		{C_BO_NA_1, InfoObject{IOA: 17, UintVal: 0xCAFEBABE}},
+		{C_BO_TA_1, InfoObject{IOA: 18, UintVal: 0x01020304, TimeMs: ts.UnixMilli()}},
+		{C_RC_TA_1, InfoObject{IOA: 19, DPI: 2, SelectExec: true, TimeMs: ts.UnixMilli()}},
+		{C_SE_TA_1, InfoObject{IOA: 20, FloatVal: 0.25, SelectExec: true, TimeMs: ts.UnixMilli()}},
+		{C_SE_TB_1, InfoObject{IOA: 21, IntVal: 42, TimeMs: ts.UnixMilli()}},
+		{C_CD_NA_1, InfoObject{IOA: 0, ElapsedMs: 456}},
+		{P_ME_NA_1, InfoObject{IOA: 22, FloatVal: 0.75, Qualifier: 1}},
+		{P_ME_NB_1, InfoObject{IOA: 23, IntVal: 300, Qualifier: 2}},
+		{P_ME_NC_1, InfoObject{IOA: 24, FloatVal: 1.5, Qualifier: 3}},
+		{P_AC_NA_1, InfoObject{IOA: 0, Qualifier: 3}},
+		{F_SC_NB_1, InfoObject{IOA: 0, NOF: 9, TimeMs: ts.UnixMilli(), StopTimeMs: ts.Add(time.Hour).UnixMilli()}},
+	}
+	for _, tc := range cases {
+		raw, err := EncodeASDU(ASDU{TypeID: tc.tid, COT: COTSpontaneous, CA: 1, Objects: []InfoObject{tc.obj}}, p)
+		if err != nil {
+			t.Fatalf("EncodeASDU(T%d) failed: %v", tc.tid, err)
+		}
+		dec, err := DecodeASDU(raw, p)
+		if err != nil {
+			t.Fatalf("DecodeASDU(T%d) failed: %v", tc.tid, err)
+		}
+		if dec.TypeID != tc.tid || len(dec.Objects) != 1 || dec.Objects[0].IOA != tc.obj.IOA {
+			t.Fatalf("DecodeASDU(T%d) mismatch: %+v", tc.tid, dec)
+		}
+	}
+}

@@ -22,11 +22,11 @@ type factory struct{}
 func (f *factory) Info() core.Info {
 	return core.Info{
 		ID:          ProtocolID,
-		Name:        "IEC 61850 MMS",
+		Name:        "MMS",
 		Description: "完整 OSI 栈 (TPKT/COTP/Session/Presentation/ACSE/MMS)，兼容 ISO 9506-2 与 IEC 61850-8-1",
 		Roles:       []core.Role{core.RoleServer, core.RoleClient},
 		Available:   true,
-		Version:     "ISO 9506-2 / 61850-8-1",
+		Version:     "IEC 61850-8-1 / ISO 9506",
 		DefaultPort: DefaultPort,
 	}
 }
@@ -537,7 +537,15 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 			"config":  ci.client.GetConfig(),
 			"status":  ci.client.Status(),
 			"reports": ci.client.ListReports(),
+			"polls":   ci.client.ListPolls(),
 		}, nil
+
+	case "set_polls":
+		var tasks []PollTask
+		if err := json.Unmarshal(params, &tasks); err != nil {
+			return nil, err
+		}
+		return ci.client.SetPolls(tasks), nil
 
 	case "status":
 		return ci.client.StatusService()

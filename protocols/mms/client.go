@@ -150,6 +150,24 @@ type ReportRecord struct {
 	RawHex  string         `json:"rawHex"`
 }
 
+// PollTask defines a periodic MMS Read polling task.
+type PollTask struct {
+	ID            string  `json:"id"`
+	Name          string  `json:"name"`
+	Enabled       bool    `json:"enabled"`
+	IsListName    bool    `json:"isListName"`
+	Scope         string  `json:"scope"` // "domain" | "vmd"
+	DomainID      string  `json:"domainId"`
+	ItemID        string  `json:"itemId"`
+	IntervalMs    int     `json:"intervalMs"`
+	OkCount       uint64  `json:"okCount"`
+	ErrCount      uint64  `json:"errCount"`
+	LastLatencyMs float64 `json:"lastLatencyMs"`
+	LastValue     string  `json:"lastValue"`
+	LastError     string  `json:"lastError"`
+	LastAt        string  `json:"lastAt"`
+}
+
 type pendingMMS struct {
 	raw []byte
 	tlv TLV
@@ -188,6 +206,11 @@ type Client struct {
 	stagedHandles map[int32]*stagedFileHandle
 	nextFRSM      int32
 
+	pollMu       sync.Mutex
+	polls        []PollTask
+	pollInFlight map[string]bool
+	pollDirty    atomic.Bool
+
 	totalSent atomic.Uint64
 	totalOK   atomic.Uint64
 	totalErr  atomic.Uint64
@@ -213,6 +236,7 @@ func NewClient(host core.Host) *Client {
 		stagedFiles:   make(map[string]string),
 		stagedHandles: make(map[int32]*stagedFileHandle),
 		nextFRSM:      1,
+		pollInFlight:  make(map[string]bool),
 	}
 }
 
@@ -262,6 +286,145 @@ func (c *Client) ClearStats() {
 	c.emitStatus()
 }
 
+func (c *Client) ListPolls() []PollTask {
+	c.pollMu.Lock()
+	defer c.pollMu.Unlock()
+	out := make([]PollTask, len(c.polls))
+	copy(out, c.polls)
+	return out
+}
+
+func (c *Client) SetPolls(tasks []PollTask) []PollTask {
+	c.pollMu.Lock()
+	prev := make(map[string]PollTask, len(c.polls))
+	for _, t := range c.polls {
+		prev[t.ID] = t
+	}
+	next := make([]PollTask, 0, len(tasks))
+	for i, t := range tasks {
+		if t.ID == "" {
+			t.ID = fmt.Sprintf("mms-poll-%d-%d", time.Now().UnixNano(), i)
+		}
+		if t.Scope == "" {
+			if t.DomainID != "" {
+				t.Scope = "domain"
+			} else {
+				t.Scope = "vmd"
+			}
+		}
+		if t.IntervalMs < 100 {
+			t.IntervalMs = 1000
+		}
+		if old, ok := prev[t.ID]; ok {
+			t.OkCount = old.OkCount
+			t.ErrCount = old.ErrCount
+			t.LastLatencyMs = old.LastLatencyMs
+			t.LastValue = old.LastValue
+			t.LastError = old.LastError
+			t.LastAt = old.LastAt
+		}
+		next = append(next, t)
+	}
+	c.polls = next
+	out := make([]PollTask, len(c.polls))
+	copy(out, c.polls)
+	c.pollMu.Unlock()
+	c.host.Emit("mms:polls", out)
+	return out
+}
+
+func (c *Client) pollLoop(stopCh chan struct{}) {
+	defer c.wg.Done()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	lastRun := make(map[string]time.Time)
+	for {
+		select {
+		case <-stopCh:
+			return
+		case now := <-ticker.C:
+			if c.pollDirty.Swap(false) {
+				c.host.Emit("mms:polls", c.ListPolls())
+			}
+			c.mu.RLock()
+			connected := c.conn != nil
+			c.mu.RUnlock()
+			if !connected {
+				continue
+			}
+			c.pollMu.Lock()
+			tasks := append([]PollTask(nil), c.polls...)
+			c.pollMu.Unlock()
+			for _, task := range tasks {
+				if !task.Enabled || task.ItemID == "" {
+					continue
+				}
+				iv := time.Duration(task.IntervalMs) * time.Millisecond
+				if iv < 100*time.Millisecond {
+					iv = time.Second
+				}
+				if prev, ok := lastRun[task.ID]; ok && now.Sub(prev) < iv {
+					continue
+				}
+				c.pollMu.Lock()
+				if c.pollInFlight[task.ID] {
+					c.pollMu.Unlock()
+					continue
+				}
+				c.pollInFlight[task.ID] = true
+				c.pollMu.Unlock()
+				lastRun[task.ID] = now
+
+				go func(tk PollTask) {
+					defer func() {
+						c.pollMu.Lock()
+						delete(c.pollInFlight, tk.ID)
+						c.pollMu.Unlock()
+					}()
+					on := ObjectName{Scope: tk.Scope, DomainID: tk.DomainID, ItemID: tk.ItemID}
+					spec := VariableAccessSpec{Variables: []ObjectName{on}}
+					if tk.IsListName {
+						spec = VariableAccessSpec{IsListName: true, ListName: on}
+					}
+					res, err := c.Read(spec)
+					at := time.Now().Format("15:04:05")
+					c.pollMu.Lock()
+					for i := range c.polls {
+						if c.polls[i].ID != tk.ID {
+							continue
+						}
+						c.polls[i].LastAt = at
+						if err != nil {
+							c.polls[i].ErrCount++
+							c.polls[i].LastError = err.Error()
+						} else {
+							c.polls[i].OkCount++
+							c.polls[i].LastError = ""
+							if lat, ok := res["latencyMs"].(float64); ok {
+								c.polls[i].LastLatencyMs = lat
+							}
+							if arr, ok := res["results"].([]AccessResult); ok {
+								parts := make([]string, len(arr))
+								for j, r := range arr {
+									if r.OK && r.Value != nil {
+										parts[j] = FormatDataValue(*r.Value)
+									} else {
+										parts[j] = "ERR:" + r.ErrorName
+									}
+								}
+								c.polls[i].LastValue = strings.Join(parts, " | ")
+							}
+						}
+						break
+					}
+					c.pollMu.Unlock()
+					c.pollDirty.Store(true)
+				}(task)
+			}
+		}
+	}
+}
+
 func (c *Client) Start(cfg ClientConfig) error {
 	cfg.normalize()
 	c.mu.Lock()
@@ -297,8 +460,9 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.logSys(fmt.Sprintf("已建立 MMS 关联: %s (TPDU=%d, MaxPDU=%d)", c.remoteAddr, tpdu, maxPDU), false)
 	c.emitStatus()
 
-	c.wg.Add(1)
+	c.wg.Add(2)
 	go c.connManagerLoop(conn, stopCh)
+	go c.pollLoop(stopCh)
 	return nil
 }
 

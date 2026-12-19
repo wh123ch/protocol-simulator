@@ -9,46 +9,58 @@ import (
 
 func formatObjectBrief(typeID uint8, o InfoObject) string {
 	switch typeID {
-	case M_SP_NA_1, M_SP_TB_1:
+	case M_SP_NA_1, M_SP_TA_1, M_SP_TB_1:
 		return fmt.Sprintf("IOA=%d val=%v q=0x%02X", o.IOA, o.BoolVal, o.Quality)
-	case M_DP_NA_1, M_DP_TB_1:
+	case M_DP_NA_1, M_DP_TA_1, M_DP_TB_1:
 		return fmt.Sprintf("IOA=%d dpi=%d q=0x%02X", o.IOA, o.DPI, o.Quality)
-	case M_ST_NA_1:
+	case M_ST_NA_1, M_ST_TA_1, M_ST_TB_1:
 		return fmt.Sprintf("IOA=%d step=%d t=%v q=0x%02X", o.IOA, o.StepVal, o.BoolVal, o.Quality)
-	case M_BO_NA_1:
+	case M_BO_NA_1, M_BO_TA_1, M_BO_TB_1:
 		return fmt.Sprintf("IOA=%d bits=0x%08X q=0x%02X", o.IOA, o.UintVal, o.Quality)
-	case M_ME_NA_1, M_ME_TD_1, M_ME_ND_1:
+	case M_ME_NA_1, M_ME_TA_1, M_ME_TD_1, M_ME_ND_1, P_ME_NA_1:
 		return fmt.Sprintf("IOA=%d nva=%.4f", o.IOA, o.FloatVal)
-	case M_ME_NB_1, M_ME_TE_1:
+	case M_ME_NB_1, M_ME_TB_1, M_ME_TE_1, P_ME_NB_1:
 		return fmt.Sprintf("IOA=%d sva=%d", o.IOA, o.IntVal)
-	case M_ME_NC_1, M_ME_TF_1:
+	case M_ME_NC_1, M_ME_TC_1, M_ME_TF_1, P_ME_NC_1:
 		return fmt.Sprintf("IOA=%d val=%.3f", o.IOA, o.FloatVal)
-	case M_IT_NA_1, M_IT_TB_1:
+	case M_IT_NA_1, M_IT_TA_1, M_IT_TB_1:
 		return fmt.Sprintf("IOA=%d cnt=%d flg=0x%02X", o.IOA, o.IntVal, o.Qualifier)
+	case M_EP_TA_1, M_EP_TB_1, M_EP_TC_1, M_EP_TD_1, M_EP_TE_1, M_EP_TF_1:
+		return fmt.Sprintf("IOA=%d ev=0x%02X elapsed=%dms", o.IOA, o.Qualifier, o.ElapsedMs)
+	case M_PS_NA_1:
+		return fmt.Sprintf("IOA=%d st=0x%04X cd=0x%04X q=0x%02X", o.IOA, o.UintVal, o.CDn, o.Quality)
 	case C_SC_NA_1, C_SC_TA_1:
 		mode := "执行"
 		if o.SelectExec {
 			mode = "选择"
 		}
 		return fmt.Sprintf("IOA=%d on=%v (%s)", o.IOA, o.BoolVal, mode)
-	case C_DC_NA_1, C_DC_TA_1:
+	case C_DC_NA_1, C_DC_TA_1, C_RC_NA_1, C_RC_TA_1:
 		mode := "执行"
 		if o.SelectExec {
 			mode = "选择"
 		}
 		return fmt.Sprintf("IOA=%d dpi=%d (%s)", o.IOA, o.DPI, mode)
-	case C_SE_NA_1, C_SE_NC_1, C_SE_TC_1:
+	case C_SE_NA_1, C_SE_TA_1, C_SE_NC_1, C_SE_TC_1:
 		mode := "执行"
 		if o.SelectExec {
 			mode = "选择"
 		}
 		return fmt.Sprintf("IOA=%d val=%.3f (%s)", o.IOA, o.FloatVal, mode)
-	case C_SE_NB_1:
+	case C_SE_NB_1, C_SE_TB_1:
 		mode := "执行"
 		if o.SelectExec {
 			mode = "选择"
 		}
 		return fmt.Sprintf("IOA=%d val=%d (%s)", o.IOA, o.IntVal, mode)
+	case C_BO_NA_1, C_BO_TA_1:
+		return fmt.Sprintf("IOA=%d bits=0x%08X", o.IOA, o.UintVal)
+	case C_CD_NA_1:
+		return fmt.Sprintf("IOA=%d delay=%dms", o.IOA, o.ElapsedMs)
+	case P_AC_NA_1:
+		return fmt.Sprintf("IOA=%d QPA=%d", o.IOA, o.Qualifier)
+	case F_SC_NB_1:
+		return fmt.Sprintf("IOA=%d NOF=%d QueryLog", o.IOA, o.NOF)
 	case C_IC_NA_1:
 		return fmt.Sprintf("IOA=%d QOI=%d", o.IOA, o.Qualifier)
 	case C_CI_NA_1:
