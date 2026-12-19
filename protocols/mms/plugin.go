@@ -87,6 +87,18 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 					})
 				}
 			}
+			// Ensure default file store directory is initialized beside the executable if unset.
+			if si.server.FileStore().RootDir() == "" {
+				defFilesDir := filepath.Join(cfgDir, "mms-files")
+				if err := si.server.FileStore().SetRootDir(defFilesDir); err == nil {
+					_ = si.server.FileStore().EnsureDemoFiles()
+					cfg := si.server.GetConfig()
+					cfg.FileStoreDir = si.server.FileStore().RootDir()
+					si.server.ApplyConfig(cfg)
+				}
+			} else {
+				_ = si.server.FileStore().EnsureDemoFiles()
+			}
 		}
 		return si, nil
 	case core.RoleClient:
@@ -162,6 +174,10 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		cfgPath := si.configPath
 		defPath := si.defaultConfigPath
 		si.cfgMu.RUnlock()
+		files, _, _ := si.server.FileStore().List("", "", 500)
+		if files == nil {
+			files = []FileDirectoryEntry{}
+		}
 		return map[string]any{
 			"config":            si.server.GetConfig(),
 			"configPath":        cfgPath,
@@ -170,6 +186,8 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			"conns":             si.server.ListConns(),
 			"stats":             si.server.Stats(),
 			"model":             si.store.Snapshot(),
+			"fileStoreDir":      si.server.FileStore().RootDir(),
+			"files":             files,
 		}, nil
 
 	case "update_config":
@@ -398,6 +416,95 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		}
 		return map[string]any{"closed": si.server.DisconnectConn(p.ID)}, nil
 
+	case "list_files":
+		files, _, err := si.server.FileStore().List("", "", 500)
+		if err != nil {
+			return nil, err
+		}
+		if files == nil {
+			files = []FileDirectoryEntry{}
+		}
+		return map[string]any{"dir": si.server.FileStore().RootDir(), "files": files}, nil
+
+	case "set_file_store_dir":
+		var p struct {
+			Dir string `json:"dir"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := si.server.FileStore().SetRootDir(p.Dir); err != nil {
+			return nil, err
+		}
+		cfg := si.server.GetConfig()
+		cfg.FileStoreDir = si.server.FileStore().RootDir()
+		si.server.ApplyConfig(cfg)
+		if err := si.persistConfig(); err != nil {
+			return nil, err
+		}
+		return si.Invoke("list_files", nil)
+
+	case "import_file":
+		var p struct {
+			LocalPath  string `json:"localPath"`
+			RemoteName string `json:"remoteName"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		entry, err := si.server.FileStore().ImportLocalFile(p.LocalPath, p.RemoteName)
+		if err != nil {
+			return nil, err
+		}
+		si.host.Log(core.FrameLog{Direction: core.DirSYS, Summary: fmt.Sprintf("已导入文件到服务端存储: %s (%d B)", entry.FileName, entry.SizeOfFile)})
+		return si.Invoke("list_files", nil)
+
+	case "export_file":
+		var p struct {
+			RemoteName string `json:"remoteName"`
+			LocalPath  string `json:"localPath"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := si.server.FileStore().ExportToLocalFile(p.RemoteName, p.LocalPath); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "localPath": p.LocalPath}, nil
+
+	case "rename_file":
+		var p struct {
+			OldName string `json:"oldName"`
+			NewName string `json:"newName"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		code, _, msg := si.server.FileStore().Rename(p.OldName, p.NewName)
+		if code >= 0 {
+			return nil, fmt.Errorf("%s (%s)", msg, FileErrorName(code))
+		}
+		return si.Invoke("list_files", nil)
+
+	case "delete_file":
+		var p struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		code, msg := si.server.FileStore().Delete(p.Name)
+		if code >= 0 {
+			return nil, fmt.Errorf("%s (%s)", msg, FileErrorName(code))
+		}
+		return si.Invoke("list_files", nil)
+
+	case "init_demo_files":
+		if err := si.server.FileStore().ForceSeedDemoFiles(); err != nil {
+			return nil, err
+		}
+		return si.Invoke("list_files", nil)
+
 	default:
 		return nil, fmt.Errorf("未知的 MMS 服务端指令: %s", method)
 	}
@@ -523,6 +630,76 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 
 	case "reconnect":
 		return map[string]any{"ok": ci.client.Reconnect() == nil}, nil
+
+	case "file_directory":
+		var p struct {
+			FileSpec      string `json:"fileSpec"`
+			ContinueAfter string `json:"continueAfter"`
+		}
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
+		entries, more, lat, err := ci.client.FileDirectory(p.FileSpec, p.ContinueAfter)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"files": entries, "moreFollows": more, "latencyMs": lat}, nil
+
+	case "browse_files":
+		var p struct {
+			FileSpec string `json:"fileSpec"`
+		}
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
+		entries, err := ci.client.BrowseFiles(p.FileSpec)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"files": entries}, nil
+
+	case "download_file":
+		var p struct {
+			RemoteName string `json:"remoteName"`
+			LocalPath  string `json:"localPath"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.DownloadFile(p.RemoteName, p.LocalPath)
+
+	case "upload_file":
+		var p struct {
+			LocalPath  string `json:"localPath"`
+			RemoteName string `json:"remoteName"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.UploadFile(p.LocalPath, p.RemoteName)
+
+	case "rename_file":
+		var p struct {
+			OldName string `json:"oldName"`
+			NewName string `json:"newName"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.RenameFile(p.OldName, p.NewName)
+
+	case "delete_file":
+		var p struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.DeleteFile(p.Name)
 
 	default:
 		return nil, fmt.Errorf("未知的 MMS 客户端指令: %s", method)

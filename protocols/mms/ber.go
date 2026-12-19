@@ -30,9 +30,11 @@ const (
 	TagOID           uint32 = 6
 	TagExternal      uint32 = 8
 	TagUTF8String    uint32 = 12
-	TagSequence      uint32 = 16
-	TagSet           uint32 = 17
-	TagVisibleString uint32 = 26
+	TagSequence        uint32 = 16
+	TagSet             uint32 = 17
+	TagGeneralizedTime uint32 = 24
+	TagGraphicString   uint32 = 25
+	TagVisibleString   uint32 = 26
 )
 
 const maxBERDepth = 32

@@ -1,7 +1,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Delete, Refresh, Download, FolderOpened, DocumentChecked, Promotion } from '@element-plus/icons-vue'
+import { Plus, Delete, Refresh, Download, Upload, FolderOpened, DocumentChecked, Promotion } from '@element-plus/icons-vue'
 import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
 
 const props = defineProps({
@@ -36,10 +36,15 @@ const config = reactive({
   responseDelayMs: 0,
   keepAliveSec: 30,
   getNameListPage: 50,
+  fileStoreDir: '',
+  fileChunkSize: 4096,
+  allowFileWrite: true,
   simRules: [],
   reportRules: [],
 })
 const whitelistText = ref('127.0.0.1\n::1')
+const serverFiles = ref([])
+const fileStoreDirInput = ref('')
 
 const model = reactive({
   identify: { vendorName: 'ProtoSim', modelName: 'IED-MMS-SIM-01', revision: '1.0.0' },
@@ -158,6 +163,8 @@ function applySnapshot(snap) {
   listenAddr.value = snap.listenAddr || ''
   conns.value = Array.isArray(snap.conns) ? snap.conns : []
   if (snap.stats) Object.assign(stats, snap.stats)
+  serverFiles.value = Array.isArray(snap.files) ? snap.files : []
+  fileStoreDirInput.value = snap.fileStoreDir || snap.config?.fileStoreDir || ''
   applyModel(snap.model)
 }
 
@@ -417,10 +424,109 @@ async function onDisconnectConn(id) {
   await invoke('disconnect_conn', { id })
 }
 
+function formatFileSize(bytes) {
+  const n = Number(bytes || 0)
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`
+}
+
+function applyFileList(res) {
+  if (!res) return
+  serverFiles.value = Array.isArray(res.files) ? res.files : []
+  if (res.dir !== undefined) {
+    fileStoreDirInput.value = res.dir
+    config.fileStoreDir = res.dir
+  }
+}
+
+async function onRefreshFiles() {
+  try {
+    applyFileList(await invoke('list_files'))
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onApplyFileDir() {
+  const dir = fileStoreDirInput.value.trim()
+  if (!dir) {
+    ElMessage.warning('请输入文件存储目录')
+    return
+  }
+  try {
+    applyFileList(await invoke('set_file_store_dir', { dir }))
+    ElMessage.success('已切换 MMS 文件存储目录并保存')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onImportServerFile() {
+  try {
+    const localPath = await pickOpenFile('选择要导入到 MMS 服务端的本地文件', '*.*')
+    if (!localPath) return
+    const base = localPath.split(/[\\/]/).pop() || 'file.bin'
+    const { value: remoteName } = await ElMessageBox.prompt('请输入在 MMS 文件服务中的路径', '导入文件', {
+      inputValue: `/${base}`,
+      inputValidator: (v) => (String(v || '').trim() ? true : '不能为空'),
+    })
+    applyFileList(await invoke('import_file', { localPath, remoteName: remoteName.trim() }))
+    ElMessage.success(`已导入: ${remoteName.trim()}`)
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(formatError(e))
+  }
+}
+
+async function onExportServerFile(row) {
+  try {
+    const base = String(row.fileName || '').split('/').pop() || 'download.bin'
+    const localPath = await pickSaveFile(base, '*.*')
+    if (!localPath) return
+    await invoke('export_file', { remoteName: row.fileName, localPath })
+    ElMessage.success(`已导出到: ${localPath}`)
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onRenameServerFile(row) {
+  try {
+    const { value: newName } = await ElMessageBox.prompt('请输入新文件名 (MMS 路径)', '重命名文件', {
+      inputValue: row.fileName,
+      inputValidator: (v) => (String(v || '').trim() ? true : '不能为空'),
+    })
+    applyFileList(await invoke('rename_file', { oldName: row.fileName, newName: newName.trim() }))
+    ElMessage.success('重命名成功')
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(formatError(e))
+  }
+}
+
+async function onDeleteServerFile(row) {
+  try {
+    await ElMessageBox.confirm(`确认删除文件 "${row.fileName}"？`, '确认', { type: 'warning' })
+    applyFileList(await invoke('delete_file', { name: row.fileName }))
+    ElMessage.success('已删除')
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(formatError(e))
+  }
+}
+
+async function onSeedDemoFiles() {
+  try {
+    applyFileList(await invoke('init_demo_files'))
+    ElMessage.success('已生成示例文件 (README.txt / COMTRADE/sample.*)')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
 const unsubs = []
 onMounted(async () => {
   await loadSnapshot()
   unsubs.push(onEvent('mms:data', () => { if (tab.value === 'model') refreshModel() }))
+  unsubs.push(onEvent('mms:files', (payload) => applyFileList(payload)))
   unsubs.push(onEvent('mms:conns', (payload) => {
     if (!payload) return
     conns.value = payload.conns || []
@@ -616,6 +722,12 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
               <el-col :span="12">
                 <el-form-item label="应答延时 (ms)"><el-input-number v-model="config.responseDelayMs" :min="0" :max="30000" :step="50" /></el-form-item>
               </el-col>
+              <el-col :span="12">
+                <el-form-item label="文件读取分片 (B)"><el-input-number v-model="config.fileChunkSize" :min="256" :max="32768" :step="512" /></el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="允许文件写删改"><el-switch v-model="config.allowFileWrite" active-text="允许 ObtainFile/重命名/删除" /></el-form-item>
+              </el-col>
             </el-row>
             <el-form-item label="ACSE 密码认证">
               <div style="display: flex; gap: 10px; align-items: center">
@@ -635,7 +747,46 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
       </div>
     </el-tab-pane>
 
-    <!-- Tab 4: Simulation & Periodic Reports -->
+    <!-- Tab 4: File Services Store -->
+    <el-tab-pane :label="`文件服务 (${serverFiles.length})`" name="files">
+      <div style="overflow: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 8px; height: 100%">
+        <div class="section-card" style="margin-bottom: 0; padding: 10px 12px">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px">
+            <span class="muted">存储目录:</span>
+            <el-input v-model="fileStoreDirInput" class="mono" style="flex: 1; min-width: 260px" />
+            <el-button @click="onApplyFileDir">切换目录并保存</el-button>
+            <el-button :icon="Refresh" @click="onRefreshFiles">刷新</el-button>
+          </div>
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px">
+            <div class="toolbar-group">
+              <el-button type="primary" :icon="Upload" @click="onImportServerFile">导入本地文件</el-button>
+              <el-button @click="onSeedDemoFiles">生成示例文件</el-button>
+            </div>
+            <span class="muted" style="font-size: 12px">
+              已支持 FileDirectory / FileOpen / FileRead / FileClose / FileRename / FileDelete / ObtainFile（写入权限: {{ config.allowFileWrite ? '允许' : '只读' }}）
+            </span>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <el-table :data="serverFiles" height="100%" border stripe size="small" empty-text="文件目录为空，可点击“导入本地文件”或“生成示例文件”">
+            <el-table-column prop="fileName" label="MMS 文件路径" min-width="260" class-name="mono" />
+            <el-table-column label="大小" width="110" align="right" class-name="mono">
+              <template #default="{ row }">{{ formatFileSize(row.sizeOfFile) }}</template>
+            </el-table-column>
+            <el-table-column prop="lastModified" label="最后修改 (GeneralizedTime)" width="190" class-name="mono" />
+            <el-table-column label="操作" width="190" align="center">
+              <template #default="{ row }">
+                <el-button link type="primary" :icon="Download" @click="onExportServerFile(row)">导出</el-button>
+                <el-button link type="warning" @click="onRenameServerFile(row)">重命名</el-button>
+                <el-button link type="danger" @click="onDeleteServerFile(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </div>
+    </el-tab-pane>
+
+    <!-- Tab 5: Simulation & Periodic Reports -->
     <el-tab-pane label="自动仿真与周期报告推送" name="sim">
       <div style="overflow: auto; padding-right: 4px">
         <div class="section-card">

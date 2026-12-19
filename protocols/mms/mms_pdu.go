@@ -11,13 +11,15 @@ var (
 	defaultParamCBB = EncodeBitStringBytes(5, []byte{0xF1, 0x00})
 	// ServiceSupportOptions (85 bits = 11 bytes, unused=3):
 	// status(0), getNameList(1), identify(2), read(4), write(5), getVarAccessAttrs(6),
-	// defineNamedVarList(11), getNamedVarListAttrs(12), deleteNamedVarList(13), informationReport(79)
+	// defineNamedVarList(11), getNamedVarListAttrs(12), deleteNamedVarList(13),
+	// obtainFile(46), fileOpen(72), fileRead(73), fileClose(74), fileRename(75),
+	// fileDelete(76), fileDirectory(77), informationReport(79)
 	defaultServicesSupported = func() []byte {
 		bits := make([]byte, 11)
 		set := func(pos int) {
 			bits[pos/8] |= 1 << uint(7-(pos%8))
 		}
-		for _, p := range []int{0, 1, 2, 4, 5, 6, 11, 12, 13, 79} {
+		for _, p := range []int{0, 1, 2, 4, 5, 6, 11, 12, 13, 46, 72, 73, 74, 75, 76, 77, 79} {
 			set(p)
 		}
 		return EncodeBitStringBytes(3, bits)
@@ -122,11 +124,18 @@ func EncodeConfirmedResponse(invokeID uint32, serviceTag uint32, constructed boo
 }
 
 func EncodeConfirmedError(invokeID uint32, errClass uint32, errCode int64, desc string) []byte {
+	return EncodeConfirmedErrorWithInfo(invokeID, errClass, errCode, desc, nil)
+}
+
+func EncodeConfirmedErrorWithInfo(invokeID uint32, errClass uint32, errCode int64, desc string, specificInfo []byte) []byte {
 	seParts := [][]byte{
 		EncodeContext(0, true, EncodeContext(errClass, false, EncodeInt(errCode))),
 	}
 	if desc != "" {
 		seParts = append(seParts, EncodeContext(2, false, []byte(desc)))
+	}
+	if len(specificInfo) > 0 {
+		seParts = append(seParts, EncodeContext(3, true, specificInfo))
 	}
 	return EncodeContext(PDUConfirmedError, true, EncodeConcat(
 		EncodeContext(0, false, EncodeUint(uint64(invokeID))),
@@ -507,4 +516,332 @@ func DecodeInformationReport(unconfTLV TLV) (DecodedInfoReport, error) {
 		return DecodedInfoReport{}, err
 	}
 	return DecodedInfoReport{Spec: spec, Results: results}, nil
+}
+
+// --- File Services (mms.asn lines 2244-2316) ---
+
+// EncodeFileNameContent encodes the inner elements of FileName ::= SEQUENCE OF GraphicString.
+func EncodeFileNameContent(name string) []byte {
+	return EncodeUniversal(TagGraphicString, false, []byte(name))
+}
+
+// DecodeFileNameContent decodes the inner elements of FileName ::= SEQUENCE OF GraphicString.
+func DecodeFileNameContent(val []byte) (string, error) {
+	items, err := DecodeAllTLVs(val)
+	if err != nil {
+		return "", err
+	}
+	if len(items) == 0 {
+		return "", nil
+	}
+	if len(items) == 1 {
+		return string(items[0].Value), nil
+	}
+	out := ""
+	for i, it := range items {
+		seg := string(it.Value)
+		if i > 0 && out != "" && out[len(out)-1] != '/' && seg != "" && seg[0] != '/' {
+			out += "/"
+		}
+		out += seg
+	}
+	return out, nil
+}
+
+func EncodeFileAttributes(attrs FileAttributes) []byte {
+	parts := [][]byte{
+		EncodeContext(0, false, EncodeUint(attrs.SizeOfFile)),
+	}
+	if attrs.LastModified != "" {
+		parts = append(parts, EncodeContext(1, false, []byte(attrs.LastModified)))
+	}
+	return EncodeConcat(parts...)
+}
+
+func DecodeFileAttributes(val []byte) (FileAttributes, error) {
+	fields, err := DecodeAllTLVs(val)
+	if err != nil {
+		return FileAttributes{}, err
+	}
+	var attrs FileAttributes
+	for _, f := range fields {
+		if f.Match(ClassContext, 0) {
+			attrs.SizeOfFile = DecodeUint(f.Value)
+		} else if f.Match(ClassContext, 1) {
+			attrs.LastModified = string(f.Value)
+		}
+	}
+	return attrs, nil
+}
+
+// FileOpen [72]
+func EncodeFileOpenReq(invokeID uint32, fileName string, initialPos uint64) []byte {
+	body := EncodeConcat(
+		EncodeContext(0, true, EncodeFileNameContent(fileName)),
+		EncodeContext(1, false, EncodeUint(initialPos)),
+	)
+	return EncodeConfirmedRequest(invokeID, SvcFileOpen, true, body)
+}
+
+func DecodeFileOpenReq(svcTLV TLV) (fileName string, initialPos uint64, err error) {
+	fields, err := DecodeAllTLVs(svcTLV.Value)
+	if err != nil {
+		return "", 0, err
+	}
+	for _, f := range fields {
+		if f.Match(ClassContext, 0) {
+			fileName, err = DecodeFileNameContent(f.Value)
+			if err != nil {
+				return "", 0, err
+			}
+		} else if f.Match(ClassContext, 1) {
+			initialPos = DecodeUint(f.Value)
+		}
+	}
+	return fileName, initialPos, nil
+}
+
+func EncodeFileOpenRsp(invokeID uint32, frsmID int32, attrs FileAttributes) []byte {
+	body := EncodeConcat(
+		EncodeContext(0, false, EncodeInt(int64(frsmID))),
+		EncodeContext(1, true, EncodeFileAttributes(attrs)),
+	)
+	return EncodeConfirmedResponse(invokeID, SvcFileOpen, true, body)
+}
+
+func DecodeFileOpenRsp(svcTLV TLV) (frsmID int32, attrs FileAttributes, err error) {
+	fields, err := DecodeAllTLVs(svcTLV.Value)
+	if err != nil {
+		return 0, FileAttributes{}, err
+	}
+	for _, f := range fields {
+		if f.Match(ClassContext, 0) {
+			frsmID = int32(DecodeInt(f.Value))
+		} else if f.Match(ClassContext, 1) {
+			attrs, err = DecodeFileAttributes(f.Value)
+			if err != nil {
+				return 0, FileAttributes{}, err
+			}
+		}
+	}
+	return frsmID, attrs, nil
+}
+
+// FileRead [73]
+func EncodeFileReadReq(invokeID uint32, frsmID int32) []byte {
+	return EncodeConfirmedRequest(invokeID, SvcFileRead, false, EncodeInt(int64(frsmID)))
+}
+
+func EncodeFileReadRsp(invokeID uint32, data []byte, moreFollows bool) []byte {
+	body := EncodeConcat(
+		EncodeContext(0, false, data),
+		EncodeContext(1, false, EncodeBool(moreFollows)),
+	)
+	return EncodeConfirmedResponse(invokeID, SvcFileRead, true, body)
+}
+
+func DecodeFileReadRsp(svcTLV TLV) (data []byte, moreFollows bool, err error) {
+	fields, err := DecodeAllTLVs(svcTLV.Value)
+	if err != nil {
+		return nil, false, err
+	}
+	moreFollows = true // ASN.1 DEFAULT TRUE (mms.asn line 2272)
+	for _, f := range fields {
+		if f.Match(ClassContext, 0) {
+			data = f.Value
+		} else if f.Match(ClassContext, 1) {
+			moreFollows = DecodeBool(f.Value)
+		}
+	}
+	return data, moreFollows, nil
+}
+
+// FileClose [74]
+func EncodeFileCloseReq(invokeID uint32, frsmID int32) []byte {
+	return EncodeConfirmedRequest(invokeID, SvcFileClose, false, EncodeInt(int64(frsmID)))
+}
+
+func EncodeFileCloseRsp(invokeID uint32) []byte {
+	return EncodeConfirmedResponse(invokeID, SvcFileClose, false, nil)
+}
+
+// FileRename [75]
+func EncodeFileRenameReq(invokeID uint32, currentName, newName string) []byte {
+	body := EncodeConcat(
+		EncodeContext(0, true, EncodeFileNameContent(currentName)),
+		EncodeContext(1, true, EncodeFileNameContent(newName)),
+	)
+	return EncodeConfirmedRequest(invokeID, SvcFileRename, true, body)
+}
+
+func DecodeFileRenameReq(svcTLV TLV) (currentName, newName string, err error) {
+	fields, err := DecodeAllTLVs(svcTLV.Value)
+	if err != nil {
+		return "", "", err
+	}
+	for _, f := range fields {
+		if f.Match(ClassContext, 0) {
+			currentName, err = DecodeFileNameContent(f.Value)
+			if err != nil {
+				return "", "", err
+			}
+		} else if f.Match(ClassContext, 1) {
+			newName, err = DecodeFileNameContent(f.Value)
+			if err != nil {
+				return "", "", err
+			}
+		}
+	}
+	return currentName, newName, nil
+}
+
+func EncodeFileRenameRsp(invokeID uint32) []byte {
+	return EncodeConfirmedResponse(invokeID, SvcFileRename, false, nil)
+}
+
+// FileDelete [76]
+func EncodeFileDeleteReq(invokeID uint32, fileName string) []byte {
+	return EncodeConfirmedRequest(invokeID, SvcFileDelete, true, EncodeFileNameContent(fileName))
+}
+
+func EncodeFileDeleteRsp(invokeID uint32) []byte {
+	return EncodeConfirmedResponse(invokeID, SvcFileDelete, false, nil)
+}
+
+// FileDirectory [77]
+func EncodeFileDirectoryReq(invokeID uint32, fileSpec, continueAfter string) []byte {
+	var parts [][]byte
+	if fileSpec != "" {
+		parts = append(parts, EncodeContext(0, true, EncodeFileNameContent(fileSpec)))
+	}
+	if continueAfter != "" {
+		parts = append(parts, EncodeContext(1, true, EncodeFileNameContent(continueAfter)))
+	}
+	return EncodeConfirmedRequest(invokeID, SvcFileDirectory, true, EncodeConcat(parts...))
+}
+
+func DecodeFileDirectoryReq(svcTLV TLV) (fileSpec, continueAfter string, err error) {
+	fields, err := DecodeAllTLVs(svcTLV.Value)
+	if err != nil {
+		return "", "", err
+	}
+	for _, f := range fields {
+		if f.Match(ClassContext, 0) {
+			fileSpec, err = DecodeFileNameContent(f.Value)
+			if err != nil {
+				return "", "", err
+			}
+		} else if f.Match(ClassContext, 1) {
+			continueAfter, err = DecodeFileNameContent(f.Value)
+			if err != nil {
+				return "", "", err
+			}
+		}
+	}
+	return fileSpec, continueAfter, nil
+}
+
+func EncodeFileDirectoryRsp(invokeID uint32, entries []FileDirectoryEntry, moreFollows bool) []byte {
+	items := make([][]byte, 0, len(entries))
+	for _, e := range entries {
+		entryBody := EncodeConcat(
+			EncodeContext(0, true, EncodeFileNameContent(e.FileName)),
+			EncodeContext(1, true, EncodeFileAttributes(FileAttributes{
+				SizeOfFile:   e.SizeOfFile,
+				LastModified: e.LastModified,
+			})),
+		)
+		items = append(items, EncodeSeq(entryBody))
+	}
+	body := EncodeConcat(
+		EncodeContext(0, true, EncodeConcat(items...)),
+		EncodeContext(1, false, EncodeBool(moreFollows)),
+	)
+	return EncodeConfirmedResponse(invokeID, SvcFileDirectory, true, body)
+}
+
+func DecodeFileDirectoryRsp(svcTLV TLV) ([]FileDirectoryEntry, bool, error) {
+	fields, err := DecodeAllTLVs(svcTLV.Value)
+	if err != nil {
+		return nil, false, err
+	}
+	entries := []FileDirectoryEntry{}
+	moreFollows := false // ASN.1 DEFAULT FALSE (mms.asn line 2304)
+	for _, f := range fields {
+		if f.Match(ClassContext, 0) {
+			listTLVs, err := DecodeAllTLVs(f.Value)
+			if err != nil {
+				return nil, false, err
+			}
+			// Handle optional explicit SEQUENCE wrapper around SEQUENCE OF DirectoryEntry.
+			if len(listTLVs) == 1 && listTLVs[0].Match(ClassUniversal, TagSequence) {
+				inner, ierr := DecodeAllTLVs(listTLVs[0].Value)
+				if ierr == nil && len(inner) > 0 && inner[0].Match(ClassUniversal, TagSequence) {
+					listTLVs = inner
+				}
+			}
+			for _, it := range listTLVs {
+				if !it.Match(ClassUniversal, TagSequence) {
+					continue
+				}
+				ef, err := DecodeAllTLVs(it.Value)
+				if err != nil {
+					continue
+				}
+				var e FileDirectoryEntry
+				for _, fld := range ef {
+					if fld.Match(ClassContext, 0) {
+						e.FileName, _ = DecodeFileNameContent(fld.Value)
+					} else if fld.Match(ClassContext, 1) {
+						attrs, _ := DecodeFileAttributes(fld.Value)
+						e.SizeOfFile = attrs.SizeOfFile
+						e.LastModified = attrs.LastModified
+					}
+				}
+				if e.FileName != "" {
+					entries = append(entries, e)
+				}
+			}
+		} else if f.Match(ClassContext, 1) {
+			moreFollows = DecodeBool(f.Value)
+		}
+	}
+	return entries, moreFollows, nil
+}
+
+// ObtainFile [46]
+func EncodeObtainFileReq(invokeID uint32, sourceFile, destFile string) []byte {
+	body := EncodeConcat(
+		EncodeContext(1, true, EncodeFileNameContent(sourceFile)),
+		EncodeContext(2, true, EncodeFileNameContent(destFile)),
+	)
+	return EncodeConfirmedRequest(invokeID, SvcObtainFile, true, body)
+}
+
+func DecodeObtainFileReq(svcTLV TLV) (hasSourceServer bool, sourceFile, destFile string, err error) {
+	fields, err := DecodeAllTLVs(svcTLV.Value)
+	if err != nil {
+		return false, "", "", err
+	}
+	for _, f := range fields {
+		switch {
+		case f.Match(ClassContext, 0):
+			hasSourceServer = true
+		case f.Match(ClassContext, 1):
+			sourceFile, err = DecodeFileNameContent(f.Value)
+			if err != nil {
+				return false, "", "", err
+			}
+		case f.Match(ClassContext, 2):
+			destFile, err = DecodeFileNameContent(f.Value)
+			if err != nil {
+				return false, "", "", err
+			}
+		}
+	}
+	return hasSourceServer, sourceFile, destFile, nil
+}
+
+func EncodeObtainFileRsp(invokeID uint32) []byte {
+	return EncodeConfirmedResponse(invokeID, SvcObtainFile, false, nil)
 }

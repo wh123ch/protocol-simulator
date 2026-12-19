@@ -354,3 +354,207 @@ func TestMMSConfigFileAutoGenerateAndReload(t *testing.T) {
 		t.Fatalf("unexpected reloaded identify: %+v", got.Model.Identify)
 	}
 }
+
+func TestFileStoreSanitizationAndPagination(t *testing.T) {
+	badNames := []string{"", "/", "..", "/../secret.txt", "COMTRADE/../../x", "C:\\Windows\\win.ini", "a:b", "bad\x00name"}
+	for _, n := range badNames {
+		if _, err := NormalizeMMSFileName(n); err == nil {
+			t.Fatalf("expected NormalizeMMSFileName(%q) to fail", n)
+		}
+	}
+	norm, err := NormalizeMMSFileName(`COMTRADE\sub\rec01.cfg`)
+	if err != nil || norm != "/COMTRADE/sub/rec01.cfg" {
+		t.Fatalf("unexpected normalized name: %q err=%v", norm, err)
+	}
+
+	dir := t.TempDir()
+	fs := NewFileStore(dir)
+	if err := fs.EnsureDemoFiles(); err != nil {
+		t.Fatalf("EnsureDemoFiles failed: %v", err)
+	}
+	page1, more1, err := fs.List("", "", 2)
+	if err != nil || len(page1) != 2 || !more1 {
+		t.Fatalf("unexpected page1: %+v more=%v err=%v", page1, more1, err)
+	}
+	page2, more2, err := fs.List("", page1[1].FileName, 2)
+	if err != nil || len(page2) != 1 || more2 {
+		t.Fatalf("unexpected page2: %+v more=%v err=%v", page2, more2, err)
+	}
+	// Verify FileDirectory BER codec handles direct and wrapped listOfDirectoryEntry.
+	pdu := EncodeFileDirectoryRsp(7, page1, more1)
+	tlv, _, err := DecodeTLV(pdu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, err := DecodeConfirmedPDU(tlv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, more, err := DecodeFileDirectoryRsp(dec.ServiceTLV)
+	if err != nil || len(entries) != 2 || !more || entries[0].FileName != page1[0].FileName {
+		t.Fatalf("DecodeFileDirectoryRsp mismatch: %+v more=%v err=%v", entries, more, err)
+	}
+	// FileRead-Response with omitted moreFollows MUST default to TRUE per mms.asn.
+	frPDU := EncodeConfirmedResponse(9, SvcFileRead, true, EncodeContext(0, false, []byte("abc")))
+	frTLV, _, _ := DecodeTLV(frPDU)
+	frDec, _ := DecodeConfirmedPDU(frTLV)
+	frData, frMore, err := DecodeFileReadRsp(frDec.ServiceTLV)
+	if err != nil || string(frData) != "abc" || !frMore {
+		t.Fatalf("DecodeFileReadRsp default moreFollows failed: data=%q more=%v err=%v", frData, frMore, err)
+	}
+}
+
+func TestEndToEndMMSFileServices(t *testing.T) {
+	srvDir := t.TempDir()
+	cliDir := t.TempDir()
+	host := &testHost{cfgDir: srvDir}
+	store := NewVMDStore()
+	srv := NewServer(host, store)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	// Prepare server files: demo files + 10KB binary + 0-byte file.
+	srvFiles := filepath.Join(srvDir, "files")
+	payload := make([]byte, 10000)
+	for i := range payload {
+		payload[i] = byte((i*31 + 17) & 0xFF)
+	}
+	cfg := DefaultServerConfig()
+	cfg.Host = "127.0.0.1"
+	cfg.Port = port
+	cfg.TPDUSize = 128 // force COTP segmentation too
+	cfg.FileStoreDir = srvFiles
+	cfg.FileChunkSize = 256 // force multi-chunk FileRead
+	cfg.AllowFileWrite = true
+	if err := srv.Start(cfg); err != nil {
+		t.Fatalf("server Start failed: %v", err)
+	}
+	defer srv.Stop()
+
+	if err := srv.FileStore().EnsureDemoFiles(); err != nil {
+		t.Fatal(err)
+	}
+	if code, msg := srv.FileStore().WriteFileAtomic("/BIN/wave10k.dat", payload); code >= 0 {
+		t.Fatalf("seed binary failed: %s", msg)
+	}
+	if code, msg := srv.FileStore().WriteFileAtomic("/EMPTY.txt", nil); code >= 0 {
+		t.Fatalf("seed empty failed: %s", msg)
+	}
+
+	cli := NewClient(&testHost{})
+	ccfg := DefaultClientConfig()
+	ccfg.Host = "127.0.0.1"
+	ccfg.Port = cfg.Port
+	ccfg.TPDUSize = 128
+	ccfg.AutoReconnect = false
+	if err := cli.Start(ccfg); err != nil {
+		t.Fatalf("client Start failed: %v", err)
+	}
+	defer cli.Stop()
+
+	// 1. BrowseFiles (all + filter).
+	allFiles, err := cli.BrowseFiles("")
+	if err != nil || len(allFiles) != 5 {
+		t.Fatalf("expected 5 files, got %+v err=%v", allFiles, err)
+	}
+	cfgFiles, err := cli.BrowseFiles("/COMTRADE/*.cfg")
+	if err != nil || len(cfgFiles) != 1 || cfgFiles[0].FileName != "/COMTRADE/sample.cfg" {
+		t.Fatalf("filtered BrowseFiles mismatch: %+v err=%v", cfgFiles, err)
+	}
+
+	// 2. DownloadFile multi-chunk 10KB binary.
+	dlPath := filepath.Join(cliDir, "downloaded.dat")
+	dlRes, err := cli.DownloadFile("/BIN/wave10k.dat", dlPath)
+	if err != nil {
+		t.Fatalf("DownloadFile failed: %v", err)
+	}
+	gotBytes, err := os.ReadFile(dlPath)
+	if err != nil || !bytes.Equal(gotBytes, payload) {
+		t.Fatalf("downloaded bytes mismatch (len=%d vs %d, err=%v)", len(gotBytes), len(payload), err)
+	}
+	if dlRes["chunks"].(int) < 10 {
+		t.Fatalf("expected multi-chunk transfer, got %+v", dlRes)
+	}
+
+	// 3. DownloadFile 0-byte file.
+	emptyDL := filepath.Join(cliDir, "empty.txt")
+	if _, err := cli.DownloadFile("/EMPTY.txt", emptyDL); err != nil {
+		t.Fatalf("Download empty file failed: %v", err)
+	}
+	if b, err := os.ReadFile(emptyDL); err != nil || len(b) != 0 {
+		t.Fatalf("expected 0-byte file, got len=%d err=%v", len(b), err)
+	}
+
+	// 4. UploadFile (ObtainFile reverse FileOpen/FileRead/FileClose).
+	upPayload := make([]byte, 9500)
+	for i := range upPayload {
+		upPayload[i] = byte((i*13 + 7) & 0xFF)
+	}
+	upLocal := filepath.Join(cliDir, "upload_test.bin")
+	if err := os.WriteFile(upLocal, upPayload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.UploadFile(upLocal, "/UPLOAD/upload_test.bin"); err != nil {
+		t.Fatalf("UploadFile (ObtainFile) failed: %v", err)
+	}
+	srvAbs, _, err := srv.FileStore().ResolvePath("/UPLOAD/upload_test.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvGot, err := os.ReadFile(srvAbs)
+	if err != nil || !bytes.Equal(srvGot, upPayload) {
+		t.Fatalf("uploaded bytes mismatch (len=%d vs %d, err=%v)", len(srvGot), len(upPayload), err)
+	}
+
+	// 5. Security: unstaged local file must NOT be readable via raw server FileOpen.
+	secretLocal := filepath.Join(cliDir, "secret.txt")
+	_ = os.WriteFile(secretLocal, []byte("topsecret"), 0o644)
+	srv.mu.RLock()
+	var activeSC *mmsServerConn
+	for _, sc := range srv.conns {
+		activeSC = sc
+	}
+	stopCh := srv.stopCh
+	srv.mu.RUnlock()
+	if activeSC != nil {
+		pCh := make(chan pendingMMS, 1)
+		pID := activeSC.allocInvokeID(pCh)
+		rep, rerr := activeSC.sendConfirmedReq(srv, pID, EncodeFileOpenReq(pID, "/secret.txt", 0), pCh, 3*time.Second, stopCh)
+		if rerr != nil || rep.tlv.Number != PDUConfirmedError {
+			t.Fatalf("expected unstaged FileOpen to be rejected with ConfirmedError, got rep=%+v err=%v", rep, rerr)
+		}
+	}
+
+	// 6. RenameFile + duplicate error + DeleteFile + missing error.
+	if _, err := cli.RenameFile("/UPLOAD/upload_test.bin", "/UPLOAD/renamed.bin"); err != nil {
+		t.Fatalf("RenameFile failed: %v", err)
+	}
+	if _, err := cli.RenameFile("/README.txt", "/UPLOAD/renamed.bin"); err == nil {
+		t.Fatalf("expected duplicate rename to fail")
+	}
+	if _, err := cli.DeleteFile("/UPLOAD/renamed.bin"); err != nil {
+		t.Fatalf("DeleteFile failed: %v", err)
+	}
+	if _, err := cli.DeleteFile("/UPLOAD/renamed.bin"); err == nil {
+		t.Fatalf("expected deleting missing file to fail")
+	}
+
+	// 7. Security: allowFileWrite=false rejects upload/rename/delete.
+	roCfg := srv.GetConfig()
+	roCfg.AllowFileWrite = false
+	srv.ApplyConfig(roCfg)
+	if _, err := cli.UploadFile(upLocal, "/UPLOAD/blocked.bin"); err == nil {
+		t.Fatalf("expected UploadFile to fail when allowFileWrite=false")
+	}
+	if _, err := cli.RenameFile("/README.txt", "/README2.txt"); err == nil {
+		t.Fatalf("expected RenameFile to fail when allowFileWrite=false")
+	}
+	if _, err := cli.DeleteFile("/README.txt"); err == nil {
+		t.Fatalf("expected DeleteFile to fail when allowFileWrite=false")
+	}
+}

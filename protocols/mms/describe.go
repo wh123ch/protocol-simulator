@@ -110,14 +110,19 @@ func DescribeMMS(mmsPDU []byte, layerNote string) (summary string, invID *uint32
 		de, _ := DecodeConfirmedError(tlv)
 		id := de.InvokeID
 		invID = &id
+		clsLabel := ErrorClassName(de.ErrClass)
+		codeLabel := fmt.Sprintf("code=%d", de.ErrCode)
+		if de.ErrClass == ErrClassFile {
+			codeLabel = FileErrorName(de.ErrCode)
+		}
 		fields = append(fields,
 			core.FieldDetail{Name: "InvokeID", Raw: "-", Value: fmt.Sprintf("%d", id)},
-			core.FieldDetail{Name: "ErrorClass", Raw: fmt.Sprintf("%d", de.ErrClass), Value: fmt.Sprintf("code=%d", de.ErrCode)},
+			core.FieldDetail{Name: "ErrorClass", Raw: fmt.Sprintf("%d", de.ErrClass), Value: clsLabel + " / " + codeLabel},
 		)
 		if de.Desc != "" {
 			fields = append(fields, core.FieldDetail{Name: "Description", Raw: "-", Value: de.Desc})
 		}
-		return fmt.Sprintf("MMS Confirmed-Error class=%d code=%d %s", de.ErrClass, de.ErrCode, de.Desc), invID, "ERR", fields, true
+		return fmt.Sprintf("MMS Confirmed-Error %s %s %s", clsLabel, codeLabel, de.Desc), invID, "ERR", fields, true
 
 	case PDUUnconfirmed:
 		ir, err := DecodeInformationReport(tlv)
@@ -223,6 +228,111 @@ func summarizeService(tag uint32, svcTLV TLV, isResp bool, fields *[]core.FieldD
 		} else {
 			sub, _ := DecodeAllTLVs(svcTLV.Value)
 			return fmt.Sprintf("%d 个写结果", len(sub))
+		}
+
+	case SvcObtainFile:
+		if !isResp {
+			_, src, dst, err := DecodeObtainFileReq(svcTLV)
+			if err == nil {
+				*fields = append(*fields,
+					core.FieldDetail{Name: "SourceFile", Raw: "-", Value: src},
+					core.FieldDetail{Name: "DestinationFile", Raw: "-", Value: dst},
+				)
+				return fmt.Sprintf("%s → %s", src, dst)
+			}
+		} else {
+			return "OK"
+		}
+
+	case SvcFileOpen:
+		if !isResp {
+			name, pos, err := DecodeFileOpenReq(svcTLV)
+			if err == nil {
+				*fields = append(*fields,
+					core.FieldDetail{Name: "FileName", Raw: "-", Value: name},
+					core.FieldDetail{Name: "InitialPos", Raw: "-", Value: fmt.Sprintf("%d", pos)},
+				)
+				return fmt.Sprintf("%s (pos=%d)", name, pos)
+			}
+		} else {
+			frsm, attrs, err := DecodeFileOpenRsp(svcTLV)
+			if err == nil {
+				*fields = append(*fields,
+					core.FieldDetail{Name: "frsmID", Raw: "-", Value: fmt.Sprintf("%d", frsm)},
+					core.FieldDetail{Name: "SizeOfFile", Raw: "-", Value: fmt.Sprintf("%d B", attrs.SizeOfFile)},
+				)
+				return fmt.Sprintf("frsmID=%d, %d B", frsm, attrs.SizeOfFile)
+			}
+		}
+
+	case SvcFileRead:
+		if !isResp {
+			frsm := int32(DecodeInt(svcTLV.Value))
+			*fields = append(*fields, core.FieldDetail{Name: "frsmID", Raw: "-", Value: fmt.Sprintf("%d", frsm)})
+			return fmt.Sprintf("frsmID=%d", frsm)
+		}
+		data, more, err := DecodeFileReadRsp(svcTLV)
+		if err == nil {
+			*fields = append(*fields,
+				core.FieldDetail{Name: "ChunkBytes", Raw: "-", Value: fmt.Sprintf("%d B", len(data))},
+				core.FieldDetail{Name: "MoreFollows", Raw: "-", Value: fmt.Sprintf("%v", more)},
+			)
+			return fmt.Sprintf("%d B, more=%v", len(data), more)
+		}
+
+	case SvcFileClose:
+		if !isResp {
+			frsm := int32(DecodeInt(svcTLV.Value))
+			*fields = append(*fields, core.FieldDetail{Name: "frsmID", Raw: "-", Value: fmt.Sprintf("%d", frsm)})
+			return fmt.Sprintf("frsmID=%d", frsm)
+		}
+		return "OK"
+
+	case SvcFileRename:
+		if !isResp {
+			oldName, newName, err := DecodeFileRenameReq(svcTLV)
+			if err == nil {
+				*fields = append(*fields,
+					core.FieldDetail{Name: "CurrentFile", Raw: "-", Value: oldName},
+					core.FieldDetail{Name: "NewFile", Raw: "-", Value: newName},
+				)
+				return fmt.Sprintf("%s → %s", oldName, newName)
+			}
+		}
+		return "OK"
+
+	case SvcFileDelete:
+		if !isResp {
+			name, err := DecodeFileNameContent(svcTLV.Value)
+			if err == nil {
+				*fields = append(*fields, core.FieldDetail{Name: "FileName", Raw: "-", Value: name})
+				return name
+			}
+		}
+		return "OK"
+
+	case SvcFileDirectory:
+		if !isResp {
+			spec, ca, err := DecodeFileDirectoryReq(svcTLV)
+			if err == nil {
+				if spec == "" {
+					spec = "*"
+				}
+				*fields = append(*fields, core.FieldDetail{Name: "FileSpec", Raw: "-", Value: spec})
+				if ca != "" {
+					*fields = append(*fields, core.FieldDetail{Name: "ContinueAfter", Raw: "-", Value: ca})
+				}
+				return spec
+			}
+		} else {
+			entries, more, err := DecodeFileDirectoryRsp(svcTLV)
+			if err == nil {
+				*fields = append(*fields,
+					core.FieldDetail{Name: "Entries", Raw: "-", Value: fmt.Sprintf("%d 个文件", len(entries))},
+					core.FieldDetail{Name: "MoreFollows", Raw: "-", Value: fmt.Sprintf("%v", more)},
+				)
+				return fmt.Sprintf("%d 个文件, more=%v", len(entries), more)
+			}
 		}
 	}
 	return ""

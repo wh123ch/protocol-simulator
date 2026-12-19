@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,6 +57,9 @@ type ServerConfig struct {
 	ResponseDelayMs    int          `json:"responseDelayMs"`
 	KeepAliveSec       int          `json:"keepAliveSec"`
 	GetNameListPage    int          `json:"getNameListPage"`
+	FileStoreDir       string       `json:"fileStoreDir"`
+	FileChunkSize      int          `json:"fileChunkSize"`
+	AllowFileWrite     bool         `json:"allowFileWrite"`
 	SimRules           []SimRule    `json:"simRules"`
 	ReportRules        []ReportRule `json:"reportRules"`
 }
@@ -78,6 +82,9 @@ func DefaultServerConfig() ServerConfig {
 		ResponseDelayMs:    0,
 		KeepAliveSec:       30,
 		GetNameListPage:    50,
+		FileStoreDir:       "",
+		FileChunkSize:      4096,
+		AllowFileWrite:     true,
 		SimRules:           []SimRule{},
 		ReportRules:        []ReportRule{},
 	}
@@ -110,6 +117,15 @@ func (c *ServerConfig) normalize() {
 	}
 	if c.GetNameListPage <= 0 {
 		c.GetNameListPage = 50
+	}
+	if c.FileChunkSize <= 0 {
+		c.FileChunkSize = 4096
+	}
+	if c.FileChunkSize < 256 {
+		c.FileChunkSize = 256
+	}
+	if c.FileChunkSize > 32768 {
+		c.FileChunkSize = 32768
 	}
 	if c.SimRules == nil {
 		c.SimRules = []SimRule{}
@@ -152,17 +168,24 @@ type mmsServerConn struct {
 	remoteAddr string
 	connected  time.Time
 	writeMu    sync.Mutex
+	doneCh     chan struct{}
+
+	pendMu  sync.Mutex
+	nextInv uint32
+	pending map[uint32]chan pendingMMS
 
 	mu         sync.Mutex
 	state      string
 	lastActive time.Time
 	tpduSize   int
+	maxPDUSize int
 	remoteRef  uint16
 	localRef   uint16
 	acseCtxID  uint8
 	mmsCtxID   uint8
 	calledSSEL []byte
 	calledPSEL []byte
+	openFRSM   map[int32]struct{}
 	requests   uint64
 	reports    uint64
 	errors     uint64
@@ -198,6 +221,88 @@ func (sc *mmsServerConn) sendMMSData(mmsPDU []byte) error {
 	return sc.sendSessionData(EncodePresData(ctxID, mmsPDU))
 }
 
+func (sc *mmsServerConn) trackFRSM(id int32) {
+	sc.mu.Lock()
+	if sc.openFRSM == nil {
+		sc.openFRSM = make(map[int32]struct{})
+	}
+	sc.openFRSM[id] = struct{}{}
+	sc.mu.Unlock()
+}
+
+func (sc *mmsServerConn) untrackFRSM(id int32) {
+	sc.mu.Lock()
+	delete(sc.openFRSM, id)
+	sc.mu.Unlock()
+}
+
+func (sc *mmsServerConn) drainFRSM() []int32 {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	out := make([]int32, 0, len(sc.openFRSM))
+	for id := range sc.openFRSM {
+		out = append(out, id)
+		delete(sc.openFRSM, id)
+	}
+	return out
+}
+
+func (sc *mmsServerConn) failAllPending(err error) {
+	sc.pendMu.Lock()
+	for id, ch := range sc.pending {
+		delete(sc.pending, id)
+		ch <- pendingMMS{err: err}
+	}
+	sc.pendMu.Unlock()
+}
+
+func (sc *mmsServerConn) allocInvokeID(ch chan pendingMMS) uint32 {
+	sc.pendMu.Lock()
+	defer sc.pendMu.Unlock()
+	sc.nextInv++
+	if sc.nextInv == 0 {
+		sc.nextInv = 1
+	}
+	id := sc.nextInv
+	sc.pending[id] = ch
+	return id
+}
+
+func (sc *mmsServerConn) sendConfirmedReq(s *Server, invokeID uint32, pdu []byte, ch chan pendingMMS, timeout time.Duration, stopCh chan struct{}) (pendingMMS, error) {
+	if err := sc.sendMMSData(pdu); err != nil {
+		sc.pendMu.Lock()
+		delete(sc.pending, invokeID)
+		sc.pendMu.Unlock()
+		return pendingMMS{}, err
+	}
+	s.logMMS(core.DirTX, sc.remoteAddr, pdu, "TPKT+COTP+Sess(DT)+Pres+MMS")
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case rep := <-ch:
+		if rep.err != nil {
+			return rep, rep.err
+		}
+		return rep, nil
+	case <-timer.C:
+		sc.pendMu.Lock()
+		delete(sc.pending, invokeID)
+		sc.pendMu.Unlock()
+		return pendingMMS{}, fmt.Errorf("等待客户端文件服务响应超时 (invokeID=%d)", invokeID)
+	case <-sc.doneCh:
+		sc.pendMu.Lock()
+		delete(sc.pending, invokeID)
+		sc.pendMu.Unlock()
+		return pendingMMS{}, errors.New("客户端连接已断开")
+	case <-stopCh:
+		sc.pendMu.Lock()
+		delete(sc.pending, invokeID)
+		sc.pendMu.Unlock()
+		return pendingMMS{}, errors.New("服务端已停止")
+	}
+}
+
 func (sc *mmsServerConn) info() ConnInfo {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
@@ -216,8 +321,9 @@ func (sc *mmsServerConn) info() ConnInfo {
 
 // Server implements a full OSI-over-TCP IEC 61850 MMS server.
 type Server struct {
-	host  core.Host
-	store *VMDStore
+	host      core.Host
+	store     *VMDStore
+	fileStore *FileStore
 
 	mu          sync.RWMutex
 	cfg         ServerConfig
@@ -237,17 +343,23 @@ type Server struct {
 	rejected   atomic.Uint64
 	dataDirty  atomic.Bool
 	connsDirty atomic.Bool
+	filesDirty atomic.Bool
 	wg         sync.WaitGroup
 }
 
 func NewServer(host core.Host, store *VMDStore) *Server {
 	s := &Server{
-		host:  host,
-		store: store,
-		conns: make(map[uint64]*mmsServerConn),
+		host:      host,
+		store:     store,
+		fileStore: NewFileStore(""),
+		conns:     make(map[uint64]*mmsServerConn),
 	}
 	s.ApplyConfig(DefaultServerConfig())
 	return s
+}
+
+func (s *Server) FileStore() *FileStore {
+	return s.fileStore
 }
 
 func (s *Server) GetConfig() ServerConfig {
@@ -280,6 +392,11 @@ func (s *Server) ApplyConfig(cfg ServerConfig) {
 	s.whitelistIP = ips
 	s.whitelistNM = nets
 	s.mu.Unlock()
+	if strings.TrimSpace(cfg.FileStoreDir) != "" {
+		if err := s.fileStore.SetRootDir(cfg.FileStoreDir); err != nil {
+			s.logSys("设置 MMS 文件目录失败: "+err.Error(), true)
+		}
+	}
 }
 
 func (s *Server) ListenAddr() string {
@@ -390,6 +507,7 @@ func (s *Server) Stop() error {
 		_ = sc.conn.Close()
 	}
 	s.wg.Wait()
+	s.fileStore.CloseAll()
 	s.logSys("MMS 服务端已停止", false)
 	s.emitConns()
 	return nil
@@ -535,8 +653,12 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 			remoteAddr: remote,
 			connected:  now,
 			lastActive: now,
+			doneCh:     make(chan struct{}),
+			pending:    make(map[uint32]chan pendingMMS),
+			openFRSM:   make(map[int32]struct{}),
 			state:      "tcp",
 			tpduSize:   tpdu,
+			maxPDUSize: s.cfg.MaxPDUSize,
 			localRef:   uint16(s.nextConnID),
 			acseCtxID:  1,
 			mmsCtxID:   3,
@@ -560,6 +682,11 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 
 func (s *Server) serveConn(sc *mmsServerConn, stopCh chan struct{}) {
 	defer func() {
+		close(sc.doneCh)
+		sc.failAllPending(errors.New("客户端连接已断开"))
+		for _, id := range sc.drainFRSM() {
+			_, _ = s.fileStore.Close(id)
+		}
 		_ = sc.conn.Close()
 		s.mu.Lock()
 		if cur, ok := s.conns[sc.id]; ok && cur == sc {
@@ -732,6 +859,7 @@ func (s *Server) handleSession(sc *mmsServerConn, data []byte, stopCh chan struc
 		sc.mmsCtxID = presInfo.MMSCtxID
 		sc.calledSSEL = spdu.CalledSSEL
 		sc.calledPSEL = presInfo.CalledPSEL
+		sc.maxPDUSize = int(neg.LocalDetail)
 		sc.state = "associated"
 		tpdu := sc.tpduSize
 		sc.mu.Unlock()
@@ -818,6 +946,33 @@ func (s *Server) handleMMSPDU(sc *mmsServerConn, mmsPDU []byte, stopCh chan stru
 		return true
 	}
 
+	if tlv.Number == PDUConfirmedResponse || tlv.Number == PDUConfirmedError {
+		var invID uint32
+		if tlv.Number == PDUConfirmedResponse {
+			dec, derr := DecodeConfirmedPDU(tlv)
+			if derr != nil {
+				return true
+			}
+			invID = dec.InvokeID
+		} else {
+			de, derr := DecodeConfirmedError(tlv)
+			if derr != nil {
+				return true
+			}
+			invID = de.InvokeID
+		}
+		sc.pendMu.Lock()
+		ch, ok := sc.pending[invID]
+		if ok {
+			delete(sc.pending, invID)
+		}
+		sc.pendMu.Unlock()
+		if ok {
+			ch <- pendingMMS{raw: mmsPDU, tlv: tlv}
+		}
+		return true
+	}
+
 	if tlv.Number != PDUConfirmedRequest {
 		s.logSys(fmt.Sprintf("未处理的 MMS PDU 类型 [%d]", tlv.Number), true)
 		return true
@@ -826,6 +981,14 @@ func (s *Server) handleMMSPDU(sc *mmsServerConn, mmsPDU []byte, stopCh chan stru
 	dec, err := DecodeConfirmedPDU(tlv)
 	if err != nil {
 		s.totalErr.Add(1)
+		return true
+	}
+
+	// ObtainFile initiates reverse fileOpen/fileRead/fileClose requests on this
+	// association, so it MUST run in a goroutine to keep serveConn reading replies.
+	if dec.ServiceTag == SvcObtainFile {
+		s.wg.Add(1)
+		go s.handleObtainFile(sc, dec, cfg, stopCh)
 		return true
 	}
 
@@ -859,6 +1022,24 @@ func (s *Server) handleMMSPDU(sc *mmsServerConn, mmsPDU []byte, stopCh chan stru
 
 	case SvcDeleteNamedVariableList:
 		rsp, isErr = s.handleDeleteDataSet(dec)
+
+	case SvcFileDirectory:
+		rsp, isErr = s.handleFileDirectory(dec)
+
+	case SvcFileOpen:
+		rsp, isErr = s.handleFileOpen(sc, dec)
+
+	case SvcFileRead:
+		rsp, isErr = s.handleFileRead(sc, dec, cfg)
+
+	case SvcFileClose:
+		rsp, isErr = s.handleFileClose(sc, dec)
+
+	case SvcFileRename:
+		rsp, isErr = s.handleFileRename(dec, cfg)
+
+	case SvcFileDelete:
+		rsp, isErr = s.handleFileDelete(dec, cfg)
 
 	default:
 		isErr = true
@@ -1075,6 +1256,253 @@ func (s *Server) handleDeleteDataSet(dec DecodedConfirmed) ([]byte, bool) {
 	return EncodeDeleteNamedVarListRsp(dec.InvokeID, matched, deleted), false
 }
 
+// --- File Services Handlers (mms.asn [46], [72]-[77]) ---
+
+func (s *Server) handleFileDirectory(dec DecodedConfirmed) ([]byte, bool) {
+	fileSpec, continueAfter, err := DecodeFileDirectoryReq(dec.ServiceTLV)
+	if err != nil {
+		return EncodeConfirmedError(dec.InvokeID, ErrClassFile, FileErrFilenameSyntaxError, err.Error()), true
+	}
+	entries, more, err := s.fileStore.List(fileSpec, continueAfter, 50)
+	if err != nil {
+		return EncodeConfirmedError(dec.InvokeID, ErrClassFile, FileErrOther, err.Error()), true
+	}
+	return EncodeFileDirectoryRsp(dec.InvokeID, entries, more), false
+}
+
+func (s *Server) handleFileOpen(sc *mmsServerConn, dec DecodedConfirmed) ([]byte, bool) {
+	fileName, initialPos, err := DecodeFileOpenReq(dec.ServiceTLV)
+	if err != nil {
+		return EncodeConfirmedError(dec.InvokeID, ErrClassFile, FileErrFilenameSyntaxError, err.Error()), true
+	}
+	frsmID, attrs, code, msg := s.fileStore.Open(fileName, initialPos)
+	if code >= 0 {
+		return EncodeConfirmedError(dec.InvokeID, ErrClassFile, code, msg), true
+	}
+	sc.trackFRSM(frsmID)
+	return EncodeFileOpenRsp(dec.InvokeID, frsmID, attrs), false
+}
+
+func (s *Server) handleFileRead(sc *mmsServerConn, dec DecodedConfirmed, cfg ServerConfig) ([]byte, bool) {
+	frsmID := int32(DecodeInt(dec.ServiceTLV.Value))
+	chunk := cfg.FileChunkSize
+	if chunk <= 0 {
+		chunk = 4096
+	}
+	sc.mu.Lock()
+	maxPDU := sc.maxPDUSize
+	sc.mu.Unlock()
+	if maxPDU > 512 && chunk > maxPDU-256 {
+		chunk = maxPDU - 256
+	}
+	data, more, code, msg := s.fileStore.Read(frsmID, chunk)
+	if code >= 0 {
+		return EncodeConfirmedError(dec.InvokeID, ErrClassFile, code, msg), true
+	}
+	return EncodeFileReadRsp(dec.InvokeID, data, more), false
+}
+
+func (s *Server) handleFileClose(sc *mmsServerConn, dec DecodedConfirmed) ([]byte, bool) {
+	frsmID := int32(DecodeInt(dec.ServiceTLV.Value))
+	code, msg := s.fileStore.Close(frsmID)
+	sc.untrackFRSM(frsmID)
+	if code >= 0 {
+		return EncodeConfirmedError(dec.InvokeID, ErrClassFile, code, msg), true
+	}
+	return EncodeFileCloseRsp(dec.InvokeID), false
+}
+
+func (s *Server) handleFileRename(dec DecodedConfirmed, cfg ServerConfig) ([]byte, bool) {
+	if !cfg.AllowFileWrite {
+		return EncodeConfirmedErrorWithInfo(dec.InvokeID, ErrClassFile, FileErrFileAccessDenied, "服务端已禁止写入/修改文件", EncodeContext(9, false, EncodeInt(1))), true
+	}
+	oldName, newName, err := DecodeFileRenameReq(dec.ServiceTLV)
+	if err != nil {
+		return EncodeConfirmedErrorWithInfo(dec.InvokeID, ErrClassFile, FileErrFilenameSyntaxError, err.Error(), EncodeContext(9, false, EncodeInt(0))), true
+	}
+	code, side, msg := s.fileStore.Rename(oldName, newName)
+	if code >= 0 {
+		return EncodeConfirmedErrorWithInfo(dec.InvokeID, ErrClassFile, code, msg, EncodeContext(9, false, EncodeInt(side))), true
+	}
+	s.filesDirty.Store(true)
+	return EncodeFileRenameRsp(dec.InvokeID), false
+}
+
+func (s *Server) handleFileDelete(dec DecodedConfirmed, cfg ServerConfig) ([]byte, bool) {
+	if !cfg.AllowFileWrite {
+		return EncodeConfirmedError(dec.InvokeID, ErrClassFile, FileErrFileAccessDenied, "服务端已禁止删除文件"), true
+	}
+	name, err := DecodeFileNameContent(dec.ServiceTLV.Value)
+	if err != nil {
+		return EncodeConfirmedError(dec.InvokeID, ErrClassFile, FileErrFilenameSyntaxError, err.Error()), true
+	}
+	code, msg := s.fileStore.Delete(name)
+	if code >= 0 {
+		return EncodeConfirmedError(dec.InvokeID, ErrClassFile, code, msg), true
+	}
+	s.filesDirty.Store(true)
+	return EncodeFileDeleteRsp(dec.InvokeID), false
+}
+
+func (s *Server) handleObtainFile(sc *mmsServerConn, dec DecodedConfirmed, cfg ServerConfig, stopCh chan struct{}) {
+	defer s.wg.Done()
+	sendErr := func(errCode int64, side int64, msg string) {
+		sc.mu.Lock()
+		sc.errors++
+		sc.mu.Unlock()
+		s.totalErr.Add(1)
+		rsp := EncodeConfirmedErrorWithInfo(dec.InvokeID, ErrClassFile, errCode, msg, EncodeContext(0, false, EncodeInt(side)))
+		if err := sc.sendMMSData(rsp); err == nil {
+			s.totalRsp.Add(1)
+			s.logMMS(core.DirTX, sc.remoteAddr, rsp, "TPKT+COTP+Sess(DT)+Pres+MMS")
+		}
+	}
+
+	if !cfg.AllowFileWrite {
+		sendErr(FileErrFileAccessDenied, 1, "服务端已禁止上传/写入文件")
+		return
+	}
+	hasSrcServer, srcFile, dstFile, err := DecodeObtainFileReq(dec.ServiceTLV)
+	if err != nil {
+		sendErr(FileErrFilenameSyntaxError, 0, err.Error())
+		return
+	}
+	if hasSrcServer {
+		sendErr(FileErrOther, 0, "暂不支持第三方 sourceFileServer，请留空以从当前客户端拉取")
+		return
+	}
+	if strings.TrimSpace(srcFile) == "" {
+		sendErr(FileErrFilenameSyntaxError, 0, "sourceFile 不能为空")
+		return
+	}
+	if strings.TrimSpace(dstFile) == "" {
+		dstFile = srcFile
+	}
+
+	tmpPath, finalPath, normDst, fcode, fmsg := s.fileStore.CreateTempTarget(dstFile)
+	if fcode >= 0 {
+		sendErr(fcode, 1, fmsg)
+		return
+	}
+	tmpFile, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		sendErr(FileErrInsufficientSpace, 1, err.Error())
+		return
+	}
+	cleanupTmp := func() {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+	}
+
+	// 1. Reverse FileOpen -> client
+	openCh := make(chan pendingMMS, 1)
+	openID := sc.allocInvokeID(openCh)
+	openRep, err := sc.sendConfirmedReq(s, openID, EncodeFileOpenReq(openID, srcFile, 0), openCh, 10*time.Second, stopCh)
+	if err != nil {
+		cleanupTmp()
+		sendErr(FileErrOther, 0, "向客户端发起 FileOpen 失败: "+err.Error())
+		return
+	}
+	if openRep.tlv.Number == PDUConfirmedError {
+		de, _ := DecodeConfirmedError(openRep.tlv)
+		cleanupTmp()
+		sendErr(FileErrFileNonExistent, 0, "客户端 FileOpen 返回错误: "+de.Desc)
+		return
+	}
+	openDec, err := DecodeConfirmedPDU(openRep.tlv)
+	if err != nil || openDec.ServiceTag != SvcFileOpen {
+		cleanupTmp()
+		sendErr(FileErrOther, 0, "客户端 FileOpen 应答格式无效")
+		return
+	}
+	frsmID, _, err := DecodeFileOpenRsp(openDec.ServiceTLV)
+	if err != nil {
+		cleanupTmp()
+		sendErr(FileErrOther, 0, "解析 FileOpen 应答失败: "+err.Error())
+		return
+	}
+
+	closeRemote := func() {
+		cCh := make(chan pendingMMS, 1)
+		cID := sc.allocInvokeID(cCh)
+		_, _ = sc.sendConfirmedReq(s, cID, EncodeFileCloseReq(cID, frsmID), cCh, 5*time.Second, stopCh)
+	}
+
+	// 2. Reverse FileRead loop
+	var totalBytes int64
+	for {
+		rCh := make(chan pendingMMS, 1)
+		rID := sc.allocInvokeID(rCh)
+		rRep, err := sc.sendConfirmedReq(s, rID, EncodeFileReadReq(rID, frsmID), rCh, 10*time.Second, stopCh)
+		if err != nil {
+			closeRemote()
+			cleanupTmp()
+			sendErr(FileErrOther, 0, "FileRead 失败: "+err.Error())
+			return
+		}
+		if rRep.tlv.Number == PDUConfirmedError {
+			de, _ := DecodeConfirmedError(rRep.tlv)
+			closeRemote()
+			cleanupTmp()
+			sendErr(FileErrOther, 0, "客户端 FileRead 返回错误: "+de.Desc)
+			return
+		}
+		rDec, err := DecodeConfirmedPDU(rRep.tlv)
+		if err != nil || rDec.ServiceTag != SvcFileRead {
+			closeRemote()
+			cleanupTmp()
+			sendErr(FileErrOther, 0, "客户端 FileRead 应答格式无效")
+			return
+		}
+		chunk, more, err := DecodeFileReadRsp(rDec.ServiceTLV)
+		if err != nil {
+			closeRemote()
+			cleanupTmp()
+			sendErr(FileErrOther, 0, "解析 FileRead 应答失败: "+err.Error())
+			return
+		}
+		totalBytes += int64(len(chunk))
+		if totalBytes > maxMMSFileSizeBytes {
+			closeRemote()
+			cleanupTmp()
+			sendErr(FileErrInsufficientSpace, 1, "文件超过 256MB 大小限制")
+			return
+		}
+		if len(chunk) > 0 {
+			if _, werr := tmpFile.Write(chunk); werr != nil {
+				closeRemote()
+				cleanupTmp()
+				sendErr(FileErrInsufficientSpace, 1, werr.Error())
+				return
+			}
+		}
+		if !more {
+			break
+		}
+	}
+
+	// 3. Reverse FileClose
+	closeRemote()
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		sendErr(FileErrInsufficientSpace, 1, err.Error())
+		return
+	}
+	if code, msg := s.fileStore.CommitTempTarget(tmpPath, finalPath); code >= 0 {
+		sendErr(code, 1, msg)
+		return
+	}
+
+	s.logSys(fmt.Sprintf("ObtainFile 接收成功: %s ← %s (%d 字节, %s)", normDst, srcFile, totalBytes, sc.remoteAddr), false)
+	s.filesDirty.Store(true)
+	rsp := EncodeObtainFileRsp(dec.InvokeID)
+	if err := sc.sendMMSData(rsp); err == nil {
+		s.totalRsp.Add(1)
+		s.logMMS(core.DirTX, sc.remoteAddr, rsp, "TPKT+COTP+Sess(DT)+Pres+MMS")
+	}
+}
+
 // --- Simulation, Periodic Reporting & Event Loops ---
 
 var simSine32 = [32]float64{
@@ -1241,6 +1669,14 @@ func (s *Server) notifyLoop(stopCh chan struct{}) {
 			}
 			if s.connsDirty.Swap(false) {
 				s.emitConns()
+			}
+			if s.filesDirty.Swap(false) {
+				if entries, _, err := s.fileStore.List("", "", 500); err == nil {
+					s.host.Emit("mms:files", map[string]any{
+						"dir":   s.fileStore.RootDir(),
+						"files": entries,
+					})
+				}
 			}
 		}
 	}

@@ -1,8 +1,8 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
-import { ElMessage } from 'element-plus'
-import { Refresh, Promotion, Search, Delete } from '@element-plus/icons-vue'
-import { invoke, onEvent, formatError } from '../api'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Refresh, Promotion, Search, Delete, Download, Upload, FolderOpened } from '@element-plus/icons-vue'
+import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
 
 const props = defineProps({
   running: Boolean,
@@ -63,6 +63,15 @@ const browsed = reactive({
 const selectedDomain = ref('__ALL__')
 const lastInfo = ref(null)
 const reports = ref([])
+
+// File services state
+const fileSpec = ref('')
+const remoteFiles = ref([])
+const uploadLocalPath = ref('')
+const uploadRemoteName = ref('')
+const fileBusy = ref(false)
+const fileProgress = ref(null)
+const lastFileResult = ref(null)
 
 // Operations form
 const opForm = reactive({
@@ -322,11 +331,122 @@ async function onReconnect() {
   }
 }
 
+function formatFileSize(bytes) {
+  const n = Number(bytes || 0)
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`
+}
+
+async function onBrowseFiles() {
+  if (!requireConnected()) return
+  fileBusy.value = true
+  try {
+    const res = await invoke('browse_files', { fileSpec: fileSpec.value.trim() })
+    remoteFiles.value = Array.isArray(res?.files) ? res.files : []
+    ElMessage.success(`查询到 ${remoteFiles.value.length} 个文件`)
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  } finally {
+    fileBusy.value = false
+  }
+}
+
+async function onPickUploadFile() {
+  try {
+    const chosen = await pickOpenFile('选择要上传到 MMS 服务端的本地文件', '*.*')
+    if (!chosen) return
+    uploadLocalPath.value = chosen
+    const base = chosen.split(/[\\/]/).pop() || 'upload.bin'
+    if (!uploadRemoteName.value.trim() || uploadRemoteName.value.startsWith('/')) {
+      uploadRemoteName.value = `/${base}`
+    }
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onUploadFile() {
+  if (!requireConnected()) return
+  if (!uploadLocalPath.value.trim()) {
+    ElMessage.warning('请先选择要上传的本地文件')
+    return
+  }
+  fileBusy.value = true
+  lastFileResult.value = null
+  try {
+    const res = await invoke('upload_file', {
+      localPath: uploadLocalPath.value.trim(),
+      remoteName: uploadRemoteName.value.trim(),
+    })
+    lastFileResult.value = { kind: '上传 (ObtainFile)', ...res }
+    ElMessage.success(`上传成功: ${res.remoteName} (${formatFileSize(res.bytes)})`)
+    await onBrowseFiles()
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  } finally {
+    fileBusy.value = false
+  }
+}
+
+async function onDownloadFile(row) {
+  if (!requireConnected()) return
+  const base = String(row.fileName || '').split('/').pop() || 'download.bin'
+  let localPath = ''
+  try {
+    localPath = await pickSaveFile(base, '*.*')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+    return
+  }
+  if (!localPath) return
+  fileBusy.value = true
+  fileProgress.value = { direction: 'download', fileName: row.fileName, bytes: 0, total: row.sizeOfFile || 0, done: false }
+  lastFileResult.value = null
+  try {
+    const res = await invoke('download_file', { remoteName: row.fileName, localPath })
+    lastFileResult.value = { kind: '下载 (Open/Read/Close)', ...res }
+    ElMessage.success(`下载成功: ${formatFileSize(res.bytes)} → ${localPath}`)
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  } finally {
+    fileBusy.value = false
+  }
+}
+
+async function onRenameRemoteFile(row) {
+  if (!requireConnected()) return
+  try {
+    const { value: newName } = await ElMessageBox.prompt('请输入新文件名 (MMS 路径)', '远端文件重命名', {
+      inputValue: row.fileName,
+      inputValidator: (v) => (String(v || '').trim() ? true : '不能为空'),
+    })
+    await invoke('rename_file', { oldName: row.fileName, newName: newName.trim() })
+    ElMessage.success('远端文件重命名成功')
+    await onBrowseFiles()
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(formatError(e))
+  }
+}
+
+async function onDeleteRemoteFile(row) {
+  if (!requireConnected()) return
+  try {
+    await ElMessageBox.confirm(`确认删除服务端文件 "${row.fileName}"？`, '确认', { type: 'warning' })
+    await invoke('delete_file', { name: row.fileName })
+    ElMessage.success('远端文件已删除')
+    await onBrowseFiles()
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(formatError(e))
+  }
+}
+
 const unsubs = []
 onMounted(async () => {
   await loadSnapshot()
   unsubs.push(onEvent('mms:client_status', (st) => { if (st) Object.assign(status, st) }))
   unsubs.push(onEvent('mms:reports', (list) => { if (Array.isArray(list)) reports.value = list }))
+  unsubs.push(onEvent('mms:file_progress', (p) => { if (p) fileProgress.value = p }))
 })
 onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
 </script>
@@ -523,7 +643,62 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
       </div>
     </el-tab-pane>
 
-    <!-- Tab 3: Unsolicited Reports -->
+    <!-- Tab 3: File Services -->
+    <el-tab-pane :label="`文件服务 (${remoteFiles.length})`" name="files">
+      <div style="overflow: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 8px; height: 100%">
+        <div class="section-card" style="margin-bottom: 0; padding: 10px 12px">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px">
+            <span class="muted">目录过滤 (FileSpec):</span>
+            <el-input v-model="fileSpec" placeholder="留空查询全部，支持 /COMTRADE/ 或 *.cfg" class="mono" style="width: 280px" />
+            <el-button type="primary" :icon="Search" :loading="fileBusy" @click="onBrowseFiles">查询目录 (FileDirectory)</el-button>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1px dashed var(--border)">
+            <el-button :icon="FolderOpened" @click="onPickUploadFile">选择本地文件</el-button>
+            <el-input v-model="uploadLocalPath" placeholder="本地文件路径" class="mono" style="flex: 1; min-width: 200px" readonly />
+            <span class="muted">远端路径:</span>
+            <el-input v-model="uploadRemoteName" placeholder="/COMTRADE/upload.cfg" class="mono" style="width: 210px" />
+            <el-button type="warning" :icon="Upload" :loading="fileBusy" @click="onUploadFile">上传 (ObtainFile)</el-button>
+          </div>
+          <div class="muted" style="font-size: 11px; margin-top: 6px">
+            说明：MMS 无 fileWrite 服务，上传通过 ObtainFile [46] 触发服务端反向向当前客户端发起 FileOpen → FileRead → FileClose 拉取完成。
+          </div>
+        </div>
+
+        <el-alert v-if="lastFileResult" type="success" :closable="true" @close="lastFileResult = null">
+          <template #title>
+            <span class="mono">
+              {{ lastFileResult.kind }} 成功: {{ lastFileResult.remoteName }} — {{ formatFileSize(lastFileResult.bytes) }}
+              <template v-if="lastFileResult.chunks"> ({{ lastFileResult.chunks }} 分片)</template>
+              · 耗时 {{ (lastFileResult.latencyMs ?? 0).toFixed(1) }} ms
+            </span>
+          </template>
+        </el-alert>
+        <el-progress
+          v-if="fileBusy && fileProgress && fileProgress.total > 0"
+          :percentage="Math.min(100, Math.round((fileProgress.bytes / fileProgress.total) * 100))"
+          :stroke-width="10"
+        />
+
+        <div class="table-scroll">
+          <el-table :data="remoteFiles" height="100%" border stripe size="small" empty-text="连接后点击“查询目录 (FileDirectory)”">
+            <el-table-column prop="fileName" label="远端 MMS 文件路径" min-width="260" class-name="mono" />
+            <el-table-column label="大小" width="110" align="right" class-name="mono">
+              <template #default="{ row }">{{ formatFileSize(row.sizeOfFile) }}</template>
+            </el-table-column>
+            <el-table-column prop="lastModified" label="最后修改 (GeneralizedTime)" width="190" class-name="mono" />
+            <el-table-column label="操作" width="190" align="center">
+              <template #default="{ row }">
+                <el-button link type="primary" :icon="Download" :disabled="fileBusy" @click="onDownloadFile(row)">下载</el-button>
+                <el-button link type="warning" :disabled="fileBusy" @click="onRenameRemoteFile(row)">重命名</el-button>
+                <el-button link type="danger" :disabled="fileBusy" @click="onDeleteRemoteFile(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </div>
+    </el-tab-pane>
+
+    <!-- Tab 4: Unsolicited Reports -->
     <el-tab-pane :label="`主动报告接收 (${reports.length})`" name="reports">
       <div class="toolbar">
         <span class="muted">实时接收服务端推送的 MMS Unconfirmed InformationReport</span>

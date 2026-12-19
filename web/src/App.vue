@@ -183,7 +183,7 @@ onBeforeUnmount(() => {
           size="default"
           @click="onToggleRun"
         >
-          {{ state.running ? '停止模拟' : (isServer ? '启动服务' : '启动连接') }}
+          {{ state.running ? (isServer ? '停止模拟' : '断开连接') : (isServer ? '启动服务' : '启动连接') }}
         </el-button>
       </div>
     </header>

@@ -38,6 +38,13 @@ const (
 	SvcDefineNamedVariableList        uint32 = 11
 	SvcGetNamedVariableListAttributes uint32 = 12
 	SvcDeleteNamedVariableList        uint32 = 13
+	SvcObtainFile                     uint32 = 46
+	SvcFileOpen                       uint32 = 72
+	SvcFileRead                       uint32 = 73
+	SvcFileClose                      uint32 = 74
+	SvcFileRename                     uint32 = 75
+	SvcFileDelete                     uint32 = 76
+	SvcFileDirectory                  uint32 = 77
 )
 
 // Unconfirmed service context tags (mms.asn lines 96-103).
@@ -79,7 +86,74 @@ const (
 	ErrClassAccess      uint32 = 7
 	ErrClassInitiate    uint32 = 8
 	ErrClassConclude    uint32 = 9
+	ErrClassFile        uint32 = 11
 )
+
+// File ServiceError codes (mms.asn lines 589-601).
+const (
+	FileErrOther               int64 = 0
+	FileErrFilenameAmbiguous   int64 = 1
+	FileErrFileBusy            int64 = 2
+	FileErrFilenameSyntaxError int64 = 3
+	FileErrContentTypeInvalid  int64 = 4
+	FileErrPositionInvalid     int64 = 5
+	FileErrFileAccessDenied    int64 = 6
+	FileErrFileNonExistent     int64 = 7
+	FileErrDuplicateFilename   int64 = 8
+	FileErrInsufficientSpace   int64 = 9
+)
+
+func FileErrorName(code int64) string {
+	switch code {
+	case FileErrOther:
+		return "other (0)"
+	case FileErrFilenameAmbiguous:
+		return "filename-ambiguous (1)"
+	case FileErrFileBusy:
+		return "file-busy (2)"
+	case FileErrFilenameSyntaxError:
+		return "filename-syntax-error (3)"
+	case FileErrContentTypeInvalid:
+		return "content-type-invalid (4)"
+	case FileErrPositionInvalid:
+		return "position-invalid (5)"
+	case FileErrFileAccessDenied:
+		return "file-access-denied (6)"
+	case FileErrFileNonExistent:
+		return "file-non-existent (7)"
+	case FileErrDuplicateFilename:
+		return "duplicate-filename (8)"
+	case FileErrInsufficientSpace:
+		return "insufficient-space-in-filestore (9)"
+	default:
+		return fmt.Sprintf("file-error (%d)", code)
+	}
+}
+
+func ErrorClassName(cls uint32) string {
+	switch cls {
+	case ErrClassVMDState:
+		return "vmd-state (0)"
+	case ErrClassAppRef:
+		return "application-reference (1)"
+	case ErrClassDefinition:
+		return "definition (2)"
+	case ErrClassResource:
+		return "resource (3)"
+	case ErrClassService:
+		return "service (4)"
+	case ErrClassAccess:
+		return "access (7)"
+	case ErrClassInitiate:
+		return "initiate (8)"
+	case ErrClassConclude:
+		return "conclude (9)"
+	case ErrClassFile:
+		return "file (11)"
+	default:
+		return fmt.Sprintf("class(%d)", cls)
+	}
+}
 
 func DataAccessErrorName(code int64) string {
 	switch code {
@@ -132,9 +206,36 @@ func ServiceName(tag uint32) string {
 		return "GetNamedVariableListAttributes"
 	case SvcDeleteNamedVariableList:
 		return "DeleteNamedVariableList"
+	case SvcObtainFile:
+		return "ObtainFile"
+	case SvcFileOpen:
+		return "FileOpen"
+	case SvcFileRead:
+		return "FileRead"
+	case SvcFileClose:
+		return "FileClose"
+	case SvcFileRename:
+		return "FileRename"
+	case SvcFileDelete:
+		return "FileDelete"
+	case SvcFileDirectory:
+		return "FileDirectory"
 	default:
 		return fmt.Sprintf("Service[%d]", tag)
 	}
+}
+
+// FileAttributes represents MMS FileAttributes (sizeOfFile, optional lastModified GeneralizedTime).
+type FileAttributes struct {
+	SizeOfFile   uint64 `json:"sizeOfFile"`
+	LastModified string `json:"lastModified,omitempty"`
+}
+
+// FileDirectoryEntry represents one entry returned by FileDirectory.
+type FileDirectoryEntry struct {
+	FileName     string `json:"fileName"`
+	SizeOfFile   uint64 `json:"sizeOfFile"`
+	LastModified string `json:"lastModified,omitempty"`
 }
 
 func ObjectClassName(cls int64) string {
