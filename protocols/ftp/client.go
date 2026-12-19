@@ -256,6 +256,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	c.running = true
 	c.mu.Unlock()
+	c.emitStatus()
 
 	c.wg.Add(1)
 	go c.pollLoop(stopCh)
@@ -278,7 +279,6 @@ func (c *Client) connectAndLogin(cfg ClientConfig) error {
 	c.br = br
 	c.localAddr = conn.LocalAddr().String()
 	c.remoteAddr = addr
-	c.state = "connected"
 	c.lastErr = ""
 	c.cwd = "/"
 	c.features = []string{}
@@ -302,6 +302,10 @@ func (c *Client) connectAndLogin(cfg ClientConfig) error {
 		code, lines, err = c.readReplyLocked(time.Duration(cfg.TimeoutMs) * time.Millisecond)
 		if err != nil || code != 220 {
 			_ = conn.Close()
+			c.mu.Lock()
+			c.conn = nil
+			c.br = nil
+			c.mu.Unlock()
 			return fmt.Errorf("等待 220 就绪应答失败: %v %v", code, err)
 		}
 	}
@@ -309,9 +313,17 @@ func (c *Client) connectAndLogin(cfg ClientConfig) error {
 	c.ctrlMu.Lock()
 	defer c.ctrlMu.Unlock()
 
+	clearConn := func() {
+		_ = conn.Close()
+		c.mu.Lock()
+		c.conn = nil
+		c.br = nil
+		c.mu.Unlock()
+	}
+
 	code, lines, err = c.cmdLocked("USER", cfg.Username)
 	if err != nil {
-		_ = conn.Close()
+		clearConn()
 		return err
 	}
 	if code == 331 {
@@ -321,18 +333,18 @@ func (c *Client) connectAndLogin(cfg ClientConfig) error {
 		}
 		code, lines, err = c.cmdLocked("PASS", pass)
 		if err != nil {
-			_ = conn.Close()
+			clearConn()
 			return err
 		}
 	}
 	if code != 230 && code != 202 {
-		_ = conn.Close()
-		c.mu.Lock()
-		c.conn = nil
-		c.br = nil
-		c.mu.Unlock()
+		clearConn()
 		return fmt.Errorf("FTP 登录失败 (%d): %s", code, lastLine(lines))
 	}
+
+	c.mu.Lock()
+	c.state = "connected"
+	c.mu.Unlock()
 
 	if cfg.UseUTF8 {
 		_, _, _ = c.cmdLocked("OPTS", "UTF8 ON")
@@ -364,7 +376,6 @@ func (c *Client) connectAndLogin(cfg ClientConfig) error {
 	}
 
 	c.logSys(fmt.Sprintf("FTP 已登录 %s (用户: %s, 模式: %s, 类型: %s)", addr, cfg.Username, strings.ToUpper(cfg.DataMode), cfg.TransferType), false)
-	c.emitStatus()
 	return nil
 }
 

@@ -90,7 +90,7 @@ function buildConfigPayload() {
 defineExpose({ buildConfigPayload })
 
 function requireConnected() {
-  if (!props.running || status.state !== 'connected') {
+  if (status.state !== 'connected') {
     ElMessage.warning('请先点击右上角“启动连接”并登录 FTP 服务端')
     return false
   }
@@ -154,7 +154,7 @@ async function onGoParent() {
 }
 
 async function onTypeChange(t) {
-  if (!props.running || status.state !== 'connected') return
+  if (status.state !== 'connected') return
   try {
     await invoke('set_type', { type: t })
     ElMessage.success(`已切换传输模式 TYPE ${t}`)
