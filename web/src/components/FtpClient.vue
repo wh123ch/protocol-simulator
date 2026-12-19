@@ -70,6 +70,7 @@ const polls = ref([])
 const statusLabel = computed(() => {
   switch (status.state) {
     case 'connected': return '已登录'
+    case 'reconnecting': return '重连中'
     case 'disconnected': return '已断开'
     default: return '未连接'
   }
@@ -435,8 +436,11 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
 
           <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-top: 6px; border-top: 1px dashed var(--border)">
             <div class="toolbar-group">
-              <span class="status-pill" :class="{ running: status.state === 'connected' }">
+              <span class="status-pill" :class="{ running: status.state === 'connected', reconnecting: status.state === 'reconnecting' }">
                 <span class="dot"></span>{{ statusLabel }}
+              </span>
+              <span v-if="(status.state === 'disconnected' || status.state === 'reconnecting') && status.lastError" class="mono" style="font-size: 11px; color: var(--err)">
+                {{ status.lastError }}
               </span>
               <span v-if="status.systemType" class="muted mono" style="font-size: 11px">SYST: {{ status.systemType }}</span>
               <span v-if="status.features?.length" class="muted mono" style="font-size: 11px">

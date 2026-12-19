@@ -596,3 +596,110 @@ func TestFTPClientPolling(t *testing.T) {
 	}
 	t.Fatalf("polling tasks did not complete in time: %+v", cli.ListPolls())
 }
+
+func TestFTPServerStopDisconnectDetection(t *testing.T) {
+	root := t.TempDir()
+	vfs := NewVFS(root)
+	if err := vfs.EnsureDemoFiles(); err != nil {
+		t.Fatal(err)
+	}
+	port := pickFreePort(t)
+	sc := DefaultServerConfig()
+	sc.Host = "127.0.0.1"
+	sc.Port = port
+	sc.PassiveHost = "127.0.0.1"
+	sc.PassivePortMin = 0
+	sc.PassivePortMax = 0
+	sc.RootDir = root
+
+	srv := NewServer(&testHost{}, vfs)
+	if err := srv.Start(sc); err != nil {
+		t.Fatal(err)
+	}
+
+	cliHost := &testHost{}
+	cli := NewClient(cliHost)
+	cc := DefaultClientConfig()
+	cc.Host = "127.0.0.1"
+	cc.Port = port
+	cc.AutoReconnect = false
+	if err := cli.Start(cc); err != nil {
+		_ = srv.Stop()
+		t.Fatal(err)
+	}
+	if cli.Status().State != "connected" {
+		_ = cli.Stop()
+		_ = srv.Stop()
+		t.Fatalf("expected connected, got %s", cli.Status().State)
+	}
+
+	// Stop server while client is idle; connMonitorLoop must detect EOF promptly.
+	if err := srv.Stop(); err != nil {
+		_ = cli.Stop()
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cli.Status().State == "disconnected" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := cli.Status().State; got != "disconnected" {
+		_ = cli.Stop()
+		t.Fatalf("expected client state disconnected after server stop, got %q", got)
+	}
+	if !cliHost.hasText("连接已断开") {
+		_ = cli.Stop()
+		t.Fatal("expected disconnect log entry in client logs")
+	}
+	_ = cli.Stop()
+
+	// Verify AutoReconnect re-establishes session when server restarts.
+	srv2 := NewServer(&testHost{}, vfs)
+	if err := srv2.Start(sc); err != nil {
+		t.Fatal(err)
+	}
+	cliHost2 := &testHost{}
+	cli2 := NewClient(cliHost2)
+	cc2 := cc
+	cc2.AutoReconnect = true
+	cc2.ReconnectIntervalMs = 500
+	if err := cli2.Start(cc2); err != nil {
+		_ = srv2.Stop()
+		t.Fatal(err)
+	}
+	defer cli2.Stop()
+
+	_ = srv2.Stop()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cli2.Status().State == "reconnecting" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := cli2.Status().State; got != "reconnecting" {
+		t.Fatalf("expected client state reconnecting after server stop, got %q", got)
+	}
+
+	srv3 := NewServer(&testHost{}, vfs)
+	if err := srv3.Start(sc); err != nil {
+		t.Fatal(err)
+	}
+	defer srv3.Stop()
+
+	deadline = time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if cli2.Status().State == "connected" {
+			break
+		}
+		time.Sleep(80 * time.Millisecond)
+	}
+	if got := cli2.Status().State; got != "connected" {
+		t.Fatalf("expected client state connected after server restart, got %q", got)
+	}
+	if !cliHost2.hasText("重新连接成功") {
+		t.Fatal("expected reconnect success log entry")
+	}
+}

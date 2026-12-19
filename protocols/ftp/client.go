@@ -258,7 +258,8 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Unlock()
 	c.emitStatus()
 
-	c.wg.Add(1)
+	c.wg.Add(2)
+	go c.connMonitorLoop(stopCh)
 	go c.pollLoop(stopCh)
 	return nil
 }
@@ -421,6 +422,9 @@ func (c *Client) readReplyLocked(timeout time.Duration) (int, []string, error) {
 	code, lines, raw, err := ReadReply(br)
 	if err != nil {
 		c.totalErr.Add(1)
+		if !isTimeoutErr(err) {
+			c.markDisconnected(conn, err)
+		}
 		return 0, nil, err
 	}
 	sum := lines[0]
@@ -444,6 +448,9 @@ func (c *Client) readReplyLocked(timeout time.Duration) (int, []string, error) {
 		},
 		IsError: isErr,
 	})
+	if code == 421 {
+		c.markDisconnected(conn, errors.New(lastLine(lines)))
+	}
 	return code, lines, nil
 }
 
@@ -465,6 +472,7 @@ func (c *Client) cmdLocked(cmd, arg string) (int, []string, error) {
 	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	if _, err := conn.Write([]byte(line)); err != nil {
 		c.totalErr.Add(1)
+		c.markDisconnected(conn, err)
 		return 0, nil, err
 	}
 	masked := MaskCommandArg(strings.ToUpper(cmd), arg)
@@ -994,6 +1002,172 @@ func (c *Client) SendRaw(cmdLine string) (map[string]any, error) {
 		return nil, err
 	}
 	return map[string]any{"code": code, "lines": lines}, nil
+}
+
+func (c *Client) markDisconnected(failedConn net.Conn, err error) {
+	c.mu.Lock()
+	if !c.running || c.state != "connected" {
+		c.mu.Unlock()
+		return
+	}
+	if failedConn != nil && c.conn != failedConn {
+		c.mu.Unlock()
+		return
+	}
+	conn := c.conn
+	c.conn = nil
+	c.br = nil
+	c.localAddr = ""
+	if err != nil {
+		c.lastErr = err.Error()
+	} else {
+		c.lastErr = "服务端关闭连接"
+	}
+	auto := c.cfg.AutoReconnect
+	if auto {
+		c.state = "reconnecting"
+	} else {
+		c.state = "disconnected"
+	}
+	peer := c.remoteAddr
+	reason := c.lastErr
+	c.mu.Unlock()
+
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		c.logSys(fmt.Sprintf("与服务端 %s 的连接已断开: %s", peer, reason), true)
+	} else {
+		c.logSys(fmt.Sprintf("与服务端 %s 的连接已断开", peer), true)
+	}
+	c.emitStatus()
+}
+
+func (c *Client) connMonitorLoop(stopCh chan struct{}) {
+	defer c.wg.Done()
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stopCh:
+			return
+		case <-ticker.C:
+		}
+
+		c.mu.RLock()
+		running := c.running
+		state := c.state
+		cfg := c.cfg
+		c.mu.RUnlock()
+		if !running {
+			return
+		}
+
+		switch state {
+		case "connected":
+			if !c.ctrlMu.TryLock() {
+				continue
+			}
+			c.mu.RLock()
+			conn := c.conn
+			br := c.br
+			curState := c.state
+			peer := c.remoteAddr
+			c.mu.RUnlock()
+			if conn == nil || br == nil || curState != "connected" {
+				c.ctrlMu.Unlock()
+				continue
+			}
+			_ = conn.SetReadDeadline(time.Now().Add(40 * time.Millisecond))
+			_, perr := br.Peek(1)
+			if perr == nil {
+				// Server pushed unsolicited bytes (e.g. 421 idle timeout / shutdown).
+				_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
+				code, lines, raw, rerr := ReadReply(br)
+				_ = conn.SetReadDeadline(time.Time{})
+				if rerr != nil {
+					c.ctrlMu.Unlock()
+					c.markDisconnected(conn, rerr)
+					continue
+				}
+				sum := lines[0]
+				if len(lines) > 1 {
+					sum = fmt.Sprintf("%s ... (%d 行)", lines[0], len(lines))
+				}
+				c.host.Log(core.FrameLog{
+					Direction: core.DirRX,
+					Peer:      peer,
+					FC:        strconv.Itoa(code),
+					Summary:   sum,
+					RawHex:    TextToHex(raw),
+					Fields:    []core.FieldDetail{{Name: "Code", Raw: strconv.Itoa(code), Value: lastLine(lines)}},
+					IsError:   code >= 400,
+				})
+				c.ctrlMu.Unlock()
+				if code == 421 {
+					c.markDisconnected(conn, errors.New(lastLine(lines)))
+				}
+				continue
+			}
+			_ = conn.SetReadDeadline(time.Time{})
+			c.ctrlMu.Unlock()
+			if !isTimeoutErr(perr) {
+				c.markDisconnected(conn, perr)
+			}
+
+		case "reconnecting":
+			interval := time.Duration(cfg.ReconnectIntervalMs) * time.Millisecond
+			if interval < 500*time.Millisecond {
+				interval = 3 * time.Second
+			}
+			timer := time.NewTimer(interval)
+			select {
+			case <-stopCh:
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			if err := c.connectAndLogin(cfg); err != nil {
+				c.mu.Lock()
+				stillRunning := c.running
+				if stillRunning {
+					c.lastErr = err.Error()
+					c.state = "reconnecting"
+				}
+				c.mu.Unlock()
+				if !stillRunning {
+					return
+				}
+				c.logSys(fmt.Sprintf("重连失败: %v", err), true)
+				c.emitStatus()
+				continue
+			}
+			c.mu.Lock()
+			stillRunning := c.running
+			if !stillRunning {
+				conn := c.conn
+				c.conn = nil
+				c.br = nil
+				c.state = "stopped"
+				c.localAddr = ""
+				c.mu.Unlock()
+				if conn != nil {
+					_ = conn.Close()
+				}
+				return
+			}
+			peer := c.remoteAddr
+			c.mu.Unlock()
+			c.logSys(fmt.Sprintf("重新连接成功: %s", peer), false)
+			c.emitStatus()
+		}
+	}
+}
+
+func isTimeoutErr(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 func (c *Client) pollLoop(stopCh chan struct{}) {
