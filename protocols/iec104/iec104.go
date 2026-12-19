@@ -87,6 +87,17 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 					})
 				}
 			}
+			if si.server.FileStore().RootDir() == "" {
+				defFilesDir := filepath.Join(cfgDir, "iec104-files")
+				if err := si.server.FileStore().SetRootDir(defFilesDir); err == nil {
+					_ = si.server.FileStore().EnsureDemoFiles()
+					cfg := si.server.GetConfig()
+					cfg.FileStoreDir = si.server.FileStore().RootDir()
+					si.server.ApplyConfig(cfg)
+				}
+			} else {
+				_ = si.server.FileStore().EnsureDemoFiles()
+			}
 		}
 		return si, nil
 	case core.RoleClient:
@@ -160,6 +171,10 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		cfgPath := si.configPath
 		defPath := si.defaultConfigPath
 		si.cfgMu.RUnlock()
+		files, _ := si.server.FileStore().List()
+		if files == nil {
+			files = []FileEntry{}
+		}
 		return map[string]any{
 			"config":            si.server.GetConfig(),
 			"configPath":        cfgPath,
@@ -168,6 +183,8 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			"conns":             si.server.ListConns(),
 			"stats":             si.server.Stats(),
 			"points":            si.store.Snapshot(),
+			"fileStoreDir":      si.server.FileStore().RootDir(),
+			"files":             files,
 		}, nil
 
 	case "update_config":
@@ -325,6 +342,76 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			return nil, err
 		}
 		return map[string]any{"closed": si.server.DisconnectConn(p.ID)}, nil
+
+	case "list_files":
+		files, err := si.server.FileStore().List()
+		if err != nil {
+			return nil, err
+		}
+		if files == nil {
+			files = []FileEntry{}
+		}
+		return map[string]any{"dir": si.server.FileStore().RootDir(), "files": files}, nil
+
+	case "set_file_store_dir":
+		var p struct {
+			Dir string `json:"dir"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := si.server.FileStore().SetRootDir(p.Dir); err != nil {
+			return nil, err
+		}
+		cfg := si.server.GetConfig()
+		cfg.FileStoreDir = si.server.FileStore().RootDir()
+		si.server.ApplyConfig(cfg)
+		_ = si.persistConfig()
+		return si.Invoke("list_files", nil)
+
+	case "import_file":
+		var p struct {
+			LocalPath string `json:"localPath"`
+			NOF       uint16 `json:"nof"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if _, err := si.server.FileStore().ImportLocalFile(p.LocalPath, p.NOF); err != nil {
+			return nil, err
+		}
+		return si.Invoke("list_files", nil)
+
+	case "export_file":
+		var p struct {
+			NOF       uint16 `json:"nof"`
+			LocalPath string `json:"localPath"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := si.server.FileStore().ExportToLocalFile(p.NOF, p.LocalPath); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+
+	case "delete_file":
+		var p struct {
+			NOF uint16 `json:"nof"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := si.server.FileStore().Delete(p.NOF); err != nil {
+			return nil, err
+		}
+		return si.Invoke("list_files", nil)
+
+	case "init_demo_files":
+		if err := si.server.FileStore().ForceSeedDemoFiles(); err != nil {
+			return nil, err
+		}
+		return si.Invoke("list_files", nil)
 
 	default:
 		return nil, fmt.Errorf("未知的 IEC 104 服务端指令: %s", method)
@@ -494,6 +581,51 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 
 	case "reconnect":
 		return map[string]any{"ok": ci.client.Reconnect() == nil}, nil
+
+	case "browse_files":
+		var p struct {
+			CA uint16 `json:"ca"`
+		}
+		if len(params) > 0 {
+			_ = json.Unmarshal(params, &p)
+		}
+		list, err := ci.client.BrowseFiles(p.CA)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"files": list}, nil
+
+	case "download_file":
+		var p struct {
+			CA        uint16 `json:"ca"`
+			NOF       uint16 `json:"nof"`
+			LocalPath string `json:"localPath"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.DownloadFile(p.CA, p.NOF, p.LocalPath)
+
+	case "upload_file":
+		var p struct {
+			CA        uint16 `json:"ca"`
+			NOF       uint16 `json:"nof"`
+			LocalPath string `json:"localPath"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.UploadFile(p.CA, p.NOF, p.LocalPath)
+
+	case "delete_file":
+		var p struct {
+			CA  uint16 `json:"ca"`
+			NOF uint16 `json:"nof"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.DeleteFile(p.CA, p.NOF)
 
 	default:
 		return nil, fmt.Errorf("未知的 IEC 104 客户端指令: %s", method)

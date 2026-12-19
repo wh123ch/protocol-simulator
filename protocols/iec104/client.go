@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"sync"
@@ -171,6 +173,9 @@ type Client struct {
 	evtMu     sync.Mutex
 	nextEvtID uint64
 	events    []EventRecord
+
+	fileMu sync.Mutex
+	fileCh chan ASDU
 
 	totalTx   atomic.Uint64
 	totalRx   atomic.Uint64
@@ -642,6 +647,18 @@ func (c *Client) handleIncomingASDU(raw []byte, p AppParams) {
 		c.totalErr.Add(1)
 		return
 	}
+	if asdu.TypeID >= F_FR_NA_1 && asdu.TypeID <= F_DR_TA_1 {
+		c.fileMu.Lock()
+		ch := c.fileCh
+		c.fileMu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- asdu:
+			default:
+			}
+		}
+		return
+	}
 	nowStr := time.Now().Format("15:04:05.000")
 	isMonitor := false
 	switch asdu.TypeID {
@@ -955,6 +972,364 @@ func (c *Client) SendRawAPDU(hexStr string) (map[string]any, error) {
 	c.totalTx.Add(1)
 	c.logAPDU(core.DirTX, c.remoteAddr, apdu)
 	return map[string]any{"ok": true, "rawHex": FormatHex(apdu.Raw)}, nil
+}
+
+// --- IEC 104 File Transfer Client Operations (TypeID 120..126, COT=13) ---
+
+func (c *Client) beginFileSession() (chan ASDU, func(), error) {
+	c.fileMu.Lock()
+	defer c.fileMu.Unlock()
+	if c.fileCh != nil {
+		return nil, nil, errors.New("当前已有正在进行的文件传输操作")
+	}
+	ch := make(chan ASDU, 256)
+	c.fileCh = ch
+	return ch, func() {
+		c.fileMu.Lock()
+		c.fileCh = nil
+		c.fileMu.Unlock()
+	}, nil
+}
+
+func (c *Client) waitFileASDU(ch chan ASDU, timeout time.Duration) (ASDU, error) {
+	c.mu.RLock()
+	stopCh := c.stopCh
+	c.mu.RUnlock()
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case a := <-ch:
+		return a, nil
+	case <-t.C:
+		return ASDU{}, errors.New("等待子站文件传输响应超时")
+	case <-stopCh:
+		return ASDU{}, errors.New("客户端已停止")
+	}
+}
+
+func (c *Client) BrowseFiles(ca uint16) ([]FileEntry, error) {
+	ch, done, err := c.beginFileSession()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	if _, err := c.sendASDU(ASDU{
+		TypeID:  F_SC_NA_1,
+		COT:     COTRequest,
+		CA:      ca,
+		Objects: []InfoObject{{NOF: 0, NOS: 0, Qualifier: SCQDefault}},
+	}); err != nil {
+		return nil, err
+	}
+	out := []FileEntry{}
+	for {
+		a, err := c.waitFileASDU(ch, 10*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		if a.TypeID != F_DR_TA_1 {
+			continue
+		}
+		if len(a.Objects) == 0 {
+			break
+		}
+		last := false
+		for _, o := range a.Objects {
+			out = append(out, FileEntry{
+				NOF:          o.NOF,
+				FileName:     fmt.Sprintf("NOF_%d", o.NOF),
+				Size:         o.FileLen,
+				ModifiedAt:   o.TimeText,
+				ModifiedUnix: o.TimeMs,
+			})
+			if (o.Qualifier & SOFLFD) != 0 {
+				last = true
+			}
+		}
+		if last {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (c *Client) DownloadFile(ca uint16, nof uint16, localPath string) (map[string]any, error) {
+	if nof == 0 {
+		return nil, errors.New("NOF 必须大于 0")
+	}
+	if localPath == "" {
+		return nil, errors.New("保存路径不能为空")
+	}
+	ch, done, err := c.beginFileSession()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	start := time.Now()
+
+	// 1. SELECT_FILE
+	if _, err := c.sendASDU(ASDU{
+		TypeID:  F_SC_NA_1,
+		COT:     COTFileTransfer,
+		CA:      ca,
+		Objects: []InfoObject{{NOF: nof, NOS: 0, Qualifier: SCQSelectFile}},
+	}); err != nil {
+		return nil, err
+	}
+	fr, err := c.waitFileASDU(ch, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if fr.TypeID != F_FR_NA_1 || len(fr.Objects) == 0 || (fr.Objects[0].Qualifier&0x80) != 0 {
+		return nil, fmt.Errorf("子站拒绝文件选择 (NOF=%d)", nof)
+	}
+	totalLen := fr.Objects[0].FileLen
+
+	// 2. REQUEST_FILE
+	if _, err := c.sendASDU(ASDU{
+		TypeID:  F_SC_NA_1,
+		COT:     COTFileTransfer,
+		CA:      ca,
+		Objects: []InfoObject{{NOF: nof, NOS: 0, Qualifier: SCQRequestFile}},
+	}); err != nil {
+		return nil, err
+	}
+	sr, err := c.waitFileASDU(ch, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if sr.TypeID != F_SR_NA_1 || len(sr.Objects) == 0 || (sr.Objects[0].Qualifier&0x80) != 0 {
+		return nil, fmt.Errorf("子站节未就绪 (NOF=%d)", nof)
+	}
+	nos := sr.Objects[0].NOS
+
+	// 3. REQUEST_SECTION
+	if _, err := c.sendASDU(ASDU{
+		TypeID:  F_SC_NA_1,
+		COT:     COTFileTransfer,
+		CA:      ca,
+		Objects: []InfoObject{{NOF: nof, NOS: nos, Qualifier: SCQRequestSection}},
+	}); err != nil {
+		return nil, err
+	}
+
+	// 4. Receive F_SG_NA_1* + F_LS_NA_1(section)
+	buf := make([]byte, 0, min(totalLen, 65536))
+	segments := 0
+	for {
+		a, err := c.waitFileASDU(ch, 15*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		if a.TypeID == F_SG_NA_1 && len(a.Objects) > 0 {
+			buf = append(buf, a.Objects[0].SegData...)
+			segments++
+			c.host.Emit("iec104:file_progress", map[string]any{
+				"direction": "download",
+				"nof":       nof,
+				"bytes":     len(buf),
+				"total":     totalLen,
+			})
+			continue
+		}
+		if a.TypeID == F_LS_NA_1 && len(a.Objects) > 0 {
+			o := a.Objects[0]
+			chs := fileChecksum(buf)
+			if o.Checksum != chs || uint32(len(buf)) != totalLen {
+				_, _ = c.sendASDU(ASDU{
+					TypeID:  F_AF_NA_1,
+					COT:     COTFileTransfer,
+					CA:      ca,
+					Objects: []InfoObject{{NOF: nof, NOS: nos, Qualifier: AFQAckSectionNeg}},
+				})
+				return nil, fmt.Errorf("校验失败 (len=%d/%d, chs=0x%02X/0x%02X)", len(buf), totalLen, chs, o.Checksum)
+			}
+			// 5. ACK_SECTION_POS
+			if _, err := c.sendASDU(ASDU{
+				TypeID:  F_AF_NA_1,
+				COT:     COTFileTransfer,
+				CA:      ca,
+				Objects: []InfoObject{{NOF: nof, NOS: nos, Qualifier: AFQAckSectionPos}},
+			}); err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
+
+	// 6. Receive F_LS_NA_1(file) -> send ACK_FILE_POS
+	lsf, err := c.waitFileASDU(ch, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if lsf.TypeID != F_LS_NA_1 {
+		return nil, fmt.Errorf("未收到文件结束帧 F_LS_NA_1，收到 T%d", lsf.TypeID)
+	}
+	if _, err := c.sendASDU(ASDU{
+		TypeID:  F_AF_NA_1,
+		COT:     COTFileTransfer,
+		CA:      ca,
+		Objects: []InfoObject{{NOF: nof, NOS: nos, Qualifier: AFQAckFilePos}},
+	}); err != nil {
+		return nil, err
+	}
+
+	if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(localPath, buf, 0o644); err != nil {
+		return nil, err
+	}
+	elapsed := float64(time.Since(start).Microseconds()) / 1000.0
+	c.logSys(fmt.Sprintf("IEC 104 文件下载成功: NOF=%d → %s (%d B, %d 段, %.1f ms)", nof, localPath, len(buf), segments, elapsed), false)
+	return map[string]any{"nof": nof, "localPath": localPath, "bytes": len(buf), "segments": segments, "latencyMs": elapsed}, nil
+}
+
+func (c *Client) UploadFile(ca uint16, nof uint16, localPath string) (map[string]any, error) {
+	if nof == 0 {
+		return nil, errors.New("NOF 必须大于 0 (1..65535)")
+	}
+	data, err := os.ReadFile(localPath)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxIEC104FileSize {
+		return nil, fmt.Errorf("文件超出 16MB 上限: %d", len(data))
+	}
+	ch, done, err := c.beginFileSession()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	start := time.Now()
+	chs := fileChecksum(data)
+	cfg := c.GetConfig()
+
+	// 1. F_FR_NA_1
+	if _, err := c.sendASDU(ASDU{
+		TypeID:  F_FR_NA_1,
+		COT:     COTFileTransfer,
+		CA:      ca,
+		Objects: []InfoObject{{NOF: nof, FileLen: uint32(len(data)), Qualifier: 0}},
+	}); err != nil {
+		return nil, err
+	}
+	r1, err := c.waitFileASDU(ch, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if r1.TypeID == F_AF_NA_1 {
+		return nil, fmt.Errorf("子站拒绝接收文件 NOF=%d", nof)
+	}
+	if r1.TypeID != F_SC_NA_1 || len(r1.Objects) == 0 || (r1.Objects[0].Qualifier&0x0F) != SCQRequestFile {
+		return nil, fmt.Errorf("未收到子站 REQUEST_FILE，收到 T%d", r1.TypeID)
+	}
+
+	// 2. F_SR_NA_1
+	if _, err := c.sendASDU(ASDU{
+		TypeID:  F_SR_NA_1,
+		COT:     COTFileTransfer,
+		CA:      ca,
+		Objects: []InfoObject{{NOF: nof, NOS: 1, FileLen: uint32(len(data)), Qualifier: 0}},
+	}); err != nil {
+		return nil, err
+	}
+	r2, err := c.waitFileASDU(ch, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if r2.TypeID != F_SC_NA_1 || len(r2.Objects) == 0 || (r2.Objects[0].Qualifier&0x0F) != SCQRequestSection {
+		return nil, fmt.Errorf("未收到子站 REQUEST_SECTION，收到 T%d", r2.TypeID)
+	}
+
+	// 3. Send F_SG_NA_1*
+	maxSeg := maxFileSegmentDataLen(cfg.AppParams)
+	segments := 0
+	for off := 0; off < len(data); off += maxSeg {
+		end := off + maxSeg
+		if end > len(data) {
+			end = len(data)
+		}
+		chunk := make([]byte, end-off)
+		copy(chunk, data[off:end])
+		if _, err := c.sendASDU(ASDU{
+			TypeID:  F_SG_NA_1,
+			COT:     COTFileTransfer,
+			CA:      ca,
+			Objects: []InfoObject{{NOF: nof, NOS: 1, SegData: chunk}},
+		}); err != nil {
+			return nil, err
+		}
+		segments++
+		c.host.Emit("iec104:file_progress", map[string]any{
+			"direction": "upload",
+			"nof":       nof,
+			"bytes":     end,
+			"total":     len(data),
+		})
+	}
+
+	// 4. F_LS_NA_1(section) -> ACK_SECTION_POS
+	if _, err := c.sendASDU(ASDU{
+		TypeID:  F_LS_NA_1,
+		COT:     COTFileTransfer,
+		CA:      ca,
+		Objects: []InfoObject{{NOF: nof, NOS: 1, Qualifier: LSQSectionWithoutDeact, Checksum: chs}},
+	}); err != nil {
+		return nil, err
+	}
+	ackSec, err := c.waitFileASDU(ch, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if ackSec.TypeID != F_AF_NA_1 || len(ackSec.Objects) == 0 || (ackSec.Objects[0].Qualifier&0x0F) != AFQAckSectionPos {
+		return nil, fmt.Errorf("子站节校验否定 (NOF=%d)", nof)
+	}
+
+	// 5. F_LS_NA_1(file) -> ACK_FILE_POS
+	if _, err := c.sendASDU(ASDU{
+		TypeID:  F_LS_NA_1,
+		COT:     COTFileTransfer,
+		CA:      ca,
+		Objects: []InfoObject{{NOF: nof, NOS: 1, Qualifier: LSQFileWithoutDeact, Checksum: chs}},
+	}); err != nil {
+		return nil, err
+	}
+	ackFile, err := c.waitFileASDU(ch, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if ackFile.TypeID != F_AF_NA_1 || len(ackFile.Objects) == 0 || (ackFile.Objects[0].Qualifier&0x0F) != AFQAckFilePos {
+		return nil, fmt.Errorf("子站文件确认否定 (NOF=%d)", nof)
+	}
+
+	elapsed := float64(time.Since(start).Microseconds()) / 1000.0
+	c.logSys(fmt.Sprintf("IEC 104 文件上传成功: %s → NOF=%d (%d B, %d 段, %.1f ms)", localPath, nof, len(data), segments, elapsed), false)
+	return map[string]any{"nof": nof, "localPath": localPath, "bytes": len(data), "segments": segments, "latencyMs": elapsed}, nil
+}
+
+func (c *Client) DeleteFile(ca uint16, nof uint16) (map[string]any, error) {
+	ch, done, err := c.beginFileSession()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	if _, err := c.sendASDU(ASDU{
+		TypeID:  F_SC_NA_1,
+		COT:     COTFileTransfer,
+		CA:      ca,
+		Objects: []InfoObject{{NOF: nof, NOS: 0, Qualifier: SCQDeleteFile}},
+	}); err != nil {
+		return nil, err
+	}
+	ack, err := c.waitFileASDU(ch, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if ack.TypeID != F_AF_NA_1 || len(ack.Objects) == 0 || (ack.Objects[0].Qualifier&0x0F) != AFQAckFilePos {
+		return nil, fmt.Errorf("子站拒绝删除文件 NOF=%d", nof)
+	}
+	return map[string]any{"ok": true, "nof": nof}, nil
 }
 
 func (c *Client) notifyLoop(stopCh chan struct{}) {

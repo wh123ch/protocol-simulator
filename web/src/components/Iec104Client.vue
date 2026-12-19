@@ -1,8 +1,8 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
-import { ElMessage } from 'element-plus'
-import { Refresh, Promotion, Search, Delete } from '@element-plus/icons-vue'
-import { invoke, onEvent, formatError } from '../api'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Refresh, Promotion, Search, Delete, Download, Upload, FolderOpened } from '@element-plus/icons-vue'
+import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
 
 const props = defineProps({
   running: Boolean,
@@ -47,6 +47,14 @@ const status = reactive({
 
 const points = ref([])
 const events = ref([])
+
+// File transfer state
+const remoteFiles = ref([])
+const uploadLocalPath = ref('')
+const uploadNOF = ref(100)
+const fileBusy = ref(false)
+const fileProgress = ref(null)
+const lastFileResult = ref(null)
 
 const cmdForm = reactive({
   ca: 1,
@@ -146,12 +154,103 @@ async function onReconnect() {
   }
 }
 
+function formatFileSize(bytes) {
+  const n = Number(bytes || 0)
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`
+}
+
+async function onBrowseFiles() {
+  if (!requireConnected()) return
+  fileBusy.value = true
+  try {
+    const res = await invoke('browse_files', { ca: config.commonAddress })
+    remoteFiles.value = Array.isArray(res?.files) ? res.files : []
+    ElMessage.success(`查询到 ${remoteFiles.value.length} 个文件`)
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  } finally {
+    fileBusy.value = false
+  }
+}
+
+async function onPickUploadFile() {
+  try {
+    const chosen = await pickOpenFile('选择要通过 IEC 104 上传的本地文件', '*.*')
+    if (chosen) uploadLocalPath.value = chosen
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onUploadFile() {
+  if (!requireConnected()) return
+  if (!uploadLocalPath.value.trim()) {
+    ElMessage.warning('请先选择本地文件')
+    return
+  }
+  fileBusy.value = true
+  lastFileResult.value = null
+  try {
+    const res = await invoke('upload_file', {
+      ca: config.commonAddress,
+      nof: uploadNOF.value,
+      localPath: uploadLocalPath.value.trim(),
+    })
+    lastFileResult.value = { kind: '上传 (F_FR/SR/SG/LS/AF)', ...res }
+    ElMessage.success(`上传成功: NOF=${res.nof} (${formatFileSize(res.bytes)})`)
+    await onBrowseFiles()
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  } finally {
+    fileBusy.value = false
+  }
+}
+
+async function onDownloadFile(row) {
+  if (!requireConnected()) return
+  let localPath = ''
+  try {
+    localPath = await pickSaveFile(`NOF_${row.nof}.bin`, '*.*')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+    return
+  }
+  if (!localPath) return
+  fileBusy.value = true
+  fileProgress.value = { direction: 'download', nof: row.nof, bytes: 0, total: row.size || 0 }
+  lastFileResult.value = null
+  try {
+    const res = await invoke('download_file', { ca: config.commonAddress, nof: row.nof, localPath })
+    lastFileResult.value = { kind: '下载 (Select/Req/Seg/LS/AF)', ...res }
+    ElMessage.success(`下载成功: NOF=${row.nof} (${formatFileSize(res.bytes)})`)
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  } finally {
+    fileBusy.value = false
+  }
+}
+
+async function onDeleteRemoteFile(row) {
+  if (!requireConnected()) return
+  try {
+    await ElMessageBox.confirm(`确认删除子站文件 NOF=${row.nof}？`, '确认', { type: 'warning' })
+    await invoke('delete_file', { ca: config.commonAddress, nof: row.nof })
+    ElMessage.success(`已删除 NOF=${row.nof}`)
+    await onBrowseFiles()
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(formatError(e))
+  }
+}
+
 const unsubs = []
 onMounted(async () => {
   await loadSnapshot()
   unsubs.push(onEvent('iec104:client_status', (st) => { if (st) Object.assign(status, st) }))
   unsubs.push(onEvent('iec104:client_points', (list) => { if (Array.isArray(list)) points.value = list }))
   unsubs.push(onEvent('iec104:client_events', (list) => { if (Array.isArray(list)) events.value = list }))
+  unsubs.push(onEvent('iec104:file_progress', (p) => { if (p) fileProgress.value = p }))
 })
 onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
 </script>
@@ -285,7 +384,56 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
       </div>
     </el-tab-pane>
 
-    <!-- Tab 3: SOE / Spontaneous Events -->
+    <!-- Tab 3: File Services -->
+    <el-tab-pane :label="`文件服务 (${remoteFiles.length})`" name="files">
+      <div style="display: flex; flex-direction: column; gap: 8px; height: 100%; overflow: hidden">
+        <div class="section-card" style="margin-bottom: 0; padding: 10px 12px">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px">
+            <el-button type="primary" :icon="Search" :loading="fileBusy" @click="onBrowseFiles">查询目录 (F_SC / F_DR_TA_1)</el-button>
+            <span class="muted" style="font-size: 12px">按 IEC 60870-5-104 类型 120–126 (COT=13) 实现，段长自动 ≤236B，含 CHS 累加和校验</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1px dashed var(--border)">
+            <el-button :icon="FolderOpened" @click="onPickUploadFile">选择本地文件</el-button>
+            <el-input v-model="uploadLocalPath" placeholder="本地文件路径" class="mono" style="flex: 1; min-width: 200px" readonly />
+            <span class="muted">NOF:</span>
+            <el-input-number v-model="uploadNOF" :min="1" :max="65535" controls-position="right" style="width: 110px" />
+            <el-button type="warning" :icon="Upload" :loading="fileBusy" @click="onUploadFile">上传到子站</el-button>
+          </div>
+        </div>
+
+        <el-alert v-if="lastFileResult" type="success" :closable="true" @close="lastFileResult = null">
+          <template #title>
+            <span class="mono">
+              {{ lastFileResult.kind }} 成功: NOF={{ lastFileResult.nof }} — {{ formatFileSize(lastFileResult.bytes) }}
+              ({{ lastFileResult.segments }} 段) · 耗时 {{ (lastFileResult.latencyMs ?? 0).toFixed(1) }} ms
+            </span>
+          </template>
+        </el-alert>
+        <el-progress
+          v-if="fileBusy && fileProgress && fileProgress.total > 0"
+          :percentage="Math.min(100, Math.round((fileProgress.bytes / fileProgress.total) * 100))"
+          :stroke-width="10"
+        />
+
+        <div class="table-scroll">
+          <el-table :data="remoteFiles" height="100%" border stripe size="small" empty-text="连接并点击“查询目录”显示子站文件">
+            <el-table-column prop="nof" label="NOF" width="82" align="center" class-name="mono" />
+            <el-table-column label="大小" width="110" align="right" class-name="mono">
+              <template #default="{ row }">{{ formatFileSize(row.size) }}</template>
+            </el-table-column>
+            <el-table-column prop="modifiedAt" label="创建时间 (CP56Time2a)" min-width="190" class-name="mono" />
+            <el-table-column label="操作" width="140" align="center">
+              <template #default="{ row }">
+                <el-button link type="primary" :icon="Download" :disabled="fileBusy" @click="onDownloadFile(row)">下载</el-button>
+                <el-button link type="danger" :disabled="fileBusy" @click="onDeleteRemoteFile(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </div>
+    </el-tab-pane>
+
+    <!-- Tab 4: SOE / Spontaneous Events -->
     <el-tab-pane :label="`变位事件与 SOE (${events.length})`" name="events">
       <div class="toolbar">
         <span class="muted">记录初始化结束、突发变位 (SOE)、命令确认/终止与否定应答</span>

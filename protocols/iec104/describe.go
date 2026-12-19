@@ -61,6 +61,21 @@ func formatObjectBrief(typeID uint8, o InfoObject) string {
 		return fmt.Sprintf("IOA=%d QRP=%d", o.IOA, o.Qualifier)
 	case C_TS_NA_1, C_TS_TA_1:
 		return fmt.Sprintf("IOA=%d TSC=0x%04X", o.IOA, o.UintVal)
+	case F_FR_NA_1:
+		return fmt.Sprintf("NOF=%d LOF=%dB FRQ=0x%02X", o.NOF, o.FileLen, o.Qualifier)
+	case F_SR_NA_1:
+		return fmt.Sprintf("NOF=%d NOS=%d LOFS=%dB SRQ=0x%02X", o.NOF, o.NOS, o.FileLen, o.Qualifier)
+	case F_SC_NA_1:
+		return fmt.Sprintf("NOF=%d NOS=%d SCQ=%d", o.NOF, o.NOS, o.Qualifier)
+	case F_LS_NA_1:
+		return fmt.Sprintf("NOF=%d NOS=%d LSQ=%d CHS=0x%02X", o.NOF, o.NOS, o.Qualifier, o.Checksum)
+	case F_AF_NA_1:
+		return fmt.Sprintf("NOF=%d NOS=%d AFQ=%d", o.NOF, o.NOS, o.Qualifier)
+	case F_SG_NA_1:
+		return fmt.Sprintf("NOF=%d NOS=%d LOS=%dB", o.NOF, o.NOS, len(o.SegData))
+	case F_DR_TA_1:
+		lfd := (o.Qualifier & SOFLFD) != 0
+		return fmt.Sprintf("NOF=%d LOF=%dB SOF=0x%02X LFD=%v", o.NOF, o.FileLen, o.Qualifier, lfd)
 	default:
 		return fmt.Sprintf("IOA=%d", o.IOA)
 	}

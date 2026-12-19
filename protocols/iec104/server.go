@@ -48,6 +48,8 @@ type ServerConfig struct {
 	IPWhitelist        []string  `json:"ipWhitelist"`
 	ResponseDelayMs    int       `json:"responseDelayMs"`
 	KeepAliveSec       int       `json:"keepAliveSec"`
+	FileStoreDir       string    `json:"fileStoreDir"`
+	AllowFileWrite     bool      `json:"allowFileWrite"`
 	SimRules           []SimRule `json:"simRules"`
 }
 
@@ -70,6 +72,8 @@ func DefaultServerConfig() ServerConfig {
 		IPWhitelist:        []string{"127.0.0.1", "::1"},
 		ResponseDelayMs:    0,
 		KeepAliveSec:       30,
+		FileStoreDir:       "",
+		AllowFileWrite:     true,
 		SimRules:           []SimRule{},
 	}
 }
@@ -160,6 +164,18 @@ type sboKey struct {
 	ioa uint32
 }
 
+type serverFileDL struct {
+	nof  uint16
+	data []byte
+	chs  uint8
+}
+
+type serverFileUL struct {
+	nof         uint16
+	expectedLen uint32
+	buf         []byte
+}
+
 type srvConn struct {
 	id         uint64
 	conn       net.Conn
@@ -182,6 +198,8 @@ type srvConn struct {
 	pendingTestFR  int
 	lastActive     time.Time
 	selected       map[sboKey]time.Time
+	dlFile         *serverFileDL
+	ulFile         *serverFileUL
 	rxFrames       uint64
 	txFrames       uint64
 	errCount       uint64
@@ -343,8 +361,9 @@ func (sc *srvConn) sendI(s *Server, asdu []byte, stopCh chan struct{}) error {
 
 // Server implements an IEC 60870-5-104 slave / outstation TCP server.
 type Server struct {
-	host  core.Host
-	store *PointStore
+	host      core.Host
+	store     *PointStore
+	fileStore *FileStore
 
 	mu          sync.RWMutex
 	cfg         ServerConfig
@@ -365,17 +384,23 @@ type Server struct {
 	rejected   atomic.Uint64
 	dataDirty  atomic.Bool
 	connsDirty atomic.Bool
+	filesDirty atomic.Bool
 	wg         sync.WaitGroup
 }
 
 func NewServer(host core.Host, store *PointStore) *Server {
 	s := &Server{
-		host:  host,
-		store: store,
-		conns: make(map[uint64]*srvConn),
+		host:      host,
+		store:     store,
+		fileStore: NewFileStore(""),
+		conns:     make(map[uint64]*srvConn),
 	}
 	s.ApplyConfig(DefaultServerConfig())
 	return s
+}
+
+func (s *Server) FileStore() *FileStore {
+	return s.fileStore
 }
 
 func (s *Server) GetConfig() ServerConfig {
@@ -407,6 +432,11 @@ func (s *Server) ApplyConfig(cfg ServerConfig) {
 	s.whitelistIP = ips
 	s.whitelistNM = nets
 	s.mu.Unlock()
+	if strings.TrimSpace(cfg.FileStoreDir) != "" {
+		if err := s.fileStore.SetRootDir(cfg.FileStoreDir); err != nil {
+			s.logSys("设置 IEC 104 文件目录失败: "+err.Error(), true)
+		}
+	}
 }
 
 func (s *Server) ListenAddr() string {
@@ -1022,9 +1052,257 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 	case C_SC_NA_1, C_SC_TA_1, C_DC_NA_1, C_DC_TA_1, C_RC_NA_1, C_SE_NA_1, C_SE_NB_1, C_SE_NC_1, C_SE_TC_1:
 		s.handleControl(sc, asdu, firstObj, cfg, stopCh)
 
+	case F_SC_NA_1, F_AF_NA_1, F_FR_NA_1, F_SR_NA_1, F_SG_NA_1, F_LS_NA_1:
+		s.handleFileASDU(sc, asdu, firstObj, cfg, stopCh)
+
 	default:
 		s.totalErr.Add(1)
 		sendConfirm(COTUnknownTypeID, true, firstObj)
+	}
+}
+
+func (s *Server) handleFileASDU(sc *srvConn, asdu ASDU, obj InfoObject, cfg ServerConfig, stopCh chan struct{}) {
+	sendFile := func(typeID, cot uint8, o InfoObject) {
+		b, err := EncodeASDU(ASDU{
+			TypeID:  typeID,
+			COT:     cot,
+			OA:      asdu.OA,
+			CA:      asdu.CA,
+			Objects: []InfoObject{o},
+		}, cfg.AppParams)
+		if err == nil {
+			_ = sc.sendI(s, b, stopCh)
+		}
+	}
+
+	switch asdu.TypeID {
+	case F_SC_NA_1:
+		scq := obj.Qualifier & 0x0F
+		// Call Directory (COT=5 or NOF=0 & SCQ=0).
+		if asdu.COT == COTRequest || (obj.NOF == 0 && scq == SCQDefault) {
+			list, err := s.fileStore.List()
+			if err != nil {
+				s.logSys("读取文件目录失败: "+err.Error(), true)
+				return
+			}
+			if len(list) == 0 {
+				raw, _ := EncodeASDU(ASDU{
+					TypeID: F_DR_TA_1,
+					COT:    COTRequest,
+					OA:     asdu.OA,
+					CA:     asdu.CA,
+				}, cfg.AppParams)
+				_ = sc.sendI(s, raw, stopCh)
+				return
+			}
+			objs := make([]InfoObject, 0, len(list))
+			for i, f := range list {
+				sof := byte(0)
+				if i == len(list)-1 {
+					sof |= SOFLFD
+				}
+				objs = append(objs, InfoObject{
+					IOA:       0,
+					NOF:       f.NOF,
+					FileLen:   f.Size,
+					Qualifier: sof,
+					HasTime:   true,
+					TimeMs:    f.ModifiedUnix,
+				})
+			}
+			frames, _ := PackASDUs(F_DR_TA_1, COTRequest, asdu.CA, cfg.AppParams, objs)
+			for _, fr := range frames {
+				if err := sc.sendI(s, fr, stopCh); err != nil {
+					return
+				}
+			}
+			return
+		}
+
+		switch scq {
+		case SCQSelectFile:
+			data, _, err := s.fileStore.ReadBytes(obj.NOF)
+			if err != nil {
+				s.totalErr.Add(1)
+				sendFile(F_FR_NA_1, COTFileTransfer, InfoObject{NOF: obj.NOF, FileLen: 0, Qualifier: 0x80})
+				return
+			}
+			sc.mu.Lock()
+			sc.dlFile = &serverFileDL{nof: obj.NOF, data: data, chs: fileChecksum(data)}
+			sc.mu.Unlock()
+			sendFile(F_FR_NA_1, COTFileTransfer, InfoObject{NOF: obj.NOF, FileLen: uint32(len(data)), Qualifier: 0})
+
+		case SCQRequestFile:
+			sc.mu.Lock()
+			dl := sc.dlFile
+			sc.mu.Unlock()
+			if dl == nil || dl.nof != obj.NOF {
+				data, _, err := s.fileStore.ReadBytes(obj.NOF)
+				if err != nil {
+					s.totalErr.Add(1)
+					sendFile(F_SR_NA_1, COTFileTransfer, InfoObject{NOF: obj.NOF, NOS: 1, Qualifier: 0x80})
+					return
+				}
+				dl = &serverFileDL{nof: obj.NOF, data: data, chs: fileChecksum(data)}
+				sc.mu.Lock()
+				sc.dlFile = dl
+				sc.mu.Unlock()
+			}
+			sendFile(F_SR_NA_1, COTFileTransfer, InfoObject{NOF: dl.nof, NOS: 1, FileLen: uint32(len(dl.data)), Qualifier: 0})
+
+		case SCQRequestSection:
+			sc.mu.Lock()
+			dl := sc.dlFile
+			sc.mu.Unlock()
+			if dl == nil || dl.nof != obj.NOF {
+				s.totalErr.Add(1)
+				sendFile(F_AF_NA_1, COTFileTransfer, InfoObject{NOF: obj.NOF, NOS: obj.NOS, Qualifier: AFQAckSectionNeg})
+				return
+			}
+			maxSeg := maxFileSegmentDataLen(cfg.AppParams)
+			for off := 0; off < len(dl.data); off += maxSeg {
+				end := off + maxSeg
+				if end > len(dl.data) {
+					end = len(dl.data)
+				}
+				chunk := make([]byte, end-off)
+				copy(chunk, dl.data[off:end])
+				raw, err := EncodeASDU(ASDU{
+					TypeID:  F_SG_NA_1,
+					COT:     COTFileTransfer,
+					OA:      asdu.OA,
+					CA:      asdu.CA,
+					Objects: []InfoObject{{NOF: dl.nof, NOS: 1, SegData: chunk}},
+				}, cfg.AppParams)
+				if err != nil {
+					return
+				}
+				if err := sc.sendI(s, raw, stopCh); err != nil {
+					return
+				}
+			}
+			sendFile(F_LS_NA_1, COTFileTransfer, InfoObject{NOF: dl.nof, NOS: 1, Qualifier: LSQSectionWithoutDeact, Checksum: dl.chs})
+
+		case SCQDeactivateFile, SCQDeactivateSection:
+			sc.mu.Lock()
+			sc.dlFile = nil
+			sc.ulFile = nil
+			sc.mu.Unlock()
+
+		case SCQDeleteFile:
+			if !cfg.AllowFileWrite {
+				s.totalErr.Add(1)
+				sendFile(F_AF_NA_1, COTFileTransfer, InfoObject{NOF: obj.NOF, NOS: 0, Qualifier: AFQAckFileNeg})
+				return
+			}
+			if err := s.fileStore.Delete(obj.NOF); err != nil {
+				s.totalErr.Add(1)
+				sendFile(F_AF_NA_1, COTFileTransfer, InfoObject{NOF: obj.NOF, NOS: 0, Qualifier: AFQAckFileNeg})
+				return
+			}
+			s.filesDirty.Store(true)
+			s.logSys(fmt.Sprintf("收到删除文件 NOF=%d (%s)", obj.NOF, sc.remoteAddr), false)
+			sendFile(F_AF_NA_1, COTFileTransfer, InfoObject{NOF: obj.NOF, NOS: 0, Qualifier: AFQAckFilePos})
+		}
+
+	case F_AF_NA_1:
+		afq := obj.Qualifier & 0x0F
+		sc.mu.Lock()
+		dl := sc.dlFile
+		sc.mu.Unlock()
+		switch afq {
+		case AFQAckSectionPos:
+			if dl != nil && dl.nof == obj.NOF {
+				sendFile(F_LS_NA_1, COTFileTransfer, InfoObject{NOF: dl.nof, NOS: 1, Qualifier: LSQFileWithoutDeact, Checksum: dl.chs})
+			}
+		case AFQAckFilePos:
+			if dl != nil && dl.nof == obj.NOF {
+				s.logSys(fmt.Sprintf("文件下发完成: NOF=%d (%d B, %s)", dl.nof, len(dl.data), sc.remoteAddr), false)
+				sc.mu.Lock()
+				sc.dlFile = nil
+				sc.mu.Unlock()
+			}
+		case AFQAckFileNeg, AFQAckSectionNeg:
+			sc.mu.Lock()
+			sc.dlFile = nil
+			sc.mu.Unlock()
+		}
+
+	// Control-direction upload (Client -> Server) reusing TypeIDs 120..125.
+	case F_FR_NA_1:
+		if !cfg.AllowFileWrite || obj.FileLen > maxIEC104FileSize || obj.NOF == 0 {
+			s.totalErr.Add(1)
+			sendFile(F_AF_NA_1, COTFileTransfer, InfoObject{NOF: obj.NOF, NOS: 0, Qualifier: AFQAckFileNeg})
+			return
+		}
+		sc.mu.Lock()
+		sc.ulFile = &serverFileUL{nof: obj.NOF, expectedLen: obj.FileLen, buf: make([]byte, 0, min(obj.FileLen, 65536))}
+		sc.mu.Unlock()
+		sendFile(F_SC_NA_1, COTFileTransfer, InfoObject{NOF: obj.NOF, NOS: 0, Qualifier: SCQRequestFile})
+
+	case F_SR_NA_1:
+		sc.mu.Lock()
+		ul := sc.ulFile
+		if ul != nil && ul.nof == obj.NOF {
+			ul.buf = ul.buf[:0]
+		}
+		sc.mu.Unlock()
+		if ul == nil || ul.nof != obj.NOF {
+			s.totalErr.Add(1)
+			sendFile(F_AF_NA_1, COTFileTransfer, InfoObject{NOF: obj.NOF, NOS: obj.NOS, Qualifier: AFQAckSectionNeg})
+			return
+		}
+		sendFile(F_SC_NA_1, COTFileTransfer, InfoObject{NOF: ul.nof, NOS: obj.NOS, Qualifier: SCQRequestSection})
+
+	case F_SG_NA_1:
+		sc.mu.Lock()
+		ul := sc.ulFile
+		if ul != nil && ul.nof == obj.NOF && len(ul.buf)+len(obj.SegData) <= maxIEC104FileSize {
+			ul.buf = append(ul.buf, obj.SegData...)
+		}
+		sc.mu.Unlock()
+
+	case F_LS_NA_1:
+		sc.mu.Lock()
+		ul := sc.ulFile
+		sc.mu.Unlock()
+		if ul == nil || ul.nof != obj.NOF {
+			s.totalErr.Add(1)
+			sendFile(F_AF_NA_1, COTFileTransfer, InfoObject{NOF: obj.NOF, NOS: obj.NOS, Qualifier: AFQAckFileNeg})
+			return
+		}
+		chsOK := fileChecksum(ul.buf) == obj.Checksum && uint32(len(ul.buf)) == ul.expectedLen
+		switch obj.Qualifier {
+		case LSQSectionWithoutDeact:
+			if !chsOK {
+				s.totalErr.Add(1)
+				sendFile(F_AF_NA_1, COTFileTransfer, InfoObject{NOF: ul.nof, NOS: obj.NOS, Qualifier: AFQAckSectionNeg})
+				return
+			}
+			sendFile(F_AF_NA_1, COTFileTransfer, InfoObject{NOF: ul.nof, NOS: obj.NOS, Qualifier: AFQAckSectionPos})
+		case LSQFileWithoutDeact:
+			sc.mu.Lock()
+			sc.ulFile = nil
+			sc.mu.Unlock()
+			if !chsOK {
+				s.totalErr.Add(1)
+				sendFile(F_AF_NA_1, COTFileTransfer, InfoObject{NOF: ul.nof, NOS: obj.NOS, Qualifier: AFQAckFileNeg})
+				return
+			}
+			if err := s.fileStore.SaveBytes(ul.nof, "", ul.buf); err != nil {
+				s.totalErr.Add(1)
+				sendFile(F_AF_NA_1, COTFileTransfer, InfoObject{NOF: ul.nof, NOS: obj.NOS, Qualifier: AFQAckFileNeg})
+				return
+			}
+			s.filesDirty.Store(true)
+			s.logSys(fmt.Sprintf("文件接收完成: NOF=%d (%d B, %s)", ul.nof, len(ul.buf), sc.remoteAddr), false)
+			sendFile(F_AF_NA_1, COTFileTransfer, InfoObject{NOF: ul.nof, NOS: obj.NOS, Qualifier: AFQAckFilePos})
+		default:
+			sc.mu.Lock()
+			sc.ulFile = nil
+			sc.mu.Unlock()
+			sendFile(F_AF_NA_1, COTFileTransfer, InfoObject{NOF: ul.nof, NOS: obj.NOS, Qualifier: AFQAckFileNeg})
+		}
 	}
 }
 
@@ -1225,6 +1503,14 @@ func (s *Server) notifyLoop(stopCh chan struct{}) {
 			}
 			if s.connsDirty.Swap(false) {
 				s.emitConns()
+			}
+			if s.filesDirty.Swap(false) {
+				if list, err := s.fileStore.List(); err == nil {
+					s.host.Emit("iec104:files", map[string]any{
+						"dir":   s.fileStore.RootDir(),
+						"files": list,
+					})
+				}
 			}
 		}
 	}

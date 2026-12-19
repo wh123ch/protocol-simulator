@@ -1,7 +1,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Delete, Refresh, Download, FolderOpened, DocumentChecked, Promotion } from '@element-plus/icons-vue'
+import { Plus, Delete, Refresh, Download, Upload, FolderOpened, DocumentChecked, Promotion } from '@element-plus/icons-vue'
 import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
 
 const props = defineProps({
@@ -41,9 +41,13 @@ const config = reactive({
   ipWhitelist: ['127.0.0.1', '::1'],
   responseDelayMs: 0,
   keepAliveSec: 30,
+  fileStoreDir: '',
+  allowFileWrite: true,
   simRules: [],
 })
 const whitelistText = ref('127.0.0.1\n::1')
+const serverFiles = ref([])
+const fileStoreDirInput = ref('')
 const points = ref([])
 const conns = ref([])
 const stats = reactive({
@@ -123,6 +127,8 @@ function applySnapshot(snap) {
   points.value = Array.isArray(snap.points) ? snap.points : []
   conns.value = Array.isArray(snap.conns) ? snap.conns : []
   if (snap.stats) Object.assign(stats, snap.stats)
+  serverFiles.value = Array.isArray(snap.files) ? snap.files : []
+  fileStoreDirInput.value = snap.fileStoreDir || snap.config?.fileStoreDir || ''
 }
 
 async function loadSnapshot() {
@@ -287,10 +293,90 @@ async function onDisconnectConn(id) {
   await invoke('disconnect_conn', { id })
 }
 
+function formatFileSize(bytes) {
+  const n = Number(bytes || 0)
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`
+}
+
+function applyFileList(res) {
+  if (!res) return
+  serverFiles.value = Array.isArray(res.files) ? res.files : []
+  if (res.dir !== undefined) {
+    fileStoreDirInput.value = res.dir
+    config.fileStoreDir = res.dir
+  }
+}
+
+async function onRefreshFiles() {
+  try {
+    applyFileList(await invoke('list_files'))
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onApplyFileDir() {
+  const dir = fileStoreDirInput.value.trim()
+  if (!dir) return
+  try {
+    applyFileList(await invoke('set_file_store_dir', { dir }))
+    ElMessage.success('已切换 IEC 104 文件目录并保存')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onImportFile() {
+  try {
+    const localPath = await pickOpenFile('选择要导入到 IEC 104 服务端的本地文件', '*.*')
+    if (!localPath) return
+    const { value: nofStr } = await ElMessageBox.prompt('请输入 NOF 编号 (1..65535，留空自动分配)', '导入文件', {
+      inputValue: '',
+    })
+    const nof = nofStr && nofStr.trim() ? Number.parseInt(nofStr.trim(), 10) : 0
+    applyFileList(await invoke('import_file', { localPath, nof: Number.isFinite(nof) ? nof : 0 }))
+    ElMessage.success('导入成功')
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(formatError(e))
+  }
+}
+
+async function onExportFile(row) {
+  try {
+    const localPath = await pickSaveFile(row.fileName || `NOF_${row.nof}.bin`, '*.*')
+    if (!localPath) return
+    await invoke('export_file', { nof: row.nof, localPath })
+    ElMessage.success(`已导出到: ${localPath}`)
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onDeleteServerFile(row) {
+  try {
+    await ElMessageBox.confirm(`确认删除 NOF=${row.nof} (${row.fileName})？`, '确认', { type: 'warning' })
+    applyFileList(await invoke('delete_file', { nof: row.nof }))
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(formatError(e))
+  }
+}
+
+async function onSeedDemoFiles() {
+  try {
+    applyFileList(await invoke('init_demo_files'))
+    ElMessage.success('已生成示例文件 (NOF=1..3)')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
 const unsubs = []
 onMounted(async () => {
   await loadSnapshot()
   unsubs.push(onEvent('iec104:points', (list) => { if (Array.isArray(list)) points.value = list }))
+  unsubs.push(onEvent('iec104:files', (payload) => applyFileList(payload)))
   unsubs.push(onEvent('iec104:conns', (payload) => {
     if (!payload) return
     conns.value = payload.conns || []
@@ -428,6 +514,7 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
               <el-col :span="12"><el-form-item label="严格校验 CA"><el-switch v-model="config.strictCa" active-text="未知返回 COT=46" /></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="启动发 M_EI_NA_1"><el-switch v-model="config.sendInitEnd" /></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="总召带 CP56 时标"><el-switch v-model="config.useTimeTagOnGi" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="允许文件写删"><el-switch v-model="config.allowFileWrite" active-text="允许上传/删除" /></el-form-item></el-col>
             </el-row>
             <el-form-item label="IP 访问控制白名单">
               <div style="display: flex; flex-direction: column; gap: 6px; width: 100%">
@@ -441,7 +528,46 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
       </div>
     </el-tab-pane>
 
-    <!-- Tab 4: Simulation Rules -->
+    <!-- Tab 4: File Services -->
+    <el-tab-pane :label="`文件服务 (${serverFiles.length})`" name="files">
+      <div style="display: flex; flex-direction: column; gap: 8px; height: 100%; overflow: hidden">
+        <div class="section-card" style="margin-bottom: 0; padding: 10px 12px">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px">
+            <span class="muted">存储目录:</span>
+            <el-input v-model="fileStoreDirInput" class="mono" style="flex: 1; min-width: 260px" />
+            <el-button @click="onApplyFileDir">切换目录并保存</el-button>
+            <el-button :icon="Refresh" @click="onRefreshFiles">刷新</el-button>
+          </div>
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px">
+            <div class="toolbar-group">
+              <el-button type="primary" :icon="Upload" @click="onImportFile">导入本地文件</el-button>
+              <el-button @click="onSeedDemoFiles">生成示例文件</el-button>
+            </div>
+            <span class="muted" style="font-size: 12px">
+              已支持 TypeID 120–126 (COT=13) 文件目录 / 下载 / 上传 / 删除（写入权限: {{ config.allowFileWrite ? '允许' : '只读' }}）
+            </span>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <el-table :data="serverFiles" height="100%" border stripe size="small" empty-text="文件目录为空，可点击“导入本地文件”或“生成示例文件”">
+            <el-table-column prop="nof" label="NOF" width="76" align="center" class-name="mono" />
+            <el-table-column prop="fileName" label="本地文件名" min-width="220" class-name="mono" />
+            <el-table-column label="大小" width="110" align="right" class-name="mono">
+              <template #default="{ row }">{{ formatFileSize(row.size) }}</template>
+            </el-table-column>
+            <el-table-column prop="modifiedAt" label="修改时间" width="170" class-name="mono" />
+            <el-table-column label="操作" width="140" align="center">
+              <template #default="{ row }">
+                <el-button link type="primary" :icon="Download" @click="onExportFile(row)">导出</el-button>
+                <el-button link type="danger" @click="onDeleteServerFile(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </div>
+    </el-tab-pane>
+
+    <!-- Tab 5: Simulation Rules -->
     <el-tab-pane label="自动仿真与变位上送" name="sim">
       <div style="overflow: auto; padding-right: 4px">
         <div class="section-card">

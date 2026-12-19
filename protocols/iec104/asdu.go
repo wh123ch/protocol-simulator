@@ -42,6 +42,40 @@ const (
 	C_TS_NA_1 uint8 = 104 // Test command
 	C_RP_NA_1 uint8 = 105 // Reset process command
 	C_TS_TA_1 uint8 = 107 // Test command with CP56Time2a
+	F_FR_NA_1 uint8 = 120 // File ready
+	F_SR_NA_1 uint8 = 121 // Section ready
+	F_SC_NA_1 uint8 = 122 // Call directory, select file, call file, call section
+	F_LS_NA_1 uint8 = 123 // Last section, last segment
+	F_AF_NA_1 uint8 = 124 // Ack file, ack section
+	F_SG_NA_1 uint8 = 125 // Segment
+	F_DR_TA_1 uint8 = 126 // Directory
+)
+
+// File transfer qualifiers (IEC 60870-5-101/104 7.2.6.30..37).
+const (
+	SCQDefault           uint8 = 0
+	SCQSelectFile        uint8 = 1
+	SCQRequestFile       uint8 = 2
+	SCQDeactivateFile    uint8 = 3
+	SCQDeleteFile        uint8 = 4
+	SCQSelectSection     uint8 = 5
+	SCQRequestSection    uint8 = 6
+	SCQDeactivateSection uint8 = 7
+	SCQDeleteSection     uint8 = 8
+
+	LSQFileWithoutDeact    uint8 = 1
+	LSQFileWithDeact       uint8 = 2
+	LSQSectionWithoutDeact uint8 = 3
+	LSQSectionWithDeact    uint8 = 4
+
+	AFQAckFilePos    uint8 = 1
+	AFQAckFileNeg    uint8 = 2
+	AFQAckSectionPos uint8 = 3
+	AFQAckSectionNeg uint8 = 4
+
+	SOFLFD uint8 = 0x20
+	SOFFOR uint8 = 0x40
+	SOFFA  uint8 = 0x80
 )
 
 // Cause of Transmission (COT) codes.
@@ -58,6 +92,7 @@ const (
 	COTActTerm       uint8 = 10
 	COTReturnRemote  uint8 = 11
 	COTReturnLocal   uint8 = 12
+	COTFileTransfer  uint8 = 13
 	COTInterrogated  uint8 = 20
 	COTCounterGI     uint8 = 37
 	COTUnknownTypeID uint8 = 44
@@ -120,6 +155,11 @@ type InfoObject struct {
 	HasTime    bool    `json:"hasTime,omitempty"`
 	TimeMs     int64   `json:"timeMs,omitempty"`
 	TimeText   string  `json:"timeText,omitempty"`
+	NOF        uint16  `json:"nof,omitempty"`     // File Name (120..126)
+	NOS        uint8   `json:"nos,omitempty"`     // Section Name (121..125)
+	FileLen    uint32  `json:"fileLen,omitempty"` // LOF / LOFS (3B LE)
+	SegData    []byte  `json:"-"`                 // F_SG_NA_1 payload bytes
+	Checksum   uint8   `json:"checksum,omitempty"`
 	RawHex     string  `json:"rawHex,omitempty"`
 }
 
@@ -204,6 +244,20 @@ func TypeIDName(id uint8) string {
 		return "C_RP_NA_1 (复位进程)"
 	case C_TS_TA_1:
 		return "C_TS_TA_1 (带时标测试)"
+	case F_FR_NA_1:
+		return "F_FR_NA_1 (文件就绪)"
+	case F_SR_NA_1:
+		return "F_SR_NA_1 (节就绪)"
+	case F_SC_NA_1:
+		return "F_SC_NA_1 (召唤/选择文件)"
+	case F_LS_NA_1:
+		return "F_LS_NA_1 (最后段/节)"
+	case F_AF_NA_1:
+		return "F_AF_NA_1 (认可文件/节)"
+	case F_SG_NA_1:
+		return "F_SG_NA_1 (文件段)"
+	case F_DR_TA_1:
+		return "F_DR_TA_1 (文件目录)"
 	default:
 		return fmt.Sprintf("TYPE_%d", id)
 	}
@@ -235,6 +289,8 @@ func COTName(cot uint8) string {
 		return "远方命令反馈 (11)"
 	case COTReturnLocal:
 		return "当地命令反馈 (12)"
+	case COTFileTransfer:
+		return "文件传输 (13)"
 	case COTInterrogated:
 		return "响应站召唤 (20)"
 	case COTCounterGI:
@@ -281,6 +337,16 @@ func ElementDataSize(typeID uint8) int {
 		return 10
 	case M_ME_TF_1, M_IT_TB_1, C_SE_TC_1:
 		return 12
+	case F_FR_NA_1:
+		return 6
+	case F_SR_NA_1:
+		return 7
+	case F_SC_NA_1, F_AF_NA_1:
+		return 4
+	case F_LS_NA_1:
+		return 5
+	case F_DR_TA_1:
+		return 13
 	default:
 		return -1
 	}
@@ -556,6 +622,49 @@ func encodeObjectData(buf []byte, typeID uint8, o InfoObject) ([]byte, error) {
 		var b [2]byte
 		binary.LittleEndian.PutUint16(b[:], tsc)
 		return append(append(buf, b[:]...), ts()...), nil
+	case F_FR_NA_1:
+		return append(buf,
+			byte(o.NOF&0xFF), byte((o.NOF>>8)&0xFF),
+			byte(o.FileLen&0xFF), byte((o.FileLen>>8)&0xFF), byte((o.FileLen>>16)&0xFF),
+			o.Qualifier,
+		), nil
+	case F_SR_NA_1:
+		return append(buf,
+			byte(o.NOF&0xFF), byte((o.NOF>>8)&0xFF),
+			o.NOS,
+			byte(o.FileLen&0xFF), byte((o.FileLen>>8)&0xFF), byte((o.FileLen>>16)&0xFF),
+			o.Qualifier,
+		), nil
+	case F_SC_NA_1, F_AF_NA_1:
+		return append(buf,
+			byte(o.NOF&0xFF), byte((o.NOF>>8)&0xFF),
+			o.NOS,
+			o.Qualifier,
+		), nil
+	case F_LS_NA_1:
+		return append(buf,
+			byte(o.NOF&0xFF), byte((o.NOF>>8)&0xFF),
+			o.NOS,
+			o.Qualifier,
+			o.Checksum,
+		), nil
+	case F_SG_NA_1:
+		if len(o.SegData) > 236 {
+			return nil, fmt.Errorf("F_SG_NA_1 段长度超限: %d", len(o.SegData))
+		}
+		buf = append(buf,
+			byte(o.NOF&0xFF), byte((o.NOF>>8)&0xFF),
+			o.NOS,
+			byte(len(o.SegData)),
+		)
+		return append(buf, o.SegData...), nil
+	case F_DR_TA_1:
+		buf = append(buf,
+			byte(o.NOF&0xFF), byte((o.NOF>>8)&0xFF),
+			byte(o.FileLen&0xFF), byte((o.FileLen>>8)&0xFF), byte((o.FileLen>>16)&0xFF),
+			o.Qualifier,
+		)
+		return append(buf, ts()...), nil
 	default:
 		return nil, fmt.Errorf("暂不支持编码 ASDU 类型 %d (%s)", typeID, TypeIDName(typeID))
 	}
@@ -674,6 +783,29 @@ func decodeObjectData(typeID uint8, data []byte, ioa uint32) (InfoObject, error)
 	case C_TS_TA_1:
 		o.UintVal = uint32(binary.LittleEndian.Uint16(data[0:2]))
 		applyTime(2)
+	case F_FR_NA_1:
+		o.NOF = binary.LittleEndian.Uint16(data[0:2])
+		o.FileLen = uint32(data[2]) | uint32(data[3])<<8 | uint32(data[4])<<16
+		o.Qualifier = data[5]
+	case F_SR_NA_1:
+		o.NOF = binary.LittleEndian.Uint16(data[0:2])
+		o.NOS = data[2]
+		o.FileLen = uint32(data[3]) | uint32(data[4])<<8 | uint32(data[5])<<16
+		o.Qualifier = data[6]
+	case F_SC_NA_1, F_AF_NA_1:
+		o.NOF = binary.LittleEndian.Uint16(data[0:2])
+		o.NOS = data[2]
+		o.Qualifier = data[3]
+	case F_LS_NA_1:
+		o.NOF = binary.LittleEndian.Uint16(data[0:2])
+		o.NOS = data[2]
+		o.Qualifier = data[3]
+		o.Checksum = data[4]
+	case F_DR_TA_1:
+		o.NOF = binary.LittleEndian.Uint16(data[0:2])
+		o.FileLen = uint32(data[2]) | uint32(data[3])<<8 | uint32(data[4])<<16
+		o.Qualifier = data[5]
+		applyTime(6)
 	}
 	return o, nil
 }
@@ -789,6 +921,33 @@ func DecodeASDU(raw []byte, p AppParams) (ASDU, error) {
 		a.CA |= uint16(raw[off+1]) << 8
 	}
 	off += p.SizeCA
+
+	// Variable-length F_SG_NA_1 (File Segment) per lib60870 FileSegment_getFromBuffer.
+	if a.TypeID == F_SG_NA_1 && count > 0 {
+		if off+p.SizeIOA+4 > len(raw) {
+			return a, fmt.Errorf("F_SG_NA_1 头部越界")
+		}
+		ioa := readIOA(raw, off, p.SizeIOA)
+		off += p.SizeIOA
+		nof := binary.LittleEndian.Uint16(raw[off : off+2])
+		nos := raw[off+2]
+		los := int(raw[off+3])
+		off += 4
+		if off+los > len(raw) {
+			return a, fmt.Errorf("F_SG_NA_1 段数据越界: need=%d avail=%d", los, len(raw)-off)
+		}
+		seg := make([]byte, los)
+		copy(seg, raw[off:off+los])
+		a.Objects = []InfoObject{{
+			IOA:       ioa,
+			NOF:       nof,
+			NOS:       nos,
+			SegData:   seg,
+			Qualifier: uint8(los),
+			RawHex:    FormatHex(raw[off-4:]),
+		}}
+		return a, nil
+	}
 
 	elemSize := ElementDataSize(a.TypeID)
 	if elemSize < 0 || count == 0 {

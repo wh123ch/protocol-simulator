@@ -289,3 +289,130 @@ func TestIEC104ConfigFileAutoGenerateAndReload(t *testing.T) {
 		t.Fatalf("expected 13 demo points reloaded, got %d", len(got.Points))
 	}
 }
+
+func TestIEC104FileTransferEndToEnd(t *testing.T) {
+	srvDir := t.TempDir()
+	cliDir := t.TempDir()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	store := NewPointStore()
+	srv := NewServer(&testHost{cfgDir: srvDir}, store)
+	sCfg := DefaultServerConfig()
+	sCfg.Host = "127.0.0.1"
+	sCfg.Port = port
+	sCfg.K = 8
+	sCfg.W = 4
+	sCfg.FileStoreDir = filepath.Join(srvDir, "iec104-files")
+	sCfg.AllowFileWrite = true
+	if err := srv.Start(sCfg); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+
+	if err := srv.FileStore().EnsureDemoFiles(); err != nil {
+		t.Fatal(err)
+	}
+	// Seed a multi-segment binary file (~5 KB -> >20 F_SG_NA_1 segments, crosses k=8 window multiple times!).
+	dlPayload := make([]byte, 5123)
+	for i := range dlPayload {
+		dlPayload[i] = byte((i*37 + 11) & 0xFF)
+	}
+	if err := srv.FileStore().SaveBytes(10, "wave5k.bin", dlPayload); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.FileStore().SaveBytes(11, "empty.txt", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	cli := NewClient(&testHost{})
+	cCfg := DefaultClientConfig()
+	cCfg.Host = "127.0.0.1"
+	cCfg.Port = port
+	cCfg.K = 8
+	cCfg.W = 4
+	cCfg.AutoStartDT = true
+	cCfg.AutoReconnect = false
+	if err := cli.Start(cCfg); err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Stop()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !cli.Status().DataActive {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !cli.Status().DataActive {
+		t.Fatalf("expected STARTDT active")
+	}
+
+	// 1. Directory query (F_SC_NA_1 COT=5 -> F_DR_TA_1 with LFD).
+	files, err := cli.BrowseFiles(1)
+	if err != nil || len(files) != 5 {
+		t.Fatalf("expected 5 files in directory, got %+v err=%v", files, err)
+	}
+
+	// 2. Multi-segment download (NOF=10, 5123 bytes).
+	dlOut := filepath.Join(cliDir, "dl_wave.bin")
+	res, err := cli.DownloadFile(1, 10, dlOut)
+	if err != nil {
+		t.Fatalf("DownloadFile failed: %v", err)
+	}
+	gotDL, err := os.ReadFile(dlOut)
+	if err != nil || !bytes.Equal(gotDL, dlPayload) {
+		t.Fatalf("downloaded bytes mismatch (len=%d vs %d, err=%v)", len(gotDL), len(dlPayload), err)
+	}
+	if res["segments"].(int) < 20 {
+		t.Fatalf("expected >=20 segments, got %+v", res)
+	}
+
+	// 3. 0-byte download (NOF=11).
+	emptyOut := filepath.Join(cliDir, "empty.txt")
+	if _, err := cli.DownloadFile(1, 11, emptyOut); err != nil {
+		t.Fatalf("empty DownloadFile failed: %v", err)
+	}
+	if b, err := os.ReadFile(emptyOut); err != nil || len(b) != 0 {
+		t.Fatalf("expected 0 bytes, got len=%d err=%v", len(b), err)
+	}
+
+	// 4. Multi-segment upload (NOF=200, 4800 bytes).
+	ulPayload := make([]byte, 4800)
+	for i := range ulPayload {
+		ulPayload[i] = byte((i*17 + 3) & 0xFF)
+	}
+	ulSrc := filepath.Join(cliDir, "upload.bin")
+	if err := os.WriteFile(ulSrc, ulPayload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.UploadFile(1, 200, ulSrc); err != nil {
+		t.Fatalf("UploadFile failed: %v", err)
+	}
+	srvData, _, err := srv.FileStore().ReadBytes(200)
+	if err != nil || !bytes.Equal(srvData, ulPayload) {
+		t.Fatalf("uploaded bytes mismatch (len=%d vs %d, err=%v)", len(srvData), len(ulPayload), err)
+	}
+
+	// 5. Delete file + missing error.
+	if _, err := cli.DeleteFile(1, 200); err != nil {
+		t.Fatalf("DeleteFile failed: %v", err)
+	}
+	if _, err := cli.DeleteFile(1, 200); err == nil {
+		t.Fatalf("expected deleting missing NOF=200 to fail")
+	}
+
+	// 6. Read-only mode blocks upload and delete.
+	ro := srv.GetConfig()
+	ro.AllowFileWrite = false
+	srv.ApplyConfig(ro)
+	if _, err := cli.UploadFile(1, 201, ulSrc); err == nil {
+		t.Fatalf("expected upload rejected when allowFileWrite=false")
+	}
+	if _, err := cli.DeleteFile(1, 1); err == nil {
+		t.Fatalf("expected delete rejected when allowFileWrite=false")
+	}
+}
