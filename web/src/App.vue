@@ -22,6 +22,8 @@ import Iec104Server from './components/Iec104Server.vue'
 import Iec104Client from './components/Iec104Client.vue'
 import FtpServer from './components/FtpServer.vue'
 import FtpClient from './components/FtpClient.vue'
+import Dnp3Server from './components/Dnp3Server.vue'
+import Dnp3Client from './components/Dnp3Client.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -238,6 +240,16 @@ onBeforeUnmount(() => {
         />
         <FtpClient
           v-else-if="state.selected === 'ftp' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <Dnp3Server
+          v-else-if="state.selected === 'dnp3' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <Dnp3Client
+          v-else-if="state.selected === 'dnp3' && !isServer"
           ref="panelRef"
           :running="state.running"
         />
