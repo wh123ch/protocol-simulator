@@ -28,7 +28,7 @@ const config = reactive({
   useUtf8: true,
   connectTimeoutMs: 5000,
   timeoutMs: 10000,
-  autoReconnect: false,
+  autoReconnect: true,
   reconnectIntervalMs: 3000,
   keepAliveSec: 30,
 })
@@ -372,6 +372,14 @@ async function importPolls() {
   }
 }
 
+async function onReconnect() {
+  try {
+    await invoke('reconnect')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
 const unsubs = []
 onMounted(async () => {
   await loadSnapshot()
@@ -419,18 +427,17 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
                 <el-option value="A" label="A (ASCII)" />
               </el-select>
               <el-checkbox v-model="config.useUtf8" :disabled="running" label="UTF-8" />
+              <el-checkbox v-model="config.autoReconnect" :disabled="running" label="自动重连" />
               <el-button link type="primary" @click="showAdv = !showAdv">{{ showAdv ? '收起参数' : '高级参数' }}</el-button>
             </div>
           </div>
 
           <div v-if="showAdv" style="padding: 8px 0; border-top: 1px dashed var(--border)">
-            <el-form inline label-width="96px">
+            <el-form inline label-width="108px">
               <el-form-item label="连接超时(ms)"><el-input-number v-model="config.connectTimeoutMs" :min="500" :max="60000" :step="500" :disabled="running" /></el-form-item>
               <el-form-item label="命令超时(ms)"><el-input-number v-model="config.timeoutMs" :min="500" :max="120000" :step="500" :disabled="running" /></el-form-item>
+              <el-form-item label="重连间隔(ms)"><el-input-number v-model="config.reconnectIntervalMs" :min="500" :max="60000" :step="500" :disabled="running" /></el-form-item>
               <el-form-item label="保活间隔(秒)"><el-input-number v-model="config.keepAliveSec" :min="5" :max="600" :disabled="running" /></el-form-item>
-              <el-form-item label="自动重连">
-                <el-switch v-model="config.autoReconnect" :disabled="running" />
-              </el-form-item>
             </el-form>
           </div>
 
@@ -450,6 +457,9 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
               <span class="muted mono">OK: <strong style="color: var(--ok)">{{ status.totalOk }}</strong></span>
               <span class="muted mono">ERR: <strong style="color: var(--err)">{{ status.totalErr }}</strong></span>
               <span class="muted mono">发/收: {{ formatFileSize(status.bytesSent) }}/{{ formatFileSize(status.bytesRecv) }}</span>
+            </div>
+            <div class="toolbar-group">
+              <el-button :icon="Refresh" :disabled="!running" @click="onReconnect">重连</el-button>
             </div>
           </div>
         </div>

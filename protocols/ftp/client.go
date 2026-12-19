@@ -45,7 +45,7 @@ func DefaultClientConfig() ClientConfig {
 		UseUTF8:             true,
 		ConnectTimeoutMs:    5000,
 		TimeoutMs:           10000,
-		AutoReconnect:       false,
+		AutoReconnect:       true,
 		ReconnectIntervalMs: 3000,
 		KeepAliveSec:        30,
 	}
@@ -245,7 +245,10 @@ func (c *Client) Start(cfg ClientConfig) error {
 	stopCh := c.stopCh
 	c.mu.Unlock()
 
-	if err := c.connectAndLogin(cfg); err != nil {
+	c.ctrlMu.Lock()
+	err := c.connectAndLoginLocked(cfg)
+	c.ctrlMu.Unlock()
+	if err != nil {
 		c.mu.Lock()
 		c.lastErr = err.Error()
 		c.state = "stopped"
@@ -264,7 +267,83 @@ func (c *Client) Start(cfg ClientConfig) error {
 	return nil
 }
 
-func (c *Client) connectAndLogin(cfg ClientConfig) error {
+// Reconnect closes any existing control socket and performs an immediate login attempt.
+func (c *Client) Reconnect() error {
+	c.mu.RLock()
+	running := c.running
+	cfg := c.cfg
+	oldConn := c.conn
+	c.mu.RUnlock()
+	if !running {
+		return errors.New("FTP 客户端未启动")
+	}
+	if oldConn != nil {
+		_ = oldConn.Close()
+	}
+
+	c.ctrlMu.Lock()
+	c.mu.Lock()
+	if !c.running {
+		c.mu.Unlock()
+		c.ctrlMu.Unlock()
+		return errors.New("FTP 客户端已停止")
+	}
+	if c.conn != nil {
+		_ = c.conn.Close()
+		c.conn = nil
+		c.br = nil
+		c.localAddr = ""
+	}
+	c.state = "reconnecting"
+	c.mu.Unlock()
+
+	err := c.connectAndLoginLocked(cfg)
+	if err != nil {
+		c.mu.Lock()
+		stillRunning := c.running
+		if stillRunning {
+			c.lastErr = err.Error()
+			if cfg.AutoReconnect {
+				c.state = "reconnecting"
+			} else {
+				c.state = "disconnected"
+			}
+		}
+		c.mu.Unlock()
+		c.ctrlMu.Unlock()
+		if stillRunning {
+			c.logSys(fmt.Sprintf("重连失败: %v", err), true)
+			c.emitStatus()
+		}
+		return err
+	}
+
+	c.mu.Lock()
+	stillRunning := c.running
+	if !stillRunning {
+		conn := c.conn
+		c.conn = nil
+		c.br = nil
+		c.state = "stopped"
+		c.localAddr = ""
+		c.mu.Unlock()
+		c.ctrlMu.Unlock()
+		if conn != nil {
+			_ = conn.Close()
+		}
+		return nil
+	}
+	peer := c.remoteAddr
+	c.mu.Unlock()
+	c.ctrlMu.Unlock()
+	c.logSys(fmt.Sprintf("重新连接成功: %s", peer), false)
+	c.emitStatus()
+	return nil
+}
+
+// connectAndLoginLocked requires caller to hold c.ctrlMu so concurrent UI/poll commands
+// cannot touch the control socket while dialing or handshaking.
+func (c *Client) connectAndLoginLocked(cfg ClientConfig) error {
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	d := net.Dialer{
 		Timeout:   time.Duration(cfg.ConnectTimeoutMs) * time.Millisecond,
@@ -286,14 +365,18 @@ func (c *Client) connectAndLogin(cfg ClientConfig) error {
 	c.syst = ""
 	c.mu.Unlock()
 
-	// Wait for 220 greeting.
-	code, lines, err := c.readReplyLocked(time.Duration(cfg.TimeoutMs) * time.Millisecond)
-	if err != nil || (code != 220 && code != 120) {
+	clearConn := func() {
 		_ = conn.Close()
 		c.mu.Lock()
 		c.conn = nil
 		c.br = nil
 		c.mu.Unlock()
+	}
+
+	// Wait for 220 greeting.
+	code, lines, err := c.readReplyLocked(time.Duration(cfg.TimeoutMs) * time.Millisecond)
+	if err != nil || (code != 220 && code != 120) {
+		clearConn()
 		if err != nil {
 			return fmt.Errorf("读取 FTP 欢迎应答失败: %w", err)
 		}
@@ -302,24 +385,9 @@ func (c *Client) connectAndLogin(cfg ClientConfig) error {
 	if code == 120 {
 		code, lines, err = c.readReplyLocked(time.Duration(cfg.TimeoutMs) * time.Millisecond)
 		if err != nil || code != 220 {
-			_ = conn.Close()
-			c.mu.Lock()
-			c.conn = nil
-			c.br = nil
-			c.mu.Unlock()
+			clearConn()
 			return fmt.Errorf("等待 220 就绪应答失败: %v %v", code, err)
 		}
-	}
-
-	c.ctrlMu.Lock()
-	defer c.ctrlMu.Unlock()
-
-	clearConn := func() {
-		_ = conn.Close()
-		c.mu.Lock()
-		c.conn = nil
-		c.br = nil
-		c.mu.Unlock()
 	}
 
 	code, lines, err = c.cmdLocked("USER", cfg.Username)
@@ -1128,7 +1196,18 @@ func (c *Client) connMonitorLoop(stopCh chan struct{}) {
 				return
 			case <-timer.C:
 			}
-			if err := c.connectAndLogin(cfg); err != nil {
+			if !c.ctrlMu.TryLock() {
+				continue
+			}
+			c.mu.RLock()
+			stillReconn := c.running && c.state == "reconnecting"
+			latestCfg := c.cfg
+			c.mu.RUnlock()
+			if !stillReconn {
+				c.ctrlMu.Unlock()
+				continue
+			}
+			if err := c.connectAndLoginLocked(latestCfg); err != nil {
 				c.mu.Lock()
 				stillRunning := c.running
 				if stillRunning {
@@ -1136,6 +1215,7 @@ func (c *Client) connMonitorLoop(stopCh chan struct{}) {
 					c.state = "reconnecting"
 				}
 				c.mu.Unlock()
+				c.ctrlMu.Unlock()
 				if !stillRunning {
 					return
 				}
@@ -1152,6 +1232,7 @@ func (c *Client) connMonitorLoop(stopCh chan struct{}) {
 				c.state = "stopped"
 				c.localAddr = ""
 				c.mu.Unlock()
+				c.ctrlMu.Unlock()
 				if conn != nil {
 					_ = conn.Close()
 				}
@@ -1159,6 +1240,7 @@ func (c *Client) connMonitorLoop(stopCh chan struct{}) {
 			}
 			peer := c.remoteAddr
 			c.mu.Unlock()
+			c.ctrlMu.Unlock()
 			c.logSys(fmt.Sprintf("重新连接成功: %s", peer), false)
 			c.emitStatus()
 		}

@@ -462,6 +462,12 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 			"polls":  ci.client.ListPolls(),
 		}, nil
 
+	case "reconnect":
+		if err := ci.client.Reconnect(); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+
 	case "set_polls":
 		var tasks []PollTask
 		if err := json.Unmarshal(params, &tasks); err != nil {

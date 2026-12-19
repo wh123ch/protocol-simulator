@@ -655,15 +655,21 @@ func TestFTPServerStopDisconnectDetection(t *testing.T) {
 	}
 	_ = cli.Stop()
 
-	// Verify AutoReconnect re-establishes session when server restarts.
+	// Verify DefaultClientConfig enables AutoReconnect by default (consistent with other protocols).
+	if !DefaultClientConfig().AutoReconnect {
+		t.Fatal("expected DefaultClientConfig().AutoReconnect to be true")
+	}
+
+	// Verify AutoReconnect retries while server is down, logs retry failure, then reconnects and lists directory once server restarts.
 	srv2 := NewServer(&testHost{}, vfs)
 	if err := srv2.Start(sc); err != nil {
 		t.Fatal(err)
 	}
 	cliHost2 := &testHost{}
 	cli2 := NewClient(cliHost2)
-	cc2 := cc
-	cc2.AutoReconnect = true
+	cc2 := DefaultClientConfig()
+	cc2.Host = "127.0.0.1"
+	cc2.Port = port
 	cc2.ReconnectIntervalMs = 500
 	if err := cli2.Start(cc2); err != nil {
 		_ = srv2.Stop()
@@ -672,15 +678,15 @@ func TestFTPServerStopDisconnectDetection(t *testing.T) {
 	defer cli2.Stop()
 
 	_ = srv2.Stop()
-	deadline = time.Now().Add(2 * time.Second)
+	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if cli2.Status().State == "reconnecting" {
+		if cli2.Status().State == "reconnecting" && cliHost2.hasText("重连失败") {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if got := cli2.Status().State; got != "reconnecting" {
-		t.Fatalf("expected client state reconnecting after server stop, got %q", got)
+	if got := cli2.Status().State; got != "reconnecting" || !cliHost2.hasText("重连失败") {
+		t.Fatalf("expected reconnecting with retry failure log while server is down, got state=%q retryLog=%v", got, cliHost2.hasText("重连失败"))
 	}
 
 	srv3 := NewServer(&testHost{}, vfs)
@@ -701,5 +707,24 @@ func TestFTPServerStopDisconnectDetection(t *testing.T) {
 	}
 	if !cliHost2.hasText("重新连接成功") {
 		t.Fatal("expected reconnect success log entry")
+	}
+	if entries, _, err := cli2.List("/", true); err != nil || len(entries) < 2 {
+		t.Fatalf("expected List after auto-reconnect to succeed, len=%d err=%v", len(entries), err)
+	}
+
+	// Verify manual Reconnect() works even when AutoReconnect is disabled.
+	cliHost3 := &testHost{}
+	cli3 := NewClient(cliHost3)
+	cc3 := cc
+	cc3.AutoReconnect = false
+	if err := cli3.Start(cc3); err != nil {
+		t.Fatal(err)
+	}
+	defer cli3.Stop()
+	if err := cli3.Reconnect(); err != nil {
+		t.Fatalf("manual Reconnect failed: %v", err)
+	}
+	if cli3.Status().State != "connected" {
+		t.Fatalf("expected connected after manual Reconnect, got %s", cli3.Status().State)
 	}
 }
