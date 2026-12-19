@@ -436,7 +436,7 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
 
           <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-top: 6px; border-top: 1px dashed var(--border)">
             <div class="toolbar-group">
-              <span class="status-pill" :class="{ running: status.state === 'connected', reconnecting: status.state === 'reconnecting' }">
+              <span class="status-pill" :class="{ running: status.state === 'connected', reconnecting: status.state === 'reconnecting', disconnected: status.state === 'disconnected' }">
                 <span class="dot"></span>{{ statusLabel }}
               </span>
               <span v-if="(status.state === 'disconnected' || status.state === 'reconnecting') && status.lastError" class="mono" style="font-size: 11px; color: var(--err)">

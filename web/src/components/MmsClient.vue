@@ -178,7 +178,7 @@ async function loadSnapshot() {
 }
 
 function requireConnected() {
-  if (!props.running) {
+  if (status.state !== 'connected') {
     ElMessage.warning('请先点击右上角“启动连接”建立 MMS 关联')
     return false
   }
@@ -557,8 +557,11 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
 
           <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-top: 6px; border-top: 1px dashed var(--border)">
             <div class="toolbar-group">
-              <span class="status-pill" :class="{ running: status.state === 'connected', reconnecting: status.state === 'reconnecting' }">
+              <span class="status-pill" :class="{ running: status.state === 'connected', reconnecting: status.state === 'reconnecting', disconnected: status.state === 'disconnected' }">
                 <span class="dot"></span>{{ statusLabel }}
+              </span>
+              <span v-if="(status.state === 'disconnected' || status.state === 'reconnecting') && status.lastError" class="mono" style="font-size: 11px; color: var(--err)">
+                {{ status.lastError }}
               </span>
               <span v-if="status.localAddr" class="muted mono">TPDU={{ status.tpduSize }} MaxPDU={{ status.maxPduSize }}</span>
               <span class="muted mono">发送: <strong>{{ status.totalSent }}</strong></span>

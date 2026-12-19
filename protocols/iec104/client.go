@@ -475,6 +475,9 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 		c.dataActive = false
 		c.localAddr = ""
 		cfg := c.cfg
+		if c.lastErr == "" {
+			c.lastErr = "服务端关闭连接"
+		}
 		if cfg.AutoReconnect {
 			c.connState = "reconnecting"
 		} else {
@@ -501,6 +504,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 				c.lastErr = err.Error()
 				c.mu.Unlock()
 				c.emitStatus()
+				c.logSys(fmt.Sprintf("IEC 104 重连失败: %v", err), true)
 				continue
 			}
 			conn = next

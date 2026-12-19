@@ -375,6 +375,9 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 		c.mu.Lock()
 		c.conn = nil
 		c.localAddr = ""
+		if c.lastErr == "" {
+			c.lastErr = "服务端关闭连接"
+		}
 		auto := c.cfg.AutoReconnect
 		cfg := c.cfg
 		if auto {
@@ -383,7 +386,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 			c.connState = "disconnected"
 		}
 		c.mu.Unlock()
-		c.statusDirty.Store(true)
+		c.emitStatus()
 		c.logSys(fmt.Sprintf("与服务端 %s 的连接已断开", c.remoteAddr), true)
 
 		if !auto {

@@ -700,3 +700,45 @@ func TestServerConfigFileAutoGenerateAndPersist(t *testing.T) {
 		t.Fatalf("load_config_file default failed: %v", err)
 	}
 }
+
+func TestModbusDisconnectSetsLastErrorAndLogs(t *testing.T) {
+	cfg := DefaultServerConfig()
+	srv, _, port := startTestServer(t, cfg)
+	cliHost := &testHost{}
+	cli := NewClient(cliHost)
+	cCfg := DefaultClientConfig()
+	cCfg.Host = "127.0.0.1"
+	cCfg.Port = port
+	cCfg.AutoReconnect = false
+	if err := cli.Start(cCfg); err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Stop()
+
+	if err := srv.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cli.Status().State == "disconnected" {
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	st := cli.Status()
+	if st.State != "disconnected" || st.LastError == "" {
+		t.Fatalf("expected disconnected with lastError, got %+v", st)
+	}
+	cliHost.mu.Lock()
+	found := false
+	for _, l := range cliHost.logs {
+		if strings.Contains(l.Summary, "连接已断开") {
+			found = true
+			break
+		}
+	}
+	cliHost.mu.Unlock()
+	if !found {
+		t.Fatal("expected disconnect log entry in Modbus client logs")
+	}
+}

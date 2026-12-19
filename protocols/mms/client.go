@@ -651,6 +651,9 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 		c.conn = nil
 		c.localAddr = ""
 		cfg := c.cfg
+		if c.lastErr == "" {
+			c.lastErr = "服务端关闭关联"
+		}
 		if cfg.AutoReconnect {
 			c.connState = "reconnecting"
 		} else {
@@ -677,6 +680,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 				c.lastErr = err.Error()
 				c.mu.Unlock()
 				c.emitStatus()
+				c.logSys(fmt.Sprintf("MMS 重连失败: %v", err), true)
 				continue
 			}
 			conn = next

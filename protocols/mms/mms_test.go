@@ -558,3 +558,58 @@ func TestEndToEndMMSFileServices(t *testing.T) {
 		t.Fatalf("expected DeleteFile to fail when allowFileWrite=false")
 	}
 }
+
+func TestMMSDisconnectAndReconnectFailureLog(t *testing.T) {
+	srvDir := t.TempDir()
+	store := NewVMDStore()
+	srv := NewServer(&testHost{cfgDir: srvDir}, store)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	sCfg := DefaultServerConfig()
+	sCfg.Host = "127.0.0.1"
+	sCfg.Port = port
+	if err := srv.Start(sCfg); err != nil {
+		t.Fatal(err)
+	}
+
+	cliHost := &testHost{}
+	cli := NewClient(cliHost)
+	cCfg := DefaultClientConfig()
+	cCfg.Host = "127.0.0.1"
+	cCfg.Port = port
+	cCfg.AutoReconnect = true
+	cCfg.ReconnectIntervalMs = 200
+	if err := cli.Start(cCfg); err != nil {
+		_ = srv.Stop()
+		t.Fatal(err)
+	}
+	defer cli.Stop()
+
+	if err := srv.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	hasDisc, hasRetryFail := false, false
+	for time.Now().Before(deadline) {
+		cliHost.mu.Lock()
+		for _, l := range cliHost.logs {
+			if bytes.Contains([]byte(l.Summary), []byte("MMS 关联已断开")) {
+				hasDisc = true
+			}
+			if bytes.Contains([]byte(l.Summary), []byte("MMS 重连失败")) {
+				hasRetryFail = true
+			}
+		}
+		cliHost.mu.Unlock()
+		if hasDisc && hasRetryFail && cli.Status().State == "reconnecting" && cli.Status().LastError != "" {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("expected MMS disconnect+retry logs and lastError, state=%s lastErr=%q disc=%v retry=%v",
+		cli.Status().State, cli.Status().LastError, hasDisc, hasRetryFail)
+}
