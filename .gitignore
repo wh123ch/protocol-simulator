@@ -1,0 +1,23 @@
+# 依赖与构建产物
+web/node_modules/
+apps/*/frontend/dist/
+apps/*/frontend/wailsjs/
+apps/*/build/
+dist/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# 运行时生成的本地配置与临时文件
+*-server.json
+*.tmp
+*.log
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

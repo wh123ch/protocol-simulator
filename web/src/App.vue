@@ -1,0 +1,217 @@
+<script setup>
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ElMessage } from 'element-plus'
+import { VideoPlay, VideoPause, Close } from '@element-plus/icons-vue'
+import {
+  APP_ROLE,
+  waitForBackend,
+  getState,
+  selectProtocol,
+  startSim,
+  stopSim,
+  getLogs,
+  clearLogs,
+  onEvent,
+  formatError,
+} from './api'
+import ModbusServer from './components/ModbusServer.vue'
+import ModbusClient from './components/ModbusClient.vue'
+import FrameLogPanel from './components/FrameLogPanel.vue'
+
+const MAX_UI_LOGS = 1000
+
+const ready = ref(false)
+const state = ref({
+  role: APP_ROLE,
+  selected: 'modbus-tcp',
+  running: false,
+  startedAt: '',
+  lastError: '',
+  protocols: [],
+})
+const logs = ref([])
+const busy = ref(false)
+const errorText = ref('')
+const elapsed = ref('00:00:00')
+const panelRef = ref(null)
+
+let startMs = 0
+let clockTimer = null
+
+const isServer = computed(() => state.value.role === 'server')
+const roleTitle = computed(() => (isServer.value ? '服务端' : '客户端'))
+
+function updateClock() {
+  if (!state.value.running || !startMs) {
+    elapsed.value = '00:00:00'
+    return
+  }
+  const sec = Math.max(0, Math.floor((Date.now() - startMs) / 1000))
+  const h = String(Math.floor(sec / 3600)).padStart(2, '0')
+  const m = String(Math.floor((sec % 3600) / 60)).padStart(2, '0')
+  const s = String(sec % 60).padStart(2, '0')
+  elapsed.value = `${h}:${m}:${s}`
+}
+
+function applyState(st) {
+  if (!st) return
+  const wasRunning = state.value.running
+  state.value = st
+  if (st.running && !wasRunning) {
+    startMs = Date.now()
+  } else if (!st.running) {
+    startMs = 0
+  }
+  if (st.lastError) errorText.value = st.lastError
+  updateClock()
+}
+
+async function onProtocolChange(id) {
+  if (state.value.running) {
+    ElMessage.warning('模拟运行中不能切换协议，请先停止模拟')
+    return
+  }
+  try {
+    await selectProtocol(id)
+    logs.value = []
+    errorText.value = ''
+    ElMessage.success(`已切换协议: ${id}`)
+  } catch (e) {
+    ElMessage.error(formatError(e))
+    applyState(await getState())
+  }
+}
+
+async function onToggleRun() {
+  if (busy.value) return
+  busy.value = true
+  errorText.value = ''
+  try {
+    if (state.value.running) {
+      await stopSim()
+    } else {
+      const cfg = panelRef.value?.buildConfigPayload?.() || {}
+      await startSim(cfg)
+    }
+  } catch (e) {
+    const msg = formatError(e)
+    errorText.value = msg
+    ElMessage.error(msg)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onClearLogs() {
+  logs.value = []
+  try {
+    await clearLogs()
+  } catch {}
+}
+
+const unsubs = []
+onMounted(async () => {
+  await waitForBackend()
+  const st = await getState()
+  applyState(st)
+  if (st.running) startMs = Date.now()
+  logs.value = (await getLogs(500)) || []
+
+  unsubs.push(onEvent('state', (st) => applyState(st)))
+  unsubs.push(
+    onEvent('log', (batch) => {
+      if (!Array.isArray(batch) || !batch.length) return
+      const merged = logs.value.concat(batch)
+      logs.value = merged.length > MAX_UI_LOGS ? merged.slice(merged.length - MAX_UI_LOGS) : merged
+    }),
+  )
+
+  clockTimer = setInterval(updateClock, 1000)
+  ready.value = true
+})
+
+onBeforeUnmount(() => {
+  unsubs.forEach((fn) => fn?.())
+  if (clockTimer) clearInterval(clockTimer)
+})
+</script>
+
+<template>
+  <div class="app-shell">
+    <!-- Top Header Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <div class="brand-mark" :class="state.role">PS</div>
+          <div>
+            <div class="brand-title">协议模拟器</div>
+          </div>
+          <span class="role-badge" :class="state.role">{{ roleTitle }}</span>
+        </div>
+
+        <div class="proto-switcher">
+          <span class="proto-label">当前协议:</span>
+          <el-select
+            :model-value="state.selected"
+            :disabled="state.running"
+            style="width: 210px"
+            @change="onProtocolChange"
+          >
+            <el-option
+              v-for="p in state.protocols"
+              :key="p.id"
+              :value="p.id"
+              :label="p.available ? `${p.name} (${p.version})` : `${p.name} — 待开发`"
+              :disabled="!p.available"
+            />
+          </el-select>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <span class="status-pill" :class="{ running: state.running }">
+          <span class="dot"></span>
+          {{ state.running ? (isServer ? '监听运行中' : '模拟运行中') : '已停止' }}
+        </span>
+        <span v-if="state.running" class="runtime-text mono">{{ elapsed }}</span>
+        <el-button
+          :type="state.running ? 'danger' : 'primary'"
+          :icon="state.running ? VideoPause : VideoPlay"
+          :loading="busy"
+          size="default"
+          @click="onToggleRun"
+        >
+          {{ state.running ? '停止模拟' : (isServer ? '启动服务' : '启动连接') }}
+        </el-button>
+      </div>
+    </header>
+
+    <!-- Error banner -->
+    <div v-if="errorText" class="error-strip">
+      <span>{{ errorText }}</span>
+      <el-button :icon="Close" text size="small" @click="errorText = ''" />
+    </div>
+
+    <!-- Main workspace -->
+    <main v-if="ready" class="workspace">
+      <div class="main-pane">
+        <ModbusServer
+          v-if="state.selected === 'modbus-tcp' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <ModbusClient
+          v-else-if="state.selected === 'modbus-tcp' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <div v-else class="placeholder-panel">
+          <strong>{{ state.selected }} 尚未实现</strong>
+          <span class="muted">请选择 Modbus-TCP 开始模拟</span>
+        </div>
+      </div>
+
+      <FrameLogPanel :logs="logs" :prefix="`${state.selected}-${state.role}`" @clear="onClearLogs" />
+    </main>
+  </div>
+</template>

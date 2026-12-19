@@ -1,0 +1,17 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "ProtocolSim-Client",
+  "outputfilename": "ProtocolSim-Client",
+  "frontend:install": "",
+  "frontend:build": "npm --prefix ../../web run build:client",
+  "frontend:dev:watcher": "",
+  "frontend:dev:serverUrl": "auto",
+  "author": {
+    "name": "ProtoSim"
+  },
+  "info": {
+    "productName": "协议模拟器 - 客户端",
+    "productVersion": "1.0.0",
+    "comments": "Windows 10/11 多协议模拟器客户端 (Modbus-TCP)"
+  }
+}
