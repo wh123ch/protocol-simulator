@@ -285,8 +285,19 @@ func TestIEC104ConfigFileAutoGenerateAndReload(t *testing.T) {
 	if got.Config.Port != 12404 || got.Config.CommonAddress != 7 || got.Config.K != 10 || got.Config.W != 6 {
 		t.Fatalf("unexpected reloaded IEC 104 config: %+v", got.Config)
 	}
-	if len(got.Points) != 19 {
-		t.Fatalf("expected 19 demo points reloaded, got %d", len(got.Points))
+	if len(got.Points) != 33 {
+		t.Fatalf("expected 33 demo points reloaded, got %d", len(got.Points))
+	}
+	seen := make(map[uint8]bool)
+	for _, pt := range got.Points {
+		if pt.DefaultTypeID > 0 {
+			seen[pt.DefaultTypeID] = true
+		}
+	}
+	for _, want := range []uint8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40} {
+		if !seen[want] {
+			t.Fatalf("default demo points missing monitor/protection TypeID T%d", want)
+		}
 	}
 }
 

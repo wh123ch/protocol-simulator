@@ -121,9 +121,83 @@ const pointForm = reactive({
   qualifierHex: '00',
   quality: 0,
   group: 0,
+  defaultTypeId: 0,
   writable: true,
   description: '',
 })
+
+const DEFAULT_TYPE_OPTIONS = {
+  sp: [
+    { value: 0, label: '自动 (默认 T1)' },
+    { value: 1, label: 'T1 M_SP_NA_1 (无时标)' },
+    { value: 2, label: 'T2 M_SP_TA_1 (CP24)' },
+    { value: 30, label: 'T30 M_SP_TB_1 (CP56)' },
+  ],
+  dp: [
+    { value: 0, label: '自动 (默认 T3)' },
+    { value: 3, label: 'T3 M_DP_NA_1 (无时标)' },
+    { value: 4, label: 'T4 M_DP_TA_1 (CP24)' },
+    { value: 31, label: 'T31 M_DP_TB_1 (CP56)' },
+  ],
+  st: [
+    { value: 0, label: '自动 (默认 T5)' },
+    { value: 5, label: 'T5 M_ST_NA_1 (无时标)' },
+    { value: 6, label: 'T6 M_ST_TA_1 (CP24)' },
+    { value: 32, label: 'T32 M_ST_TB_1 (CP56)' },
+  ],
+  bo: [
+    { value: 0, label: '自动 (默认 T7)' },
+    { value: 7, label: 'T7 M_BO_NA_1 (无时标)' },
+    { value: 8, label: 'T8 M_BO_TA_1 (CP24)' },
+    { value: 33, label: 'T33 M_BO_TB_1 (CP56)' },
+  ],
+  ps: [
+    { value: 20, label: 'T20 M_PS_NA_1 (SCD)' },
+  ],
+  me_nva: [
+    { value: 0, label: '自动 (默认 T9)' },
+    { value: 9, label: 'T9 M_ME_NA_1 (无时标)' },
+    { value: 10, label: 'T10 M_ME_TA_1 (CP24)' },
+    { value: 21, label: 'T21 M_ME_ND_1 (无品质)' },
+    { value: 34, label: 'T34 M_ME_TD_1 (CP56)' },
+  ],
+  me_sva: [
+    { value: 0, label: '自动 (默认 T11)' },
+    { value: 11, label: 'T11 M_ME_NB_1 (无时标)' },
+    { value: 12, label: 'T12 M_ME_TB_1 (CP24)' },
+    { value: 35, label: 'T35 M_ME_TE_1 (CP56)' },
+  ],
+  me_short: [
+    { value: 0, label: '自动 (默认 T13)' },
+    { value: 13, label: 'T13 M_ME_NC_1 (无时标)' },
+    { value: 14, label: 'T14 M_ME_TC_1 (CP24)' },
+    { value: 36, label: 'T36 M_ME_TF_1 (CP56)' },
+  ],
+  it: [
+    { value: 0, label: '自动 (默认 T15)' },
+    { value: 15, label: 'T15 M_IT_NA_1 (无时标)' },
+    { value: 16, label: 'T16 M_IT_TA_1 (CP24)' },
+    { value: 37, label: 'T37 M_IT_TB_1 (CP56)' },
+  ],
+  ep_event: [
+    { value: 17, label: 'T17 M_EP_TA_1 (CP24)' },
+    { value: 38, label: 'T38 M_EP_TD_1 (CP56)' },
+  ],
+  ep_start: [
+    { value: 18, label: 'T18 M_EP_TB_1 (CP24)' },
+    { value: 39, label: 'T39 M_EP_TE_1 (CP56)' },
+  ],
+  ep_output: [
+    { value: 19, label: 'T19 M_EP_TC_1 (CP24)' },
+    { value: 40, label: 'T40 M_EP_TF_1 (CP56)' },
+  ],
+}
+
+const defaultTypeOptions = computed(() => DEFAULT_TYPE_OPTIONS[pointForm.kind] || [])
+function onPointKindChange() {
+  const opts = DEFAULT_TYPE_OPTIONS[pointForm.kind] || []
+  pointForm.defaultTypeId = opts.length > 0 ? opts[0].value : 0
+}
 
 const customForm = reactive({
   ca: 1,
@@ -255,6 +329,7 @@ function openNewPoint() {
     qualifierHex: '00',
     quality: 0,
     group: 0,
+    defaultTypeId: 0,
     writable: true,
     description: '',
   })
@@ -270,6 +345,7 @@ function openEditPoint(row) {
     stepVal: row.stepVal ?? 0,
     elapsedMs: row.elapsedMs ?? 0,
     group: row.group ?? 0,
+    defaultTypeId: row.defaultTypeId ?? 0,
   })
   pointDlg.value = true
 }
@@ -292,6 +368,7 @@ async function submitPoint() {
       qualifier: parseHexU32(pointForm.qualifierHex) & 0xFF,
       quality: Number(pointForm.quality) & 0xFF,
       group: Number(pointForm.group) || 0,
+      defaultTypeId: Number(pointForm.defaultTypeId) || 0,
       writable: !!pointForm.writable,
       description: pointForm.description,
     }
@@ -567,6 +644,11 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
             <el-table-column label="类型" width="90" align="center">
               <template #default="{ row }"><el-tag size="small" type="info">{{ kindLabel(row.kind) }}</el-tag></template>
             </el-table-column>
+            <el-table-column label="默认 TypeID" width="94" align="center" class-name="mono">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.defaultTypeId ? 'primary' : 'info'">{{ row.defaultTypeId ? `T${row.defaultTypeId}` : '自动' }}</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column prop="name" label="点位名称" min-width="170" />
             <el-table-column label="当前值" width="130" class-name="mono">
               <template #default="{ row }">{{ formatPointValue(row) }}</template>
@@ -578,12 +660,13 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
             </el-table-column>
             <el-table-column prop="updatedAt" label="更新时间" width="82" class-name="mono" />
             <el-table-column prop="description" label="说明" min-width="140" show-overflow-tooltip />
-            <el-table-column label="操作" width="235" align="center">
+            <el-table-column label="操作" width="245" align="center">
               <template #default="{ row }">
-                <el-dropdown trigger="click" split-button size="small" type="primary" @click="onPushPointMode(row, row.kind === 'ps' ? 'none' : 'cp56')" @command="(m) => onPushPointMode(row, m)">
-                  {{ row.kind === 'ps' ? '上送T20' : 'CP56上送' }}
+                <el-dropdown trigger="click" split-button size="small" type="primary" @click="onPushPointMode(row, 'default')" @command="(m) => onPushPointMode(row, m)">
+                  {{ row.defaultTypeId ? `上送 T${row.defaultTypeId}` : '默认上送' }}
                   <template #dropdown>
                     <el-dropdown-menu>
+                      <el-dropdown-item command="default">按默认 TypeID 上送</el-dropdown-item>
                       <el-dropdown-item v-if="!row.kind.startsWith('ep_')" command="none">无时标上送</el-dropdown-item>
                       <el-dropdown-item v-if="row.kind !== 'ps'" command="cp24">CP24 短时标上送</el-dropdown-item>
                       <el-dropdown-item v-if="row.kind !== 'ps'" command="cp56">CP56 长时标上送</el-dropdown-item>
@@ -851,8 +934,13 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
       <el-form-item label="公共地址 CA"><el-input-number v-model="pointForm.ca" :min="1" :max="65534" /></el-form-item>
       <el-form-item label="信息体 IOA"><el-input-number v-model="pointForm.ioa" :min="0" :max="16777215" /></el-form-item>
       <el-form-item label="点位类型">
-        <el-select v-model="pointForm.kind" style="width: 100%">
+        <el-select v-model="pointForm.kind" style="width: 100%" @change="onPointKindChange">
           <el-option v-for="o in KIND_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="默认 TypeID">
+        <el-select v-model="pointForm.defaultTypeId" style="width: 100%">
+          <el-option v-for="o in defaultTypeOptions" :key="o.value" :value="o.value" :label="o.label" />
         </el-select>
       </el-form-item>
       <el-form-item label="名称"><el-input v-model="pointForm.name" /></el-form-item>

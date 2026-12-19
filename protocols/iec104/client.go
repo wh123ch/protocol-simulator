@@ -947,7 +947,10 @@ func (c *Client) sendASDU(asdu ASDU) (map[string]any, error) {
 // --- High-level Master Commands ---
 
 func (c *Client) StartDT() error { return c.sendU(UStartDTAct) }
-func (c *Client) StopDT() error  { return c.sendU(UStopDTAct) }
+func (c *Client) StopDT() error {
+	_ = c.sendS()
+	return c.sendU(UStopDTAct)
+}
 func (c *Client) TestFR() error  { return c.sendU(UTestFRAct) }
 
 func (c *Client) GeneralInterrogation(ca uint16, qoi uint8) (map[string]any, error) {

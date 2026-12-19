@@ -1135,11 +1135,15 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 			if qoi >= 21 && p.Group != qoi-20 {
 				continue
 			}
-			tid := p.monitorTypeID(cfg.UseTimeTagOnGI)
+			mode := "default"
+			if cfg.UseTimeTagOnGI {
+				mode = "cp56"
+			}
+			tid := p.monitorTypeIDForMode(mode)
 			if _, ok := groups[tid]; !ok {
 				order = append(order, tid)
 			}
-			groups[tid] = append(groups[tid], p.toInfoObject(cfg.UseTimeTagOnGI))
+			groups[tid] = append(groups[tid], p.toInfoObjectForMode(mode))
 		}
 		for _, tid := range order {
 			frames, perr := PackASDUs(tid, qoi, asdu.CA, cfg.AppParams, groups[tid])
@@ -1180,12 +1184,9 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 		}
 		sendConfirm(COTActivationCon, false, firstObj)
 		pts := s.store.ListByCA(asdu.CA)
-		var items []InfoObject
+		groups := make(map[uint8][]InfoObject)
+		var order []uint8
 		var resetKeys []pointKey
-		var tid uint8 = M_IT_NA_1
-		if cfg.UseTimeTagOnGI {
-			tid = M_IT_TB_1
-		}
 		for _, p := range pts {
 			if p.Kind != "it" {
 				continue
@@ -1194,14 +1195,22 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 				continue
 			}
 			if frz != 3 { // frz==3 is reset-only
-				items = append(items, p.toInfoObject(cfg.UseTimeTagOnGI))
+				mode := "default"
+				if cfg.UseTimeTagOnGI {
+					mode = "cp56"
+				}
+				tid := p.monitorTypeIDForMode(mode)
+				if _, ok := groups[tid]; !ok {
+					order = append(order, tid)
+				}
+				groups[tid] = append(groups[tid], p.toInfoObjectForMode(mode))
 			}
 			if frz == 2 || frz == 3 {
 				resetKeys = append(resetKeys, pointKey{ca: p.CA, ioa: p.IOA})
 			}
 		}
-		if len(items) > 0 {
-			frames, _ := PackASDUs(tid, respCOT, asdu.CA, cfg.AppParams, items)
+		for _, tid := range order {
+			frames, _ := PackASDUs(tid, respCOT, asdu.CA, cfg.AppParams, groups[tid])
 			for _, f := range frames {
 				if err := sc.sendI(s, f, stopCh); err != nil {
 					return
@@ -1251,12 +1260,16 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 			sendConfirm(COTUnknownIOA, true, firstObj)
 			return
 		}
+		mode := "none"
+		if p.DefaultTypeID == M_ME_ND_1 {
+			mode = "nd"
+		}
 		b, err := EncodeASDU(ASDU{
-			TypeID:  p.monitorTypeID(false),
+			TypeID:  p.monitorTypeIDForMode(mode),
 			COT:     COTRequest,
 			OA:      asdu.OA,
 			CA:      p.CA,
-			Objects: []InfoObject{p.toInfoObject(false)},
+			Objects: []InfoObject{p.toInfoObjectForMode(mode)},
 		}, cfg.AppParams)
 		if err == nil {
 			_ = sc.sendI(s, b, stopCh)
