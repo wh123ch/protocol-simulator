@@ -24,13 +24,16 @@ type MDLogEntry struct {
 	SourceURI string `json:"sourceUri"`
 	Text      string `json:"text"`
 	Confirmed bool   `json:"confirmed"`
+	TimedOut  bool   `json:"timedOut"`
 }
 
 type ServerStats struct {
 	ComIDs    int    `json:"comIds"`
 	PDPackets uint64 `json:"pdPackets"`
+	PDPublish uint64 `json:"pdPublish"`
 	MDPackets uint64 `json:"mdPackets"`
 	Confirms  uint64 `json:"confirms"`
+	SDTErrors uint64 `json:"sdtErrors"`
 	FCSErrors uint64 `json:"fcsErrors"`
 }
 
@@ -41,19 +44,24 @@ type Server struct {
 	cfg       ServerConfig
 	running   bool
 	pdConn    *net.UDPConn
+	mcConns   []*net.UDPConn
 	mdUDP     *net.UDPConn
 	mdTCP     net.Listener
 	pdAddr    string
 	mdAddr    string
 	comIDs    map[uint32]*ComIDEntry
 	mdLog     []MDLogEntry
-	pendingMc map[[16]byte]int // sessionId -> index in mdLog
+	pendingMc map[[16]byte]chan struct{}
+	sscMap    map[uint32]uint32
+	stopCh    chan struct{}
 
 	seqPD     atomic.Uint32
 	seqMD     atomic.Uint32
 	pdPackets atomic.Uint64
+	pdPub     atomic.Uint64
 	mdPackets atomic.Uint64
 	confirms  atomic.Uint64
+	sdtErrors atomic.Uint64
 	fcsErrors atomic.Uint64
 	wg        sync.WaitGroup
 }
@@ -63,7 +71,8 @@ func NewServer(host core.Host) *Server {
 		host:      host,
 		cfg:       DefaultServerConfig(),
 		comIDs:    make(map[uint32]*ComIDEntry),
-		pendingMc: make(map[[16]byte]int),
+		pendingMc: make(map[[16]byte]chan struct{}),
+		sscMap:    make(map[uint32]uint32),
 	}
 	s.loadComIDsLocked(s.cfg)
 	return s
@@ -73,6 +82,7 @@ func (s *Server) loadComIDsLocked(cfg ServerConfig) {
 	s.comIDs = make(map[uint32]*ComIDEntry, len(cfg.ComIDs))
 	for _, c := range cfg.ComIDs {
 		cp := c
+		cp.Fields = append([]DatasetField(nil), c.Fields...)
 		s.comIDs[cp.ComID] = &cp
 	}
 }
@@ -81,7 +91,12 @@ func (s *Server) GetConfig() ServerConfig {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	cp := s.cfg
-	cp.ComIDs = append([]ComIDEntry(nil), s.cfg.ComIDs...)
+	cp.MulticastGroups = append([]string(nil), s.cfg.MulticastGroups...)
+	cp.ComIDs = make([]ComIDEntry, len(s.cfg.ComIDs))
+	for i, c := range s.cfg.ComIDs {
+		cp.ComIDs[i] = c
+		cp.ComIDs[i].Fields = append([]DatasetField(nil), c.Fields...)
+	}
 	return cp
 }
 
@@ -101,7 +116,9 @@ func (s *Server) ListComIDs() []ComIDEntry {
 	defer s.mu.RUnlock()
 	out := make([]ComIDEntry, 0, len(s.comIDs))
 	for _, c := range s.comIDs {
-		out = append(out, *c)
+		cp := *c
+		cp.Fields = append([]DatasetField(nil), c.Fields...)
+		out = append(out, cp)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ComID < out[j].ComID })
 	return out
@@ -118,11 +135,9 @@ func (s *Server) Stats() ServerStats {
 	n := len(s.comIDs)
 	s.mu.RUnlock()
 	return ServerStats{
-		ComIDs:    n,
-		PDPackets: s.pdPackets.Load(),
-		MDPackets: s.mdPackets.Load(),
-		Confirms:  s.confirms.Load(),
-		FCSErrors: s.fcsErrors.Load(),
+		ComIDs: n, PDPackets: s.pdPackets.Load(), PDPublish: s.pdPub.Load(),
+		MDPackets: s.mdPackets.Load(), Confirms: s.confirms.Load(),
+		SDTErrors: s.sdtErrors.Load(), FCSErrors: s.fcsErrors.Load(),
 	}
 }
 
@@ -141,6 +156,27 @@ func (s *Server) UpdateComID(comID uint32, dataHex, text string) error {
 	s.mu.Unlock()
 	s.host.Emit("trdp:comids", s.ListComIDs())
 	return nil
+}
+
+func (s *Server) buildComIDPayloadLocked(c *ComIDEntry) []byte {
+	var ds []byte
+	if len(c.Fields) > 0 {
+		if b, err := MarshalDataset(c.Fields); err == nil {
+			ds = b
+		}
+	}
+	if len(ds) == 0 && strings.TrimSpace(c.DataHex) != "" {
+		ds, _ = parseHexBytes(c.DataHex)
+	}
+	if len(ds) == 0 && c.Text != "" {
+		ds = []byte(c.Text)
+	}
+	if c.EnableSDTv2 {
+		s.sscMap[c.ComID]++
+		sid := MakeSDTv2SID(c.SMI, parseUUID16(s.cfg.CSTUUIDHex), c.STC)
+		ds = AppendSDTv2(ds, s.sscMap[c.ComID], sid)
+	}
+	return ds
 }
 
 func (s *Server) Start(cfg ServerConfig) error {
@@ -188,14 +224,30 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mdTCP = mdTCP
 	s.pdAddr = pdConn.LocalAddr().String()
 	s.mdAddr = mdUDP.LocalAddr().String()
+	s.stopCh = make(chan struct{})
+	s.mcConns = nil
+	actualPDPort := pdConn.LocalAddr().(*net.UDPAddr).Port
+	for _, grp := range cfg.MulticastGroups {
+		if strings.TrimSpace(grp) == "" {
+			continue
+		}
+		if ma, merr := net.ResolveUDPAddr("udp4", net.JoinHostPort(grp, strconv.Itoa(actualPDPort))); merr == nil {
+			if mc, lerr := net.ListenMulticastUDP("udp4", nil, ma); lerr == nil {
+				s.mcConns = append(s.mcConns, mc)
+				s.wg.Add(1)
+				go s.servePD(mc)
+			}
+		}
+	}
 	s.running = true
 	s.mu.Unlock()
 
 	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("TRDP 服务端已启动: PD UDP %s | MD UDP+TCP %s", s.pdAddr, s.mdAddr)})
-	s.wg.Add(3)
+	s.wg.Add(4)
 	go s.servePD(pdConn)
 	go s.serveMDUDP(mdUDP)
 	go s.serveMDTCP(mdTCP)
+	go s.autoPublishLoop()
 	return nil
 }
 
@@ -206,11 +258,16 @@ func (s *Server) Stop() error {
 		return nil
 	}
 	s.running = false
+	close(s.stopCh)
 	pc, mu, mt := s.pdConn, s.mdUDP, s.mdTCP
-	s.pdConn, s.mdUDP, s.mdTCP = nil, nil, nil
+	mcs := s.mcConns
+	s.pdConn, s.mdUDP, s.mdTCP, s.mcConns = nil, nil, nil, nil
 	s.mu.Unlock()
 	if pc != nil {
 		_ = pc.Close()
+	}
+	for _, mc := range mcs {
+		_ = mc.Close()
 	}
 	if mu != nil {
 		_ = mu.Close()
@@ -221,6 +278,46 @@ func (s *Server) Stop() error {
 	s.wg.Wait()
 	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "TRDP 服务端已停止"})
 	return nil
+}
+
+func (s *Server) autoPublishLoop() {
+	defer s.wg.Done()
+	t := time.NewTicker(100 * time.Millisecond)
+	defer t.Stop()
+	last := make(map[uint32]time.Time)
+	for {
+		select {
+		case <-s.stopCh:
+			return
+		case now := <-t.C:
+			s.mu.Lock()
+			conn := s.pdConn
+			etb, op := s.cfg.EtbTopoCnt, s.cfg.OpTrnTopoCnt
+			for _, c := range s.comIDs {
+				if c.Kind != "PD" || !c.AutoPublish || strings.TrimSpace(c.TargetAddr) == "" {
+					continue
+				}
+				cy := c.CycleMs
+				if cy < 100 {
+					cy = 500
+				}
+				if l, ok := last[c.ComID]; ok && now.Sub(l) < time.Duration(cy)*time.Millisecond {
+					continue
+				}
+				last[c.ComID] = now
+				dst, err := net.ResolveUDPAddr("udp", c.TargetAddr)
+				if err != nil || conn == nil {
+					continue
+				}
+				ds := s.buildComIDPayloadLocked(c)
+				raw := encodePD(PDPacket{SeqCounter: s.seqPD.Add(1), MsgType: MsgPd, ComID: c.ComID, EtbTopoCnt: etb, OpTrnTopoCnt: op, Dataset: ds})
+				if _, err := conn.WriteToUDP(raw, dst); err == nil {
+					s.pdPub.Add(1)
+				}
+			}
+			s.mu.Unlock()
+		}
+	}
 }
 
 func (s *Server) servePD(conn *net.UDPConn) {
@@ -241,6 +338,19 @@ func (s *Server) servePD(conn *net.UDPConn) {
 		s.pdPackets.Add(1)
 		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: p.MsgType, Summary: fmt.Sprintf("PD %s ComID=%d seq=%d len=%d", p.MsgType, p.ComID, p.SeqCounter, len(p.Dataset)), RawHex: formatHex(raw)})
 
+		// Optional strict topology check (IEC 61375-2-3).
+		s.mu.RLock()
+		strictTopo := s.cfg.StrictTopoCheck
+		etb, op := s.cfg.EtbTopoCnt, s.cfg.OpTrnTopoCnt
+		s.mu.RUnlock()
+		if strictTopo && ((p.EtbTopoCnt != 0 && p.EtbTopoCnt != etb) || (p.OpTrnTopoCnt != 0 && p.OpTrnTopoCnt != op)) {
+			if p.MsgType == MsgPr {
+				resp := encodePD(PDPacket{SeqCounter: s.seqPD.Add(1), MsgType: MsgPe, ComID: p.ComID, EtbTopoCnt: etb, OpTrnTopoCnt: op})
+				_, _ = conn.WriteToUDP(resp, remote)
+			}
+			continue
+		}
+
 		switch p.MsgType {
 		case MsgPd:
 			s.mu.Lock()
@@ -249,7 +359,25 @@ func (s *Server) servePD(conn *net.UDPConn) {
 				c = &ComIDEntry{ComID: p.ComID, Name: fmt.Sprintf("PD %d", p.ComID), Kind: "PD", ReplyComID: p.ComID}
 				s.comIDs[p.ComID] = c
 			}
-			c.DataHex = formatHex(p.Dataset)
+			data := p.Dataset
+			if c.EnableSDTv2 {
+				sid := MakeSDTv2SID(c.SMI, parseUUID16(s.cfg.CSTUUIDHex), c.STC)
+				inner, ssc, vok := VerifySDTv2(data, sid)
+				if !vok {
+					s.sdtErrors.Add(1)
+					s.mu.Unlock()
+					s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "SDT-ERR", Summary: fmt.Sprintf("PD ComID=%d SDTv2 SC-32 校验失败", p.ComID), IsError: true})
+					continue
+				}
+				s.sscMap[p.ComID] = ssc
+				data = inner
+			}
+			c.DataHex = formatHex(data)
+			if len(c.Fields) > 0 {
+				if parsed, uerr := UnmarshalDataset(c.Fields, data); uerr == nil {
+					c.Fields = parsed
+				}
+			}
 			s.mu.Unlock()
 			s.host.Emit("trdp:comids", s.ListComIDs())
 
@@ -258,20 +386,16 @@ func (s *Server) servePD(conn *net.UDPConn) {
 			if targetID == 0 {
 				targetID = p.ComID
 			}
-			s.mu.RLock()
+			s.mu.Lock()
 			c, ok := s.comIDs[targetID]
 			if !ok {
 				c, ok = s.comIDs[p.ComID]
 			}
-			etb, op := s.cfg.EtbTopoCnt, s.cfg.OpTrnTopoCnt
 			var ds []byte
 			if ok {
-				ds, _ = parseHexBytes(c.DataHex)
-				if len(ds) == 0 && c.Text != "" {
-					ds = []byte(c.Text)
-				}
+				ds = s.buildComIDPayloadLocked(c)
 			}
-			s.mu.RUnlock()
+			s.mu.Unlock()
 			mt := MsgPp
 			if !ok {
 				mt = MsgPe
@@ -302,13 +426,12 @@ func (s *Server) serveMDUDP(conn *net.UDPConn) {
 		m, err := decodeMD(raw)
 		if err != nil {
 			s.fcsErrors.Add(1)
-			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "MD-ERR", Summary: err.Error(), IsError: true})
 			continue
 		}
 		s.handleMD("UDP", remote.String(), m, func(resp MDPacket) {
 			out := encodeMD(resp)
 			_, _ = conn.WriteToUDP(out, remote)
-			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + remote.String(), FC: resp.MsgType, Summary: fmt.Sprintf("MD %s ComID=%d", resp.MsgType, resp.ComID), RawHex: formatHex(out)})
+			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + remote.String(), FC: resp.MsgType, Summary: fmt.Sprintf("MD %s ComID=%d status=%d", resp.MsgType, resp.ComID, resp.ReplyStatus), RawHex: formatHex(out), IsError: resp.MsgType == MsgMe})
 		})
 	}
 }
@@ -327,15 +450,12 @@ func (s *Server) serveMDTCP(ln net.Listener) {
 			for {
 				m, _, err := readTCPMD(conn)
 				if err != nil {
-					if !strings.Contains(err.Error(), "EOF") && !strings.Contains(err.Error(), "closed") {
-						s.fcsErrors.Add(1)
-					}
 					return
 				}
 				s.handleMD("TCP", conn.RemoteAddr().String(), m, func(resp MDPacket) {
 					out := encodeMD(resp)
 					_, _ = conn.Write(out)
-					s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "tcp:" + conn.RemoteAddr().String(), FC: resp.MsgType, Summary: fmt.Sprintf("MD %s ComID=%d", resp.MsgType, resp.ComID), RawHex: formatHex(out)})
+					s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "tcp:" + conn.RemoteAddr().String(), FC: resp.MsgType, Summary: fmt.Sprintf("MD %s ComID=%d status=%d", resp.MsgType, resp.ComID, resp.ReplyStatus), RawHex: formatHex(out), IsError: resp.MsgType == MsgMe})
 				})
 			}
 		}(c)
@@ -350,19 +470,35 @@ func (s *Server) handleMD(transport, remote string, m MDPacket, send func(MDPack
 	if m.MsgType == MsgMc {
 		s.confirms.Add(1)
 		s.mu.Lock()
+		if ch := s.pendingMc[m.SessionID]; ch != nil {
+			close(ch)
+			delete(s.pendingMc, m.SessionID)
+		}
 		for i := range s.mdLog {
 			if s.mdLog[i].SessionID == sidHex && !s.mdLog[i].Confirmed {
 				s.mdLog[i].Confirmed = true
 				break
 			}
 		}
-		delete(s.pendingMc, m.SessionID)
 		s.mu.Unlock()
 		s.host.Emit("trdp:mdlog", s.ListMDLog())
 		return
 	}
 
 	s.mu.Lock()
+	strictTopo := s.cfg.StrictTopoCheck
+	etb, op := s.cfg.EtbTopoCnt, s.cfg.OpTrnTopoCnt
+	requireConfirm := s.cfg.MDRequireConfirm
+	confirmTO := time.Duration(s.cfg.ConfirmTimeoutMs) * time.Millisecond
+	srcURI := s.cfg.SourceURI
+	if strictTopo && ((m.EtbTopoCnt != 0 && m.EtbTopoCnt != etb) || (m.OpTrnTopoCnt != 0 && m.OpTrnTopoCnt != op)) {
+		s.mu.Unlock()
+		if m.MsgType == MsgMr {
+			send(MDPacket{SeqCounter: s.seqMD.Add(1), MsgType: MsgMe, ComID: m.ComID, EtbTopoCnt: etb, OpTrnTopoCnt: op, ReplyStatus: ReplyBadTopo, SessionID: m.SessionID, SourceURI: srcURI, DestURI: m.SourceURI})
+		}
+		return
+	}
+
 	entry := MDLogEntry{
 		Time: time.Now().Format("15:04:05.000"), Transport: transport, MsgType: m.MsgType,
 		ComID: m.ComID, SessionID: sidHex, SourceURI: m.SourceURI, Text: string(m.Dataset),
@@ -371,16 +507,13 @@ func (s *Server) handleMD(transport, remote string, m MDPacket, send func(MDPack
 	if len(s.mdLog) > 100 {
 		s.mdLog = s.mdLog[:100]
 	}
-	requireConfirm := s.cfg.MDRequireConfirm
-	srcURI := s.cfg.SourceURI
-	etb, op := s.cfg.EtbTopoCnt, s.cfg.OpTrnTopoCnt
 	c, ok := s.comIDs[m.ComID]
 	var replyDS []byte
 	if ok {
 		if c.Text != "" {
 			replyDS = []byte(c.Text)
 		} else {
-			replyDS, _ = parseHexBytes(c.DataHex)
+			replyDS = s.buildComIDPayloadLocked(c)
 		}
 	} else {
 		replyDS = []byte(fmt.Sprintf(`{"ok":true,"comId":%d,"echo":%q}`, m.ComID, string(m.Dataset)))
@@ -390,23 +523,41 @@ func (s *Server) handleMD(transport, remote string, m MDPacket, send func(MDPack
 
 	if m.MsgType == MsgMr {
 		mt := MsgMp
+		var waitCh chan struct{}
 		if requireConfirm {
 			mt = MsgMq
+			waitCh = make(chan struct{})
 			s.mu.Lock()
-			s.pendingMc[m.SessionID] = 0
+			s.pendingMc[m.SessionID] = waitCh
 			s.mu.Unlock()
 		}
 		send(MDPacket{
-			SeqCounter:   s.seqMD.Add(1),
-			MsgType:      mt,
-			ComID:        m.ComID,
-			EtbTopoCnt:   etb,
-			OpTrnTopoCnt: op,
-			ReplyStatus:  0,
-			SessionID:    m.SessionID,
-			SourceURI:    srcURI,
-			DestURI:      m.SourceURI,
-			Dataset:      replyDS,
+			SeqCounter: s.seqMD.Add(1), MsgType: mt, ComID: m.ComID,
+			EtbTopoCnt: etb, OpTrnTopoCnt: op, ReplyStatus: ReplyOK,
+			SessionID: m.SessionID, SourceURI: srcURI, DestURI: m.SourceURI, Dataset: replyDS,
 		})
+		if waitCh != nil {
+			s.wg.Add(1)
+			go func(sid [16]byte, sidStr string) {
+				defer s.wg.Done()
+				t := time.NewTimer(confirmTO)
+				defer t.Stop()
+				select {
+				case <-waitCh:
+				case <-s.stopCh:
+				case <-t.C:
+					s.mu.Lock()
+					delete(s.pendingMc, sid)
+					for i := range s.mdLog {
+						if s.mdLog[i].SessionID == sidStr && !s.mdLog[i].Confirmed {
+							s.mdLog[i].TimedOut = true
+							break
+						}
+					}
+					s.mu.Unlock()
+					s.host.Emit("trdp:mdlog", s.ListMDLog())
+				}
+			}(m.SessionID, sidHex)
+		}
 	}
 }

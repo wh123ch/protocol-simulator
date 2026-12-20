@@ -1,6 +1,7 @@
 package trdp
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
@@ -8,7 +9,10 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"math"
+	"strconv"
 	"strings"
+	"unicode/utf16"
 )
 
 const (
@@ -27,7 +31,242 @@ const (
 	MsgMq = "Mq" // MD Reply Query (requires confirm Mc)
 	MsgMc = "Mc" // MD Confirm
 	MsgMe = "Me" // MD Error
+
+	// IEC 61375-2-3 SDTv2 / SC-32 constants (packet-trdp.c:91-93).
+	SDTv2DefaultSID uint32 = 0xFFFFFFFF
+	SDTv2Version    uint16 = 0x0002
+	SDTv2SC32Poly          = 0xC8DF352F // reflected form of 0xF4ACFB13
+
+	// Standard MD ReplyStatus values.
+	ReplyOK             int32 = 0
+	ReplyBadTopo        int32 = -2
+	ReplyUnknownComID   int32 = -4
+	ReplyConfirmTimeout int32 = -8
+	ReplyBadSDT         int32 = -10
 )
+
+var sc32Table = crc32.MakeTable(SDTv2SC32Poly)
+
+// CRC32SC32Seed matches Wireshark crc32_sc32_seed with polynomial 0xF4ACFB13 (reflected 0xC8DF352F).
+func CRC32SC32Seed(data []byte, seed uint32) uint32 {
+	crc := seed
+	for _, b := range data {
+		crc = sc32Table[byte(crc)^b] ^ (crc >> 8)
+	}
+	return ^crc
+}
+
+// MakeSDTv2SID matches packet-trdp.c:1612 ComId_make_SID.
+func MakeSDTv2SID(smi uint32, cstUUID [16]byte, stc uint32) uint32 {
+	var in [32]byte
+	binary.BigEndian.PutUint32(in[0:4], smi)
+	binary.BigEndian.PutUint16(in[6:8], SDTv2Version)
+	copy(in[8:24], cstUUID[:])
+	binary.BigEndian.PutUint32(in[24:28], stc)
+	return CRC32SC32Seed(in[:], SDTv2DefaultSID)
+}
+
+// AppendSDTv2 appends 4B big-endian SSC + 4B big-endian SC-32 safety code.
+func AppendSDTv2(payload []byte, ssc, sid uint32) []byte {
+	out := make([]byte, len(payload)+8)
+	copy(out, payload)
+	binary.BigEndian.PutUint32(out[len(payload):len(payload)+4], ssc)
+	sc := CRC32SC32Seed(out[:len(payload)+4], sid)
+	binary.BigEndian.PutUint32(out[len(payload)+4:], sc)
+	return out
+}
+
+// VerifySDTv2 checks the trailing 4B SSC + 4B SC-32 safety code.
+func VerifySDTv2(raw []byte, sid uint32) (payload []byte, ssc uint32, ok bool) {
+	if len(raw) < 8 {
+		return nil, 0, false
+	}
+	n := len(raw) - 8
+	ssc = binary.BigEndian.Uint32(raw[n : n+4])
+	got := binary.BigEndian.Uint32(raw[n+4:])
+	exp := CRC32SC32Seed(raw[:n+4], sid)
+	return raw[:n], ssc, got == exp
+}
+
+// MarshalDataset encodes typed IEC 61375-2-3 fields in Big-Endian network order.
+func MarshalDataset(fields []DatasetField) ([]byte, error) {
+	var buf bytes.Buffer
+	for _, f := range fields {
+		t := strings.ToUpper(strings.TrimSpace(f.Type))
+		v := strings.TrimSpace(f.Value)
+		switch t {
+		case "BOOL8":
+			if v == "1" || strings.EqualFold(v, "true") {
+				buf.WriteByte(1)
+			} else {
+				buf.WriteByte(0)
+			}
+		case "CHAR8":
+			if len(v) > 0 {
+				buf.WriteByte(v[0])
+			} else {
+				buf.WriteByte(0)
+			}
+		case "INT8":
+			n, err := strconv.ParseInt(v, 10, 8)
+			if err != nil {
+				return nil, err
+			}
+			buf.WriteByte(byte(int8(n)))
+		case "UINT8":
+			n, err := strconv.ParseUint(v, 10, 8)
+			if err != nil {
+				return nil, err
+			}
+			buf.WriteByte(byte(n))
+		case "INT16":
+			n, err := strconv.ParseInt(v, 10, 16)
+			if err != nil {
+				return nil, err
+			}
+			_ = binary.Write(&buf, binary.BigEndian, int16(n))
+		case "UINT16":
+			n, err := strconv.ParseUint(v, 10, 16)
+			if err != nil {
+				return nil, err
+			}
+			_ = binary.Write(&buf, binary.BigEndian, uint16(n))
+		case "INT32":
+			n, err := strconv.ParseInt(v, 10, 32)
+			if err != nil {
+				return nil, err
+			}
+			_ = binary.Write(&buf, binary.BigEndian, int32(n))
+		case "UINT32":
+			n, err := strconv.ParseUint(v, 10, 32)
+			if err != nil {
+				return nil, err
+			}
+			_ = binary.Write(&buf, binary.BigEndian, uint32(n))
+		case "INT64":
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return nil, err
+			}
+			_ = binary.Write(&buf, binary.BigEndian, n)
+		case "UINT64":
+			n, err := strconv.ParseUint(v, 10, 64)
+			if err != nil {
+				return nil, err
+			}
+			_ = binary.Write(&buf, binary.BigEndian, n)
+		case "REAL32":
+			fv, err := strconv.ParseFloat(v, 32)
+			if err != nil {
+				return nil, err
+			}
+			_ = binary.Write(&buf, binary.BigEndian, math.Float32bits(float32(fv)))
+		case "REAL64":
+			fv, err := strconv.ParseFloat(v, 64)
+			if err != nil {
+				return nil, err
+			}
+			_ = binary.Write(&buf, binary.BigEndian, math.Float64bits(fv))
+		case "UTF16":
+			u16 := utf16.Encode([]rune(f.Value))
+			for _, c := range u16 {
+				_ = binary.Write(&buf, binary.BigEndian, c)
+			}
+		default:
+			return nil, fmt.Errorf("未知 TRDP 字段类型: %s", f.Type)
+		}
+	}
+	return buf.Bytes(), nil
+}
+
+// UnmarshalDataset decodes raw Big-Endian bytes using the declared field schema.
+func UnmarshalDataset(fields []DatasetField, raw []byte) ([]DatasetField, error) {
+	out := make([]DatasetField, 0, len(fields))
+	off := 0
+	for _, f := range fields {
+		t := strings.ToUpper(strings.TrimSpace(f.Type))
+		cp := f
+		switch t {
+		case "BOOL8":
+			if off+1 > len(raw) {
+				return out, errors.New("dataset 越界 (BOOL8)")
+			}
+			cp.Value = strconv.FormatBool(raw[off] != 0)
+			off++
+		case "CHAR8":
+			if off+1 > len(raw) {
+				return out, errors.New("dataset 越界 (CHAR8)")
+			}
+			cp.Value = string(raw[off : off+1])
+			off++
+		case "INT8":
+			if off+1 > len(raw) {
+				return out, errors.New("dataset 越界 (INT8)")
+			}
+			cp.Value = strconv.Itoa(int(int8(raw[off])))
+			off++
+		case "UINT8":
+			if off+1 > len(raw) {
+				return out, errors.New("dataset 越界 (UINT8)")
+			}
+			cp.Value = strconv.Itoa(int(raw[off]))
+			off++
+		case "INT16":
+			if off+2 > len(raw) {
+				return out, errors.New("dataset 越界 (INT16)")
+			}
+			cp.Value = strconv.Itoa(int(int16(binary.BigEndian.Uint16(raw[off : off+2]))))
+			off += 2
+		case "UINT16":
+			if off+2 > len(raw) {
+				return out, errors.New("dataset 越界 (UINT16)")
+			}
+			cp.Value = strconv.FormatUint(uint64(binary.BigEndian.Uint16(raw[off:off+2])), 10)
+			off += 2
+		case "INT32":
+			if off+4 > len(raw) {
+				return out, errors.New("dataset 越界 (INT32)")
+			}
+			cp.Value = strconv.FormatInt(int64(int32(binary.BigEndian.Uint32(raw[off:off+4]))), 10)
+			off += 4
+		case "UINT32":
+			if off+4 > len(raw) {
+				return out, errors.New("dataset 越界 (UINT32)")
+			}
+			cp.Value = strconv.FormatUint(uint64(binary.BigEndian.Uint32(raw[off:off+4])), 10)
+			off += 4
+		case "INT64":
+			if off+8 > len(raw) {
+				return out, errors.New("dataset 越界 (INT64)")
+			}
+			cp.Value = strconv.FormatInt(int64(binary.BigEndian.Uint64(raw[off:off+8])), 10)
+			off += 8
+		case "UINT64":
+			if off+8 > len(raw) {
+				return out, errors.New("dataset 越界 (UINT64)")
+			}
+			cp.Value = strconv.FormatUint(binary.BigEndian.Uint64(raw[off:off+8]), 10)
+			off += 8
+		case "REAL32":
+			if off+4 > len(raw) {
+				return out, errors.New("dataset 越界 (REAL32)")
+			}
+			cp.Value = strconv.FormatFloat(float64(math.Float32frombits(binary.BigEndian.Uint32(raw[off:off+4]))), 'f', 3, 32)
+			off += 4
+		case "REAL64":
+			if off+8 > len(raw) {
+				return out, errors.New("dataset 越界 (REAL64)")
+			}
+			cp.Value = strconv.FormatFloat(math.Float64frombits(binary.BigEndian.Uint64(raw[off:off+8])), 'f', 6, 64)
+			off += 8
+		default:
+			cp.Value = formatHex(raw[off:])
+			off = len(raw)
+		}
+		out = append(out, cp)
+	}
+	return out, nil
+}
 
 // PDPacket represents an IEC 61375-2-3 Process Data PDU (40B header, FCS LE @ 36).
 type PDPacket struct {
@@ -84,10 +323,8 @@ func encodePD(p PDPacket) []byte {
 	binary.BigEndian.PutUint32(buf[12:16], p.EtbTopoCnt)
 	binary.BigEndian.PutUint32(buf[16:20], p.OpTrnTopoCnt)
 	binary.BigEndian.PutUint32(buf[20:24], uint32(len(p.Dataset)))
-	// 24..27 reserved = 0
 	binary.BigEndian.PutUint32(buf[28:32], p.ReplyComID)
 	binary.BigEndian.PutUint32(buf[32:36], p.ReplyIP)
-	// IEC 61375-2-3: headerFcs is IEEE 802.3 CRC-32 encoded Little-Endian!
 	fcs := crc32.ChecksumIEEE(buf[:36])
 	binary.LittleEndian.PutUint32(buf[36:40], fcs)
 	copy(buf[PDHeaderLen:], p.Dataset)
@@ -212,6 +449,15 @@ func readTCPMD(r io.Reader) (MDPacket, []byte, error) {
 	}
 	m.Dataset = append([]byte(nil), body[:dsLen]...)
 	return m, append(hdr, body...), nil
+}
+
+func parseUUID16(s string) [16]byte {
+	var u [16]byte
+	clean := strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(s))
+	if b, err := hex.DecodeString(clean); err == nil {
+		copy(u[:], b)
+	}
+	return u
 }
 
 func formatHex(b []byte) string {

@@ -11,8 +11,8 @@ const pdAddr = ref('')
 const mdAddr = ref('')
 const comIds = ref([])
 const mdLog = ref([])
-const stats = reactive({ comIds: 0, pdPackets: 0, mdPackets: 0, confirms: 0, fcsErrors: 0 })
-const config = reactive({ host: '0.0.0.0', pdPort: 17224, mdPort: 17225, etbTopoCnt: 1, opTrnTopoCnt: 1, mdRequireConfirm: true, sourceUri: 'svc.protosim.train', comIds: [] })
+const stats = reactive({ comIds: 0, pdPackets: 0, pdPublish: 0, mdPackets: 0, confirms: 0, sdtErrors: 0, fcsErrors: 0 })
+const config = reactive({ host: '0.0.0.0', pdPort: 17224, mdPort: 17225, etbTopoCnt: 1, opTrnTopoCnt: 1, strictTopoCheck: false, mdRequireConfirm: true, confirmTimeoutMs: 2000, sourceUri: 'svc.protosim.train', multicastGroups: [], cstUuidHex: '', comIds: [] })
 
 function buildConfigPayload() {
   return {
@@ -58,9 +58,9 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
     <el-tab-pane label="ComID 数据与 MD 日志" name="comids">
       <div class="stat-grid">
         <div class="stat-card"><div class="stat-label">ComID 数</div><div class="stat-val ok">{{ comIds.length }}</div></div>
-        <div class="stat-card"><div class="stat-label">PD / MD 包</div><div class="stat-val">{{ stats.pdPackets }} / {{ stats.mdPackets }}</div></div>
-        <div class="stat-card"><div class="stat-label">Mc 确认数</div><div class="stat-val ok">{{ stats.confirms }}</div></div>
-        <div class="stat-card"><div class="stat-label">FCS 校验错</div><div class="stat-val" :class="stats.fcsErrors ? 'err' : ''">{{ stats.fcsErrors }}</div></div>
+        <div class="stat-card"><div class="stat-label">PD 收 / 自动发</div><div class="stat-val">{{ stats.pdPackets }} / {{ stats.pdPublish }}</div></div>
+        <div class="stat-card"><div class="stat-label">MD / Mc确认</div><div class="stat-val ok">{{ stats.mdPackets }} / {{ stats.confirms }}</div></div>
+        <div class="stat-card"><div class="stat-label">FCS / SDTv2 错</div><div class="stat-val" :class="(stats.fcsErrors || stats.sdtErrors) ? 'err' : ''">{{ stats.fcsErrors }} / {{ stats.sdtErrors }}</div></div>
       </div>
       <div class="toolbar"><span class="muted mono">PD UDP: {{ pdAddr || config.pdPort }} | MD UDP+TCP: {{ mdAddr || config.mdPort }}</span><el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button></div>
       <el-table :data="comIds" border stripe size="small" max-height="210">
@@ -90,6 +90,7 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
           <el-form-item label="PD UDP 端口"><el-input-number v-model="config.pdPort" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="MD UDP/TCP"><el-input-number v-model="config.mdPort" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="SourceURI"><el-input v-model="config.sourceUri" style="width: 170px" class="mono" /></el-form-item>
+          <el-form-item label="严格拓扑校验"><el-switch v-model="config.strictTopoCheck" /></el-form-item>
           <el-form-item label="Mr回复Mq需确认"><el-switch v-model="config.mdRequireConfirm" /></el-form-item>
         </el-form>
       </div>

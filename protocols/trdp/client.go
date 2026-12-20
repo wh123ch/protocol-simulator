@@ -20,6 +20,8 @@ type ClientConfig struct {
 	MDPort           int    `json:"mdPort"`
 	MDTransport      string `json:"mdTransport"` // "udp" | "tcp"
 	SourceURI        string `json:"sourceUri"`
+	EtbTopoCnt       uint32 `json:"etbTopoCnt"`
+	OpTrnTopoCnt     uint32 `json:"opTrnTopoCnt"`
 	RequestTimeoutMs int    `json:"requestTimeoutMs"`
 	AutoReconnect    bool   `json:"autoReconnect"`
 }
@@ -205,7 +207,7 @@ func (c *Client) PublishPD(comID uint32, dataHex string) (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
-	raw := encodePD(PDPacket{SeqCounter: c.seqPD.Add(1), MsgType: MsgPd, ComID: comID, EtbTopoCnt: 1, OpTrnTopoCnt: 1, Dataset: ds})
+	raw := encodePD(PDPacket{SeqCounter: c.seqPD.Add(1), MsgType: MsgPd, ComID: comID, EtbTopoCnt: c.cfg.EtbTopoCnt, OpTrnTopoCnt: c.cfg.OpTrnTopoCnt, Dataset: ds})
 	if _, err := conn.Write(raw); err != nil {
 		return nil, err
 	}
@@ -223,7 +225,7 @@ func (c *Client) RequestPD(comID, replyComID uint32) (map[string]any, error) {
 	if conn == nil {
 		return nil, errors.New("TRDP 客户端未启动")
 	}
-	raw := encodePD(PDPacket{SeqCounter: c.seqPD.Add(1), MsgType: MsgPr, ComID: comID, ReplyComID: replyComID, EtbTopoCnt: 1, OpTrnTopoCnt: 1})
+	raw := encodePD(PDPacket{SeqCounter: c.seqPD.Add(1), MsgType: MsgPr, ComID: comID, ReplyComID: replyComID, EtbTopoCnt: c.cfg.EtbTopoCnt, OpTrnTopoCnt: c.cfg.OpTrnTopoCnt})
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	if _, err := conn.Write(raw); err != nil {
 		return nil, err
@@ -250,7 +252,7 @@ func (c *Client) SendMDNotify(comID uint32, destURI, text string) (map[string]an
 		return nil, errors.New("TRDP 客户端未启动")
 	}
 	raw := encodeMD(MDPacket{
-		SeqCounter: c.seqMD.Add(1), MsgType: MsgMn, ComID: comID, EtbTopoCnt: 1, OpTrnTopoCnt: 1,
+		SeqCounter: c.seqMD.Add(1), MsgType: MsgMn, ComID: comID, EtbTopoCnt: cfg.EtbTopoCnt, OpTrnTopoCnt: cfg.OpTrnTopoCnt,
 		SessionID: newSessionID(), SourceURI: cfg.SourceURI, DestURI: destURI, Dataset: []byte(text),
 	})
 	var err error
@@ -278,7 +280,7 @@ func (c *Client) RequestMD(comID uint32, destURI, text string) (map[string]any, 
 	}
 	sid := newSessionID()
 	req := MDPacket{
-		SeqCounter: c.seqMD.Add(1), MsgType: MsgMr, ComID: comID, EtbTopoCnt: 1, OpTrnTopoCnt: 1,
+		SeqCounter: c.seqMD.Add(1), MsgType: MsgMr, ComID: comID, EtbTopoCnt: cfg.EtbTopoCnt, OpTrnTopoCnt: cfg.OpTrnTopoCnt,
 		SessionID: sid, ReplyTimeout: uint32(cfg.RequestTimeoutMs * 1000), SourceURI: cfg.SourceURI, DestURI: destURI, Dataset: []byte(text),
 	}
 	raw := encodeMD(req)
@@ -309,7 +311,7 @@ func (c *Client) RequestMD(comID uint32, destURI, text string) (map[string]any, 
 	// IEC 61375-2-3: receiving Mq MUST be answered with Mc confirm.
 	if resp.MsgType == MsgMq {
 		mc := encodeMD(MDPacket{
-			SeqCounter: c.seqMD.Add(1), MsgType: MsgMc, ComID: resp.ComID, EtbTopoCnt: 1, OpTrnTopoCnt: 1,
+			SeqCounter: c.seqMD.Add(1), MsgType: MsgMc, ComID: resp.ComID, EtbTopoCnt: cfg.EtbTopoCnt, OpTrnTopoCnt: cfg.OpTrnTopoCnt,
 			SessionID: resp.SessionID, SourceURI: cfg.SourceURI, DestURI: resp.SourceURI,
 		})
 		if tc != nil {
