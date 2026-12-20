@@ -8,13 +8,26 @@ defineProps({ running: Boolean })
 const tab = ref('res')
 const configPath = ref('')
 const listenAddr = ref('')
+const tcpAddr = ref('')
 const resources = ref([])
-const stats = reactive({ resources: 0, observers: 0, requests: 0, notifications: 0, errors: 0 })
-const config = reactive({ host: '0.0.0.0', port: 5683, defaultBlockSize: 64, resources: [] })
+const stats = reactive({ resources: 0, observers: 0, requests: 0, dedupHits: 0, notifications: 0, separateSent: 0, errors: 0 })
+const config = reactive({
+  host: '0.0.0.0', port: 5683, enableTcp: true, enableMulticast: false,
+  defaultBlockSize: 64, maxPayloadSize: 65536, ackTimeoutMs: 2000, maxRetransmit: 4,
+  dedupLifetimeSec: 247, notifyCon: false, resources: [],
+})
 const notifyPath = ref('/sensors/temp')
-const notifyPayload = ref('{"temp":28.3,"unit":"C"}')
+const notifyPayload = ref('{"temp":28.3,"unit":"C","ok":true}')
 
-function buildConfigPayload() { return { ...config, resources: config.resources.map((r) => ({ ...r })) } }
+function buildConfigPayload() {
+  return {
+    ...config,
+    port: Number(config.port), defaultBlockSize: Number(config.defaultBlockSize),
+    maxPayloadSize: Number(config.maxPayloadSize), ackTimeoutMs: Number(config.ackTimeoutMs),
+    maxRetransmit: Number(config.maxRetransmit), dedupLifetimeSec: Number(config.dedupLifetimeSec),
+    resources: config.resources.map((r) => ({ ...r, contentFormat: Number(r.contentFormat || 0), maxAge: Number(r.maxAge || 60), separateDelayMs: Number(r.separateDelayMs || 0) })),
+  }
+}
 defineExpose({ buildConfigPayload })
 function applyCfg(c) { if (!c) return; Object.assign(config, c); config.resources = Array.isArray(c.resources) ? c.resources.map((r) => ({ ...r })) : [] }
 
@@ -23,6 +36,7 @@ async function loadSnapshot(includeConfig = false) {
   if (includeConfig && s.config) applyCfg(s.config)
   configPath.value = s.configPath || ''
   listenAddr.value = s.listenAddr || ''
+  tcpAddr.value = s.tcpAddr || ''
   resources.value = Array.isArray(s.resources) ? s.resources : []
   if (s.stats) Object.assign(stats, s.stats)
 }
@@ -32,7 +46,7 @@ async function onNotify() {
 async function onSave() {
   try { await invoke('update_config', buildConfigPayload()); await loadSnapshot(true); ElMessage.success('已保存 coap-server.json') } catch (e) { ElMessage.error(formatError(e)) }
 }
-function addRes() { config.resources.push({ path: '/new', contentFormat: 0, payload: 'ok', observable: true, writable: true }) }
+function addRes() { config.resources.push({ path: '/new', contentFormat: 0, payload: 'ok', observable: true, writable: true, maxAge: 60, rt: '', title: '', separateDelayMs: 0 }) }
 
 const unsubs = []; let timer = null
 onMounted(async () => {
@@ -47,41 +61,53 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
   <el-tabs v-model="tab" class="pane-tabs">
     <el-tab-pane label="资源与 Observe 推送" name="res">
       <div class="stat-grid">
-        <div class="stat-card"><div class="stat-label">资源数 / 订阅者</div><div class="stat-val ok">{{ resources.length }} / {{ stats.observers }}</div></div>
-        <div class="stat-card"><div class="stat-label">总请求</div><div class="stat-val">{{ stats.requests }}</div></div>
-        <div class="stat-card"><div class="stat-label">Observe 推送</div><div class="stat-val">{{ stats.notifications }}</div></div>
+        <div class="stat-card"><div class="stat-label">资源 / 订阅者</div><div class="stat-val ok">{{ resources.length }} / {{ stats.observers }}</div></div>
+        <div class="stat-card"><div class="stat-label">请求 / 去重命中</div><div class="stat-val">{{ stats.requests }} / {{ stats.dedupHits }}</div></div>
+        <div class="stat-card"><div class="stat-label">Observe / Separate</div><div class="stat-val">{{ stats.notifications }} / {{ stats.separateSent }}</div></div>
         <div class="stat-card"><div class="stat-label">错误</div><div class="stat-val" :class="stats.errors ? 'err' : ''">{{ stats.errors }}</div></div>
       </div>
       <div class="toolbar">
         <div class="toolbar-group">
-          <span class="muted mono">{{ listenAddr || `${config.host}:${config.port}` }}</span>
-          <el-input v-model="notifyPath" size="small" style="width: 150px" class="mono" />
-          <el-input v-model="notifyPayload" size="small" style="width: 210px" class="mono" />
+          <span class="muted mono">UDP:{{ listenAddr || config.port }} | TCP:{{ tcpAddr || (config.enableTcp ? config.port : '关') }}</span>
+          <el-input v-model="notifyPath" size="small" style="width: 135px" class="mono" />
+          <el-input v-model="notifyPayload" size="small" style="width: 200px" class="mono" />
           <el-button size="small" type="primary" @click="onNotify">更新并推送 Observe</el-button>
         </div>
         <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button>
       </div>
       <el-table :data="resources" border stripe size="small" height="100%">
-        <el-table-column prop="path" label="URI 路径" width="170" class-name="mono" />
-        <el-table-column prop="contentFormat" label="CF" width="60" align="center" />
-        <el-table-column label="Obs" width="55" align="center"><template #default="{ row }">{{ row.observable ? '✓' : '' }}</template></el-table-column>
-        <el-table-column label="载荷" min-width="260"><template #default="{ row }"><div class="mono" style="white-space: normal; word-break: break-all">{{ row.payload }}</div></template></el-table-column>
+        <el-table-column prop="path" label="URI 路径" width="150" class-name="mono" />
+        <el-table-column prop="contentFormat" label="CF" width="48" align="center" />
+        <el-table-column prop="maxAge" label="MaxAge" width="65" align="center" />
+        <el-table-column prop="rt" label="RT" width="100" class-name="mono" />
+        <el-table-column label="Obs/写" width="62" align="center"><template #default="{ row }">{{ row.observable ? 'O' : '-' }}/{{ row.writable ? 'W' : 'R' }}</template></el-table-column>
+        <el-table-column prop="separateDelayMs" label="Sep(ms)" width="68" align="center" />
+        <el-table-column label="载荷" min-width="220"><template #default="{ row }"><div class="mono" style="white-space: normal; word-break: break-all">{{ row.payload }}</div></template></el-table-column>
       </el-table>
     </el-tab-pane>
     <el-tab-pane label="服务配置" name="config">
       <div class="toolbar"><span class="muted">配置：<span class="mono">{{ configPath || 'coap-server.json' }}</span></span><div class="toolbar-group"><el-button size="small" :icon="Plus" @click="addRes">新增资源</el-button><el-button size="small" type="primary" @click="onSave">保存配置</el-button></div></div>
       <div class="section-card">
-        <el-form size="small" :inline="true" label-width="100px">
-          <el-form-item label="监听地址"><el-input v-model="config.host" style="width: 130px" /></el-form-item>
-          <el-form-item label="UDP 端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
+        <el-form size="small" :inline="true" label-width="105px">
+          <el-form-item label="监听地址"><el-input v-model="config.host" style="width: 115px" /></el-form-item>
+          <el-form-item label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="默认分块(B)"><el-input-number v-model="config.defaultBlockSize" :min="16" :max="1024" :step="16" /></el-form-item>
+          <el-form-item label="最大载荷(B)"><el-input-number v-model="config.maxPayloadSize" :min="64" :max="1048576" /></el-form-item>
+          <el-form-item label="ACK_TIMEOUT"><el-input-number v-model="config.ackTimeoutMs" :min="200" :max="10000" /></el-form-item>
+          <el-form-item label="TCP(RFC8323)"><el-switch v-model="config.enableTcp" /></el-form-item>
+          <el-form-item label="组播224.0.1.187"><el-switch v-model="config.enableMulticast" /></el-form-item>
+          <el-form-item label="CON Observe"><el-switch v-model="config.notifyCon" /></el-form-item>
         </el-form>
       </div>
       <el-table :data="config.resources" border stripe size="small" max-height="260">
-        <el-table-column label="路径" width="160"><template #default="{ row }"><el-input v-model="row.path" size="small" class="mono" /></template></el-table-column>
-        <el-table-column label="载荷" min-width="200"><template #default="{ row }"><el-input v-model="row.payload" size="small" class="mono" /></template></el-table-column>
-        <el-table-column label="可观测" width="65" align="center"><template #default="{ row }"><el-checkbox v-model="row.observable" /></template></el-table-column>
-        <el-table-column label="操作" width="55"><template #default="{ $index }"><el-button size="small" type="danger" link :icon="Delete" @click="config.resources.splice($index, 1)" /></template></el-table-column>
+        <el-table-column label="路径" width="140"><template #default="{ row }"><el-input v-model="row.path" size="small" class="mono" /></template></el-table-column>
+        <el-table-column label="CF" width="60"><template #default="{ row }"><el-input-number v-model="row.contentFormat" :min="0" :max="65535" size="small" controls-position="right" style="width: 48px" /></template></el-table-column>
+        <el-table-column label="RT" width="95"><template #default="{ row }"><el-input v-model="row.rt" size="small" class="mono" /></template></el-table-column>
+        <el-table-column label="载荷" min-width="170"><template #default="{ row }"><el-input v-model="row.payload" size="small" class="mono" /></template></el-table-column>
+        <el-table-column label="Obs" width="46" align="center"><template #default="{ row }"><el-checkbox v-model="row.observable" /></template></el-table-column>
+        <el-table-column label="可写" width="46" align="center"><template #default="{ row }"><el-checkbox v-model="row.writable" /></template></el-table-column>
+        <el-table-column label="Sep(ms)" width="70"><template #default="{ row }"><el-input-number v-model="row.separateDelayMs" :min="0" :step="50" size="small" controls-position="right" style="width: 56px" /></template></el-table-column>
+        <el-table-column label="删" width="44"><template #default="{ $index }"><el-button size="small" type="danger" link :icon="Delete" @click="config.resources.splice($index, 1)" /></template></el-table-column>
       </el-table>
     </el-tab-pane>
   </el-tabs>

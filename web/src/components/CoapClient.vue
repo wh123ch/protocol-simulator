@@ -6,19 +6,15 @@ import { invoke, onEvent, formatError } from '../api'
 
 defineProps({ running: Boolean })
 const tab = ref('req')
-const config = reactive({ host: '127.0.0.1', port: 5683, requestTimeoutMs: 4000, autoReconnect: true })
-const status = reactive({ state: 'stopped', remoteAddr: '', lastError: '', requests: 0, notifs: 0 })
-const method = ref('GET')
-const path = ref('/sensors/temp')
-const payload = ref('{"temp":26.1}')
-const observe = ref(false)
-const blockSize = ref(64)
+const config = reactive({ host: '127.0.0.1', port: 5683, transport: 'udp', requestTimeoutMs: 1500, maxRetransmit: 3, autoReconnect: true })
+const status = reactive({ state: 'stopped', remoteAddr: '', transport: 'UDP', lastError: '', requests: 0, notifs: 0 })
+const req = reactive({ method: 'GET', path: '/sensors/temp', payload: '{"temp":26.1}', msgType: 'CON', observe: false, cancelObserve: false, blockSize: 64, etagHex: '', ifMatchHex: '', ifNoneMatch: false })
 const resp = ref(null)
 const notifs = ref([])
 const polls = ref([])
 
-const statusLabel = computed(() => status.state === 'connected' ? '已就绪' : '未连接')
-function buildConfigPayload() { return { ...config } }
+const statusLabel = computed(() => status.state === 'connected' ? `已就绪 (${status.transport})` : '未连接')
+function buildConfigPayload() { return { ...config, port: Number(config.port), requestTimeoutMs: Number(config.requestTimeoutMs), maxRetransmit: Number(config.maxRetransmit) } }
 defineExpose({ buildConfigPayload })
 
 async function loadSnapshot() {
@@ -28,10 +24,11 @@ async function loadSnapshot() {
   notifs.value = Array.isArray(s.notifs) ? s.notifs : []
   polls.value = Array.isArray(s.polls) ? s.polls : []
 }
-async function onSend() {
+async function onSend(override = {}) {
   if (status.state !== 'connected') { ElMessage.warning('请先启动连接'); return }
   try {
-    resp.value = await invoke('request', { method: method.value, path: path.value, payload: payload.value, observe: observe.value, blockSize: Number(blockSize.value || 0) })
+    resp.value = await invoke('request', { ...req, ...override, blockSize: Number((override.blockSize ?? req.blockSize) || 0), accept: -1 })
+    if (resp.value?.etagHex) req.etagHex = resp.value.etagHex
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 function addPoll() { polls.value.push({ id: `cp-${Date.now()}`, enabled: true, path: '/sensors/temp', intervalMs: 1000, lastValue: '', lastError: '', updatedAt: '' }) }
@@ -51,8 +48,9 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
   <div style="display: flex; flex-direction: column; height: 100%; min-height: 0">
     <div class="toolbar" style="padding: 8px 12px 0; margin-bottom: 6px">
       <div class="toolbar-group">
-        <el-input v-model="config.host" :disabled="running" size="small" style="width: 130px" />
-        <el-input-number v-model="config.port" :disabled="running" :min="1" :max="65535" size="small" style="width: 95px" controls-position="right" />
+        <el-input v-model="config.host" :disabled="running" size="small" style="width: 120px" />
+        <el-input-number v-model="config.port" :disabled="running" :min="1" :max="65535" size="small" style="width: 85px" controls-position="right" />
+        <el-select v-model="config.transport" :disabled="running" size="small" style="width: 100px"><el-option value="udp" label="UDP 7252" /><el-option value="tcp" label="TCP 8323" /></el-select>
       </div>
       <span class="status-pill" :class="{ running: status.state === 'connected' }"><span class="dot"></span>{{ statusLabel }}</span>
     </div>
@@ -60,30 +58,37 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       <el-tab-pane label="CoAP 请求与 Observe" name="req">
         <div class="section-card">
           <div class="toolbar-group" style="margin-bottom: 6px">
-            <el-select v-model="method" size="small" style="width: 95px"><el-option v-for="m in ['GET','POST','PUT','DELETE','PING']" :key="m" :value="m" :label="m" /></el-select>
-            <el-input v-model="path" size="small" style="width: 210px" class="mono" />
-            <el-checkbox v-model="observe" size="small">Observe (RFC 7641)</el-checkbox>
-            <span class="muted">分块(B)</span>
-            <el-input-number v-model="blockSize" :min="0" :max="1024" :step="16" size="small" style="width: 85px" />
-            <el-button size="small" type="primary" @click="onSend">发送</el-button>
+            <el-select v-model="req.method" size="small" style="width: 92px"><el-option v-for="m in ['GET','POST','PUT','DELETE','FETCH','PATCH','iPATCH','PING']" :key="m" :value="m" :label="m" /></el-select>
+            <el-select v-model="req.msgType" size="small" style="width: 68px"><el-option value="CON" label="CON" /><el-option value="NON" label="NON" /></el-select>
+            <el-input v-model="req.path" size="small" style="width: 195px" class="mono" />
+            <el-checkbox v-model="req.observe" size="small">Observe</el-checkbox>
+            <span class="muted">分块</span><el-input-number v-model="req.blockSize" :min="0" :max="1024" :step="16" size="small" style="width: 78px" />
+            <el-button size="small" type="primary" @click="onSend()">发送</el-button>
           </div>
           <div class="toolbar-group" style="margin-bottom: 6px">
-            <el-button size="small" @click="method='GET'; path='/.well-known/core'; observe=false">发现资源</el-button>
-            <el-button size="small" @click="method='GET'; path='/large'; observe=false; blockSize=64">Block2 下载</el-button>
-            <el-button size="small" @click="method='GET'; path='/sensors/temp'; observe=true">订阅 Observe</el-button>
+            <el-input v-model="req.etagHex" size="small" style="width: 115px" class="mono" placeholder="ETag Hex" />
+            <el-input v-model="req.ifMatchHex" size="small" style="width: 115px" class="mono" placeholder="If-Match Hex" />
+            <el-checkbox v-model="req.ifNoneMatch" size="small">If-None-Match</el-checkbox>
+            <el-button size="small" @click="req.method='GET';req.path='/.well-known/core?rt=sensor';req.observe=false;onSend()">发现过滤</el-button>
+            <el-button size="small" @click="req.method='GET';req.path='/separate';req.observe=false;onSend()">Separate</el-button>
+            <el-button size="small" @click="onSend({ method:'GET', path:'/sensors/temp', cancelObserve:true, observe:false })">取消Observe</el-button>
           </div>
-          <el-input v-if="method==='PUT'||method==='POST'" v-model="payload" type="textarea" :rows="2" class="mono" />
+          <el-input v-if="['PUT','POST','FETCH','PATCH','iPATCH'].includes(req.method)" v-model="req.payload" type="textarea" :rows="2" class="mono" placeholder="载荷（FETCH 可填 JSON 字段如 temp；PATCH 填 JSON Merge Patch）" />
           <div v-if="resp" style="margin-top: 8px">
-            <el-tag size="small" type="success">{{ resp.code }}</el-tag>
+            <el-tag size="small" type="success">{{ resp.type }} {{ resp.code }}</el-tag>
+            <span v-if="resp.etagHex" class="muted mono" style="margin-left: 8px">ETag={{ resp.etagHex }}</span>
+            <span v-if="resp.maxAge" class="muted mono" style="margin-left: 8px">MaxAge={{ resp.maxAge }}s</span>
+            <span v-if="resp.location" class="muted mono" style="margin-left: 8px">Loc={{ resp.location }}</span>
             <span v-if="resp.blocks" class="muted mono" style="margin-left: 8px">blocks={{ resp.blocks }}</span>
-            <pre class="hex-box" style="margin-top: 6px; white-space: pre-wrap; max-height: 150px; overflow: auto">{{ resp.payload }}</pre>
+            <pre class="hex-box" style="margin-top: 6px; white-space: pre-wrap; max-height: 140px; overflow: auto">{{ resp.payload }}</pre>
           </div>
         </div>
         <div class="section-title">Observe 通知记录 ({{ notifs.length }})</div>
         <el-table :data="notifs" border stripe size="small" height="100%" empty-text="暂无 Observe 通知">
           <el-table-column prop="time" label="时间" width="100" class-name="mono" />
-          <el-table-column prop="seq" label="Seq" width="60" align="center" />
-          <el-table-column prop="code" label="码" width="75" class-name="mono" />
+          <el-table-column prop="type" label="类型" width="55" align="center" />
+          <el-table-column prop="seq" label="Seq" width="55" align="center" />
+          <el-table-column prop="code" label="码" width="65" class-name="mono" />
           <el-table-column prop="payload" label="载荷" min-width="240" class-name="mono" />
         </el-table>
       </el-tab-pane>

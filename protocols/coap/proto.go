@@ -2,10 +2,14 @@ package coap
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,6 +18,7 @@ import (
 
 const (
 	DefaultPort          = 5683
+	MulticastAddrV4      = "224.0.1.187:5683"
 	ServerConfigFileName = "coap-server.json"
 
 	// CoAP Message Types (RFC 7252 §3).
@@ -22,56 +27,107 @@ const (
 	TypeACK byte = 2
 	TypeRST byte = 3
 
-	// CoAP Codes (class<<5 | detail).
-	CodeEmpty       byte = 0x00
-	CodeGET         byte = 0x01
-	CodePOST        byte = 0x02
-	CodePUT         byte = 0x03
-	CodeDELETE      byte = 0x04
-	CodeCreated     byte = (2 << 5) | 1  // 2.01
-	CodeDeleted     byte = (2 << 5) | 2  // 2.02
-	CodeValid       byte = (2 << 5) | 3  // 2.03
-	CodeChanged     byte = (2 << 5) | 4  // 2.04
-	CodeContent     byte = (2 << 5) | 5  // 2.05
-	CodeContinue    byte = (2 << 5) | 31 // 2.31 (RFC 7959)
-	CodeBadRequest  byte = (4 << 5) | 0  // 4.00
-	CodeBadOption   byte = (4 << 5) | 2  // 4.02
-	CodeNotFound    byte = (4 << 5) | 4  // 4.04
-	CodeMethodNA    byte = (4 << 5) | 5  // 4.05
-	CodeIncomplete  byte = (4 << 5) | 8  // 4.08
-	CodeInternalErr byte = (5 << 5) | 0  // 5.00
+	// CoAP Method & Response Codes (RFC 7252 + RFC 7959 + RFC 8132).
+	CodeEmpty           byte = 0x00
+	CodeGET             byte = 0x01
+	CodePOST            byte = 0x02
+	CodePUT             byte = 0x03
+	CodeDELETE          byte = 0x04
+	CodeFETCH           byte = 0x05 // RFC 8132
+	CodePATCH           byte = 0x06 // RFC 8132
+	CodeiPATCH          byte = 0x07 // RFC 8132
+	CodeCreated         byte = (2 << 5) | 1
+	CodeDeleted         byte = (2 << 5) | 2
+	CodeValid           byte = (2 << 5) | 3
+	CodeChanged         byte = (2 << 5) | 4
+	CodeContent         byte = (2 << 5) | 5
+	CodeContinue        byte = (2 << 5) | 31 // 2.31 (RFC 7959)
+	CodeBadRequest      byte = (4 << 5) | 0
+	CodeUnauthorized    byte = (4 << 5) | 1
+	CodeBadOption       byte = (4 << 5) | 2
+	CodeForbidden       byte = (4 << 5) | 3
+	CodeNotFound        byte = (4 << 5) | 4
+	CodeMethodNA        byte = (4 << 5) | 5
+	CodeNotAcceptable   byte = (4 << 5) | 6
+	CodeIncomplete      byte = (4 << 5) | 8  // 4.08 (RFC 7959)
+	CodePrecondFailed   byte = (4 << 5) | 12 // 4.12
+	CodeEntityTooLarge  byte = (4 << 5) | 13 // 4.13
+	CodeUnsupportedCF   byte = (4 << 5) | 15 // 4.15
+	CodeInternalErr     byte = (5 << 5) | 0
+	CodeNotImplemented  byte = (5 << 5) | 1
+	CodeServiceUnavail  byte = (5 << 5) | 3
 
-	// CoAP Option Numbers.
+	// CoAP Option Numbers (RFC 7252 / 7641 / 7959).
+	OptIfMatch       uint16 = 1
+	OptUriHost       uint16 = 3
+	OptETag          uint16 = 4
+	OptIfNoneMatch   uint16 = 5
 	OptObserve       uint16 = 6
+	OptUriPort       uint16 = 7
+	OptLocationPath  uint16 = 8
 	OptUriPath       uint16 = 11
 	OptContentFormat uint16 = 12
 	OptMaxAge        uint16 = 14
 	OptUriQuery      uint16 = 15
+	OptAccept        uint16 = 17
+	OptLocationQuery uint16 = 20
 	OptBlock2        uint16 = 23
 	OptBlock1        uint16 = 27
 	OptSize2         uint16 = 28
 	OptSize1         uint16 = 60
 
 	// Content-Format values.
-	FormatTextPlain uint16 = 0
-	FormatLinkFmt   uint16 = 40
-	FormatOctet     uint16 = 42
-	FormatJSON      uint16 = 50
+	FormatTextPlain  uint16 = 0
+	FormatLinkFmt    uint16 = 40
+	FormatXML        uint16 = 41
+	FormatOctet      uint16 = 42
+	FormatJSON       uint16 = 50
+	FormatMergePatch uint16 = 52 // application/merge-patch+json (RFC 7396)
+	FormatCBOR       uint16 = 60
 )
 
+func IsCriticalOption(num uint16) bool { return (num & 1) == 1 }
+
+func IsSupportedOption(num uint16) bool {
+	switch num {
+	case OptIfMatch, OptUriHost, OptETag, OptIfNoneMatch, OptObserve, OptUriPort,
+		OptLocationPath, OptUriPath, OptContentFormat, OptMaxAge, OptUriQuery,
+		OptAccept, OptLocationQuery, OptBlock2, OptBlock1, OptSize2, OptSize1:
+		return true
+	default:
+		return false
+	}
+}
+
+func computeETag(payload []byte) []byte {
+	sum := sha256.Sum256(payload)
+	return append([]byte(nil), sum[:4]...)
+}
+
 type ResourceConfig struct {
-	Path          string `json:"path"`
-	ContentFormat uint16 `json:"contentFormat"`
-	Payload       string `json:"payload"`
-	Observable    bool   `json:"observable"`
-	Writable      bool   `json:"writable"`
+	Path            string `json:"path"`
+	ContentFormat   uint16 `json:"contentFormat"`
+	Payload         string `json:"payload"`
+	Observable      bool   `json:"observable"`
+	Writable        bool   `json:"writable"`
+	MaxAge          uint32 `json:"maxAge"`          // seconds (RFC 7252 §5.10.5, default 60)
+	RT              string `json:"rt"`              // RFC 6690 resource type
+	Title           string `json:"title"`           // RFC 6690 title
+	SeparateDelayMs int    `json:"separateDelayMs"` // >0 triggers RFC 7252 §5.2.2 separate response
 }
 
 type ServerConfig struct {
-	Host           string           `json:"host"`
-	Port           int              `json:"port"`
-	DefaultBlockSz int              `json:"defaultBlockSize"` // 16..1024
-	Resources      []ResourceConfig `json:"resources"`
+	Host             string           `json:"host"`
+	Port             int              `json:"port"`
+	EnableTCP        bool             `json:"enableTcp"`        // RFC 8323 CoAP over TCP
+	EnableMulticast  bool             `json:"enableMulticast"`  // RFC 7252 §8 IPv4 224.0.1.187
+	DefaultBlockSz   int              `json:"defaultBlockSize"` // 16..1024
+	MaxPayloadSize   int              `json:"maxPayloadSize"`   // 4.13 limit
+	AckTimeoutMs     int              `json:"ackTimeoutMs"`     // RFC 7252 §4.8 ACK_TIMEOUT (default 2000)
+	MaxRetransmit    int              `json:"maxRetransmit"`    // default 4
+	DedupLifetimeSec int              `json:"dedupLifetimeSec"` // EXCHANGE_LIFETIME (default 247)
+	NotifyCON        bool             `json:"notifyCon"`        // send Observe notifications as CON
+	Resources        []ResourceConfig `json:"resources"`
 }
 
 type ServerFileConfig struct {
@@ -81,14 +137,23 @@ type ServerFileConfig struct {
 
 func DefaultServerConfig() ServerConfig {
 	return ServerConfig{
-		Host:           "0.0.0.0",
-		Port:           DefaultPort,
-		DefaultBlockSz: 64,
+		Host:             "0.0.0.0",
+		Port:             DefaultPort,
+		EnableTCP:        true,
+		EnableMulticast:  false,
+		DefaultBlockSz:   64,
+		MaxPayloadSize:   65536,
+		AckTimeoutMs:     2000,
+		MaxRetransmit:    4,
+		DedupLifetimeSec: 247,
+		NotifyCON:        false,
 		Resources: []ResourceConfig{
-			{Path: "/hello", ContentFormat: FormatTextPlain, Payload: "Hello from ProtoSim CoAP (RFC 7252/7641/7959)", Observable: false, Writable: true},
-			{Path: "/sensors/temp", ContentFormat: FormatJSON, Payload: `{"temp":24.6,"unit":"C"}`, Observable: true, Writable: true},
-			{Path: "/sensors/status", ContentFormat: FormatTextPlain, Payload: "OK", Observable: true, Writable: true},
-			{Path: "/large", ContentFormat: FormatTextPlain, Payload: strings.Repeat("CoAP-RFC7959-BlockWise-Transfer-Payload-Demo-0123456789\n", 8), Observable: false, Writable: true},
+			{Path: "/hello", ContentFormat: FormatTextPlain, Payload: "Hello from ProtoSim CoAP (RFC 7252/7641/7959/8132/8323)", Observable: false, Writable: true, MaxAge: 60, RT: "greeting", Title: "Greeting"},
+			{Path: "/sensors/temp", ContentFormat: FormatJSON, Payload: `{"temp":24.6,"unit":"C","ok":true}`, Observable: true, Writable: true, MaxAge: 10, RT: "sensor.temp", Title: "Temperature"},
+			{Path: "/sensors/status", ContentFormat: FormatTextPlain, Payload: "OK", Observable: true, Writable: true, MaxAge: 30, RT: "sensor.status", Title: "Status"},
+			{Path: "/separate", ContentFormat: FormatTextPlain, Payload: "Async Separate Response (RFC 7252 §5.2.2)", Observable: false, Writable: false, MaxAge: 60, RT: "async.demo", Title: "Separate Demo", SeparateDelayMs: 120},
+			{Path: "/readonly", ContentFormat: FormatTextPlain, Payload: "Immutable Resource", Observable: false, Writable: false, MaxAge: 300, RT: "meta.ro", Title: "ReadOnly"},
+			{Path: "/large", ContentFormat: FormatTextPlain, Payload: strings.Repeat("CoAP-RFC7959-BlockWise-Transfer-Payload-Demo-0123456789\n", 8), Observable: false, Writable: true, MaxAge: 60, RT: "blob.large", Title: "Large Block2"},
 		},
 	}
 }
@@ -102,6 +167,18 @@ func (c *ServerConfig) normalize() {
 	}
 	if c.DefaultBlockSz < 16 || c.DefaultBlockSz > 1024 {
 		c.DefaultBlockSz = 64
+	}
+	if c.MaxPayloadSize < 64 {
+		c.MaxPayloadSize = 65536
+	}
+	if c.AckTimeoutMs <= 0 {
+		c.AckTimeoutMs = 2000
+	}
+	if c.MaxRetransmit <= 0 {
+		c.MaxRetransmit = 4
+	}
+	if c.DedupLifetimeSec <= 0 {
+		c.DedupLifetimeSec = 247
 	}
 	if c.Resources == nil {
 		c.Resources = []ResourceConfig{}
@@ -146,7 +223,7 @@ func loadServerFileConfig(path string) (ServerFileConfig, error) {
 	if err := json.Unmarshal(raw, &fc); err != nil {
 		return ServerFileConfig{}, err
 	}
-	if len(probe.Server.Resources) > 0 && string(probe.Server.Resources) == "[]" {
+	if strings.TrimSpace(string(probe.Server.Resources)) == "[]" {
 		fc.Server.Resources = []ResourceConfig{}
 	}
 	fc.Server.normalize()
@@ -181,6 +258,12 @@ func CodeString(code byte) string {
 		return "PUT"
 	case CodeDELETE:
 		return "DELETE"
+	case CodeFETCH:
+		return "FETCH"
+	case CodePATCH:
+		return "PATCH"
+	case CodeiPATCH:
+		return "iPATCH"
 	default:
 		return fmt.Sprintf("%d.%02d", code>>5, code&0x1F)
 	}
@@ -213,6 +296,29 @@ type Message struct {
 	Token   []byte
 	Options []Option
 	Payload []byte
+}
+
+func (m *Message) AddBytesOpt(num uint16, v []byte) {
+	m.Options = append(m.Options, Option{Number: num, Value: append([]byte(nil), v...)})
+}
+
+func (m *Message) GetAllOpt(num uint16) [][]byte {
+	var out [][]byte
+	for _, o := range m.Options {
+		if o.Number == num {
+			out = append(out, o.Value)
+		}
+	}
+	return out
+}
+
+func (m *Message) GetBytesOpt(num uint16) ([]byte, bool) {
+	for _, o := range m.Options {
+		if o.Number == num {
+			return o.Value, true
+		}
+	}
+	return nil, false
 }
 
 func (m *Message) AddUintOpt(num uint16, v uint32) {
@@ -248,7 +354,12 @@ func (m *Message) GetUintOpt(num uint16) (uint32, bool) {
 }
 
 func (m *Message) SetPath(p string) {
-	trimmed := strings.Trim(strings.TrimSpace(p), "/")
+	p = strings.TrimSpace(p)
+	if qi := strings.IndexByte(p, '?'); qi >= 0 {
+		m.SetQuery(p[qi+1:])
+		p = p[:qi]
+	}
+	trimmed := strings.Trim(p, "/")
 	if trimmed == "" {
 		return
 	}
@@ -270,6 +381,34 @@ func (m *Message) GetPath() string {
 		return "/"
 	}
 	return "/" + strings.Join(parts, "/")
+}
+
+func (m *Message) SetQuery(q string) {
+	q = strings.TrimPrefix(strings.TrimSpace(q), "?")
+	if q == "" {
+		return
+	}
+	for _, seg := range strings.Split(q, "&") {
+		if seg != "" {
+			m.Options = append(m.Options, Option{Number: OptUriQuery, Value: []byte(seg)})
+		}
+	}
+}
+
+func (m *Message) GetQueryValues() url.Values {
+	vals := url.Values{}
+	for _, o := range m.Options {
+		if o.Number != OptUriQuery {
+			continue
+		}
+		kv := strings.SplitN(string(o.Value), "=", 2)
+		if len(kv) == 2 {
+			vals.Add(kv[0], kv[1])
+		} else if len(kv) == 1 && kv[0] != "" {
+			vals.Add(kv[0], "")
+		}
+	}
+	return vals
 }
 
 func EncodeBlock(num uint32, more bool, szx byte) uint32 {
@@ -301,17 +440,9 @@ func SizeToSZX(sz int) byte {
 	return 6
 }
 
-func EncodeMessage(m Message) ([]byte, error) {
-	if len(m.Token) > 8 {
-		return nil, errors.New("CoAP Token 长度不得超过 8 字节")
-	}
+func encodeOptionsAndPayload(options []Option, payload []byte) []byte {
 	var buf bytes.Buffer
-	buf.WriteByte((1 << 6) | ((m.Type & 0x03) << 4) | byte(len(m.Token)&0x0F))
-	buf.WriteByte(m.Code)
-	_ = binary.Write(&buf, binary.BigEndian, m.MsgID)
-	buf.Write(m.Token)
-
-	opts := append([]Option(nil), m.Options...)
+	opts := append([]Option(nil), options...)
 	sort.SliceStable(opts, func(i, j int) bool { return opts[i].Number < opts[j].Number })
 	var prev uint16
 	for _, o := range opts {
@@ -325,24 +456,62 @@ func EncodeMessage(m Message) ([]byte, error) {
 		buf.Write(lExt)
 		buf.Write(o.Value)
 	}
-	if len(m.Payload) > 0 {
+	if len(payload) > 0 {
 		buf.WriteByte(0xFF)
-		buf.Write(m.Payload)
+		buf.Write(payload)
 	}
-	return buf.Bytes(), nil
+	return buf.Bytes()
 }
 
-func encodeExt(n int) (byte, []byte) {
-	switch {
-	case n < 13:
-		return byte(n), nil
-	case n < 269:
-		return 13, []byte{byte(n - 13)}
-	default:
-		b := make([]byte, 2)
-		binary.BigEndian.PutUint16(b, uint16(n-269))
-		return 14, b
+func decodeOptionsAndPayload(raw []byte) ([]Option, []byte, error) {
+	var opts []Option
+	var payload []byte
+	off := 0
+	var curOpt uint16
+	for off < len(raw) {
+		if raw[off] == 0xFF {
+			off++
+			if off >= len(raw) {
+				return opts, nil, errors.New("CoAP 0xFF 后缺少 Payload")
+			}
+			payload = append([]byte(nil), raw[off:]...)
+			break
+		}
+		hdr := raw[off]
+		off++
+		dn := int(hdr >> 4)
+		ln := int(hdr & 0x0F)
+		delta, nOff, err := decodeExt(dn, raw, off)
+		if err != nil {
+			return opts, nil, err
+		}
+		off = nOff
+		ol, nOff, err := decodeExt(ln, raw, off)
+		if err != nil {
+			return opts, nil, err
+		}
+		off = nOff
+		if off+ol > len(raw) {
+			return opts, nil, errors.New("CoAP Option 越界")
+		}
+		curOpt += uint16(delta)
+		opts = append(opts, Option{Number: curOpt, Value: append([]byte(nil), raw[off:off+ol]...)})
+		off += ol
 	}
+	return opts, payload, nil
+}
+
+func EncodeMessage(m Message) ([]byte, error) {
+	if len(m.Token) > 8 {
+		return nil, errors.New("CoAP Token 长度不得超过 8 字节")
+	}
+	var buf bytes.Buffer
+	buf.WriteByte((1 << 6) | ((m.Type & 0x03) << 4) | byte(len(m.Token)&0x0F))
+	buf.WriteByte(m.Code)
+	_ = binary.Write(&buf, binary.BigEndian, m.MsgID)
+	buf.Write(m.Token)
+	buf.Write(encodeOptionsAndPayload(m.Options, m.Payload))
+	return buf.Bytes(), nil
 }
 
 func DecodeMessage(raw []byte) (Message, error) {
@@ -357,45 +526,116 @@ func DecodeMessage(raw []byte) (Message, error) {
 	if tkl > 8 || 4+tkl > len(raw) {
 		return Message{}, errors.New("CoAP Token 长度非法")
 	}
+	opts, payload, err := decodeOptionsAndPayload(raw[4+tkl:])
 	m := Message{
-		Type:  (raw[0] >> 4) & 0x03,
-		Code:  raw[1],
-		MsgID: binary.BigEndian.Uint16(raw[2:4]),
-		Token: append([]byte(nil), raw[4:4+tkl]...),
+		Type:    (raw[0] >> 4) & 0x03,
+		Code:    raw[1],
+		MsgID:   binary.BigEndian.Uint16(raw[2:4]),
+		Token:   append([]byte(nil), raw[4:4+tkl]...),
+		Options: opts,
+		Payload: payload,
 	}
-	off := 4 + tkl
-	var curOpt uint16
-	for off < len(raw) {
-		if raw[off] == 0xFF {
-			off++
-			if off >= len(raw) {
-				return m, errors.New("CoAP 0xFF 后缺少 Payload")
-			}
-			m.Payload = append([]byte(nil), raw[off:]...)
-			break
-		}
-		hdr := raw[off]
-		off++
-		dn := int(hdr >> 4)
-		ln := int(hdr & 0x0F)
-		delta, nOff, err := decodeExt(dn, raw, off)
-		if err != nil {
-			return m, err
-		}
-		off = nOff
-		ol, nOff, err := decodeExt(ln, raw, off)
-		if err != nil {
-			return m, err
-		}
-		off = nOff
-		if off+ol > len(raw) {
-			return m, errors.New("CoAP Option 越界")
-		}
-		curOpt += uint16(delta)
-		m.Options = append(m.Options, Option{Number: curOpt, Value: append([]byte(nil), raw[off:off+ol]...)})
-		off += ol
+	return m, err
+}
+
+// RFC 8323 CoAP over TCP framing (§3.2).
+func EncodeTCPMessage(m Message) ([]byte, error) {
+	if len(m.Token) > 8 {
+		return nil, errors.New("CoAP Token 长度不得超过 8 字节")
 	}
-	return m, nil
+	body := encodeOptionsAndPayload(m.Options, m.Payload)
+	bl := len(body)
+	var hdr bytes.Buffer
+	tkl := byte(len(m.Token) & 0x0F)
+	switch {
+	case bl < 13:
+		hdr.WriteByte((byte(bl) << 4) | tkl)
+	case bl < 269:
+		hdr.WriteByte((13 << 4) | tkl)
+		hdr.WriteByte(byte(bl - 13))
+	case bl < 65805:
+		hdr.WriteByte((14 << 4) | tkl)
+		var b [2]byte
+		binary.BigEndian.PutUint16(b[:], uint16(bl-269))
+		hdr.Write(b[:])
+	default:
+		hdr.WriteByte((15 << 4) | tkl)
+		var b [4]byte
+		binary.BigEndian.PutUint32(b[:], uint32(bl-65805))
+		hdr.Write(b[:])
+	}
+	hdr.WriteByte(m.Code)
+	hdr.Write(m.Token)
+	hdr.Write(body)
+	return hdr.Bytes(), nil
+}
+
+func ReadTCPMessage(r io.Reader) (Message, []byte, error) {
+	var first [1]byte
+	if _, err := io.ReadFull(r, first[:]); err != nil {
+		return Message{}, nil, err
+	}
+	raw := []byte{first[0]}
+	lenNib := first[0] >> 4
+	tkl := int(first[0] & 0x0F)
+	if tkl > 8 {
+		return Message{}, raw, errors.New("CoAP TCP Token 长度非法")
+	}
+	var bodyLen int
+	switch lenNib {
+	case 13:
+		var b [1]byte
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return Message{}, raw, err
+		}
+		raw = append(raw, b[0])
+		bodyLen = int(b[0]) + 13
+	case 14:
+		var b [2]byte
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return Message{}, raw, err
+		}
+		raw = append(raw, b[:]...)
+		bodyLen = int(binary.BigEndian.Uint16(b[:])) + 269
+	case 15:
+		var b [4]byte
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return Message{}, raw, err
+		}
+		raw = append(raw, b[:]...)
+		bodyLen = int(binary.BigEndian.Uint32(b[:])) + 65805
+	default:
+		bodyLen = int(lenNib)
+	}
+	if bodyLen > 4<<20 {
+		return Message{}, raw, fmt.Errorf("CoAP TCP 报文过大: %d", bodyLen)
+	}
+	rest := make([]byte, 1+tkl+bodyLen)
+	if _, err := io.ReadFull(r, rest); err != nil {
+		return Message{}, raw, err
+	}
+	raw = append(raw, rest...)
+	opts, payload, err := decodeOptionsAndPayload(rest[1+tkl:])
+	return Message{
+		Type:    TypeCON,
+		Code:    rest[0],
+		Token:   append([]byte(nil), rest[1:1+tkl]...),
+		Options: opts,
+		Payload: payload,
+	}, raw, err
+}
+
+func encodeExt(n int) (byte, []byte) {
+	switch {
+	case n < 13:
+		return byte(n), nil
+	case n < 269:
+		return 13, []byte{byte(n - 13)}
+	default:
+		b := make([]byte, 2)
+		binary.BigEndian.PutUint16(b, uint16(n-269))
+		return 14, b
+	}
 }
 
 func decodeExt(nibble int, b []byte, off int) (int, int, error) {
@@ -415,4 +655,12 @@ func decodeExt(nibble int, b []byte, off int) (int, int, error) {
 	default:
 		return nibble, off, nil
 	}
+}
+
+func parseHexBytes(s string) ([]byte, error) {
+	cleaned := strings.NewReplacer(" ", "", ":", "", "-", "", "\t", "").Replace(strings.TrimSpace(s))
+	if cleaned == "" {
+		return nil, nil
+	}
+	return hex.DecodeString(cleaned)
 }
