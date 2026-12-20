@@ -30,6 +30,8 @@ import S7Server from './components/S7Server.vue'
 import S7Client from './components/S7Client.vue'
 import MqttServer from './components/MqttServer.vue'
 import MqttClient from './components/MqttClient.vue'
+import HttpServer from './components/HttpServer.vue'
+import HttpClient from './components/HttpClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -286,6 +288,16 @@ onBeforeUnmount(() => {
         />
         <MqttClient
           v-else-if="state.selected === 'mqtt' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <HttpServer
+          v-else-if="state.selected === 'http' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <HttpClient
+          v-else-if="state.selected === 'http' && !isServer"
           ref="panelRef"
           :running="state.running"
         />
