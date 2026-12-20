@@ -1,0 +1,24 @@
+name: 功能需求 / 协议扩展
+description: 提议新协议支持、规范能力补齐或体验优化
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: input
+    id: protocol
+    attributes:
+      label: 涉及协议或模块
+      placeholder: 例如新协议名称、HTTP、OPC UA、公共 UI 等
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: 需求说明
+      description: 说明希望支持的功能、交互流程或优化点
+    validations:
+      required: true
+  - type: textarea
+    id: spec
+    attributes:
+      label: 参考标准 / RFC（可选）
+      placeholder: 例如 IEC 60870-5-104、RFC 7252、IEEE 1815-2012 等

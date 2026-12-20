@@ -1,0 +1,45 @@
+name: Bug 报告
+description: 反馈协议交互异常、规范不一致或界面问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: protocol
+    attributes:
+      label: 涉及协议
+      placeholder: 例如 Modbus-TCP / IEC104 / SNMP / ENIP / 公共框架
+    validations:
+      required: true
+  - type: dropdown
+    id: side
+    attributes:
+      label: 问题出现位置
+      options:
+        - 服务端 (ProtocolSim-Server.exe)
+        - 客户端 (ProtocolSim-Client.exe)
+        - 双端 / 核心框架
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰描述实际行为与预期行为（如涉及协议规范，请附章节或报文类型）
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 启动服务端并加载配置...
+        2. 客户端连接并执行...
+        3. 观察到...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 报文或错误日志（可选）
+      description: 可粘贴脱敏后的报文日志 / CSV 片段，请勿包含密码、密钥或 Token
+      render: text
