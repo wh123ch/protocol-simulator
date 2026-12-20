@@ -13,6 +13,7 @@ import (
 	_ "protosim/protocols/modbustcp"
 	_ "protosim/protocols/mqtt"
 	_ "protosim/protocols/opcua"
+	_ "protosim/protocols/oracle"
 	_ "protosim/protocols/profinetio"
 	_ "protosim/protocols/s7"
 	_ "protosim/protocols/sip"
@@ -22,5 +23,5 @@ import (
 )
 
 func init() {
-	core.SetOrder("modbus-tcp", "mms", "iec104", "ftp", "dnp3", "telnet", "s7", "mqtt", "http", "opcua", "enip", "coap", "profinet-io", "snmp", "sip", "trdp")
+	core.SetOrder("modbus-tcp", "mms", "iec104", "ftp", "dnp3", "telnet", "s7", "mqtt", "http", "opcua", "enip", "coap", "profinet-io", "snmp", "sip", "trdp", "oracle")
 }

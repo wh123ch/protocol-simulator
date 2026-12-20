@@ -46,6 +46,8 @@ import SipServer from './components/SipServer.vue'
 import SipClient from './components/SipClient.vue'
 import TrdpServer from './components/TrdpServer.vue'
 import TrdpClient from './components/TrdpClient.vue'
+import OracleServer from './components/OracleServer.vue'
+import OracleClient from './components/OracleClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -382,6 +384,16 @@ onBeforeUnmount(() => {
         />
         <TrdpClient
           v-else-if="state.selected === 'trdp' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <OracleServer
+          v-else-if="state.selected === 'oracle' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <OracleClient
+          v-else-if="state.selected === 'oracle' && !isServer"
           ref="panelRef"
           :running="state.running"
         />
