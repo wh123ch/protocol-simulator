@@ -3,6 +3,7 @@ package all
 
 import (
 	"protosim/core"
+	_ "protosim/protocols/coap"
 	_ "protosim/protocols/dnp3"
 	_ "protosim/protocols/enip"
 	_ "protosim/protocols/ftp"
@@ -17,5 +18,5 @@ import (
 )
 
 func init() {
-	core.SetOrder("modbus-tcp", "mms", "iec104", "ftp", "dnp3", "telnet", "s7", "mqtt", "http", "opcua", "enip")
+	core.SetOrder("modbus-tcp", "mms", "iec104", "ftp", "dnp3", "telnet", "s7", "mqtt", "http", "opcua", "enip", "coap")
 }

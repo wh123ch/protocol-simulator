@@ -36,6 +36,8 @@ import OpcuaServer from './components/OpcuaServer.vue'
 import OpcuaClient from './components/OpcuaClient.vue'
 import EnipServer from './components/EnipServer.vue'
 import EnipClient from './components/EnipClient.vue'
+import CoapServer from './components/CoapServer.vue'
+import CoapClient from './components/CoapClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -322,6 +324,16 @@ onBeforeUnmount(() => {
         />
         <EnipClient
           v-else-if="state.selected === 'enip' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <CoapServer
+          v-else-if="state.selected === 'coap' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <CoapClient
+          v-else-if="state.selected === 'coap' && !isServer"
           ref="panelRef"
           :running="state.running"
         />
