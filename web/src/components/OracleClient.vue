@@ -6,7 +6,7 @@ import { invoke, onEvent, formatError } from '../api'
 
 defineProps({ running: Boolean })
 const tab = ref('sql')
-const config = reactive({ host: '127.0.0.1', port: 1521, serviceName: 'ORCL', userName: 'SYSTEM', password: 'oracle', requestTimeoutMs: 5000, autoReconnect: true })
+const config = reactive({ host: '127.0.0.1', port: 1521, useTls: false, serviceName: 'ORCL', userName: 'SYSTEM', password: 'oracle', requestTimeoutMs: 5000, autoReconnect: true })
 const status = reactive({ state: 'stopped', remoteAddr: '', serviceName: '', userName: '', lastError: '' })
 const sqlText = ref('SELECT * FROM SIM_TABLE')
 const result = ref(null)
@@ -62,6 +62,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         <el-input v-model="config.serviceName" :disabled="running" size="small" style="width: 85px" class="mono" placeholder="SERVICE" />
         <el-input v-model="config.userName" :disabled="running" size="small" style="width: 85px" placeholder="用户" />
         <el-input v-model="config.password" :disabled="running" size="small" style="width: 85px" type="password" show-password placeholder="密码" />
+        <el-checkbox v-model="config.useTls" :disabled="running" size="small">TCPS</el-checkbox>
         <el-checkbox v-model="config.autoReconnect" :disabled="running" size="small">自动重连</el-checkbox>
         <el-button v-if="running && status.state !== 'connected'" size="small" @click="onReconnect">重连</el-button>
       </div>
@@ -75,6 +76,9 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
             <el-button size="small" @click="onExec('SELECT * FROM SIM_TABLE')">查 SIM_TABLE</el-button>
             <el-button size="small" @click="onExec('SELECT * FROM V$VERSION')">查 V$VERSION</el-button>
             <el-button size="small" @click="onExec('SELECT SYSDATE FROM DUAL')">查 DUAL</el-button>
+            <el-button size="small" @click="onExec('SELECT * FROM USER_TABLES')">USER_TABLES</el-button>
+            <el-button size="small" @click="onExec('COMMIT')">COMMIT</el-button>
+            <el-button size="small" @click="onExec('ROLLBACK')">ROLLBACK</el-button>
             <el-button size="small" @click="onMarker">发 Marker(12)</el-button>
           </div>
           <el-input v-model="sqlText" type="textarea" :rows="2" class="mono" placeholder="支持 DUAL / V$VERSION / SIM_TABLE 的 SELECT / INSERT / UPDATE / DELETE" />

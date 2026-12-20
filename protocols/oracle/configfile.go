@@ -9,6 +9,7 @@ import (
 
 const (
 	DefaultPort          = 1521
+	DefaultTLSPort       = 2484
 	ServerConfigFileName = "oracle-server.json"
 )
 
@@ -30,6 +31,8 @@ type SimRow struct {
 type ServerConfig struct {
 	Host         string       `json:"host"`
 	Port         int          `json:"port"`
+	EnableTLS    bool         `json:"enableTls"` // TCPS (2484)
+	TLSPort      int          `json:"tlsPort"`
 	ServiceNames []string     `json:"serviceNames"`
 	Banner       string       `json:"banner"`
 	SDUSize      uint16       `json:"sduSize"`
@@ -46,6 +49,8 @@ func DefaultServerConfig() ServerConfig {
 	return ServerConfig{
 		Host:         "0.0.0.0",
 		Port:         DefaultPort,
+		EnableTLS:    false,
+		TLSPort:      DefaultTLSPort,
 		ServiceNames: []string{"ORCL", "XEPDB1", "SIMDB"},
 		Banner:       "ProtoSim Simulated Oracle Database 19c Enterprise Edition (TNS 1521)",
 		SDUSize:      8192,
@@ -67,6 +72,9 @@ func (c *ServerConfig) normalize() {
 	}
 	if c.Port < 0 || c.Port > 65535 {
 		c.Port = DefaultPort
+	}
+	if c.TLSPort < 0 || c.TLSPort > 65535 {
+		c.TLSPort = DefaultTLSPort
 	}
 	if c.SDUSize < 512 {
 		c.SDUSize = 8192

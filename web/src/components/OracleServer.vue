@@ -12,7 +12,7 @@ const sessions = ref([])
 const rows = ref([])
 const stats = reactive({ activeSessions: 0, connections: 0, queries: 0, refused: 0, errors: 0 })
 const servicesText = ref('ORCL, XEPDB1, SIMDB')
-const config = reactive({ host: '0.0.0.0', port: 1521, serviceNames: [], banner: '', sduSize: 8192, users: [], rows: [] })
+const config = reactive({ host: '0.0.0.0', port: 1521, enableTls: false, tlsPort: 2484, serviceNames: [], banner: '', sduSize: 8192, users: [], rows: [] })
 
 function buildConfigPayload() {
   return {
@@ -90,6 +90,7 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width: 120px" /></el-form-item>
           <el-form-item label="TCP 端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="SDU 大小"><el-input-number v-model="config.sduSize" :min="512" :max="65535" /></el-form-item>
+          <el-form-item label="TCPS/TLS(2484)"><el-switch v-model="config.enableTls" /></el-form-item>
           <el-form-item label="服务名(逗号分隔)"><el-input v-model="servicesText" style="width: 210px" class="mono" /></el-form-item>
         </el-form>
       </div>

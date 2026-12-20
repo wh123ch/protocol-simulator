@@ -1,11 +1,10 @@
 package oracle
 
 import (
-	"encoding/json"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,10 +45,12 @@ type Server struct {
 	cfg        ServerConfig
 	running    bool
 	ln         net.Listener
+	tlsLn      net.Listener
 	listenAddr string
+	tlsAddr    string
 
 	users    map[string]OracleUser
-	rows     []SimRow
+	tables   map[string]*memTable
 	sessions map[uint64]*SessionInfo
 	conns    map[uint64]net.Conn
 
@@ -66,6 +67,7 @@ func NewServer(host core.Host) *Server {
 		host:     host,
 		cfg:      DefaultServerConfig(),
 		users:    make(map[string]OracleUser),
+		tables:   make(map[string]*memTable),
 		sessions: make(map[uint64]*SessionInfo),
 		conns:    make(map[uint64]net.Conn),
 	}
@@ -78,7 +80,11 @@ func (s *Server) loadStateLocked(cfg ServerConfig) {
 	for _, u := range cfg.Users {
 		s.users[strings.ToUpper(u.UserName)] = u
 	}
-	s.rows = append([]SimRow(nil), cfg.Rows...)
+	tbl := &memTable{Columns: []string{"ID", "NAME", "VAL"}}
+	for _, r := range cfg.Rows {
+		tbl.Rows = append(tbl.Rows, []string{strconv.Itoa(r.ID), r.Name, r.Val})
+	}
+	s.tables = map[string]*memTable{"SIM_TABLE": tbl}
 }
 
 func (s *Server) GetConfig() ServerConfig {
@@ -87,8 +93,24 @@ func (s *Server) GetConfig() ServerConfig {
 	cp := s.cfg
 	cp.ServiceNames = append([]string(nil), s.cfg.ServiceNames...)
 	cp.Users = append([]OracleUser(nil), s.cfg.Users...)
-	cp.Rows = append([]SimRow(nil), s.rows...)
+	cp.Rows = s.rowsFromSimTableLocked()
 	return cp
+}
+
+func (s *Server) rowsFromSimTableLocked() []SimRow {
+	tbl := s.tables["SIM_TABLE"]
+	if tbl == nil {
+		return []SimRow{}
+	}
+	out := make([]SimRow, 0, len(tbl.Rows))
+	for _, r := range tbl.Rows {
+		if len(r) < 3 {
+			continue
+		}
+		id, _ := strconv.Atoi(r[0])
+		out = append(out, SimRow{ID: id, Name: r[1], Val: r[2]})
+	}
+	return out
 }
 
 func (s *Server) ApplyConfig(cfg ServerConfig) {
@@ -99,7 +121,8 @@ func (s *Server) ApplyConfig(cfg ServerConfig) {
 	s.mu.Unlock()
 }
 
-func (s *Server) ListenAddr() string { s.mu.RLock(); defer s.mu.RUnlock(); return s.listenAddr }
+func (s *Server) ListenAddr() string    { s.mu.RLock(); defer s.mu.RUnlock(); return s.listenAddr }
+func (s *Server) TLSListenAddr() string { s.mu.RLock(); defer s.mu.RUnlock(); return s.tlsAddr }
 
 func (s *Server) ListSessions() []SessionInfo {
 	s.mu.RLock()
@@ -114,20 +137,14 @@ func (s *Server) ListSessions() []SessionInfo {
 func (s *Server) ListRows() []SimRow {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return append([]SimRow(nil), s.rows...)
+	return s.rowsFromSimTableLocked()
 }
 
 func (s *Server) Stats() ServerStats {
 	s.mu.RLock()
 	n := len(s.sessions)
 	s.mu.RUnlock()
-	return ServerStats{
-		ActiveSessions: n,
-		Connections:    s.connCnt.Load(),
-		Queries:        s.qryCnt.Load(),
-		Refused:        s.refCnt.Load(),
-		Errors:         s.errCnt.Load(),
-	}
+	return ServerStats{ActiveSessions: n, Connections: s.connCnt.Load(), Queries: s.qryCnt.Load(), Refused: s.refCnt.Load(), Errors: s.errCnt.Load()}
 }
 
 func (s *Server) Start(cfg ServerConfig) error {
@@ -146,10 +163,21 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.ln = ln
 	s.listenAddr = ln.Addr().String()
+	if cfg.EnableTLS {
+		if cert, cerr := generateSelfSignedTLS("oracle-tns"); cerr == nil {
+			tcfg := &tls.Config{Certificates: []tls.Certificate{cert}}
+			if sln, serr := tls.Listen("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.TLSPort)), tcfg); serr == nil {
+				s.tlsLn = sln
+				s.tlsAddr = sln.Addr().String()
+				s.wg.Add(1)
+				go s.acceptLoop(sln)
+			}
+		}
+	}
 	s.running = true
 	s.mu.Unlock()
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("Oracle TNS 监听器已启动，监听 TCP %s", s.listenAddr)})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("Oracle TNS 监听器已启动: TCP %s | TCPS %s (二进制 TTC)", s.listenAddr, s.tlsAddr)})
 	s.wg.Add(1)
 	go s.acceptLoop(ln)
 	return nil
@@ -162,8 +190,8 @@ func (s *Server) Stop() error {
 		return nil
 	}
 	s.running = false
-	ln := s.ln
-	s.ln = nil
+	ln, sl := s.ln, s.tlsLn
+	s.ln, s.tlsLn = nil, nil
 	conns := make([]net.Conn, 0, len(s.conns))
 	for _, c := range s.conns {
 		conns = append(conns, c)
@@ -171,6 +199,9 @@ func (s *Server) Stop() error {
 	s.mu.Unlock()
 	if ln != nil {
 		_ = ln.Close()
+	}
+	if sl != nil {
+		_ = sl.Close()
 	}
 	for _, c := range conns {
 		_ = c.Close()
@@ -211,6 +242,10 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 	}()
 
 	authed := false
+	authNonce := ""
+	authUser := ""
+	var txTables map[string]*memTable // per-session uncommitted working copy
+
 	for {
 		pkt, raw, err := readTNSPacket(conn)
 		if err != nil {
@@ -231,7 +266,6 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 				s.refCnt.Add(1)
 				ref := encodeRefuse(0x22, 0x00, fmt.Sprintf("(DESCRIPTION=(TMP=)(VSNNUM=318767104)(ERR=12514)(ERROR_STACK=(ERROR=(CODE=12514)(EMFI=4)))(MSG=ORA-12514: TNS:listener does not currently know of service '%s'))", svc))
 				_, _ = conn.Write(ref)
-				s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: "Refuse", Summary: fmt.Sprintf("ORA-12514 未知服务 %s", svc), IsError: true})
 				return
 			}
 			s.mu.Lock()
@@ -248,13 +282,10 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 			if ver == 0 {
 				ver = TNSVersion
 			}
-			acc := encodeAccept(ver, sdu, "")
-			_, _ = conn.Write(acc)
-			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: "Accept", Summary: fmt.Sprintf("Accept ver=%d sdu=%d svc=%s", ver, sdu, svc)})
+			_, _ = conn.Write(encodeAccept(ver, sdu, ""))
 
 		case TNSTypeMarker:
 			_, _ = conn.Write(encodeMarker(1, 2))
-			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: "Marker", Summary: "Marker Reset ACK"})
 
 		case TNSTypeData:
 			_, fc, payload, err := decodeData(pkt.Body)
@@ -264,25 +295,37 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 			}
 			switch fc {
 			case TTCFuncPRO:
-				out := encodeData(TNSFlagNormal, TTCFuncPRO, []byte(`{"protocol":6,"server":"ProtoSim-Oracle"}`))
-				_, _ = conn.Write(out)
+				kv := encodeTTCKV([][2]string{{"TTC_PROTO", "6"}, {"SERVER", "ProtoSim-Oracle-BinaryTTC"}})
+				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncPRO, kv))
 			case TTCFuncDTY:
-				out := encodeData(TNSFlagNormal, TTCFuncDTY, []byte(`{"charset":"AL32UTF8","types":"OK"}`))
-				_, _ = conn.Write(out)
-			case TTCFuncAuth:
-				var cred struct {
-					UserName string `json:"userName"`
-					Password string `json:"password"`
+				kv := encodeTTCKV([][2]string{{"CHARSET", "AL32UTF8"}, {"NCHARSET", "AL16UTF16"}, {"DTY", "OK"}})
+				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncDTY, kv))
+
+			case TTCFuncOSessKey:
+				kv, _ := decodeTTCKV(payload)
+				authUser = strings.ToUpper(strings.TrimSpace(kv["AUTH_USER"]))
+				authNonce = newAuthNonce()
+				reply := encodeTTCKV([][2]string{{"AUTH_SESSKEY_NONCE", authNonce}, {"AUTH_ALG", "HMAC-SHA256"}})
+				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncOSessKey, reply))
+
+			case TTCFuncOAuth:
+				kv, _ := decodeTTCKV(payload)
+				uName := strings.ToUpper(strings.TrimSpace(kv["AUTH_USER"]))
+				if uName == "" {
+					uName = authUser
 				}
-				_ = json.Unmarshal(payload, &cred)
+				proof := kv["AUTH_PASSWORD"]
 				s.mu.RLock()
-				u, ok := s.users[strings.ToUpper(strings.TrimSpace(cred.UserName))]
+				u, ok := s.users[uName]
 				s.mu.RUnlock()
-				if !ok || u.Password != cred.Password {
+				exp := ""
+				if ok && authNonce != "" {
+					exp = computeAuthProof(uName, u.Password, authNonce)
+				}
+				if !ok || authNonce == "" || !strings.EqualFold(exp, proof) {
 					s.errCnt.Add(1)
-					res, _ := json.Marshal(map[string]any{"ok": false, "error": "ORA-01017: invalid username/password; logon denied"})
-					_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncAuth, res))
-					s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: "AUTH-ERR", Summary: "ORA-01017 认证失败", IsError: true})
+					reply := encodeTTCKV([][2]string{{"STATUS", "ERR"}, {"ERROR", "ORA-01017: invalid username/password; logon denied"}})
+					_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncOAuth, reply))
 					continue
 				}
 				authed = true
@@ -291,29 +334,74 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 					ss.UserName = u.UserName
 					ss.State = "Authenticated"
 				}
+				txTables = cloneTables(s.tables)
 				s.mu.Unlock()
 				s.host.Emit("oracle:sessions", s.ListSessions())
-				res, _ := json.Marshal(map[string]any{"ok": true, "role": u.Role})
-				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncAuth, res))
+				reply := encodeTTCKV([][2]string{{"STATUS", "OK"}, {"ROLE", u.Role}})
+				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncOAuth, reply))
 
-			case TTCFuncSQL:
+			case TTCFuncOPing:
+				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncOPing, []byte{TTCRetOK}))
+
+			case TTCFuncOCommit:
+				if authed && txTables != nil {
+					s.mu.Lock()
+					s.tables = cloneTables(txTables)
+					s.mu.Unlock()
+					s.host.Emit("oracle:rows", s.ListRows())
+				}
+				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncOCommit, encodeBinarySQLResult(SQLResult{})))
+
+			case TTCFuncORollbk:
+				if authed {
+					s.mu.RLock()
+					txTables = cloneTables(s.tables)
+					s.mu.RUnlock()
+				}
+				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncORollbk, encodeBinarySQLResult(SQLResult{})))
+
+			case TTCFuncSQL, TTCFuncOAll8:
 				s.qryCnt.Add(1)
 				if !authed {
 					s.errCnt.Add(1)
-					res, _ := json.Marshal(SQLResult{Error: "ORA-01012: not logged on"})
-					_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncSQL, res))
+					_, _ = conn.Write(encodeData(TNSFlagNormal, fc, encodeBinarySQLResult(SQLResult{Error: "ORA-01012: not logged on"})))
 					continue
 				}
-				qres := s.execSimSQL(string(payload))
+				sqlText := string(payload)
+				if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(sqlText)), "COMMIT") {
+					s.mu.Lock()
+					s.tables = cloneTables(txTables)
+					s.mu.Unlock()
+					s.host.Emit("oracle:rows", s.ListRows())
+					_, _ = conn.Write(encodeData(TNSFlagNormal, fc, encodeBinarySQLResult(SQLResult{})))
+					continue
+				}
+				if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(sqlText)), "ROLLBACK") {
+					s.mu.RLock()
+					txTables = cloneTables(s.tables)
+					s.mu.RUnlock()
+					_, _ = conn.Write(encodeData(TNSFlagNormal, fc, encodeBinarySQLResult(SQLResult{})))
+					continue
+				}
+				s.mu.RLock()
+				banner := s.cfg.Banner
+				s.mu.RUnlock()
+				qres := execOnTables(txTables, banner, sqlText)
 				if qres.Error != "" {
 					s.errCnt.Add(1)
 				}
-				res, _ := json.Marshal(qres)
-				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncSQL, res))
-				s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: "SQL", Summary: fmt.Sprintf("SQL rows=%d affected=%d err=%s", len(qres.Rows), qres.RowsAffected, qres.Error), IsError: qres.Error != ""})
+				// Auto-commit DDL (CREATE/DROP) so table catalog stays visible across sessions.
+				up := strings.ToUpper(strings.TrimSpace(sqlText))
+				if qres.Error == "" && (strings.HasPrefix(up, "CREATE ") || strings.HasPrefix(up, "DROP ")) {
+					s.mu.Lock()
+					s.tables = cloneTables(txTables)
+					s.mu.Unlock()
+					s.host.Emit("oracle:rows", s.ListRows())
+				}
+				_, _ = conn.Write(encodeData(TNSFlagNormal, fc, encodeBinarySQLResult(qres)))
 
 			case TTCFuncLogoff:
-				_, _ = conn.Write(encodeData(TNSFlagEOF, TTCFuncLogoff, []byte(`{"ok":true}`)))
+				_, _ = conn.Write(encodeData(TNSFlagEOF, TTCFuncLogoff, []byte{TTCRetOK}))
 				return
 			}
 		}
@@ -332,94 +420,4 @@ func (s *Server) matchService(svc string) bool {
 		}
 	}
 	return false
-}
-
-var (
-	reSelectWhere = regexp.MustCompile(`(?is)^SELECT\s+.+\s+FROM\s+([A-Z0-9_\$]+)(?:\s+WHERE\s+ID\s*=\s*(\d+))?$`)
-	reInsertSim   = regexp.MustCompile(`(?is)^INSERT\s+INTO\s+SIM_TABLE\s*(?:\([^)]+\))?\s*VALUES\s*\(\s*(\d+)\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*\)$`)
-	reUpdateSim   = regexp.MustCompile(`(?is)^UPDATE\s+SIM_TABLE\s+SET\s+VAL\s*=\s*'([^']*)'\s+WHERE\s+ID\s*=\s*(\d+)$`)
-	reDeleteSim   = regexp.MustCompile(`(?is)^DELETE\s+FROM\s+SIM_TABLE\s+WHERE\s+ID\s*=\s*(\d+)$`)
-)
-
-func (s *Server) execSimSQL(sqlText string) SQLResult {
-	q := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sqlText), ";"))
-	if q == "" {
-		return SQLResult{Error: "ORA-00900: invalid SQL statement"}
-	}
-	if m := reSelectWhere.FindStringSubmatch(q); m != nil {
-		tbl := strings.ToUpper(m[1])
-		switch tbl {
-		case "DUAL":
-			if strings.Contains(strings.ToUpper(q), "SYSDATE") {
-				return SQLResult{Columns: []string{"SYSDATE"}, Rows: [][]string{{time.Now().Format("2006-01-02 15:04:05")}}}
-			}
-			return SQLResult{Columns: []string{"DUMMY"}, Rows: [][]string{{"1"}}}
-		case "V$VERSION":
-			s.mu.RLock()
-			b := s.cfg.Banner
-			s.mu.RUnlock()
-			return SQLResult{Columns: []string{"BANNER"}, Rows: [][]string{{b}}}
-		case "SIM_TABLE":
-			filterID := -1
-			if m[2] != "" {
-				filterID, _ = strconv.Atoi(m[2])
-			}
-			s.mu.RLock()
-			var out [][]string
-			for _, r := range s.rows {
-				if filterID >= 0 && r.ID != filterID {
-					continue
-				}
-				out = append(out, []string{strconv.Itoa(r.ID), r.Name, r.Val})
-			}
-			s.mu.RUnlock()
-			return SQLResult{Columns: []string{"ID", "NAME", "VAL"}, Rows: out}
-		default:
-			return SQLResult{Error: fmt.Sprintf("ORA-00942: table or view does not exist (%s)", tbl)}
-		}
-	}
-	if m := reInsertSim.FindStringSubmatch(q); m != nil {
-		id, _ := strconv.Atoi(m[1])
-		s.mu.Lock()
-		s.rows = append(s.rows, SimRow{ID: id, Name: m[2], Val: m[3]})
-		s.mu.Unlock()
-		s.host.Emit("oracle:rows", s.ListRows())
-		return SQLResult{RowsAffected: 1}
-	}
-	if m := reUpdateSim.FindStringSubmatch(q); m != nil {
-		id, _ := strconv.Atoi(m[2])
-		n := 0
-		s.mu.Lock()
-		for i := range s.rows {
-			if s.rows[i].ID == id {
-				s.rows[i].Val = m[1]
-				n++
-			}
-		}
-		s.mu.Unlock()
-		if n > 0 {
-			s.host.Emit("oracle:rows", s.ListRows())
-		}
-		return SQLResult{RowsAffected: n}
-	}
-	if m := reDeleteSim.FindStringSubmatch(q); m != nil {
-		id, _ := strconv.Atoi(m[1])
-		n := 0
-		s.mu.Lock()
-		kept := s.rows[:0]
-		for _, r := range s.rows {
-			if r.ID == id {
-				n++
-				continue
-			}
-			kept = append(kept, r)
-		}
-		s.rows = kept
-		s.mu.Unlock()
-		if n > 0 {
-			s.host.Emit("oracle:rows", s.ListRows())
-		}
-		return SQLResult{RowsAffected: n}
-	}
-	return SQLResult{Error: "ORA-00900: invalid SQL statement (支持 DUAL / V$VERSION / SIM_TABLE 的 SELECT/INSERT/UPDATE/DELETE)"}
 }
