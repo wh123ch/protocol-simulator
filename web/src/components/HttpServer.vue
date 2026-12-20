@@ -52,11 +52,11 @@ function applyServerConfig(c) {
   config.routes = Array.isArray(c.routes) ? c.routes.map((r) => ({ ...r, headers: Array.isArray(r.headers) ? r.headers.map((h) => ({ ...h })) : [] })) : []
 }
 
-async function loadSnapshot() {
+async function loadSnapshot(includeConfig = false) {
   try {
     const snap = await invoke('get_snapshot')
     if (!snap) return
-    if (snap.config) applyServerConfig(snap.config)
+    if (includeConfig && snap.config) applyServerConfig(snap.config)
     configPath.value = snap.configPath || snap.defaultConfigPath || ''
     listenAddr.value = snap.listenAddr || ''
     conns.value = Array.isArray(snap.conns) ? snap.conns : []
@@ -75,7 +75,7 @@ async function onSaveConfig() {
   try {
     await invoke('update_config', buildConfigPayload())
     ElMessage.success('配置已保存至 http-server.json')
-    await loadSnapshot()
+    await loadSnapshot(true)
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -131,10 +131,10 @@ function removeRoute(i) {
 const unsubs = []
 let timer = null
 onMounted(async () => {
-  await loadSnapshot()
+  await loadSnapshot(true)
   unsubs.push(onEvent('http:conns', (l) => { if (Array.isArray(l)) conns.value = l }))
   unsubs.push(onEvent('http:items', (l) => { if (Array.isArray(l)) items.value = l }))
-  timer = setInterval(loadSnapshot, 2000)
+  timer = setInterval(() => loadSnapshot(false), 2000)
 })
 onBeforeUnmount(() => {
   unsubs.forEach((u) => u?.())
@@ -157,7 +157,7 @@ onBeforeUnmount(() => {
           <span class="muted">监听：<span class="mono">{{ listenAddr || `${config.host}:${config.port}` }}</span></span>
           <el-tag size="small" type="info">内置: /health /echo /chunked /redirect /status/:code /delay/:ms /api/items</el-tag>
         </div>
-        <el-button size="small" :icon="Refresh" @click="loadSnapshot">刷新</el-button>
+        <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button>
       </div>
 
       <div class="table-scroll">
@@ -176,7 +176,7 @@ onBeforeUnmount(() => {
     <el-tab-pane label="REST 资源 (/api/items)" name="items">
       <div class="toolbar">
         <span class="muted">支持 GET/HEAD/POST/PUT/PATCH/DELETE/OPTIONS 及 ETag + If-None-Match (304)</span>
-        <el-button size="small" :icon="Refresh" @click="loadSnapshot">刷新</el-button>
+        <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button>
       </div>
       <div class="table-scroll">
         <el-table :data="items" border stripe size="small" height="100%">

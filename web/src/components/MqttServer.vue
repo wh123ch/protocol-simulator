@@ -60,11 +60,11 @@ function applyServerConfig(c) {
   config.users = Array.isArray(c.users) ? c.users.map((u) => ({ ...u })) : []
 }
 
-async function loadSnapshot() {
+async function loadSnapshot(includeConfig = false) {
   try {
     const snap = await invoke('get_snapshot')
     if (!snap) return
-    if (snap.config) applyServerConfig(snap.config)
+    if (includeConfig && snap.config) applyServerConfig(snap.config)
     configPath.value = snap.configPath || snap.defaultConfigPath || ''
     listenAddr.value = snap.listenAddr || ''
     clients.value = Array.isArray(snap.clients) ? snap.clients : []
@@ -110,7 +110,7 @@ async function onSaveConfig() {
   try {
     await invoke('update_config', buildConfigPayload())
     ElMessage.success('配置已保存至 mqtt-server.json')
-    await loadSnapshot()
+    await loadSnapshot(true)
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -160,11 +160,11 @@ function removeUser(i) {
 const unsubs = []
 let timer = null
 onMounted(async () => {
-  await loadSnapshot()
+  await loadSnapshot(true)
   unsubs.push(onEvent('mqtt:clients', (l) => { if (Array.isArray(l)) clients.value = l }))
   unsubs.push(onEvent('mqtt:subs', (l) => { if (Array.isArray(l)) subs.value = l }))
   unsubs.push(onEvent('mqtt:retained', (l) => { if (Array.isArray(l)) retained.value = l }))
-  timer = setInterval(loadSnapshot, 2000)
+  timer = setInterval(() => loadSnapshot(false), 2000)
 })
 onBeforeUnmount(() => {
   unsubs.forEach((u) => u?.())
@@ -195,7 +195,7 @@ onBeforeUnmount(() => {
           <el-checkbox v-model="pubRetain" size="small">Retain</el-checkbox>
           <el-button size="small" type="primary" @click="onBrokerPublish">Broker 下发</el-button>
         </div>
-        <el-button size="small" :icon="Refresh" @click="loadSnapshot">刷新</el-button>
+        <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button>
       </div>
 
       <div class="table-scroll">

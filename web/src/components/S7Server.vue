@@ -76,11 +76,11 @@ function applyServerConfig(c) {
   config.dataBlocks = Array.isArray(c.dataBlocks) ? c.dataBlocks.map((d) => ({ ...d })) : []
 }
 
-async function loadSnapshot() {
+async function loadSnapshot(includeConfig = false) {
   try {
     const snap = await invoke('get_snapshot')
     if (!snap) return
-    if (snap.config) applyServerConfig(snap.config)
+    if (includeConfig && snap.config) applyServerConfig(snap.config)
     configPath.value = snap.configPath || snap.defaultConfigPath || ''
     listenAddr.value = snap.listenAddr || ''
     cpuState.value = snap.cpuState || 'RUN'
@@ -143,7 +143,7 @@ async function onSaveConfig() {
   try {
     await invoke('update_config', buildConfigPayload())
     ElMessage.success('配置已保存至 s7-server.json')
-    await loadSnapshot()
+    await loadSnapshot(true)
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -205,12 +205,12 @@ function removeDB(idx) {
 const unsubs = []
 let timer = null
 onMounted(async () => {
-  await loadSnapshot()
+  await loadSnapshot(true)
   await loadMemory()
   unsubs.push(onEvent('s7:conns', (list) => { conns.value = Array.isArray(list) ? list : [] }))
   unsubs.push(onEvent('s7:state', (st) => { if (st?.cpuState) cpuState.value = st.cpuState }))
   unsubs.push(onEvent('s7:memory', () => { if (tab.value === 'memory') loadMemory() }))
-  timer = setInterval(loadSnapshot, 2000)
+  timer = setInterval(() => loadSnapshot(false), 2000)
 })
 onBeforeUnmount(() => {
   unsubs.forEach((u) => u?.())
@@ -249,7 +249,7 @@ onBeforeUnmount(() => {
         <div class="toolbar-group">
           <el-button size="small" type="success" :disabled="cpuState === 'RUN'" @click="onToggleCPU('RUN')">切至 RUN</el-button>
           <el-button size="small" type="warning" :disabled="cpuState === 'STOP'" @click="onToggleCPU('STOP')">切至 STOP</el-button>
-          <el-button size="small" :icon="Refresh" @click="loadSnapshot">刷新</el-button>
+          <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button>
         </div>
       </div>
 
