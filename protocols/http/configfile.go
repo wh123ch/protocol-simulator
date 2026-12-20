@@ -38,6 +38,9 @@ type ServerConfig struct {
 	MaxConnections   int         `json:"maxConnections"`
 	IdleTimeoutSec   int         `json:"idleTimeoutSec"`
 	MaxBodyBytes     int         `json:"maxBodyBytes"`
+	FileStoreDir     string      `json:"fileStoreDir"`
+	AllowFileUpload  bool        `json:"allowFileUpload"`
+	AllowFileDelete  bool        `json:"allowFileDelete"`
 	KeepAliveEnabled bool        `json:"keepAliveEnabled"`
 	StrictHostHeader bool        `json:"strictHostHeader"`
 	EnableCORS       bool        `json:"enableCors"`
@@ -57,7 +60,10 @@ func DefaultServerConfig() ServerConfig {
 		ServerName:       "ProtoSim-HTTP/1.1",
 		MaxConnections:   64,
 		IdleTimeoutSec:   60,
-		MaxBodyBytes:     1048576,
+		MaxBodyBytes:     16777216,
+		FileStoreDir:     "http-files",
+		AllowFileUpload:  true,
+		AllowFileDelete:  true,
 		KeepAliveEnabled: true,
 		StrictHostHeader: true,
 		EnableCORS:       true,
@@ -98,7 +104,10 @@ func (c *ServerConfig) normalize() {
 		c.IdleTimeoutSec = 60
 	}
 	if c.MaxBodyBytes < 64 {
-		c.MaxBodyBytes = 1048576
+		c.MaxBodyBytes = 16777216
+	}
+	if strings.TrimSpace(c.FileStoreDir) == "" {
+		c.FileStoreDir = "http-files"
 	}
 	if c.Routes == nil {
 		c.Routes = []MockRoute{}

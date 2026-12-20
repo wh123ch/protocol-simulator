@@ -502,7 +502,7 @@ func ReadResponse(br *bufio.Reader, reqMethod string) (HTTPResponse, error) {
 			return resp, ferr
 		}
 		if isChunked {
-			body, trailers, csz, braw, rerr := readChunkedBody(br, 16*1024*1024)
+			body, trailers, csz, braw, rerr := readChunkedBody(br, 64*1024*1024)
 			resp.Body = body
 			resp.Trailers = trailers
 			resp.Chunked = true
@@ -523,7 +523,7 @@ func ReadResponse(br *bufio.Reader, reqMethod string) (HTTPResponse, error) {
 			return resp, nil
 		}
 		// Fallback: read until EOF (connection close delimited).
-		rest, rerr := io.ReadAll(io.LimitReader(br, 4*1024*1024))
+		rest, rerr := io.ReadAll(io.LimitReader(br, 64*1024*1024))
 		resp.Body = rest
 		resp.RawWire = append(resp.RawWire, rest...)
 		return resp, rerr
@@ -592,9 +592,11 @@ func BuildResponseBytes(version string, statusCode int, headers []HeaderKV, body
 			buf.WriteString("Transfer-Encoding: chunked\r\n")
 		}
 		buf.WriteString("\r\n")
-		// Emit multiple chunks when body > 16 bytes to showcase chunked encoding clearly.
+		// Emit larger chunks for big file transfers so chunk overhead stays reasonable.
 		chunkSize := 32
-		if len(body) <= 32 && len(body) > 8 {
+		if len(body) > 1024 {
+			chunkSize = 16384
+		} else if len(body) <= 32 && len(body) > 8 {
 			chunkSize = len(body) / 2
 		}
 		for i := 0; i < len(body); i += chunkSize {

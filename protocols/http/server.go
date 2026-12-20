@@ -488,7 +488,7 @@ func (s *Server) dispatch(cfg ServerConfig, req HTTPRequest) (int, []HeaderKV, [
 			"rfc":     "RFC 9110 / 9112",
 			"version": req.Version,
 			"time":    time.Now().Format(time.RFC3339),
-			"routes":  []string{"/", "/health", "/echo", "/chunked", "/redirect?to=/health&code=302", "/status/<code>", "/delay/<ms>", "/api/items"},
+			"routes":  []string{"/", "/health", "/echo", "/chunked", "/redirect?to=/health&code=302", "/status/<code>", "/delay/<ms>", "/api/items", "/files"},
 		})
 		return 200, []HeaderKV{{Key: "Content-Type", Value: "application/json; charset=utf-8"}}, b, false
 
@@ -549,6 +549,18 @@ func (s *Server) dispatch(cfg ServerConfig, req HTTPRequest) (int, []HeaderKV, [
 		case <-s.stopCh:
 		}
 		return 200, []HeaderKV{{Key: "Content-Type", Value: "application/json"}}, []byte(fmt.Sprintf(`{"delayedMs":%d}`, ms)), false
+
+	case req.Path == "/files" || req.Path == "/files/":
+		return s.handleFilesCollection(cfg, req)
+
+	case strings.HasPrefix(req.Path, "/files/"):
+		// Use raw Target path slice so percent-encoded filenames (e.g. Chinese/spaces) stay intact before PathUnescape.
+		rawTargetPath := req.Target
+		if q := strings.IndexByte(rawTargetPath, '?'); q >= 0 {
+			rawTargetPath = rawTargetPath[:q]
+		}
+		relRaw := strings.TrimPrefix(rawTargetPath, "/files/")
+		return s.handleSingleFile(cfg, req, relRaw)
 
 	case req.Path == "/api/items":
 		return s.handleItemsCollection(cfg, req)

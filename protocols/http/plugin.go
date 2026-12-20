@@ -56,6 +56,9 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 			defPath := filepath.Join(cfgDir, ServerConfigFileName)
 			si.defaultConfigPath = defPath
 			si.configPath = defPath
+			defCfg := si.server.GetConfig()
+			defCfg.FileStoreDir = filepath.Join(cfgDir, "http-files")
+			si.server.ApplyConfig(defCfg)
 			if _, err := os.Stat(defPath); errors.Is(err, os.ErrNotExist) {
 				if werr := si.persistConfig(); werr != nil {
 					host.Log(core.FrameLog{
@@ -78,6 +81,9 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 						IsError:   true,
 					})
 				} else {
+					if !filepath.IsAbs(fc.Server.FileStoreDir) {
+						fc.Server.FileStoreDir = filepath.Join(cfgDir, fc.Server.FileStoreDir)
+					}
 					si.applyFileConfig(fc)
 					host.Log(core.FrameLog{
 						Direction: core.DirSYS,
@@ -148,6 +154,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		cfgPath := si.configPath
 		defPath := si.defaultConfigPath
 		si.cfgMu.RUnlock()
+		files, _ := si.server.ListFiles()
 		return map[string]any{
 			"config":            si.server.GetConfig(),
 			"configPath":        cfgPath,
@@ -155,6 +162,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			"listenAddr":        si.server.ListenAddr(),
 			"conns":             si.server.ListConns(),
 			"items":             si.server.ListItems(),
+			"files":             files,
 			"stats":             si.server.Stats(),
 		}, nil
 
@@ -230,6 +238,44 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		si.server.DisconnectConn(p.ID)
 		return map[string]any{"ok": true}, nil
 
+	case "list_files":
+		return si.server.ListFiles()
+
+	case "delete_file":
+		var p struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := si.server.DeleteLocalFile(p.Name); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+
+	case "import_local_file":
+		var p struct {
+			Path string `json:"path"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return si.server.ImportLocalFile(p.Path)
+
+	case "export_local_file":
+		var p struct {
+			Name     string `json:"name"`
+			SavePath string `json:"savePath"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		n, err := si.server.ExportLocalFile(p.Name, p.SavePath)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "bytes": n, "savePath": p.SavePath}, nil
+
 	default:
 		return nil, fmt.Errorf("未知的 HTTP 服务端指令: %s", method)
 	}
@@ -287,6 +333,32 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 			return nil, err
 		}
 		return ci.client.SetPolls(tasks), nil
+
+	case "list_remote_files":
+		return ci.client.ListRemoteFiles()
+
+	case "download_file":
+		var p DownloadFileInput
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.DownloadFile(p)
+
+	case "upload_file":
+		var p UploadFileInput
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.UploadFile(p)
+
+	case "delete_remote_file":
+		var p struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.DeleteRemoteFile(p.Name)
 
 	default:
 		return nil, fmt.Errorf("未知的 HTTP 客户端指令: %s", method)

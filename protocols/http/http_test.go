@@ -2,6 +2,7 @@ package http
 
 import (
 	"bufio"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -183,4 +184,130 @@ func TestHTTPRFC9110And9112Compliance(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatalf("expected HTTP auto-reconnect, got state=%s err=%s", cli.Status().State, cli.Status().LastError)
+}
+
+func TestHTTPFileUploadAndDownloadRFC(t *testing.T) {
+	storeDir := t.TempDir()
+	localDir := t.TempDir()
+
+	// Path traversal must be rejected.
+	if _, _, err := resolveSafeFilePath(storeDir, "../secret.txt"); err == nil {
+		t.Fatalf("expected traversal rejected")
+	}
+	if _, _, err := resolveSafeFilePath(storeDir, "%2e%2e%2fsecret.txt"); err == nil {
+		t.Fatalf("expected percent-encoded traversal rejected")
+	}
+
+	srv := NewServer(&testHost{})
+	scfg := DefaultServerConfig()
+	scfg.Host = "127.0.0.1"
+	scfg.Port = 0
+	scfg.FileStoreDir = storeDir
+	if err := srv.Start(scfg); err != nil {
+		t.Fatalf("server start: %v", err)
+	}
+	defer func() { _ = srv.Stop() }()
+	host, port := splitHostPort(t, srv.ListenAddr())
+
+	cli := NewClient(&testHost{})
+	ccfg := DefaultClientConfig()
+	ccfg.Host = host
+	ccfg.Port = port
+	if err := cli.Start(ccfg); err != nil {
+		t.Fatalf("client start: %v", err)
+	}
+	defer func() { _ = cli.Stop() }()
+
+	// 1. Auto-seeded listing.
+	files, err := cli.ListRemoteFiles()
+	if err != nil || len(files) < 2 {
+		t.Fatalf("expected >=2 seeded files, got %+v err=%v", files, err)
+	}
+
+	// 2. PUT binary upload with Chinese filename + chunked + Expect: 100-continue.
+	binContent := []byte("0123456789ABCDEF-BINARY-\x00\x01\x02\xFF-END")
+	srcPath := filepath.Join(localDir, "src.bin")
+	if err := os.WriteFile(srcPath, binContent, 0o644); err != nil {
+		t.Fatalf("write src: %v", err)
+	}
+	upRes, err := cli.UploadFile(UploadFileInput{
+		LocalPath:      srcPath,
+		RemoteName:     "测试文件.bin",
+		Mode:           "put",
+		SendChunked:    true,
+		ExpectContinue: true,
+	})
+	if err != nil || upRes.StatusCode != 201 || !upRes.Got100 {
+		t.Fatalf("PUT upload failed: %+v err=%v", upRes, err)
+	}
+
+	// 3. Full download verifying exact bytes & RFC 6266 filename*.
+	dlPath := filepath.Join(localDir, "full.bin")
+	files, _ = cli.ListRemoteFiles()
+	var remoteURL string
+	for _, f := range files {
+		if f.Name == "测试文件.bin" {
+			remoteURL = f.DownloadURL
+		}
+	}
+	if remoteURL == "" {
+		t.Fatalf("uploaded Chinese file not found in list: %+v", files)
+	}
+	dlRes, err := cli.DownloadFile(DownloadFileInput{Target: remoteURL, SavePath: dlPath})
+	if err != nil || dlRes.StatusCode != 200 || dlRes.Filename != "测试文件.bin" {
+		t.Fatalf("full download failed: %+v err=%v", dlRes, err)
+	}
+	got, _ := os.ReadFile(dlPath)
+	if string(got) != string(binContent) {
+		t.Fatalf("downloaded bytes mismatch: %q vs %q", got, binContent)
+	}
+
+	// 4. Range 206 Partial Content + suffix range + 416 + If-Range mismatch -> 200.
+	p1 := filepath.Join(localDir, "part.bin")
+	r206, err := cli.DownloadFile(DownloadFileInput{Target: remoteURL, SavePath: p1, RangeHeader: "bytes=0-9"})
+	if err != nil || r206.StatusCode != 206 || r206.ContentRange != fmt.Sprintf("bytes 0-9/%d", len(binContent)) {
+		t.Fatalf("expected 206 bytes 0-9/%d, got %+v err=%v", len(binContent), r206, err)
+	}
+	// Resume from the 10-byte partial file!
+	rRes, err := cli.DownloadFile(DownloadFileInput{Target: remoteURL, SavePath: p1, Resume: true})
+	if err != nil || rRes.StatusCode != 206 || !rRes.Resumed {
+		t.Fatalf("resume failed: %+v err=%v", rRes, err)
+	}
+	resumedBytes, _ := os.ReadFile(p1)
+	if string(resumedBytes) != string(binContent) {
+		t.Fatalf("resumed bytes mismatch: len=%d want=%d", len(resumedBytes), len(binContent))
+	}
+	// Out of range -> 416.
+	if r416, err := cli.DownloadFile(DownloadFileInput{Target: remoteURL, RangeHeader: "bytes=9999-"}); err == nil || r416.StatusCode != 416 || r416.ContentRange != fmt.Sprintf("bytes */%d", len(binContent)) {
+		t.Fatalf("expected 416 bytes */%d, got %+v err=%v", len(binContent), r416, err)
+	}
+	// If-Range mismatch -> full 200.
+	rFull, err := cli.DownloadFile(DownloadFileInput{Target: remoteURL, RangeHeader: "bytes=0-4", IfRange: `"stale-etag"`})
+	if err != nil || rFull.StatusCode != 200 || rFull.BytesWritten != int64(len(binContent)) {
+		t.Fatalf("expected 200 on If-Range mismatch, got %+v err=%v", rFull, err)
+	}
+
+	// 5. Chunked download.
+	rCh, err := cli.DownloadFile(DownloadFileInput{Target: remoteURL, UseChunked: true})
+	if err != nil || rCh.StatusCode != 200 || !rCh.Chunked || rCh.BytesWritten != int64(len(binContent)) {
+		t.Fatalf("chunked download failed: %+v err=%v", rCh, err)
+	}
+
+	// 6. multipart/form-data upload (RFC 7578).
+	mpRes, err := cli.UploadFile(UploadFileInput{
+		LocalPath:  srcPath,
+		RemoteName: "multi.bin",
+		Mode:       "multipart",
+	})
+	if err != nil || mpRes.StatusCode != 201 {
+		t.Fatalf("multipart upload failed: %+v err=%v", mpRes, err)
+	}
+
+	// 7. Delete remote file -> 204, subsequent GET -> 404.
+	if _, err := cli.DeleteRemoteFile("multi.bin"); err != nil {
+		t.Fatalf("delete remote failed: %v", err)
+	}
+	if _, err := cli.DownloadFile(DownloadFileInput{Target: "/files/multi.bin"}); err == nil {
+		t.Fatalf("expected 404 after delete")
+	}
 }

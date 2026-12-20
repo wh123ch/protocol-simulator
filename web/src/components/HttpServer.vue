@@ -2,7 +2,7 @@
 import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Upload, Download, Plus, Delete } from '@element-plus/icons-vue'
-import { invoke, onEvent, saveTextFile, openTextFile, formatError } from '../api'
+import { invoke, onEvent, saveTextFile, openTextFile, pickOpenFile, pickSaveFile, formatError } from '../api'
 
 defineProps({
   running: Boolean,
@@ -13,6 +13,7 @@ const configPath = ref('')
 const listenAddr = ref('')
 const conns = ref([])
 const items = ref([])
+const files = ref([])
 const stats = reactive({
   activeConns: 0,
   totalConns: 0,
@@ -30,7 +31,10 @@ const config = reactive({
   serverName: 'ProtoSim-HTTP/1.1',
   maxConnections: 64,
   idleTimeoutSec: 60,
-  maxBodyBytes: 1048576,
+  maxBodyBytes: 16777216,
+  fileStoreDir: 'http-files',
+  allowFileUpload: true,
+  allowFileDelete: true,
   keepAliveEnabled: true,
   strictHostHeader: true,
   enableCors: true,
@@ -61,10 +65,52 @@ async function loadSnapshot(includeConfig = false) {
     listenAddr.value = snap.listenAddr || ''
     conns.value = Array.isArray(snap.conns) ? snap.conns : []
     items.value = Array.isArray(snap.items) ? snap.items : []
+    files.value = Array.isArray(snap.files) ? snap.files : []
     if (snap.stats) Object.assign(stats, snap.stats)
   } catch (e) {
     ElMessage.error(`加载 HTTP 状态失败: ${formatError(e)}`)
   }
+}
+
+function formatBytes(n) {
+  const v = Number(n || 0)
+  if (v < 1024) return `${v} B`
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`
+  return `${(v / 1024 / 1024).toFixed(2)} MB`
+}
+
+async function refreshFiles() {
+  try {
+    const list = await invoke('list_files')
+    files.value = Array.isArray(list) ? list : []
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+
+async function onImportFile() {
+  try {
+    const p = await pickOpenFile('选择要放入 HTTP 文件目录的文件', '*')
+    if (!p) return
+    const info = await invoke('import_local_file', { path: p })
+    ElMessage.success(`已导入 ${info.name}`)
+    await refreshFiles()
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+
+async function onExportFile(row) {
+  try {
+    const p = await pickSaveFile(row.name, '*')
+    if (!p) return
+    const res = await invoke('export_local_file', { name: row.name, savePath: p })
+    ElMessage.success(`已导出 ${formatBytes(res.bytes)} 至 ${res.savePath}`)
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+
+async function onDeleteServerFile(row) {
+  try {
+    await invoke('delete_file', { name: row.name })
+    ElMessage.success(`已删除 ${row.name}`)
+    await refreshFiles()
+  } catch (e) { ElMessage.error(formatError(e)) }
 }
 
 async function onDisconnect(id) {
@@ -134,6 +180,7 @@ onMounted(async () => {
   await loadSnapshot(true)
   unsubs.push(onEvent('http:conns', (l) => { if (Array.isArray(l)) conns.value = l }))
   unsubs.push(onEvent('http:items', (l) => { if (Array.isArray(l)) items.value = l }))
+  unsubs.push(onEvent('http:files', (l) => { if (Array.isArray(l)) files.value = l }))
   timer = setInterval(() => loadSnapshot(false), 2000)
 })
 onBeforeUnmount(() => {
@@ -155,7 +202,7 @@ onBeforeUnmount(() => {
       <div class="toolbar">
         <div class="toolbar-group">
           <span class="muted">监听：<span class="mono">{{ listenAddr || `${config.host}:${config.port}` }}</span></span>
-          <el-tag size="small" type="info">内置: /health /echo /chunked /redirect /status/:code /delay/:ms /api/items</el-tag>
+          <el-tag size="small" type="info">内置: /health /echo /chunked /redirect /status/:code /delay/:ms /api/items /files</el-tag>
         </div>
         <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button>
       </div>
@@ -169,6 +216,31 @@ onBeforeUnmount(() => {
           <el-table-column prop="connectedAt" label="接入时间" width="95" class-name="mono" />
           <el-table-column prop="lastActiveAt" label="最近活跃" width="95" class-name="mono" />
           <el-table-column label="操作" width="70" fixed="right"><template #default="{ row }"><el-button size="small" type="danger" link @click="onDisconnect(row.id)">断开</el-button></template></el-table-column>
+        </el-table>
+      </div>
+    </el-tab-pane>
+
+    <el-tab-pane label="文件服务 (/files)" name="files">
+      <div class="toolbar">
+        <span class="muted">目录：<span class="mono">{{ config.fileStoreDir || 'http-files' }}</span>（支持 Range 206/416、ETag/304、Content-Disposition、PUT 与 multipart 上传）</span>
+        <div class="toolbar-group">
+          <el-button size="small" :icon="Upload" @click="onImportFile">导入文件</el-button>
+          <el-button size="small" :icon="Refresh" @click="refreshFiles">刷新</el-button>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <el-table :data="files" border stripe size="small" height="100%" empty-text="文件目录为空">
+          <el-table-column prop="name" label="文件名" min-width="180" class-name="mono" />
+          <el-table-column label="大小" width="100" class-name="mono"><template #default="{ row }">{{ formatBytes(row.size) }}</template></el-table-column>
+          <el-table-column prop="contentType" label="Content-Type" width="190" class-name="mono" />
+          <el-table-column prop="etag" label="ETag" width="160" class-name="mono" />
+          <el-table-column prop="downloadUrl" label="下载路径" min-width="170" class-name="mono" />
+          <el-table-column label="操作" width="120" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" type="primary" link @click="onExportFile(row)">导出</el-button>
+              <el-button size="small" type="danger" link @click="onDeleteServerFile(row)">删除</el-button>
+            </template>
+          </el-table-column>
         </el-table>
       </div>
     </el-tab-pane>
@@ -230,7 +302,10 @@ onBeforeUnmount(() => {
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width: 140px" /></el-form-item>
           <el-form-item label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="Server 头"><el-input v-model="config.serverName" style="width: 180px" /></el-form-item>
-          <el-form-item label="最大请求体(B)"><el-input-number v-model="config.maxBodyBytes" :min="64" :max="16777216" :step="1024" /></el-form-item>
+          <el-form-item label="最大请求体(B)"><el-input-number v-model="config.maxBodyBytes" :min="64" :max="67108864" :step="1024" /></el-form-item>
+          <el-form-item label="文件目录"><el-input v-model="config.fileStoreDir" style="width: 240px" class="mono" /></el-form-item>
+          <el-form-item label="允许文件上传"><el-switch v-model="config.allowFileUpload" /></el-form-item>
+          <el-form-item label="允许文件删除"><el-switch v-model="config.allowFileDelete" /></el-form-item>
           <el-form-item label="空闲超时(s)"><el-input-number v-model="config.idleTimeoutSec" :min="0" :max="3600" /></el-form-item>
           <el-form-item label="启用 Keep-Alive"><el-switch v-model="config.keepAliveEnabled" /></el-form-item>
           <el-form-item label="严格校验 Host 头"><el-switch v-model="config.strictHostHeader" /></el-form-item>

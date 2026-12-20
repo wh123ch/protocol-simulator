@@ -2,7 +2,7 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Plus, Delete } from '@element-plus/icons-vue'
-import { invoke, onEvent, formatError } from '../api'
+import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
 
 defineProps({
   running: Boolean,
@@ -46,6 +46,20 @@ const resp = ref(null)
 const rawText = ref('POST /echo HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nTransfer-Encoding: chunked\\r\\nContent-Length: 5\\r\\n\\r\\n0\\r\\n\\r\\n')
 const rawResult = ref(null)
 const polls = ref([])
+
+const remoteFiles = ref([])
+const dlTarget = ref('/files/readme.txt')
+const dlRange = ref('')
+const dlIfRange = ref('')
+const dlResume = ref(false)
+const dlChunked = ref(false)
+const dlResult = ref(null)
+const upLocalPath = ref('')
+const upRemoteName = ref('')
+const upMode = ref('put')
+const upChunked = ref(false)
+const upExpect100 = ref(false)
+const upResult = ref(null)
 
 const statusLabel = computed(() => {
   switch (status.state) {
@@ -100,6 +114,81 @@ async function onSend() {
   } catch (e) {
     ElMessage.error(formatError(e))
   }
+}
+
+function formatBytes(n) {
+  const v = Number(n || 0)
+  if (v < 1024) return `${v} B`
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`
+  return `${(v / 1024 / 1024).toFixed(2)} MB`
+}
+
+async function onListRemoteFiles() {
+  if (!requireConnected()) return
+  try {
+    const list = await invoke('list_remote_files')
+    remoteFiles.value = Array.isArray(list) ? list : []
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+
+async function onDownloadFile(row) {
+  if (!requireConnected()) return
+  const target = row?.downloadUrl || dlTarget.value
+  const suggested = row?.name || target.split('/').pop() || 'download.bin'
+  try {
+    const savePath = await pickSaveFile(suggested, '*')
+    if (!savePath) return
+    const res = await invoke('download_file', {
+      target,
+      savePath,
+      rangeHeader: dlRange.value.trim(),
+      ifRange: dlIfRange.value.trim(),
+      resume: dlResume.value,
+      useChunked: dlChunked.value,
+    })
+    dlResult.value = res
+    ElMessage.success(`下载完成: HTTP ${res.statusCode} (${formatBytes(res.bytesWritten)})`)
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+
+async function onPickUploadFile() {
+  try {
+    const p = await pickOpenFile('选择要上传的本地文件', '*')
+    if (!p) return
+    upLocalPath.value = p
+    if (!upRemoteName.value) {
+      upRemoteName.value = p.split(/[\\/]/).pop() || ''
+    }
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+
+async function onUploadFile() {
+  if (!requireConnected()) return
+  if (!upLocalPath.value) {
+    ElMessage.warning('请先选择本地文件')
+    return
+  }
+  try {
+    const res = await invoke('upload_file', {
+      localPath: upLocalPath.value,
+      remoteName: upRemoteName.value.trim(),
+      mode: upMode.value,
+      sendChunked: upChunked.value,
+      expectContinue: upExpect100.value,
+    })
+    upResult.value = res
+    ElMessage.success(`上传成功: HTTP ${res.statusCode} (${formatBytes(res.bytesSent)})`)
+    await onListRemoteFiles()
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+
+async function onDeleteRemoteFile(row) {
+  if (!requireConnected()) return
+  try {
+    await invoke('delete_remote_file', { name: row.name })
+    ElMessage.success(`已删除远端文件 ${row.name}`)
+    await onListRemoteFiles()
+  } catch (e) { ElMessage.error(formatError(e)) }
 }
 
 async function onSendRaw() {
@@ -227,6 +316,76 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
             <div v-for="(h, i) in resp.headers" :key="i"><strong>{{ h.key }}</strong>: {{ h.value }}</div>
           </div>
           <pre class="hex-box" style="margin: 0; white-space: pre-wrap; max-height: 220px; overflow: auto">{{ resp.body || '(空响应体)' }}</pre>
+        </div>
+      </el-tab-pane>
+
+      <el-tab-pane label="文件下载与上传" name="files">
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px">
+          <div class="section-card" style="margin-bottom: 0">
+            <div class="section-title">下载文件 (GET / Range 206 / Chunked)</div>
+            <div style="display: flex; gap: 6px; margin-bottom: 6px">
+              <el-input v-model="dlTarget" size="small" placeholder="/files/readme.txt" class="mono" />
+              <el-button size="small" type="primary" @click="onDownloadFile(null)">下载保存</el-button>
+            </div>
+            <div class="toolbar-group" style="margin-bottom: 6px">
+              <el-input v-model="dlRange" size="small" style="width: 155px" placeholder="Range 如 bytes=0-99" class="mono" />
+              <el-input v-model="dlIfRange" size="small" style="width: 155px" placeholder="If-Range (ETag 可选)" class="mono" />
+            </div>
+            <div class="toolbar-group">
+              <el-checkbox v-model="dlResume" size="small">断点续传(追加)</el-checkbox>
+              <el-checkbox v-model="dlChunked" size="small">请求 Chunked</el-checkbox>
+            </div>
+            <div v-if="dlResult" class="muted mono" style="margin-top: 6px; word-break: break-all">
+              HTTP {{ dlResult.statusCode }} {{ dlResult.reason }} | {{ formatBytes(dlResult.bytesWritten) }} | {{ dlResult.elapsedMs }}ms
+              <span v-if="dlResult.contentRange"> | {{ dlResult.contentRange }}</span>
+              <span v-if="dlResult.filename"> | {{ dlResult.filename }}</span>
+            </div>
+          </div>
+
+          <div class="section-card" style="margin-bottom: 0">
+            <div class="section-title">上传文件 (PUT / multipart / POST)</div>
+            <div style="display: flex; gap: 6px; margin-bottom: 6px">
+              <el-input v-model="upLocalPath" size="small" placeholder="选择本地文件" class="mono" readonly />
+              <el-button size="small" @click="onPickUploadFile">选择文件</el-button>
+            </div>
+            <div class="toolbar-group" style="margin-bottom: 6px">
+              <el-input v-model="upRemoteName" size="small" style="width: 155px" placeholder="远端文件名(可选)" class="mono" />
+              <el-select v-model="upMode" size="small" style="width: 135px">
+                <el-option value="put" label="PUT /files/name" />
+                <el-option value="multipart" label="multipart/form-data" />
+                <el-option value="post_raw" label="POST Raw" />
+              </el-select>
+              <el-button size="small" type="success" @click="onUploadFile">上传</el-button>
+            </div>
+            <div class="toolbar-group">
+              <el-checkbox v-model="upChunked" size="small">Chunked 上传</el-checkbox>
+              <el-checkbox v-model="upExpect100" size="small">Expect: 100-continue</el-checkbox>
+            </div>
+            <div v-if="upResult" class="muted mono" style="margin-top: 6px; word-break: break-all">
+              HTTP {{ upResult.statusCode }} {{ upResult.reason }} | {{ formatBytes(upResult.bytesSent) }} | {{ upResult.elapsedMs }}ms
+              <span v-if="upResult.got100"> | 100-continue</span>
+              <span v-if="upResult.etag"> | {{ upResult.etag }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="toolbar" style="margin-bottom: 6px">
+          <span class="muted">服务端文件列表 (GET /files)</span>
+          <el-button size="small" :icon="Refresh" @click="onListRemoteFiles">拉取列表</el-button>
+        </div>
+        <div class="table-scroll">
+          <el-table :data="remoteFiles" border stripe size="small" height="100%" empty-text="点击“拉取列表”查看服务端文件">
+            <el-table-column prop="name" label="文件名" min-width="170" class-name="mono" />
+            <el-table-column label="大小" width="95" class-name="mono"><template #default="{ row }">{{ formatBytes(row.size) }}</template></el-table-column>
+            <el-table-column prop="contentType" label="Content-Type" width="180" class-name="mono" />
+            <el-table-column prop="etag" label="ETag" width="150" class-name="mono" />
+            <el-table-column label="操作" width="120" fixed="right">
+              <template #default="{ row }">
+                <el-button size="small" type="primary" link @click="onDownloadFile(row)">下载</el-button>
+                <el-button size="small" type="danger" link @click="onDeleteRemoteFile(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
         </div>
       </el-tab-pane>
 
