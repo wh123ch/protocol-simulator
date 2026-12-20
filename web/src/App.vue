@@ -38,6 +38,8 @@ import EnipServer from './components/EnipServer.vue'
 import EnipClient from './components/EnipClient.vue'
 import CoapServer from './components/CoapServer.vue'
 import CoapClient from './components/CoapClient.vue'
+import ProfinetServer from './components/ProfinetServer.vue'
+import ProfinetClient from './components/ProfinetClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -334,6 +336,16 @@ onBeforeUnmount(() => {
         />
         <CoapClient
           v-else-if="state.selected === 'coap' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <ProfinetServer
+          v-else-if="state.selected === 'profinet-io' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <ProfinetClient
+          v-else-if="state.selected === 'profinet-io' && !isServer"
           ref="panelRef"
           :running="state.running"
         />
