@@ -34,6 +34,8 @@ import HttpServer from './components/HttpServer.vue'
 import HttpClient from './components/HttpClient.vue'
 import OpcuaServer from './components/OpcuaServer.vue'
 import OpcuaClient from './components/OpcuaClient.vue'
+import EnipServer from './components/EnipServer.vue'
+import EnipClient from './components/EnipClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -310,6 +312,16 @@ onBeforeUnmount(() => {
         />
         <OpcuaClient
           v-else-if="state.selected === 'opcua' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <EnipServer
+          v-else-if="state.selected === 'enip' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <EnipClient
+          v-else-if="state.selected === 'enip' && !isServer"
           ref="panelRef"
           :running="state.running"
         />

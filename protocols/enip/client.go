@@ -1,0 +1,662 @@
+package enip
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"protosim/core"
+)
+
+type ClientConfig struct {
+	Host                string `json:"host"`
+	Port                int    `json:"port"`
+	ConnectTimeoutMs    int    `json:"connectTimeoutMs"`
+	RequestTimeoutMs    int    `json:"requestTimeoutMs"`
+	AutoReconnect       bool   `json:"autoReconnect"`
+	ReconnectIntervalMs int    `json:"reconnectIntervalMs"`
+}
+
+func DefaultClientConfig() ClientConfig {
+	return ClientConfig{
+		Host:                "127.0.0.1",
+		Port:                DefaultPort,
+		ConnectTimeoutMs:    5000,
+		RequestTimeoutMs:    5000,
+		AutoReconnect:       true,
+		ReconnectIntervalMs: 3000,
+	}
+}
+
+func (c *ClientConfig) normalize() {
+	if strings.TrimSpace(c.Host) == "" {
+		c.Host = "127.0.0.1"
+	}
+	if c.Port <= 0 || c.Port > 65535 {
+		c.Port = DefaultPort
+	}
+	if c.ConnectTimeoutMs <= 0 {
+		c.ConnectTimeoutMs = 5000
+	}
+	if c.RequestTimeoutMs <= 0 {
+		c.RequestTimeoutMs = 5000
+	}
+	if c.ReconnectIntervalMs < 500 {
+		c.ReconnectIntervalMs = 3000
+	}
+}
+
+type ClientStatus struct {
+	State      string `json:"state"`
+	RemoteAddr string `json:"remoteAddr"`
+	SessionHex string `json:"sessionHex"`
+	ConnIDHex  string `json:"connIdHex"`
+	LastError  string `json:"lastError"`
+	Requests   uint64 `json:"requests"`
+	Errors     uint64 `json:"errors"`
+}
+
+type PollTask struct {
+	ID         string `json:"id"`
+	Enabled    bool   `json:"enabled"`
+	TagName    string `json:"tagName"`
+	IntervalMs int    `json:"intervalMs"`
+	LastValue  string `json:"lastValue"`
+	LastError  string `json:"lastError"`
+	UpdatedAt  string `json:"updatedAt"`
+}
+
+type Client struct {
+	host core.Host
+
+	mu        sync.RWMutex
+	cfg       ClientConfig
+	running   bool
+	conn      net.Conn
+	state     string
+	remote    string
+	session   uint32
+	connID    uint32
+	lastError string
+
+	writeMu sync.Mutex
+	pendMu  sync.Mutex
+	pending map[[8]byte]chan EncapPacket
+	nextCtx atomic.Uint64
+	nextSeq atomic.Uint32
+
+	pollsMu sync.RWMutex
+	polls   []PollTask
+
+	stopCh      chan struct{}
+	reconnectCh chan struct{}
+	wg          sync.WaitGroup
+
+	requests atomic.Uint64
+	errCount atomic.Uint64
+}
+
+func NewClient(host core.Host) *Client {
+	return &Client{host: host, cfg: DefaultClientConfig(), state: "stopped", pending: make(map[[8]byte]chan EncapPacket)}
+}
+
+func (c *Client) GetConfig() ClientConfig { c.mu.RLock(); defer c.mu.RUnlock(); return c.cfg }
+
+func (c *Client) Status() ClientStatus {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	ch := ""
+	if c.connID != 0 {
+		ch = fmt.Sprintf("0x%08X", c.connID)
+	}
+	sh := ""
+	if c.session != 0 {
+		sh = fmt.Sprintf("0x%08X", c.session)
+	}
+	return ClientStatus{
+		State:      c.state,
+		RemoteAddr: c.remote,
+		SessionHex: sh,
+		ConnIDHex:  ch,
+		LastError:  c.lastError,
+		Requests:   c.requests.Load(),
+		Errors:     c.errCount.Load(),
+	}
+}
+
+func (c *Client) emitStatus() { c.host.Emit("enip:client_status", c.Status()) }
+
+func (c *Client) ListPolls() []PollTask {
+	c.pollsMu.RLock()
+	defer c.pollsMu.RUnlock()
+	out := make([]PollTask, len(c.polls))
+	copy(out, c.polls)
+	return out
+}
+
+func (c *Client) SetPolls(tasks []PollTask) []PollTask {
+	cleaned := make([]PollTask, 0, len(tasks))
+	for i, t := range tasks {
+		if strings.TrimSpace(t.TagName) == "" {
+			continue
+		}
+		if t.ID == "" {
+			t.ID = fmt.Sprintf("ep-%d", i+1)
+		}
+		if t.IntervalMs < 200 {
+			t.IntervalMs = 1000
+		}
+		cleaned = append(cleaned, t)
+	}
+	c.pollsMu.Lock()
+	c.polls = cleaned
+	c.pollsMu.Unlock()
+	return c.ListPolls()
+}
+
+func (c *Client) Start(cfg ClientConfig) error {
+	cfg.normalize()
+	c.mu.Lock()
+	if c.running {
+		c.mu.Unlock()
+		return errors.New("ENIP 客户端已在运行中")
+	}
+	c.cfg = cfg
+	c.running = true
+	c.state = "reconnecting"
+	c.lastError = ""
+	c.stopCh = make(chan struct{})
+	c.reconnectCh = make(chan struct{}, 1)
+	c.mu.Unlock()
+
+	if err := c.dialAndRegister(); err != nil {
+		c.mu.Lock()
+		c.running = false
+		c.state = "stopped"
+		c.lastError = err.Error()
+		close(c.stopCh)
+		c.mu.Unlock()
+		c.emitStatus()
+		return err
+	}
+	c.wg.Add(2)
+	go c.connManagerLoop()
+	go c.pollLoop()
+	return nil
+}
+
+func (c *Client) Stop() error {
+	c.mu.Lock()
+	if !c.running {
+		c.mu.Unlock()
+		return nil
+	}
+	c.running = false
+	close(c.stopCh)
+	conn := c.conn
+	sess := c.session
+	c.conn = nil
+	c.session = 0
+	c.connID = 0
+	c.state = "stopped"
+	c.mu.Unlock()
+
+	if conn != nil {
+		var ctx [8]byte
+		_ = conn.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
+		_, _ = conn.Write(BuildEncap(CmdUnRegisterSession, sess, 0, ctx, nil))
+		_ = conn.Close()
+	}
+	c.failPending()
+	c.wg.Wait()
+	c.emitStatus()
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "EtherNet/IP 客户端已断开"})
+	return nil
+}
+
+func (c *Client) Reconnect() error {
+	c.mu.RLock()
+	running := c.running
+	ch := c.reconnectCh
+	c.mu.RUnlock()
+	if !running {
+		return errors.New("客户端未启动")
+	}
+	c.mu.Lock()
+	conn := c.conn
+	c.conn = nil
+	c.state = "reconnecting"
+	c.mu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+	c.failPending()
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+	c.emitStatus()
+	return nil
+}
+
+func (c *Client) failPending() {
+	c.pendMu.Lock()
+	defer c.pendMu.Unlock()
+	for k, ch := range c.pending {
+		close(ch)
+		delete(c.pending, k)
+	}
+}
+
+func (c *Client) dialAndRegister() error {
+	c.mu.RLock()
+	cfg := c.cfg
+	c.mu.RUnlock()
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.ConnectTimeoutMs)*time.Millisecond)
+	if err != nil {
+		return fmt.Errorf("连接 %s 失败: %w", addr, err)
+	}
+	regData := make([]byte, 4)
+	binary.LittleEndian.PutUint16(regData[0:2], 1)
+	var ctx [8]byte
+	binary.LittleEndian.PutUint64(ctx[:], c.nextCtx.Add(1))
+	_ = conn.SetDeadline(time.Now().Add(time.Duration(cfg.RequestTimeoutMs) * time.Millisecond))
+	wire := BuildEncap(CmdRegisterSession, 0, 0, ctx, regData)
+	if _, err := conn.Write(wire); err != nil {
+		_ = conn.Close()
+		return err
+	}
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: addr, FC: "RegisterSession", Summary: "请求注册 ENIP 会话", RawHex: FormatHex(wire)})
+	resp, err := ReadEncap(conn)
+	if err != nil {
+		_ = conn.Close()
+		return err
+	}
+	_ = conn.SetDeadline(time.Time{})
+	if resp.Status != EncapOK || resp.Session == 0 {
+		_ = conn.Close()
+		return fmt.Errorf("RegisterSession 被拒绝: status=0x%04X", resp.Status)
+	}
+	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: addr, FC: "RegisterSession", Summary: fmt.Sprintf("会话已建立 0x%08X", resp.Session), RawHex: FormatHex(resp.Raw)})
+
+	c.mu.Lock()
+	c.conn = conn
+	c.remote = addr
+	c.session = resp.Session
+	c.connID = 0
+	c.state = "connected"
+	c.lastError = ""
+	c.mu.Unlock()
+	c.emitStatus()
+
+	c.wg.Add(1)
+	go c.readLoop(conn, addr)
+	return nil
+}
+
+func (c *Client) readLoop(conn net.Conn, peer string) {
+	defer c.wg.Done()
+	var discErr error
+	for {
+		pkt, err := ReadEncap(conn)
+		if err != nil {
+			discErr = err
+			break
+		}
+		c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: CmdName(pkt.Command), Summary: fmt.Sprintf("%s status=0x%04X len=%d", CmdName(pkt.Command), pkt.Status, len(pkt.Data)), RawHex: FormatHex(pkt.Raw), IsError: pkt.Status != EncapOK})
+		c.pendMu.Lock()
+		ch := c.pending[pkt.Context]
+		delete(c.pending, pkt.Context)
+		c.pendMu.Unlock()
+		if ch != nil {
+			ch <- pkt
+			close(ch)
+		}
+	}
+	_ = conn.Close()
+	c.failPending()
+	c.mu.Lock()
+	if c.conn != conn {
+		c.mu.Unlock()
+		return
+	}
+	c.conn = nil
+	running := c.running
+	autoRec := c.cfg.AutoReconnect
+	if running {
+		msg := fmt.Sprintf("与 ENIP 服务端 %s 的连接已断开", peer)
+		if discErr != nil {
+			msg = fmt.Sprintf("与 ENIP 服务端 %s 的连接已断开: %v", peer, discErr)
+		}
+		c.lastError = msg
+		if autoRec {
+			c.state = "reconnecting"
+		} else {
+			c.state = "disconnected"
+		}
+		c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISC", Summary: msg, IsError: true})
+	}
+	ch := c.reconnectCh
+	c.mu.Unlock()
+	c.emitStatus()
+	if running && autoRec {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (c *Client) connManagerLoop() {
+	defer c.wg.Done()
+	for {
+		select {
+		case <-c.stopCh:
+			return
+		case <-c.reconnectCh:
+		}
+		for {
+			c.mu.RLock()
+			interval := time.Duration(c.cfg.ReconnectIntervalMs) * time.Millisecond
+			c.mu.RUnlock()
+			t := time.NewTimer(interval)
+			select {
+			case <-c.stopCh:
+				t.Stop()
+				return
+			case <-t.C:
+			}
+			c.mu.RLock()
+			running, connected, autoRec := c.running, c.conn != nil, c.cfg.AutoReconnect
+			c.mu.RUnlock()
+			if !running || connected {
+				break
+			}
+			if !autoRec {
+				c.mu.Lock()
+				c.state = "disconnected"
+				c.mu.Unlock()
+				c.emitStatus()
+				break
+			}
+			if err := c.dialAndRegister(); err != nil {
+				c.mu.Lock()
+				c.state = "reconnecting"
+				c.lastError = err.Error()
+				c.mu.Unlock()
+				c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: fmt.Sprintf("ENIP 重连失败: %v", err), IsError: true})
+				c.emitStatus()
+				continue
+			}
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: "ENIP 重新连接成功"})
+			break
+		}
+	}
+}
+
+func (c *Client) sendCmd(cmd uint16, data []byte, summary string) (EncapPacket, error) {
+	c.mu.RLock()
+	conn, sess := c.conn, c.session
+	timeout := time.Duration(c.cfg.RequestTimeoutMs) * time.Millisecond
+	c.mu.RUnlock()
+	if conn == nil {
+		return EncapPacket{}, errors.New("未连接至 ENIP 服务端")
+	}
+	var ctx [8]byte
+	binary.LittleEndian.PutUint64(ctx[:], c.nextCtx.Add(1))
+	ch := make(chan EncapPacket, 1)
+	c.pendMu.Lock()
+	c.pending[ctx] = ch
+	c.pendMu.Unlock()
+
+	wire := BuildEncap(cmd, sess, 0, ctx, data)
+	c.writeMu.Lock()
+	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_, err := conn.Write(wire)
+	c.writeMu.Unlock()
+	if err != nil {
+		c.pendMu.Lock()
+		delete(c.pending, ctx)
+		c.pendMu.Unlock()
+		return EncapPacket{}, err
+	}
+	c.requests.Add(1)
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: CmdName(cmd), Summary: summary, RawHex: FormatHex(wire)})
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case resp, ok := <-ch:
+		if !ok {
+			return EncapPacket{}, errors.New("连接已断开")
+		}
+		if resp.Status != EncapOK {
+			c.errCount.Add(1)
+			return resp, fmt.Errorf("ENIP 错误: status=0x%04X", resp.Status)
+		}
+		return resp, nil
+	case <-timer.C:
+		c.pendMu.Lock()
+		delete(c.pending, ctx)
+		c.pendMu.Unlock()
+		c.errCount.Add(1)
+		return EncapPacket{}, errors.New("ENIP 请求超时")
+	}
+}
+
+func (c *Client) sendCIP(cipReq []byte, summary string) (byte, byte, []byte, error) {
+	c.mu.RLock()
+	connID := c.connID
+	c.mu.RUnlock()
+	var resp EncapPacket
+	var err error
+	if connID != 0 {
+		resp, err = c.sendCmd(CmdSendUnitData, EncodeSendUnitData(connID, uint16(c.nextSeq.Add(1)), cipReq), summary)
+	} else {
+		resp, err = c.sendCmd(CmdSendRRData, EncodeSendRRData(0, cipReq), summary)
+	}
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	items, err := DecodeCPF(resp.Data[6:])
+	if err != nil || len(items) < 2 {
+		return 0, 0, nil, errors.New("应答 CPF 格式异常")
+	}
+	raw := items[1].Data
+	if connID != 0 && len(raw) >= 2 {
+		raw = raw[2:]
+	}
+	return ParseCIPReply(raw)
+}
+
+func (c *Client) ListIdentity() (map[string]any, error) {
+	resp, err := c.sendCmd(CmdListIdentity, nil, "ListIdentity 发现")
+	if err != nil {
+		return nil, err
+	}
+	items, err := DecodeCPF(resp.Data)
+	if err != nil || len(items) == 0 || len(items[0].Data) < 34 {
+		return map[string]any{"rawHex": FormatHex(resp.Data)}, nil
+	}
+	d := items[0].Data
+	nlen := int(d[32])
+	pname := ""
+	if 33+nlen <= len(d) {
+		pname = string(d[33 : 33+nlen])
+	}
+	return map[string]any{
+		"vendorId":     binary.LittleEndian.Uint16(d[18:20]),
+		"deviceType":   binary.LittleEndian.Uint16(d[20:22]),
+		"productCode":  binary.LittleEndian.Uint16(d[22:24]),
+		"revision":     fmt.Sprintf("%d.%d", d[24], d[25]),
+		"serialNumber": fmt.Sprintf("0x%08X", binary.LittleEndian.Uint32(d[28:32])),
+		"productName":  pname,
+	}, nil
+}
+
+func (c *Client) ListServices() (map[string]any, error) {
+	resp, err := c.sendCmd(CmdListServices, nil, "ListServices 查询")
+	if err != nil {
+		return nil, err
+	}
+	items, _ := DecodeCPF(resp.Data)
+	if len(items) > 0 && len(items[0].Data) >= 20 {
+		return map[string]any{
+			"version": binary.LittleEndian.Uint16(items[0].Data[0:2]),
+			"flags":   fmt.Sprintf("0x%04X", binary.LittleEndian.Uint16(items[0].Data[2:4])),
+			"name":    strings.TrimRight(string(items[0].Data[4:]), "\x00"),
+		}, nil
+	}
+	return map[string]any{"rawHex": FormatHex(resp.Data)}, nil
+}
+
+func (c *Client) GetIdentityAll() (map[string]any, error) {
+	path := EncodeLogicalPath(ClassIdentity, 1, 0, false)
+	req := append([]byte{SvcGetAttrAll, byte(len(path) / 2)}, path...)
+	_, st, data, err := c.sendCIP(req, "CIP Get_Attributes_All (Identity)")
+	if err != nil {
+		return nil, err
+	}
+	if st != CIPOK || len(data) < 15 {
+		return nil, fmt.Errorf("CIP 错误: %s", CIPStatusName(st))
+	}
+	return map[string]any{
+		"vendorId":     binary.LittleEndian.Uint16(data[0:2]),
+		"deviceType":   binary.LittleEndian.Uint16(data[2:4]),
+		"productCode":  binary.LittleEndian.Uint16(data[4:6]),
+		"revision":     fmt.Sprintf("%d.%d", data[6], data[7]),
+		"serialNumber": fmt.Sprintf("0x%08X", binary.LittleEndian.Uint32(data[10:14])),
+		"productName":  string(data[15 : 15+int(data[14])]),
+	}, nil
+}
+
+func (c *Client) ReadTag(name string) (map[string]any, error) {
+	path := EncodeSymbolicPath(name)
+	req := append([]byte{SvcReadTag, byte(len(path) / 2)}, path...)
+	req = append(req, 0x01, 0x00) // elements=1
+	_, st, data, err := c.sendCIP(req, fmt.Sprintf("Read_Tag %s", name))
+	if err != nil {
+		return nil, err
+	}
+	if st != CIPOK || len(data) < 2 {
+		return nil, fmt.Errorf("读取 Tag %s 失败: %s", name, CIPStatusName(st))
+	}
+	code := binary.LittleEndian.Uint16(data[0:2])
+	return map[string]any{
+		"name":     name,
+		"dataType": CIPTypeName(code),
+		"value":    DecodeCIPValue(code, data[2:]),
+		"status":   CIPStatusName(st),
+	}, nil
+}
+
+func (c *Client) WriteTag(name, dataType, valStr string) (map[string]any, error) {
+	valBytes, code, err := EncodeCIPValue(dataType, valStr)
+	if err != nil {
+		return nil, err
+	}
+	path := EncodeSymbolicPath(name)
+	req := make([]byte, 0, 2+len(path)+4+len(valBytes))
+	req = append(req, SvcWriteTag, byte(len(path)/2))
+	req = append(req, path...)
+	req = append(req, byte(code), byte(code>>8), 0x01, 0x00)
+	req = append(req, valBytes...)
+	_, st, _, err := c.sendCIP(req, fmt.Sprintf("Write_Tag %s = %s", name, valStr))
+	if err != nil {
+		return nil, err
+	}
+	if st != CIPOK {
+		return nil, fmt.Errorf("写入 Tag %s 失败: %s", name, CIPStatusName(st))
+	}
+	return map[string]any{"ok": true, "status": CIPStatusName(st)}, nil
+}
+
+func (c *Client) ForwardOpen() (map[string]any, error) {
+	path := EncodeLogicalPath(ClassConnMgr, 1, 0, false)
+	req := append([]byte{SvcForwardOpen, byte(len(path) / 2)}, path...)
+	req = append(req, make([]byte, 36)...)
+	_, st, data, err := c.sendCIP(req, "CIP Forward_Open")
+	if err != nil {
+		return nil, err
+	}
+	if st != CIPOK || len(data) < 8 {
+		return nil, fmt.Errorf("Forward_Open 失败: %s", CIPStatusName(st))
+	}
+	otID := binary.LittleEndian.Uint32(data[0:4])
+	c.mu.Lock()
+	c.connID = otID
+	c.mu.Unlock()
+	c.emitStatus()
+	return map[string]any{"otConnId": fmt.Sprintf("0x%08X", otID), "toConnId": fmt.Sprintf("0x%08X", binary.LittleEndian.Uint32(data[4:8]))}, nil
+}
+
+func (c *Client) ForwardClose() (map[string]any, error) {
+	path := EncodeLogicalPath(ClassConnMgr, 1, 0, false)
+	req := append([]byte{SvcForwardClose, byte(len(path) / 2)}, path...)
+	_, st, _, err := c.sendCIP(req, "CIP Forward_Close")
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	c.connID = 0
+	c.mu.Unlock()
+	c.emitStatus()
+	return map[string]any{"ok": st == CIPOK, "status": CIPStatusName(st)}, nil
+}
+
+func (c *Client) pollLoop() {
+	defer c.wg.Done()
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	lastRun := make(map[string]time.Time)
+	for {
+		select {
+		case <-c.stopCh:
+			return
+		case now := <-ticker.C:
+			c.mu.RLock()
+			connected := c.conn != nil
+			c.mu.RUnlock()
+			if !connected {
+				continue
+			}
+			c.pollsMu.RLock()
+			snap := make([]PollTask, len(c.polls))
+			copy(snap, c.polls)
+			c.pollsMu.RUnlock()
+			changed := false
+			for idx, task := range snap {
+				if !task.Enabled {
+					continue
+				}
+				if last, ok := lastRun[task.ID]; ok && now.Sub(last) < time.Duration(task.IntervalMs)*time.Millisecond {
+					continue
+				}
+				lastRun[task.ID] = now
+				res, err := c.ReadTag(task.TagName)
+				c.pollsMu.Lock()
+				if idx < len(c.polls) && c.polls[idx].ID == task.ID {
+					c.polls[idx].UpdatedAt = now.Format("15:04:05.000")
+					if err != nil {
+						c.polls[idx].LastError = err.Error()
+						c.polls[idx].LastValue = ""
+					} else {
+						c.polls[idx].LastError = ""
+						c.polls[idx].LastValue = fmt.Sprintf("%v (%v)", res["value"], res["dataType"])
+					}
+					changed = true
+				}
+				c.pollsMu.Unlock()
+			}
+			if changed {
+				c.host.Emit("enip:polls", c.ListPolls())
+			}
+		}
+	}
+}
