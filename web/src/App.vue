@@ -28,6 +28,8 @@ import TelnetServer from './components/TelnetServer.vue'
 import TelnetClient from './components/TelnetClient.vue'
 import S7Server from './components/S7Server.vue'
 import S7Client from './components/S7Client.vue'
+import MqttServer from './components/MqttServer.vue'
+import MqttClient from './components/MqttClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -274,6 +276,16 @@ onBeforeUnmount(() => {
         />
         <S7Client
           v-else-if="state.selected === 's7' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <MqttServer
+          v-else-if="state.selected === 'mqtt' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <MqttClient
+          v-else-if="state.selected === 'mqtt' && !isServer"
           ref="panelRef"
           :running="state.running"
         />
