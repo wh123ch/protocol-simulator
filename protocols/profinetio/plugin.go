@@ -93,6 +93,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 			"ars":        si.srv.ListARs(),
 			"slots":      si.srv.ListSlots(),
 			"records":    si.srv.ListRecords(),
+			"alarms":     si.srv.ListAlarms(),
 			"stats":      si.srv.Stats(),
 		}, nil
 	case "update_config":
@@ -122,6 +123,36 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 			return nil, err
 		}
 		return si.srv.ListSlots(), nil
+	case "raise_alarm":
+		var p struct {
+			Slot      uint16 `json:"slot"`
+			Subslot   uint16 `json:"subslot"`
+			AlarmType uint16 `json:"alarmType"`
+			Message   string `json:"message"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if p.AlarmType == 0 {
+			p.AlarmType = AlarmTypeDiagnostic
+		}
+		return si.srv.RaiseAlarm(p.Slot, p.Subslot, p.AlarmType, p.Message), nil
+	case "ack_alarm":
+		var p struct {
+			Seq uint16 `json:"seq"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": si.srv.AckAlarm(p.Seq)}, nil
+	case "parse_gsdml":
+		var p struct {
+			XML string `json:"xml"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ParseGSDML(p.XML)
 	case "reset_config":
 		def := DefaultServerConfig()
 		si.srv.ApplyConfig(def)

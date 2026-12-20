@@ -46,7 +46,9 @@ type Server struct {
 	ars     map[[16]byte]*arEntry
 	slots   map[string]*SlotConfig
 	records map[string]*RecordConfig
+	alarms  []AlarmEntry
 
+	alarmSeq atomic.Uint32
 	cycle    atomic.Uint32
 	requests atomic.Uint64
 	reads    atomic.Uint64
@@ -308,6 +310,39 @@ func (s *Server) serveDCERPC(conn *net.UDPConn) {
 	}
 }
 
+func (s *Server) ListAlarms() []AlarmEntry {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]AlarmEntry(nil), s.alarms...)
+}
+
+func (s *Server) RaiseAlarm(slot, sub, alarmType uint16, msg string) AlarmEntry {
+	seq := uint16(s.alarmSeq.Add(1))
+	entry := AlarmEntry{Seq: seq, Slot: slot, Subslot: sub, AlarmType: alarmType, Message: msg, Time: time.Now().Format("15:04:05.000")}
+	s.mu.Lock()
+	s.alarms = append([]AlarmEntry{entry}, s.alarms...)
+	if len(s.alarms) > 100 {
+		s.alarms = s.alarms[:100]
+	}
+	s.mu.Unlock()
+	s.host.Emit("pnio:alarms", s.ListAlarms())
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ALARM", Summary: fmt.Sprintf("RTA Alarm seq=%d Slot=%d/%d type=0x%04X %s", seq, slot, sub, alarmType, msg), IsError: true})
+	return entry
+}
+
+func (s *Server) AckAlarm(seq uint16) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.alarms {
+		if s.alarms[i].Seq == seq {
+			s.alarms[i].Acked = true
+			s.host.Emit("pnio:alarms", append([]AlarmEntry(nil), s.alarms...))
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) dispatch(remote *net.UDPAddr, req DCERPCPacket) ([]byte, uint32) {
 	pnioIn, err := decodeReqStub(req.Stub)
 	if err != nil {
@@ -322,19 +357,20 @@ func (s *Server) dispatch(remote *net.UDPAddr, req DCERPCPacket) ([]byte, uint32
 
 	switch req.OpNum {
 	case OpConnect:
-		if blkType != BlkARBlockReq {
-			return encodeResStub(StatusInvalidARUUID, 0, nil), StatusInvalidARUUID
-		}
-		arUUID, sessKey, station, err := decodeARBlockReq(body)
+		arUUID, sessKey, station, hasIOCR, iocrType, iocrRef, hasAlarm, alarmRef, expected, err := parseConnectBlocks(pnioIn)
 		if err != nil {
 			return encodeResStub(StatusInvalidARUUID, 0, nil), StatusInvalidARUUID
 		}
 		s.mu.Lock()
+		remoteStr := ""
+		if remote != nil {
+			remoteStr = remote.String()
+		}
 		s.ars[arUUID] = &arEntry{
 			ARUUID:      formatUUID(arUUID),
 			SessionKey:  sessKey,
 			StationName: station,
-			RemoteAddr:  remote.String(),
+			RemoteAddr:  remoteStr,
 			State:       "Connected",
 			ConnectedAt: time.Now().Format("15:04:05"),
 		}
@@ -344,9 +380,18 @@ func (s *Server) dispatch(remote *net.UDPAddr, req DCERPCPacket) ([]byte, uint32
 				rtPort = uint16(ua.Port)
 			}
 		}
+		resBlk := encodeARBlockRes(arUUID, sessKey, rtPort)
+		if hasIOCR {
+			resBlk = append(resBlk, encodeIOCRBlockRes(iocrType, iocrRef, RTFrameID)...)
+		}
+		if hasAlarm {
+			resBlk = append(resBlk, encodeAlarmCRBlockRes(1, alarmRef)...)
+		}
+		if len(expected) > 0 {
+			resBlk = append(resBlk, encodeModuleDiffBlock(expected, s.slots)...)
+		}
 		s.mu.Unlock()
 		s.host.Emit("pnio:ars", s.ListARs())
-		resBlk := encodeARBlockRes(arUUID, sessKey, rtPort)
 		return encodeResStub(StatusOK, uint32(len(resBlk)), resBlk), StatusOK
 
 	case OpControl:
@@ -468,6 +513,9 @@ func (s *Server) readRecordLocked(api uint32, slot, sub, idx uint16) ([]byte, ui
 		return encodeIM4(s.cfg.IMSignature), StatusOK
 	case IdxIM0FilterData:
 		return []byte(fmt.Sprintf("Slots=%d;Station=%s", len(s.slots), s.cfg.StationName)), StatusOK
+	}
+	if ext, ok := s.buildExtendedRecordLocked(idx); ok {
+		return ext, StatusOK
 	}
 	r, ok := s.records[recKey(api, slot, sub, idx)]
 	if !ok {
