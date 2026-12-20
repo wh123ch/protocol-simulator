@@ -24,6 +24,8 @@ import FtpServer from './components/FtpServer.vue'
 import FtpClient from './components/FtpClient.vue'
 import Dnp3Server from './components/Dnp3Server.vue'
 import Dnp3Client from './components/Dnp3Client.vue'
+import TelnetServer from './components/TelnetServer.vue'
+import TelnetClient from './components/TelnetClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -250,6 +252,16 @@ onBeforeUnmount(() => {
         />
         <Dnp3Client
           v-else-if="state.selected === 'dnp3' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <TelnetServer
+          v-else-if="state.selected === 'telnet' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <TelnetClient
+          v-else-if="state.selected === 'telnet' && !isServer"
           ref="panelRef"
           :running="state.running"
         />
