@@ -42,6 +42,8 @@ import ProfinetServer from './components/ProfinetServer.vue'
 import ProfinetClient from './components/ProfinetClient.vue'
 import SnmpServer from './components/SnmpServer.vue'
 import SnmpClient from './components/SnmpClient.vue'
+import SipServer from './components/SipServer.vue'
+import SipClient from './components/SipClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -358,6 +360,16 @@ onBeforeUnmount(() => {
         />
         <SnmpClient
           v-else-if="state.selected === 'snmp' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <SipServer
+          v-else-if="state.selected === 'sip' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <SipClient
+          v-else-if="state.selected === 'sip' && !isServer"
           ref="panelRef"
           :running="state.running"
         />
