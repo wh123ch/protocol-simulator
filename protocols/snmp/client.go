@@ -17,13 +17,14 @@ import (
 type ClientConfig struct {
 	Host             string `json:"host"`
 	Port             int    `json:"port"`
-	TrapPort         int    `json:"trapPort"` // 0 skips local trap listener if unwanted; default 162
-	Version          string `json:"version"`  // "v1" | "v2c" | "v3"
+	TrapPort         int    `json:"trapPort"`  // -1 skips listener, 0 ephemeral, default 162
+	Transport        string `json:"transport"` // "udp" | "tcp" (RFC 3430)
+	Version          string `json:"version"`   // "v1" | "v2c" | "v3"
 	Community        string `json:"community"`
 	UserName         string `json:"userName"`
-	AuthProto        string `json:"authProto"` // "none" | "SHA1" | "SHA256"
+	AuthProto        string `json:"authProto"` // "none"|"MD5"|"SHA1"|"SHA224"|"SHA256"|"SHA384"|"SHA512"
 	AuthPass         string `json:"authPass"`
-	PrivProto        string `json:"privProto"` // "none" | "AES128"
+	PrivProto        string `json:"privProto"` // "none"|"DES"|"AES128"|"AES192"|"AES256"
 	PrivPass         string `json:"privPass"`
 	RequestTimeoutMs int    `json:"requestTimeoutMs"`
 	AutoReconnect    bool   `json:"autoReconnect"`
@@ -31,18 +32,10 @@ type ClientConfig struct {
 
 func DefaultClientConfig() ClientConfig {
 	return ClientConfig{
-		Host:             "127.0.0.1",
-		Port:             DefaultPort,
-		TrapPort:         DefaultTrapPort,
-		Version:          "v2c",
-		Community:        "public",
-		UserName:         "simuser",
-		AuthProto:        "SHA256",
-		AuthPass:         "AuthPass1234",
-		PrivProto:        "AES128",
-		PrivPass:         "PrivPass1234",
-		RequestTimeoutMs: 4000,
-		AutoReconnect:    true,
+		Host: "127.0.0.1", Port: DefaultPort, TrapPort: DefaultTrapPort, Transport: "udp",
+		Version: "v2c", Community: "public", UserName: "simuser",
+		AuthProto: "SHA256", AuthPass: "AuthPass1234", PrivProto: "AES128", PrivPass: "PrivPass1234",
+		RequestTimeoutMs: 4000, AutoReconnect: true,
 	}
 }
 
@@ -50,6 +43,7 @@ type ClientStatus struct {
 	State      string `json:"state"`
 	RemoteAddr string `json:"remoteAddr"`
 	TrapAddr   string `json:"trapAddr"`
+	Transport  string `json:"transport"`
 	EngineID   string `json:"engineId"`
 	LastError  string `json:"lastError"`
 	Requests   uint64 `json:"requests"`
@@ -80,9 +74,10 @@ type Client struct {
 	cfg       ClientConfig
 	running   bool
 	conn      *net.UDPConn
+	tcpConn   net.Conn
 	trapConn  *net.UDPConn
 	trapAddr  string
-	remote    *net.UDPAddr
+	remote    string
 	state     string
 	lastError string
 	engineID  []byte
@@ -90,14 +85,14 @@ type Client struct {
 	engTime   uint32
 	traps     []TrapRecord
 
-	pollsMu    sync.RWMutex
-	polls      []PollTask
-	reqID      atomic.Int32
-	msgID      atomic.Int32
-	reqCount   atomic.Uint64
-	trapCount  atomic.Uint64
-	stopCh     chan struct{}
-	wg         sync.WaitGroup
+	pollsMu   sync.RWMutex
+	polls     []PollTask
+	reqID     atomic.Int32
+	msgID     atomic.Int32
+	reqCount  atomic.Uint64
+	trapCount atomic.Uint64
+	stopCh    chan struct{}
+	wg        sync.WaitGroup
 }
 
 func NewClient(host core.Host) *Client {
@@ -110,33 +105,15 @@ func (c *Client) TrapListenAddr() string  { c.mu.RLock(); defer c.mu.RUnlock(); 
 func (c *Client) Status() ClientStatus {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	rem := ""
-	if c.remote != nil {
-		rem = c.remote.String()
-	}
 	return ClientStatus{
-		State:      c.state,
-		RemoteAddr: rem,
-		TrapAddr:   c.trapAddr,
-		EngineID:   strings.ToUpper(hex.EncodeToString(c.engineID)),
-		LastError:  c.lastError,
-		Requests:   c.reqCount.Load(),
-		Traps:      c.trapCount.Load(),
+		State: c.state, RemoteAddr: c.remote, TrapAddr: c.trapAddr, Transport: strings.ToUpper(c.cfg.Transport),
+		EngineID: strings.ToUpper(hex.EncodeToString(c.engineID)), LastError: c.lastError,
+		Requests: c.reqCount.Load(), Traps: c.trapCount.Load(),
 	}
 }
 
-func (c *Client) ListTraps() []TrapRecord {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return append([]TrapRecord(nil), c.traps...)
-}
-
-func (c *Client) ListPolls() []PollTask {
-	c.pollsMu.RLock()
-	defer c.pollsMu.RUnlock()
-	return append([]PollTask(nil), c.polls...)
-}
-
+func (c *Client) ListTraps() []TrapRecord { c.mu.RLock(); defer c.mu.RUnlock(); return append([]TrapRecord(nil), c.traps...) }
+func (c *Client) ListPolls() []PollTask   { c.pollsMu.RLock(); defer c.pollsMu.RUnlock(); return append([]PollTask(nil), c.polls...) }
 func (c *Client) SetPolls(tasks []PollTask) []PollTask {
 	c.pollsMu.Lock()
 	c.polls = append([]PollTask(nil), tasks...)
@@ -148,16 +125,31 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.Port <= 0 || cfg.Port > 65535 {
 		cfg.Port = DefaultPort
 	}
+	if cfg.Transport != "tcp" {
+		cfg.Transport = "udp"
+	}
 	if cfg.RequestTimeoutMs <= 0 {
 		cfg.RequestTimeoutMs = 4000
 	}
-	raddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))
-	if err != nil {
-		return err
-	}
-	conn, err := net.DialUDP("udp", nil, raddr)
-	if err != nil {
-		return err
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	var uconn *net.UDPConn
+	var tconn net.Conn
+	if cfg.Transport == "tcp" {
+		tc, err := net.DialTimeout("tcp", addr, time.Duration(cfg.RequestTimeoutMs)*time.Millisecond)
+		if err != nil {
+			return err
+		}
+		tconn = tc
+	} else {
+		ra, err := net.ResolveUDPAddr("udp", addr)
+		if err != nil {
+			return err
+		}
+		uc, err := net.DialUDP("udp", nil, ra)
+		if err != nil {
+			return err
+		}
+		uconn = uc
 	}
 	var trapConn *net.UDPConn
 	trapAddrStr := ""
@@ -172,10 +164,11 @@ func (c *Client) Start(cfg ClientConfig) error {
 
 	c.mu.Lock()
 	c.cfg = cfg
-	c.conn = conn
+	c.conn = uconn
+	c.tcpConn = tconn
 	c.trapConn = trapConn
 	c.trapAddr = trapAddrStr
-	c.remote = raddr
+	c.remote = addr
 	c.engineID = nil
 	c.running = true
 	c.state = "connected"
@@ -201,8 +194,8 @@ func (c *Client) Stop() error {
 	}
 	c.running = false
 	close(c.stopCh)
-	conn, tc := c.conn, c.trapConn
-	c.conn, c.trapConn = nil, nil
+	conn, tc, tr := c.conn, c.tcpConn, c.trapConn
+	c.conn, c.tcpConn, c.trapConn = nil, nil, nil
 	c.state = "stopped"
 	c.mu.Unlock()
 	if conn != nil {
@@ -210,6 +203,9 @@ func (c *Client) Stop() error {
 	}
 	if tc != nil {
 		_ = tc.Close()
+	}
+	if tr != nil {
+		_ = tr.Close()
 	}
 	c.wg.Wait()
 	c.host.Emit("snmp:client_status", c.Status())
@@ -224,15 +220,24 @@ func (c *Client) trapLoop(conn *net.UDPConn) {
 		if err != nil {
 			return
 		}
-		m, _, derr := decodeMessage(buf[:n], nil)
+		c.mu.RLock()
+		cfg := c.cfg
+		c.mu.RUnlock()
+		lookup := func(name string) *USMUser {
+			return &USMUser{UserName: cfg.UserName, AuthProto: cfg.AuthProto, AuthPass: cfg.AuthPass, PrivProto: cfg.PrivProto, PrivPass: cfg.PrivPass}
+		}
+		m, _, derr := decodeMessage(buf[:n], lookup)
 		if derr != nil {
 			continue
 		}
 		var parts []string
+		if m.PDU.TrapV1 != nil {
+			parts = append(parts, fmt.Sprintf("enterprise=%s generic=%d specific=%d agent=%s", m.PDU.TrapV1.Enterprise, m.PDU.TrapV1.GenericTrap, m.PDU.TrapV1.SpecificTrap, m.PDU.TrapV1.AgentAddr))
+		}
 		for _, vb := range m.PDU.VarBinds {
 			parts = append(parts, fmt.Sprintf("%s=%s", vb.OID, formatVarBindValue(vb.Tag, vb.Value)))
 		}
-		rec := TrapRecord{Time: time.Now().Format("15:04:05.000"), From: remote.String(), Kind: pduName(m.PDU.Type), VarBinds: strings.Join(parts, "; ")}
+		rec := TrapRecord{Time: time.Now().Format("15:04:05.000"), From: remote.String(), Kind: fmt.Sprintf("v%s %s", versionLabel(m.Version), pduName(m.PDU.Type)), VarBinds: strings.Join(parts, "; ")}
 		c.trapCount.Add(1)
 		c.mu.Lock()
 		c.traps = append([]TrapRecord{rec}, c.traps...)
@@ -244,7 +249,6 @@ func (c *Client) trapLoop(conn *net.UDPConn) {
 		c.host.Emit("snmp:traps", c.ListTraps())
 		c.host.Emit("snmp:client_status", c.Status())
 
-		// Acknowledge InformRequest with Response (RFC 3416 §4.2.7).
 		if m.PDU.Type == PduInformRequest {
 			ack := Message{Version: m.Version, Community: m.Community, PDU: PDU{Type: PduResponse, RequestID: m.PDU.RequestID, VarBinds: m.PDU.VarBinds}}
 			if out, eerr := encodeMessage(ack, nil); eerr == nil {
@@ -254,28 +258,43 @@ func (c *Client) trapLoop(conn *net.UDPConn) {
 	}
 }
 
-func (c *Client) discoverEngineLocked(cfg ClientConfig, conn *net.UDPConn, timeout time.Duration) error {
-	disc := Message{
-		Version:    Version3,
-		MsgID:      c.msgID.Add(1),
-		MsgMaxSize: 65507,
-		MsgFlags:   0x04, // reportable, noAuthNoPriv
-		PDU:        PDU{Type: PduGetRequest, RequestID: c.reqID.Add(1)},
+func (c *Client) exchangeRaw(raw []byte, timeout time.Duration) ([]byte, error) {
+	c.mu.RLock()
+	uc, tc := c.conn, c.tcpConn
+	c.mu.RUnlock()
+	if tc != nil {
+		_ = tc.SetDeadline(time.Now().Add(timeout))
+		if _, err := tc.Write(raw); err != nil {
+			return nil, err
+		}
+		return readBERPacket(tc)
 	}
+	if uc == nil {
+		return nil, errors.New("SNMP 客户端未启动")
+	}
+	_ = uc.SetDeadline(time.Now().Add(timeout))
+	if _, err := uc.Write(raw); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, 65535)
+	n, err := uc.Read(buf)
+	if err != nil {
+		return nil, err
+	}
+	return buf[:n], nil
+}
+
+func (c *Client) discoverEngine(timeout time.Duration) error {
+	disc := Message{Version: Version3, MsgID: c.msgID.Add(1), MsgMaxSize: 65507, MsgFlags: 0x04, PDU: PDU{Type: PduGetRequest, RequestID: c.reqID.Add(1)}}
 	raw, err := encodeMessage(disc, nil)
 	if err != nil {
 		return err
 	}
-	_ = conn.SetDeadline(time.Now().Add(timeout))
-	if _, err := conn.Write(raw); err != nil {
-		return err
-	}
-	buf := make([]byte, 8192)
-	n, err := conn.Read(buf)
+	respRaw, err := c.exchangeRaw(raw, timeout)
 	if err != nil {
 		return fmt.Errorf("SNMPv3 Engine Discovery 超时: %w", err)
 	}
-	rep, _, err := decodeMessage(buf[:n], nil)
+	rep, _, err := decodeMessage(respRaw, nil)
 	if err != nil || len(rep.USM.EngineID) == 0 {
 		return errors.New("SNMPv3 Engine Discovery 未返回有效 EngineID")
 	}
@@ -289,15 +308,15 @@ func (c *Client) discoverEngineLocked(cfg ClientConfig, conn *net.UDPConn, timeo
 }
 
 func (c *Client) sendPDU(pdu PDU) (Message, error) {
+	return c.sendPDUAttempt(pdu, 0)
+}
+
+func (c *Client) sendPDUAttempt(pdu PDU, retry int) (Message, error) {
 	c.mu.RLock()
-	conn := c.conn
 	cfg := c.cfg
 	engID, boots, etime := append([]byte(nil), c.engineID...), c.engBoots, c.engTime
 	timeout := time.Duration(cfg.RequestTimeoutMs) * time.Millisecond
 	c.mu.RUnlock()
-	if conn == nil {
-		return Message{}, errors.New("SNMP 客户端未启动")
-	}
 	pdu.RequestID = c.reqID.Add(1)
 	var msg Message
 	var user *USMUser
@@ -307,7 +326,7 @@ func (c *Client) sendPDU(pdu PDU) (Message, error) {
 		msg = Message{Version: Version1, Community: cfg.Community, PDU: pdu}
 	case "v3":
 		if len(engID) == 0 {
-			if err := c.discoverEngineLocked(cfg, conn, timeout); err != nil {
+			if err := c.discoverEngine(timeout); err != nil {
 				return Message{}, err
 			}
 			c.mu.RLock()
@@ -319,18 +338,14 @@ func (c *Client) sendPDU(pdu PDU) (Message, error) {
 		if strings.ToUpper(cfg.AuthProto) != "NONE" && cfg.AuthProto != "" {
 			flags |= 0x01
 		}
-		if strings.ToUpper(cfg.PrivProto) == "AES128" {
+		if strings.ToUpper(cfg.PrivProto) != "NONE" && cfg.PrivProto != "" {
 			flags |= 0x03
 		}
 		user = u
 		msg = Message{
-			Version:    Version3,
-			MsgID:      c.msgID.Add(1),
-			MsgMaxSize: 65507,
-			MsgFlags:   flags,
-			USM:        USMParams{EngineID: engID, EngineBoots: boots, EngineTime: etime, UserName: cfg.UserName},
-			CtxEngine:  engID,
-			PDU:        pdu,
+			Version: Version3, MsgID: c.msgID.Add(1), MsgMaxSize: 65507, MsgFlags: flags,
+			USM:       USMParams{EngineID: engID, EngineBoots: boots, EngineTime: etime, UserName: cfg.UserName},
+			CtxEngine: engID, PDU: pdu,
 		}
 	default:
 		msg = Message{Version: Version2c, Community: cfg.Community, PDU: pdu}
@@ -340,28 +355,30 @@ func (c *Client) sendPDU(pdu PDU) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	_ = conn.SetDeadline(time.Now().Add(timeout))
-	if _, err := conn.Write(raw); err != nil {
-		return Message{}, err
-	}
 	c.reqCount.Add(1)
-	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: pduName(pdu.Type), Summary: fmt.Sprintf("%s %s reqId=%d", cfg.Version, pduName(pdu.Type), pdu.RequestID), RawHex: formatHex(raw)})
-
-	buf := make([]byte, 65535)
-	n, err := conn.Read(buf)
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: cfg.Host, FC: pduName(pdu.Type), Summary: fmt.Sprintf("%s %s reqId=%d", cfg.Version, pduName(pdu.Type), pdu.RequestID), RawHex: formatHex(raw)})
+	respRaw, err := c.exchangeRaw(raw, timeout)
 	if err != nil {
 		return Message{}, err
 	}
 	lookup := func(name string) *USMUser { return user }
-	resp, usmErr, err := decodeMessage(buf[:n], lookup)
-	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: conn.RemoteAddr().String(), FC: pduName(resp.PDU.Type), Summary: fmt.Sprintf("%s %s err=%s vbs=%d", cfg.Version, pduName(resp.PDU.Type), errorStatusName(resp.PDU.ErrorStatus), len(resp.PDU.VarBinds)), RawHex: formatHex(buf[:n]), IsError: err != nil || resp.PDU.ErrorStatus != ErrNoError || resp.PDU.Type == PduReport})
+	resp, usmErr, err := decodeMessage(respRaw, lookup)
+	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: cfg.Host, FC: pduName(resp.PDU.Type), Summary: fmt.Sprintf("%s %s err=%s vbs=%d", cfg.Version, pduName(resp.PDU.Type), errorStatusName(resp.PDU.ErrorStatus), len(resp.PDU.VarBinds)), RawHex: formatHex(respRaw), IsError: err != nil || resp.PDU.ErrorStatus != ErrNoError || resp.PDU.Type == PduReport})
 	if err != nil {
 		if usmErr != "" {
 			return resp, fmt.Errorf("%v (%s)", err, usmErr)
 		}
 		return resp, err
 	}
+	// RFC 3414 §4: auto-sync engineBoots/engineTime on usmStatsNotInTimeWindows Report and retry once!
 	if resp.PDU.Type == PduReport && len(resp.PDU.VarBinds) > 0 {
+		if resp.PDU.VarBinds[0].OID == OIDStatsNotInTimeWindows && retry == 0 {
+			c.mu.Lock()
+			c.engBoots = resp.USM.EngineBoots
+			c.engTime = resp.USM.EngineTime
+			c.mu.Unlock()
+			return c.sendPDUAttempt(pdu, retry+1)
+		}
 		return resp, fmt.Errorf("SNMPv3 Report: %s", resp.PDU.VarBinds[0].OID)
 	}
 	return resp, nil

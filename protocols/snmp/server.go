@@ -32,12 +32,15 @@ type Server struct {
 	cfg        ServerConfig
 	running    bool
 	conn       *net.UDPConn
+	tcpLn      net.Listener
 	listenAddr string
+	tcpAddr    string
 	startedAt  time.Time
 	engineID   []byte
 
 	oids  map[string]*MIBObject
 	users map[string]*USMUser
+	views map[string]*VACMView
 
 	requests   atomic.Uint64
 	getOps     atomic.Uint64
@@ -45,6 +48,7 @@ type Server struct {
 	trapsSent  atomic.Uint64
 	authErrors atomic.Uint64
 	nextReqID  atomic.Int32
+	nextMsgID  atomic.Int32
 	wg         sync.WaitGroup
 }
 
@@ -55,6 +59,7 @@ func NewServer(host core.Host) *Server {
 		startedAt: time.Now(),
 		oids:      make(map[string]*MIBObject),
 		users:     make(map[string]*USMUser),
+		views:     make(map[string]*VACMView),
 	}
 	s.loadStateLocked(s.cfg)
 	return s
@@ -73,6 +78,13 @@ func (s *Server) loadStateLocked(cfg ServerConfig) {
 		cp := u
 		s.users[cp.UserName] = &cp
 	}
+	s.views = make(map[string]*VACMView, len(cfg.Views))
+	for _, v := range cfg.Views {
+		cp := v
+		cp.Included = append([]string(nil), v.Included...)
+		cp.Excluded = append([]string(nil), v.Excluded...)
+		s.views[cp.Name] = &cp
+	}
 }
 
 func (s *Server) GetConfig() ServerConfig {
@@ -80,6 +92,7 @@ func (s *Server) GetConfig() ServerConfig {
 	defer s.mu.RUnlock()
 	cp := s.cfg
 	cp.Users = append([]USMUser(nil), s.cfg.Users...)
+	cp.Views = append([]VACMView(nil), s.cfg.Views...)
 	cp.OIDs = append([]MIBObject(nil), s.cfg.OIDs...)
 	return cp
 }
@@ -92,7 +105,8 @@ func (s *Server) ApplyConfig(cfg ServerConfig) {
 	s.mu.Unlock()
 }
 
-func (s *Server) ListenAddr() string { s.mu.RLock(); defer s.mu.RUnlock(); return s.listenAddr }
+func (s *Server) ListenAddr() string    { s.mu.RLock(); defer s.mu.RUnlock(); return s.listenAddr }
+func (s *Server) TCPListenAddr() string { s.mu.RLock(); defer s.mu.RUnlock(); return s.tcpAddr }
 
 func (s *Server) sortedOIDsLocked() []*MIBObject {
 	out := make([]*MIBObject, 0, len(s.oids))
@@ -122,17 +136,17 @@ func (s *Server) upTimeTicksLocked() uint64 {
 	return uint64(time.Since(s.startedAt).Milliseconds() / 10)
 }
 
+func (s *Server) engineTimeLocked() uint32 {
+	return uint32(time.Since(s.startedAt).Seconds())
+}
+
 func (s *Server) Stats() ServerStats {
 	s.mu.RLock()
 	n := len(s.oids)
 	s.mu.RUnlock()
 	return ServerStats{
-		OIDCount:   n,
-		Requests:   s.requests.Load(),
-		GetOps:     s.getOps.Load(),
-		SetOps:     s.setOps.Load(),
-		TrapsSent:  s.trapsSent.Load(),
-		AuthErrors: s.authErrors.Load(),
+		OIDCount: n, Requests: s.requests.Load(), GetOps: s.getOps.Load(),
+		SetOps: s.setOps.Load(), TrapsSent: s.trapsSent.Load(), AuthErrors: s.authErrors.Load(),
 	}
 }
 
@@ -176,12 +190,21 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.conn = conn
 	s.listenAddr = conn.LocalAddr().String()
+	actualPort := conn.LocalAddr().(*net.UDPAddr).Port
+	if cfg.EnableTCP {
+		if tl, terr := net.Listen("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(actualPort))); terr == nil {
+			s.tcpLn = tl
+			s.tcpAddr = tl.Addr().String()
+			s.wg.Add(1)
+			go s.serveTCP(tl)
+		}
+	}
 	s.running = true
 	s.mu.Unlock()
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("SNMP Agent 已启动，监听 UDP %s (EngineID=%s)", s.listenAddr, strings.ToUpper(hex.EncodeToString(s.engineID)))})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("SNMP Agent 已启动: UDP %s | TCP %s (EngineID=%s)", s.listenAddr, s.tcpAddr, strings.ToUpper(hex.EncodeToString(s.engineID)))})
 	s.wg.Add(1)
-	go s.serveLoop(conn)
+	go s.serveUDP(conn)
 	return nil
 }
 
@@ -192,11 +215,14 @@ func (s *Server) Stop() error {
 		return nil
 	}
 	s.running = false
-	conn := s.conn
-	s.conn = nil
+	conn, tl := s.conn, s.tcpLn
+	s.conn, s.tcpLn = nil, nil
 	s.mu.Unlock()
 	if conn != nil {
 		_ = conn.Close()
+	}
+	if tl != nil {
+		_ = tl.Close()
 	}
 	s.wg.Wait()
 	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "SNMP Agent 已停止"})
@@ -214,7 +240,7 @@ func (s *Server) lookupUser(name string) *USMUser {
 	return &cp
 }
 
-func (s *Server) serveLoop(conn *net.UDPConn) {
+func (s *Server) serveUDP(conn *net.UDPConn) {
 	defer s.wg.Done()
 	buf := make([]byte, 65535)
 	for {
@@ -223,45 +249,67 @@ func (s *Server) serveLoop(conn *net.UDPConn) {
 			return
 		}
 		raw := append([]byte(nil), buf[:n]...)
-		s.requests.Add(1)
-
-		msg, usmErrOID, err := decodeMessage(raw, s.lookupUser)
-		if err != nil {
-			s.authErrors.Add(1)
-			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "ERR", Summary: fmt.Sprintf("SNMP 解码/鉴权失败: %v", err), RawHex: formatHex(raw), IsError: true})
-			if usmErrOID != "" {
-				s.sendUSMReport(conn, remote, msg, usmErrOID)
-			}
-			continue
+		if out := s.processPacket(remote.String(), raw); len(out) > 0 {
+			_, _ = conn.WriteToUDP(out, remote)
 		}
-
-		s.host.Log(core.FrameLog{
-			Direction: core.DirRX,
-			Peer:      remote.String(),
-			FC:        pduName(msg.PDU.Type),
-			Summary:   fmt.Sprintf("v%s %s reqId=%d vbs=%d", versionLabel(msg.Version), pduName(msg.PDU.Type), msg.PDU.RequestID, len(msg.PDU.VarBinds)),
-			RawHex:    formatHex(raw),
-		})
-
-		resp, user := s.handleMessage(msg)
-		if resp == nil {
-			continue
-		}
-		out, err := encodeMessage(*resp, user)
-		if err != nil {
-			s.authErrors.Add(1)
-			continue
-		}
-		_, _ = conn.WriteToUDP(out, remote)
-		s.host.Log(core.FrameLog{
-			Direction: core.DirTX,
-			Peer:      remote.String(),
-			FC:        pduName(resp.PDU.Type),
-			Summary:   fmt.Sprintf("v%s %s reqId=%d err=%s vbs=%d", versionLabel(resp.Version), pduName(resp.PDU.Type), resp.PDU.RequestID, errorStatusName(resp.PDU.ErrorStatus), len(resp.PDU.VarBinds)),
-			RawHex:    formatHex(out),
-			IsError:   resp.PDU.ErrorStatus != ErrNoError || resp.PDU.Type == PduReport,
-		})
 	}
+}
+
+func (s *Server) serveTCP(ln net.Listener) {
+	defer s.wg.Done()
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		s.wg.Add(1)
+		go func(conn net.Conn) {
+			defer s.wg.Done()
+			defer func() { _ = conn.Close() }()
+			for {
+				raw, err := readBERPacket(conn)
+				if err != nil {
+					return
+				}
+				if out := s.processPacket("tcp:"+conn.RemoteAddr().String(), raw); len(out) > 0 {
+					_, _ = conn.Write(out)
+				}
+			}
+		}(c)
+	}
+}
+
+func (s *Server) processPacket(peer string, raw []byte) []byte {
+	s.requests.Add(1)
+	msg, usmErrOID, err := decodeMessage(raw, s.lookupUser)
+	if err != nil {
+		s.authErrors.Add(1)
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "ERR", Summary: fmt.Sprintf("SNMP 解码/鉴权失败: %v", err), RawHex: formatHex(raw), IsError: true})
+		if usmErrOID != "" {
+			return s.buildUSMReport(msg, usmErrOID)
+		}
+		return nil
+	}
+	s.host.Log(core.FrameLog{
+		Direction: core.DirRX, Peer: peer, FC: pduName(msg.PDU.Type),
+		Summary: fmt.Sprintf("v%s %s reqId=%d vbs=%d", versionLabel(msg.Version), pduName(msg.PDU.Type), msg.PDU.RequestID, len(msg.PDU.VarBinds)),
+		RawHex:  formatHex(raw),
+	})
+	resp, user := s.handleMessage(msg)
+	if resp == nil {
+		return nil
+	}
+	out, err := encodeMessage(*resp, user)
+	if err != nil {
+		s.authErrors.Add(1)
+		return nil
+	}
+	s.host.Log(core.FrameLog{
+		Direction: core.DirTX, Peer: peer, FC: pduName(resp.PDU.Type),
+		Summary: fmt.Sprintf("v%s %s reqId=%d err=%s vbs=%d", versionLabel(resp.Version), pduName(resp.PDU.Type), resp.PDU.RequestID, errorStatusName(resp.PDU.ErrorStatus), len(resp.PDU.VarBinds)),
+		RawHex:  formatHex(out), IsError: resp.PDU.ErrorStatus != ErrNoError || resp.PDU.Type == PduReport,
+	})
+	return out
 }
 
 func versionLabel(v int64) string {
@@ -277,32 +325,28 @@ func versionLabel(v int64) string {
 	}
 }
 
-func (s *Server) sendUSMReport(conn *net.UDPConn, remote *net.UDPAddr, req Message, errOID string) {
+func (s *Server) buildUSMReport(req Message, errOID string) []byte {
 	s.mu.RLock()
 	engID := append([]byte(nil), s.engineID...)
-	engTime := uint32(time.Since(s.startedAt).Seconds())
+	boots := s.cfg.EngineBoots
+	engTime := s.engineTimeLocked()
 	s.mu.RUnlock()
+	cntTLV := encodeUnsignedInt(TagCounter32, s.authErrors.Load())
+	in, _, _ := decodeTLV(cntTLV, 0)
 	rep := Message{
-		Version:    Version3,
-		MsgID:      req.MsgID,
-		MsgMaxSize: 65507,
-		MsgFlags:   0x00,
-		USM:        USMParams{EngineID: engID, EngineBoots: 1, EngineTime: engTime, UserName: req.USM.UserName},
-		CtxEngine:  engID,
-		PDU: PDU{
-			Type:      PduReport,
-			RequestID: req.PDU.RequestID,
-			VarBinds:  []VarBind{{OID: errOID, Tag: TagCounter32, Value: encodeUnsignedInt(TagCounter32, s.authErrors.Load())[2:]}},
-		},
+		Version: Version3, MsgID: req.MsgID, MsgMaxSize: 65507, MsgFlags: 0x00,
+		USM:       USMParams{EngineID: engID, EngineBoots: boots, EngineTime: engTime, UserName: req.USM.UserName},
+		CtxEngine: engID,
+		PDU:       PDU{Type: PduReport, RequestID: req.PDU.RequestID, VarBinds: []VarBind{{OID: errOID, Tag: TagCounter32, Value: in.Value}}},
 	}
-	if out, err := encodeMessage(rep, nil); err == nil {
-		_, _ = conn.WriteToUDP(out, remote)
-	}
+	out, _ := encodeMessage(rep, nil)
+	return out
 }
 
 func (s *Server) handleMessage(req Message) (*Message, *USMUser) {
 	var canWrite bool
 	var user *USMUser
+	var readView, writeView *VACMView
 
 	if req.Version == Version1 || req.Version == Version2c {
 		s.mu.RLock()
@@ -317,24 +361,36 @@ func (s *Server) handleMessage(req Message) (*Message, *USMUser) {
 	} else {
 		s.mu.RLock()
 		engID := append([]byte(nil), s.engineID...)
-		engTime := uint32(time.Since(s.startedAt).Seconds())
+		boots := s.cfg.EngineBoots
+		engTime := s.engineTimeLocked()
+		enforceTW := s.cfg.EnforceTimeWindow
 		s.mu.RUnlock()
-		// RFC 3414 §4 Engine Discovery: empty or wrong EngineID triggers Report.
+		// RFC 3414 §4 Engine Discovery
 		if !bytes.Equal(req.USM.EngineID, engID) {
 			rep := Message{
-				Version:    Version3,
-				MsgID:      req.MsgID,
-				MsgMaxSize: 65507,
-				MsgFlags:   0x00,
-				USM:        USMParams{EngineID: engID, EngineBoots: 1, EngineTime: engTime},
-				CtxEngine:  engID,
-				PDU: PDU{
-					Type:      PduReport,
-					RequestID: req.PDU.RequestID,
-					VarBinds:  []VarBind{{OID: OIDStatsUnknownEngineIDs, Tag: TagCounter32, Value: []byte{1}}},
-				},
+				Version: Version3, MsgID: req.MsgID, MsgMaxSize: 65507, MsgFlags: 0x00,
+				USM:       USMParams{EngineID: engID, EngineBoots: boots, EngineTime: engTime},
+				CtxEngine: engID,
+				PDU:       PDU{Type: PduReport, RequestID: req.PDU.RequestID, VarBinds: []VarBind{{OID: OIDStatsUnknownEngineIDs, Tag: TagCounter32, Value: []byte{1}}}},
 			}
 			return &rep, nil
+		}
+		// RFC 3414 §3.2.7 Time Window Check (±150s & snmpEngineBoots match)
+		if enforceTW && (req.MsgFlags&0x01) != 0 {
+			diff := int64(req.USM.EngineTime) - int64(engTime)
+			if diff < 0 {
+				diff = -diff
+			}
+			if req.USM.EngineBoots != boots || diff > 150 {
+				s.authErrors.Add(1)
+				rep := Message{
+					Version: Version3, MsgID: req.MsgID, MsgMaxSize: 65507, MsgFlags: 0x00,
+					USM:       USMParams{EngineID: engID, EngineBoots: boots, EngineTime: engTime, UserName: req.USM.UserName},
+					CtxEngine: engID,
+					PDU:       PDU{Type: PduReport, RequestID: req.PDU.RequestID, VarBinds: []VarBind{{OID: OIDStatsNotInTimeWindows, Tag: TagCounter32, Value: []byte{1}}}},
+				}
+				return &rep, nil
+			}
 		}
 		if req.USM.UserName != "" {
 			user = s.lookupUser(req.USM.UserName)
@@ -343,6 +399,14 @@ func (s *Server) handleMessage(req Message) (*Message, *USMUser) {
 				return nil, nil
 			}
 			canWrite = user.Writable
+			s.mu.RLock()
+			if user.ReadView != "" {
+				readView = s.views[user.ReadView]
+			}
+			if user.WriteView != "" {
+				writeView = s.views[user.WriteView]
+			}
+			s.mu.RUnlock()
 		}
 	}
 
@@ -352,7 +416,18 @@ func (s *Server) handleMessage(req Message) (*Message, *USMUser) {
 		s.getOps.Add(1)
 		s.mu.RLock()
 		for i, vb := range req.PDU.VarBinds {
-			obj, ok := s.oids[strings.TrimPrefix(vb.OID, ".")]
+			oid := strings.TrimPrefix(vb.OID, ".")
+			if !isOIDInView(oid, readView) {
+				if req.Version == Version1 {
+					respPDU.ErrorStatus = ErrNoSuchName
+					respPDU.ErrorIndex = int64(i + 1)
+					respPDU.VarBinds = req.PDU.VarBinds
+					break
+				}
+				respPDU.VarBinds = append(respPDU.VarBinds, VarBind{OID: oid, Tag: TagNoSuchObject})
+				continue
+			}
+			obj, ok := s.oids[oid]
 			if !ok {
 				if req.Version == Version1 {
 					respPDU.ErrorStatus = ErrNoSuchName
@@ -360,7 +435,7 @@ func (s *Server) handleMessage(req Message) (*Message, *USMUser) {
 					respPDU.VarBinds = req.PDU.VarBinds
 					break
 				}
-				respPDU.VarBinds = append(respPDU.VarBinds, VarBind{OID: vb.OID, Tag: TagNoSuchInstance})
+				respPDU.VarBinds = append(respPDU.VarBinds, VarBind{OID: oid, Tag: TagNoSuchInstance})
 				continue
 			}
 			respPDU.VarBinds = append(respPDU.VarBinds, s.makeVarBindLocked(obj))
@@ -372,7 +447,7 @@ func (s *Server) handleMessage(req Message) (*Message, *USMUser) {
 		s.mu.RLock()
 		sorted := s.sortedOIDsLocked()
 		for i, vb := range req.PDU.VarBinds {
-			next := findNextOID(sorted, strings.TrimPrefix(vb.OID, "."))
+			next := findNextOIDInView(sorted, strings.TrimPrefix(vb.OID, "."), readView)
 			if next == nil {
 				if req.Version == Version1 {
 					respPDU.ErrorStatus = ErrNoSuchName
@@ -407,7 +482,7 @@ func (s *Server) handleMessage(req Message) (*Message, *USMUser) {
 		sorted := s.sortedOIDsLocked()
 		for i := 0; i < nonRep; i++ {
 			vb := req.PDU.VarBinds[i]
-			next := findNextOID(sorted, strings.TrimPrefix(vb.OID, "."))
+			next := findNextOIDInView(sorted, strings.TrimPrefix(vb.OID, "."), readView)
 			if next == nil {
 				respPDU.VarBinds = append(respPDU.VarBinds, VarBind{OID: vb.OID, Tag: TagEndOfMibView})
 			} else {
@@ -420,7 +495,7 @@ func (s *Server) handleMessage(req Message) (*Message, *USMUser) {
 		}
 		for r := 0; r < maxRep; r++ {
 			for j := range cursors {
-				next := findNextOID(sorted, cursors[j])
+				next := findNextOIDInView(sorted, cursors[j], readView)
 				if next == nil {
 					respPDU.VarBinds = append(respPDU.VarBinds, VarBind{OID: cursors[j], Tag: TagEndOfMibView})
 				} else {
@@ -443,58 +518,74 @@ func (s *Server) handleMessage(req Message) (*Message, *USMUser) {
 			respPDU.VarBinds = req.PDU.VarBinds
 			break
 		}
+		// RFC 3416 §4.2.5 Two-phase atomic validation + commit (rollback on any failure!).
 		s.mu.Lock()
-		changed := false
 		for i, vb := range req.PDU.VarBinds {
 			oid := strings.TrimPrefix(vb.OID, ".")
+			if !isOIDInView(oid, writeView) {
+				respPDU.ErrorStatus = ErrNoAccess
+				if req.Version == Version1 {
+					respPDU.ErrorStatus = ErrReadOnly
+				}
+				respPDU.ErrorIndex = int64(i + 1)
+				break
+			}
 			obj, ok := s.oids[oid]
 			if !ok {
-				respPDU.ErrorStatus = ErrNoSuchName
-				if req.Version != Version1 {
-					respPDU.ErrorStatus = ErrNotWritable
+				respPDU.ErrorStatus = ErrNotWritable
+				if req.Version == Version1 {
+					respPDU.ErrorStatus = ErrNoSuchName
 				}
 				respPDU.ErrorIndex = int64(i + 1)
 				break
 			}
 			if !obj.Writable {
-				respPDU.ErrorStatus = ErrReadOnly
-				if req.Version != Version1 {
-					respPDU.ErrorStatus = ErrNotWritable
+				respPDU.ErrorStatus = ErrNotWritable
+				if req.Version == Version1 {
+					respPDU.ErrorStatus = ErrReadOnly
 				}
 				respPDU.ErrorIndex = int64(i + 1)
 				break
 			}
-			obj.Value = formatVarBindValue(vb.Tag, vb.Value)
-			obj.Type = tagToTypeName(vb.Tag)
-			changed = true
-			respPDU.VarBinds = append(respPDU.VarBinds, vb)
+			expTag, _, _ := encodeTypedValue(obj.Type, obj.Value)
+			if expTag != vb.Tag {
+				respPDU.ErrorStatus = ErrWrongType
+				if req.Version == Version1 {
+					respPDU.ErrorStatus = ErrBadValue
+				}
+				respPDU.ErrorIndex = int64(i + 1)
+				break
+			}
 		}
-		s.mu.Unlock()
-		if changed {
+		if respPDU.ErrorStatus == ErrNoError {
+			for _, vb := range req.PDU.VarBinds {
+				oid := strings.TrimPrefix(vb.OID, ".")
+				obj := s.oids[oid]
+				obj.Value = formatVarBindValue(vb.Tag, vb.Value)
+				obj.Type = tagToTypeName(vb.Tag)
+			}
+			s.mu.Unlock()
 			s.host.Emit("snmp:oids", s.ListOIDs())
+		} else {
+			s.mu.Unlock()
 		}
-		if respPDU.ErrorStatus != ErrNoError {
-			respPDU.VarBinds = req.PDU.VarBinds
-		}
+		respPDU.VarBinds = req.PDU.VarBinds
 
 	default:
 		return nil, nil
 	}
 
-	resp := Message{
-		Version:   req.Version,
-		Community: req.Community,
-		PDU:       respPDU,
-	}
+	resp := Message{Version: req.Version, Community: req.Community, PDU: respPDU}
 	if req.Version == Version3 {
 		s.mu.RLock()
 		engID := append([]byte(nil), s.engineID...)
-		engTime := uint32(time.Since(s.startedAt).Seconds())
+		boots := s.cfg.EngineBoots
+		engTime := s.engineTimeLocked()
 		s.mu.RUnlock()
 		resp.MsgID = req.MsgID
 		resp.MsgMaxSize = 65507
 		resp.MsgFlags = req.MsgFlags & 0x03
-		resp.USM = USMParams{EngineID: engID, EngineBoots: 1, EngineTime: engTime, UserName: req.USM.UserName}
+		resp.USM = USMParams{EngineID: engID, EngineBoots: boots, EngineTime: engTime, UserName: req.USM.UserName}
 		resp.CtxEngine = engID
 		resp.CtxName = req.CtxName
 	}
@@ -510,7 +601,6 @@ func (s *Server) makeVarBindLocked(obj *MIBObject) VarBind {
 	if err != nil {
 		return VarBind{OID: obj.OID, Tag: TagOctetString, Value: []byte(val)}
 	}
-	// Extract raw value part from TLV
 	inner, _, derr := decodeTLV(tlv, 0)
 	if derr != nil {
 		return VarBind{OID: obj.OID, Tag: tag, Value: []byte(val)}
@@ -518,23 +608,79 @@ func (s *Server) makeVarBindLocked(obj *MIBObject) VarBind {
 	return VarBind{OID: obj.OID, Tag: tag, Value: inner.Value}
 }
 
-func findNextOID(sorted []*MIBObject, after string) *MIBObject {
+func findNextOIDInView(sorted []*MIBObject, after string, view *VACMView) *MIBObject {
 	for _, o := range sorted {
-		if compareOID(o.OID, after) > 0 {
+		if compareOID(o.OID, after) > 0 && isOIDInView(o.OID, view) {
 			return o
 		}
 	}
 	return nil
 }
 
-// SendTrapOrInform sends an SNMPv2-Trap (0xA7) or InformRequest (0xA6) to target host:port.
+// SendTrapV1 sends an RFC 1157 Trap-PDU (0xA4).
+func (s *Server) SendTrapV1(target, enterprise string, genericTrap, specificTrap int64, oid, value string) error {
+	s.mu.RLock()
+	if strings.TrimSpace(target) == "" {
+		target = s.cfg.TrapTarget
+	}
+	comm := s.cfg.ReadCommunity
+	upTicks := uint32(s.upTimeTicksLocked())
+	s.mu.RUnlock()
+	if strings.TrimSpace(enterprise) == "" {
+		enterprise = "1.3.6.1.4.1.99999"
+	}
+	if _, _, err := net.SplitHostPort(target); err != nil {
+		target = net.JoinHostPort(target, strconv.Itoa(DefaultTrapPort))
+	}
+	var vbs []VarBind
+	if strings.TrimSpace(oid) != "" {
+		vbs = append(vbs, VarBind{OID: strings.TrimPrefix(oid, "."), Tag: TagOctetString, Value: []byte(value)})
+	}
+	msg := Message{
+		Version:   Version1,
+		Community: comm,
+		PDU: PDU{
+			Type:     PduTrapV1,
+			TrapV1:   &TrapV1Fields{Enterprise: enterprise, AgentAddr: "127.0.0.1", GenericTrap: genericTrap, SpecificTrap: specificTrap, TimeStamp: upTicks},
+			VarBinds: vbs,
+		},
+	}
+	raw, err := encodeMessage(msg, nil)
+	if err != nil {
+		return err
+	}
+	raddr, err := net.ResolveUDPAddr("udp", target)
+	if err != nil {
+		return err
+	}
+	conn, err := net.DialUDP("udp", nil, raddr)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	_, err = conn.Write(raw)
+	if err == nil {
+		s.trapsSent.Add(1)
+		s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: target, FC: "TrapV1", Summary: fmt.Sprintf("v1 Trap enterprise=%s generic=%d specific=%d", enterprise, genericTrap, specificTrap), RawHex: formatHex(raw)})
+	}
+	return err
+}
+
+// SendTrapOrInform sends SNMPv2c Trap/Inform (and optional SNMPv3 authPriv if userName != "").
 func (s *Server) SendTrapOrInform(target, trapOID, oid, value string, inform bool) (bool, error) {
+	return s.SendTrapOrInformV3(target, trapOID, oid, value, inform, "")
+}
+
+func (s *Server) SendTrapOrInformV3(target, trapOID, oid, value string, inform bool, v3User string) (bool, error) {
 	s.mu.RLock()
 	if strings.TrimSpace(target) == "" {
 		target = s.cfg.TrapTarget
 	}
 	comm := s.cfg.ReadCommunity
 	upTicks := s.upTimeTicksLocked()
+	engID := append([]byte(nil), s.engineID...)
+	boots := s.cfg.EngineBoots
+	engTime := s.engineTimeLocked()
 	s.mu.RUnlock()
 	if strings.TrimSpace(trapOID) == "" {
 		trapOID = "1.3.6.1.4.1.99999.0.1"
@@ -564,12 +710,30 @@ func (s *Server) SendTrapOrInform(target, trapOID, oid, value string, inform boo
 	if inform {
 		pduType = PduInformRequest
 	}
-	msg := Message{
-		Version:   Version2c,
-		Community: comm,
-		PDU:       PDU{Type: pduType, RequestID: s.nextReqID.Add(1), VarBinds: vbs},
+	var msg Message
+	var user *USMUser
+	if v3User != "" {
+		user = s.lookupUser(v3User)
+		if user == nil {
+			return false, fmt.Errorf("USM 用户不存在: %s", v3User)
+		}
+		var flags byte
+		if strings.ToUpper(user.AuthProto) != "NONE" && user.AuthProto != "" {
+			flags |= 0x01
+		}
+		if strings.ToUpper(user.PrivProto) != "NONE" && user.PrivProto != "" {
+			flags |= 0x03
+		}
+		msg = Message{
+			Version: Version3, MsgID: s.nextMsgID.Add(1), MsgMaxSize: 65507, MsgFlags: flags,
+			USM:       USMParams{EngineID: engID, EngineBoots: boots, EngineTime: engTime, UserName: user.UserName},
+			CtxEngine: engID,
+			PDU:       PDU{Type: pduType, RequestID: s.nextReqID.Add(1), VarBinds: vbs},
+		}
+	} else {
+		msg = Message{Version: Version2c, Community: comm, PDU: PDU{Type: pduType, RequestID: s.nextReqID.Add(1), VarBinds: vbs}}
 	}
-	raw, err := encodeMessage(msg, nil)
+	raw, err := encodeMessage(msg, user)
 	if err != nil {
 		return false, err
 	}
@@ -582,7 +746,7 @@ func (s *Server) SendTrapOrInform(target, trapOID, oid, value string, inform boo
 		return false, err
 	}
 	s.trapsSent.Add(1)
-	s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: target, FC: pduName(pduType), Summary: fmt.Sprintf("发送 %s trapOID=%s", pduName(pduType), trapOID), RawHex: formatHex(raw)})
+	s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: target, FC: pduName(pduType), Summary: fmt.Sprintf("发送 %s trapOID=%s v3=%s", pduName(pduType), trapOID, v3User), RawHex: formatHex(raw)})
 	if !inform {
 		return false, nil
 	}
@@ -592,7 +756,7 @@ func (s *Server) SendTrapOrInform(target, trapOID, oid, value string, inform boo
 	if err != nil {
 		return false, fmt.Errorf("等待 Inform 确认超时: %w", err)
 	}
-	resp, _, err := decodeMessage(buf[:n], nil)
+	resp, _, err := decodeMessage(buf[:n], s.lookupUser)
 	if err != nil || resp.PDU.Type != PduResponse {
 		return false, errors.New("Inform 确认应答格式非法")
 	}

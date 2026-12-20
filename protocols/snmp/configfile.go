@@ -16,11 +16,20 @@ const (
 // USMUser defines an SNMPv3 USM account.
 type USMUser struct {
 	UserName  string `json:"userName"`
-	AuthProto string `json:"authProto"` // "none" | "SHA1" | "SHA256"
+	AuthProto string `json:"authProto"` // "none"|"MD5"|"SHA1"|"SHA224"|"SHA256"|"SHA384"|"SHA512"
 	AuthPass  string `json:"authPass"`
-	PrivProto string `json:"privProto"` // "none" | "AES128"
+	PrivProto string `json:"privProto"` // "none"|"DES"|"AES128"|"AES192"|"AES256"
 	PrivPass  string `json:"privPass"`
 	Writable  bool   `json:"writable"`
+	ReadView  string `json:"readView"`
+	WriteView string `json:"writeView"`
+}
+
+// VACMView defines an RFC 3415 OID subtree view.
+type VACMView struct {
+	Name     string   `json:"name"`
+	Included []string `json:"included"`
+	Excluded []string `json:"excluded"`
 }
 
 // MIBObject represents one scalar/instance entry in the simulated MIB tree.
@@ -34,14 +43,18 @@ type MIBObject struct {
 
 // ServerConfig holds SNMP Agent simulator settings persisted in snmp-server.json.
 type ServerConfig struct {
-	Host           string      `json:"host"`
-	Port           int         `json:"port"`
-	EngineIDHex    string      `json:"engineIdHex"`
-	ReadCommunity  string      `json:"readCommunity"`
-	WriteCommunity string      `json:"writeCommunity"`
-	TrapTarget     string      `json:"trapTarget"`
-	Users          []USMUser   `json:"users"`
-	OIDs           []MIBObject `json:"oids"`
+	Host              string      `json:"host"`
+	Port              int         `json:"port"`
+	EnableTCP         bool        `json:"enableTcp"` // RFC 3430 SNMP over TCP
+	EngineIDHex       string      `json:"engineIdHex"`
+	EngineBoots       uint32      `json:"engineBoots"`
+	EnforceTimeWindow bool        `json:"enforceTimeWindow"` // RFC 3414 ±150s
+	ReadCommunity     string      `json:"readCommunity"`
+	WriteCommunity    string      `json:"writeCommunity"`
+	TrapTarget        string      `json:"trapTarget"`
+	Users             []USMUser   `json:"users"`
+	Views             []VACMView  `json:"views"`
+	OIDs              []MIBObject `json:"oids"`
 }
 
 type ServerFileConfig struct {
@@ -51,18 +64,25 @@ type ServerFileConfig struct {
 
 func DefaultServerConfig() ServerConfig {
 	return ServerConfig{
-		Host:           "0.0.0.0",
-		Port:           DefaultPort,
-		EngineIDHex:    "80001F888050524F544F53494D01",
-		ReadCommunity:  "public",
-		WriteCommunity: "private",
-		TrapTarget:     "127.0.0.1:162",
+		Host:              "0.0.0.0",
+		Port:              DefaultPort,
+		EnableTCP:         true,
+		EngineIDHex:       "80001F888050524F544F53494D01",
+		EngineBoots:       1,
+		EnforceTimeWindow: true,
+		ReadCommunity:     "public",
+		WriteCommunity:    "private",
+		TrapTarget:        "127.0.0.1:162",
 		Users: []USMUser{
-			{UserName: "simuser", AuthProto: "SHA256", AuthPass: "AuthPass1234", PrivProto: "AES128", PrivPass: "PrivPass1234", Writable: true},
-			{UserName: "rouser", AuthProto: "SHA1", AuthPass: "ReadOnly1234", PrivProto: "none", PrivPass: "", Writable: false},
+			{UserName: "simuser", AuthProto: "SHA256", AuthPass: "AuthPass1234", PrivProto: "AES128", PrivPass: "PrivPass1234", Writable: true, ReadView: "all", WriteView: "all"},
+			{UserName: "rouser", AuthProto: "SHA1", AuthPass: "ReadOnly1234", PrivProto: "DES", PrivPass: "PrivPass1234", Writable: false, ReadView: "systemOnly", WriteView: ""},
+		},
+		Views: []VACMView{
+			{Name: "all", Included: []string{"1.3.6.1"}, Excluded: []string{}},
+			{Name: "systemOnly", Included: []string{"1.3.6.1.2.1.1"}, Excluded: []string{"1.3.6.1.2.1.1.4.0"}},
 		},
 		OIDs: []MIBObject{
-			{OID: "1.3.6.1.2.1.1.1.0", Name: "sysDescr", Type: "STRING", Value: "ProtoSim SNMP Agent (v1/v2c/v3 USM)", Writable: false},
+			{OID: "1.3.6.1.2.1.1.1.0", Name: "sysDescr", Type: "STRING", Value: "ProtoSim SNMP Agent (v1/v2c/v3 USM+VACM)", Writable: false},
 			{OID: "1.3.6.1.2.1.1.2.0", Name: "sysObjectID", Type: "OID", Value: "1.3.6.1.4.1.99999", Writable: false},
 			{OID: "1.3.6.1.2.1.1.3.0", Name: "sysUpTime", Type: "TIMETICKS", Value: "0", Writable: false},
 			{OID: "1.3.6.1.2.1.1.4.0", Name: "sysContact", Type: "STRING", Value: "ops@protosim.local", Writable: true},
@@ -85,11 +105,17 @@ func (c *ServerConfig) normalize() {
 	if c.Port < 0 || c.Port > 65535 {
 		c.Port = DefaultPort
 	}
+	if c.EngineBoots == 0 {
+		c.EngineBoots = 1
+	}
 	if strings.TrimSpace(c.EngineIDHex) == "" {
 		c.EngineIDHex = "80001F888050524F544F53494D01"
 	}
 	if c.Users == nil {
 		c.Users = []USMUser{}
+	}
+	if c.Views == nil {
+		c.Views = []VACMView{}
 	}
 	if c.OIDs == nil {
 		c.OIDs = []MIBObject{}
@@ -129,6 +155,7 @@ func loadServerFileConfig(path string) (ServerFileConfig, error) {
 		Server struct {
 			OIDs  json.RawMessage `json:"oids"`
 			Users json.RawMessage `json:"users"`
+			Views json.RawMessage `json:"views"`
 		} `json:"server"`
 	}
 	_ = json.Unmarshal(raw, &probe)
@@ -140,6 +167,9 @@ func loadServerFileConfig(path string) (ServerFileConfig, error) {
 	}
 	if strings.TrimSpace(string(probe.Server.Users)) == "[]" {
 		fc.Server.Users = []USMUser{}
+	}
+	if strings.TrimSpace(string(probe.Server.Views)) == "[]" {
+		fc.Server.Views = []VACMView{}
 	}
 	fc.Server.normalize()
 	return fc, nil

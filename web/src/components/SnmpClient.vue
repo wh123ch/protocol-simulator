@@ -7,7 +7,7 @@ import { invoke, onEvent, formatError } from '../api'
 defineProps({ running: Boolean })
 const tab = ref('op')
 const config = reactive({
-  host: '127.0.0.1', port: 161, trapPort: 162, version: 'v2c', community: 'public',
+  host: '127.0.0.1', port: 161, trapPort: 162, transport: 'udp', version: 'v2c', community: 'public',
   userName: 'simuser', authProto: 'SHA256', authPass: 'AuthPass1234', privProto: 'AES128', privPass: 'PrivPass1234',
   requestTimeoutMs: 4000, autoReconnect: true,
 })
@@ -54,6 +54,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       <div class="toolbar-group">
         <el-input v-model="config.host" :disabled="running" size="small" style="width: 115px" />
         <el-input-number v-model="config.port" :disabled="running" :min="1" :max="65535" size="small" style="width: 85px" controls-position="right" />
+        <el-select v-model="config.transport" :disabled="running" size="small" style="width: 72px"><el-option value="udp" label="UDP" /><el-option value="tcp" label="TCP" /></el-select>
         <el-select v-model="config.version" :disabled="running" size="small" style="width: 75px"><el-option value="v1" label="v1" /><el-option value="v2c" label="v2c" /><el-option value="v3" label="v3" /></el-select>
         <el-input v-if="config.version!=='v3'" v-model="config.community" :disabled="running" size="small" style="width: 95px" placeholder="community" />
         <el-input v-else v-model="config.userName" :disabled="running" size="small" style="width: 95px" placeholder="USM user" />
@@ -64,9 +65,9 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       <el-tab-pane label="OID 读写与 Walk" name="op">
         <div class="section-card">
           <div v-if="config.version==='v3'" class="toolbar-group" style="margin-bottom: 6px">
-            <el-select v-model="config.authProto" :disabled="running" size="small" style="width: 90px"><el-option value="none" label="noAuth" /><el-option value="SHA1" label="SHA1" /><el-option value="SHA256" label="SHA256" /></el-select>
+            <el-select v-model="config.authProto" :disabled="running" size="small" style="width: 95px"><el-option v-for="a in ['none','MD5','SHA1','SHA224','SHA256','SHA384','SHA512']" :key="a" :value="a" :label="a" /></el-select>
             <el-input v-model="config.authPass" :disabled="running" size="small" style="width: 120px" placeholder="Auth口令" />
-            <el-select v-model="config.privProto" :disabled="running" size="small" style="width: 95px"><el-option value="none" label="noPriv" /><el-option value="AES128" label="AES128" /></el-select>
+            <el-select v-model="config.privProto" :disabled="running" size="small" style="width: 95px"><el-option v-for="p in ['none','DES','AES128','AES192','AES256']" :key="p" :value="p" :label="p" /></el-select>
             <el-input v-model="config.privPass" :disabled="running" size="small" style="width: 120px" placeholder="Priv口令" />
             <span v-if="status.engineId" class="muted mono">EID={{ status.engineId.slice(0,14) }}...</span>
           </div>

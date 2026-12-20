@@ -123,15 +123,40 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 			OID     string `json:"oid"`
 			Value   string `json:"value"`
 			Inform  bool   `json:"inform"`
+			V3User  string `json:"v3User"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
-		acked, err := si.srv.SendTrapOrInform(p.Target, p.TrapOID, p.OID, p.Value, p.Inform)
+		acked, err := si.srv.SendTrapOrInformV3(p.Target, p.TrapOID, p.OID, p.Value, p.Inform, p.V3User)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"ok": true, "acked": acked}, nil
+	case "send_trap_v1":
+		var p struct {
+			Target       string `json:"target"`
+			Enterprise   string `json:"enterprise"`
+			GenericTrap  int64  `json:"genericTrap"`
+			SpecificTrap int64  `json:"specificTrap"`
+			OID          string `json:"oid"`
+			Value        string `json:"value"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := si.srv.SendTrapV1(p.Target, p.Enterprise, p.GenericTrap, p.SpecificTrap, p.OID, p.Value); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	case "parse_mib":
+		var p struct {
+			Content string `json:"content"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ParseMIBDefinitions(p.Content), nil
 	case "reset_config":
 		si.srv.ApplyConfig(DefaultServerConfig())
 		if si.cfgPath != "" {

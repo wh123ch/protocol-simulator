@@ -100,9 +100,9 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
       <div class="toolbar"><span class="section-title">SNMPv3 USM 用户</span><el-button size="small" :icon="Plus" @click="addUser">新增用户</el-button></div>
       <el-table :data="config.users" border stripe size="small" max-height="150">
         <el-table-column label="用户名" width="110"><template #default="{ row }"><el-input v-model="row.userName" size="small" class="mono" /></template></el-table-column>
-        <el-table-column label="认证" width="95"><template #default="{ row }"><el-select v-model="row.authProto" size="small"><el-option value="none" label="none" /><el-option value="SHA1" label="SHA1" /><el-option value="SHA256" label="SHA256" /></el-select></template></el-table-column>
+        <el-table-column label="认证" width="95"><template #default="{ row }"><el-select v-model="row.authProto" size="small"><el-option v-for="a in ['none','MD5','SHA1','SHA224','SHA256','SHA384','SHA512']" :key="a" :value="a" :label="a" /></el-select></template></el-table-column>
         <el-table-column label="认证口令" width="130"><template #default="{ row }"><el-input v-model="row.authPass" size="small" /></template></el-table-column>
-        <el-table-column label="加密" width="95"><template #default="{ row }"><el-select v-model="row.privProto" size="small"><el-option value="none" label="none" /><el-option value="AES128" label="AES128" /></el-select></template></el-table-column>
+        <el-table-column label="加密" width="95"><template #default="{ row }"><el-select v-model="row.privProto" size="small"><el-option v-for="p in ['none','DES','AES128','AES192','AES256']" :key="p" :value="p" :label="p" /></el-select></template></el-table-column>
         <el-table-column label="加密口令" width="130"><template #default="{ row }"><el-input v-model="row.privPass" size="small" /></template></el-table-column>
         <el-table-column label="可写" width="52" align="center"><template #default="{ row }"><el-checkbox v-model="row.writable" /></template></el-table-column>
         <el-table-column label="操作" width="50"><template #default="{ $index }"><el-button size="small" type="danger" link :icon="Delete" @click="config.users.splice($index, 1)" /></template></el-table-column>
