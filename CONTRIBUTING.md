@@ -26,7 +26,7 @@ npm --prefix web run build:client
 
 ## 新增协议的标准流程
 
-1. 在 `docs/<Protocol>/` 下整理协议规范依据与分析说明。
+1. 在本地 `docs/<Protocol>/` 目录整理协议规范依据与分析说明（该目录已在 `.gitignore` 中忽略，请勿提交第三方版权文档或 SDK）。
 2. 在 `protocols/<name>/` 实现 `core.Factory` 与 `core.Instance`，并在 `init()` 中调用 `core.Register(...)`。
 3. 在 `protocols/all/all.go` 中空导入该协议包，并按显示顺序更新 `core.SetOrder(...)`。
 4. 在 `web/src/components/` 添加对应的 `*Server.vue` 与 `*Client.vue` 组件，并在 `web/src/App.vue` 中挂载。

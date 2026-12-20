@@ -44,7 +44,6 @@
 │   ├── server/               # Wails 服务端工程 (ProtocolSim-Server.exe)
 │   └── client/               # Wails 客户端工程 (ProtocolSim-Client.exe)
 ├── core/                     # 协议无关核心框架（插件接口、状态机、日志总线、Wails bridge）
-├── docs/                     # 各协议参考规范文档与分析记录
 ├── protocols/
 │   ├── all/all.go            # 统一注册 17 个协议并设定显示顺序
 │   └── <protocol>/           # 各协议独立实现、配置管理、编解码与测试
@@ -100,4 +99,4 @@ Pop-Location
 
 本项目源代码采用 [MIT License](LICENSE) 开源许可。
 
-> 注意：`docs/` 目录下的部分第三方标准、厂商文档与参考 SDK 仅作协议研究与互操作参考，不纳入本项目 MIT 许可范围，其著作权归各自原作者或厂商所有。
+> 说明：协议标准 PDF 与厂商参考 SDK 等外部资料仅保存在本地参考目录 `docs/`（已通过 `.gitignore` 排除，不纳入本仓库）。

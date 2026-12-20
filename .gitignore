@@ -30,3 +30,6 @@ dist/
 .idea/
 .DS_Store
 Thumbs.db
+
+# 本地协议规范与第三方参考资料（不纳入版本库）
+/docs/
