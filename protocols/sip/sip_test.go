@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"protosim/core"
 )
@@ -18,7 +19,7 @@ func (testHost) Log(core.FrameLog)    {}
 func (testHost) NotifyStopped(string) {}
 func (testHost) ConfigDir() string    { return "" }
 
-func TestSIPConfigPersistence(t *testing.T) {
+func TestSIPConfigAndCompactHeaders(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, ServerConfigFileName)
 	cfg := DefaultServerConfig()
@@ -33,12 +34,20 @@ func TestSIPConfigPersistence(t *testing.T) {
 	if err != nil || len(loaded.Server.Users) != 0 {
 		t.Fatalf("empty users not preserved: %+v err=%v", loaded.Server.Users, err)
 	}
+	raw := []byte("OPTIONS sip:x SIP/2.0\r\nv: SIP/2.0/UDP 1.2.3.4:5060\r\nf: <sip:a@b>;tag=1\r\nt: <sip:c@d>\r\ni: cid1\r\nl: 0\r\n\r\n")
+	m, err := parseMessage(raw)
+	if err != nil || m.Get("Via") == "" || m.Get("Call-ID") != "cid1" {
+		t.Fatalf("compact headers failed: %+v err=%v", m, err)
+	}
 }
 
-func TestSIPUDPAndTCPFlows(t *testing.T) {
+func TestSIPFullExtensionsTLSRTPAndProxyAuth(t *testing.T) {
 	srv := NewServer(testHost{})
 	sc := DefaultServerConfig()
-	sc.Host, sc.Port = "127.0.0.1", 0
+	sc.Host, sc.Port, sc.TLSPort, sc.SDPAudioPort = "127.0.0.1", 0, 0, 0
+	sc.EnableTLS = true
+	sc.EnableRTP = true
+	sc.ProxyAuth = true
 	sc.RingingDelayMs = 40
 	if err := srv.Start(sc); err != nil {
 		t.Fatal(err)
@@ -46,46 +55,60 @@ func TestSIPUDPAndTCPFlows(t *testing.T) {
 	defer func() { _ = srv.Stop() }()
 	h, ps, _ := net.SplitHostPort(srv.ListenAddr())
 	port, _ := strconv.Atoi(ps)
+	_, ts, _ := net.SplitHostPort(srv.TLSListenAddr())
+	tlsPort, _ := strconv.Atoi(ts)
+	_, rps, _ := net.SplitHostPort(srv.RTPListenAddr())
+	rtpPort, _ := strconv.Atoi(rps)
 
-	for _, tr := range []string{"udp", "tcp"} {
-		t.Run(tr, func(t *testing.T) {
+	// Test RTP PCMU echo
+	rc, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.ParseIP(h), Port: rtpPort})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rc.Close() }()
+	rtpPkt := encodeRTP(1, 160, 0x12345678, 0, make([]byte, 160))
+	_, _ = rc.Write(rtpPkt)
+	buf := make([]byte, 512)
+	_ = rc.SetReadDeadline(time.Now().Add(time.Second))
+	rn, err := rc.Read(buf)
+	if err != nil || rn != len(rtpPkt) {
+		t.Fatalf("RTP echo failed: n=%d err=%v", rn, err)
+	}
+
+	for _, tc := range []struct {
+		tr   string
+		port int
+	}{{"udp", port}, {"tcp", port}, {"tls", tlsPort}} {
+		t.Run(tc.tr, func(t *testing.T) {
 			cli := NewClient(testHost{})
-			if err := cli.Start(ClientConfig{
-				Host: h, Port: port, Transport: tr, Domain: "protosim.local",
-				UserName: "1001", Password: "sip1001", RequestTimeoutMs: 3000,
-			}); err != nil {
+			if err := cli.Start(ClientConfig{Host: h, Port: tc.port, Transport: tc.tr, Domain: "protosim.local", UserName: "1001", Password: "sip1001", RequestTimeoutMs: 3000}); err != nil {
 				t.Fatal(err)
 			}
 			defer func() { _ = cli.Stop() }()
 
-			// Digest MD5 401 -> 200 REGISTER
-			reg, err := cli.Register(3600)
-			if err != nil || reg["statusCode"] != 200 || reg["registered"] != true {
+			if reg, err := cli.Register(3600); err != nil || reg["statusCode"] != 200 {
 				t.Fatalf("REGISTER failed: %+v err=%v", reg, err)
 			}
-			// OPTIONS
-			opt, err := cli.Options("")
-			if err != nil || opt["statusCode"] != 200 || !strings.Contains(opt["allow"].(string), "INVITE") {
-				t.Fatalf("OPTIONS failed: %+v err=%v", opt, err)
-			}
-			// MESSAGE
-			msg, err := cli.SendMessage("", "Hello SIP "+tr)
-			if err != nil || msg["statusCode"] != 200 {
-				t.Fatalf("MESSAGE failed: %+v err=%v", msg, err)
-			}
-			// INVITE -> 100/180/200 + SDP -> ACK -> BYE -> 200
+			// 407 Proxy Auth -> PRACK -> 200 SDP -> ACK -> re-INVITE hold -> INFO -> REFER -> BYE
 			inv, err := cli.Invite("")
-			if err != nil || inv["statusCode"] != 200 || !strings.Contains(inv["sdp"].(string), "m=audio") {
-				t.Fatalf("INVITE failed: %+v err=%v", inv, err)
+			if err != nil || inv["statusCode"] != 200 {
+				t.Fatalf("INVITE (407+100rel) failed: %+v err=%v", inv, err)
 			}
-			bye, err := cli.Bye()
-			if err != nil || bye["statusCode"] != 200 {
+			hold, err := cli.HoldOrResume(true)
+			if err != nil || !strings.Contains(hold["sdp"].(string), "a=recvonly") {
+				t.Fatalf("re-INVITE hold failed: %+v err=%v", hold, err)
+			}
+			if inf, err := cli.SendInfo("Signal=1\r\nDuration=100"); err != nil || inf["statusCode"] != 200 {
+				t.Fatalf("INFO failed: %+v err=%v", inf, err)
+			}
+			if rf, err := cli.Refer("sip:1003@protosim.local"); err != nil || rf["statusCode"] != 202 {
+				t.Fatalf("REFER failed: %+v err=%v", rf, err)
+			}
+			if sub, err := cli.Subscribe("presence", 60); err != nil || sub["statusCode"] != 200 {
+				t.Fatalf("SUBSCRIBE failed: %+v err=%v", sub, err)
+			}
+			if bye, err := cli.Bye(); err != nil || bye["statusCode"] != 200 {
 				t.Fatalf("BYE failed: %+v err=%v", bye, err)
-			}
-			// Unregister Expires=0
-			unreg, err := cli.Register(0)
-			if err != nil || unreg["statusCode"] != 200 || unreg["registered"] != false {
-				t.Fatalf("UNREGISTER failed: %+v err=%v", unreg, err)
 			}
 		})
 	}

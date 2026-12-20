@@ -50,7 +50,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       <div class="toolbar-group">
         <el-input v-model="config.host" :disabled="running" size="small" style="width: 115px" />
         <el-input-number v-model="config.port" :disabled="running" :min="1" :max="65535" size="small" style="width: 85px" controls-position="right" />
-        <el-select v-model="config.transport" :disabled="running" size="small" style="width: 75px"><el-option value="udp" label="UDP" /><el-option value="tcp" label="TCP" /></el-select>
+        <el-select v-model="config.transport" :disabled="running" size="small" style="width: 75px"><el-option value="udp" label="UDP" /><el-option value="tcp" label="TCP" /><el-option value="tls" label="TLS" /></el-select>
         <el-input v-model="config.userName" :disabled="running" size="small" style="width: 80px" placeholder="分机" />
         <el-input v-model="config.password" :disabled="running" size="small" style="width: 90px" placeholder="密码" type="password" show-password />
       </div>
@@ -71,9 +71,14 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
             <el-button size="small" type="warning" @click="run('cancel')">CANCEL</el-button>
             <el-button size="small" type="danger" @click="run('bye')">BYE 挂断</el-button>
           </div>
-          <div class="toolbar-group">
-            <el-input v-model="msgBody" size="small" style="width: 260px" placeholder="MESSAGE 短消息内容" />
-            <el-button size="small" @click="run('message', { target, body: msgBody })">发送 MESSAGE</el-button>
+          <div class="toolbar-group" style="margin-bottom: 8px">
+            <el-input v-model="msgBody" size="small" style="width: 220px" placeholder="MESSAGE / INFO 内容" />
+            <el-button size="small" @click="run('message', { target, body: msgBody })">MESSAGE</el-button>
+            <el-button size="small" @click="run('info', { body: msgBody })">INFO</el-button>
+            <el-button size="small" @click="run('hold', { hold: true })">Hold</el-button>
+            <el-button size="small" @click="run('hold', { hold: false })">Resume</el-button>
+            <el-button size="small" @click="run('refer', { referTo: target })">REFER</el-button>
+            <el-button size="small" @click="run('subscribe', { event: 'presence', expires: 60 })">SUBSCRIBE</el-button>
           </div>
           <pre v-if="resp" class="hex-box" style="margin-top: 8px; white-space: pre-wrap; max-height: 220px; overflow: auto">{{ JSON.stringify(resp, null, 2) }}</pre>
         </div>

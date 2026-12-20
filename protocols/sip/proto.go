@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/md5"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -25,6 +26,32 @@ type Message struct {
 	Reason     string
 	Headers    []Header
 	Body       string
+}
+
+// RFC 3261 §7.3.3 Compact Header expansion.
+var compactHeaders = map[string]string{
+	"v": "Via",
+	"f": "From",
+	"t": "To",
+	"i": "Call-ID",
+	"m": "Contact",
+	"l": "Content-Length",
+	"c": "Content-Type",
+	"s": "Subject",
+	"e": "Content-Encoding",
+	"k": "Supported",
+	"o": "Event",
+	"u": "Allow-Events",
+	"r": "Refer-To",
+	"b": "Referred-By",
+}
+
+func expandHeaderName(name string) string {
+	n := strings.TrimSpace(name)
+	if full, ok := compactHeaders[strings.ToLower(n)]; ok {
+		return full
+	}
+	return n
 }
 
 func (m *Message) Get(name string) string {
@@ -132,7 +159,7 @@ func parseMessage(raw []byte) (Message, error) {
 			continue
 		}
 		m.Headers = append(m.Headers, Header{
-			Name:  strings.TrimSpace(line[:idx]),
+			Name:  expandHeaderName(line[:idx]),
 			Value: strings.TrimSpace(line[idx+1:]),
 		})
 	}
@@ -159,7 +186,8 @@ func readTCPMessage(r *bufio.Reader) (Message, []byte, error) {
 			break
 		}
 		if idx := strings.IndexByte(trimmed, ':'); idx > 0 {
-			if strings.EqualFold(strings.TrimSpace(trimmed[:idx]), "Content-Length") {
+			hn := expandHeaderName(trimmed[:idx])
+			if strings.EqualFold(hn, "Content-Length") {
 				if n, nerr := strconv.Atoi(strings.TrimSpace(trimmed[idx+1:])); nerr == nil && n >= 0 && n <= 1<<20 {
 					contentLen = n
 				}
@@ -206,7 +234,6 @@ func parseAuthParams(h string) map[string]string {
 	return out
 }
 
-// computeDigestResponse computes RFC 2617 / RFC 3261 Digest MD5 response.
 func computeDigestResponse(user, realm, pass, method, uri, nonce, nc, cnonce, qop string) string {
 	ha1 := md5Hex(fmt.Sprintf("%s:%s:%s", user, realm, pass))
 	ha2 := md5Hex(fmt.Sprintf("%s:%s", method, uri))
@@ -241,9 +268,12 @@ func extractSIPUser(hdr string) string {
 	return s
 }
 
-func buildSDP(ip string, audioPort int) string {
+func buildSDPWithDir(ip string, audioPort int, dir string) string {
 	if ip == "" || ip == "0.0.0.0" {
 		ip = "127.0.0.1"
+	}
+	if dir == "" {
+		dir = "sendrecv"
 	}
 	return strings.Join([]string{
 		"v=0",
@@ -254,14 +284,38 @@ func buildSDP(ip string, audioPort int) string {
 		fmt.Sprintf("m=audio %d RTP/AVP 0 8", audioPort),
 		"a=rtpmap:0 PCMU/8000",
 		"a=rtpmap:8 PCMA/8000",
-		"a=sendrecv",
+		"a=" + dir,
 		"",
 	}, "\r\n")
 }
+
+func buildSDP(ip string, audioPort int) string { return buildSDPWithDir(ip, audioPort, "sendrecv") }
 
 func formatSummary(m Message) string {
 	if m.IsResponse {
 		return fmt.Sprintf("SIP/2.0 %d %s | CSeq=%s", m.StatusCode, m.Reason, m.Get("CSeq"))
 	}
 	return fmt.Sprintf("%s %s | CSeq=%s", m.Method, m.URI, m.Get("CSeq"))
+}
+
+// RFC 3550 12-byte RTP header + PCMU payload encoder/decoder.
+func encodeRTP(seq uint16, timestamp, ssrc uint32, pt byte, payload []byte) []byte {
+	buf := make([]byte, 12+len(payload))
+	buf[0] = 0x80 // V=2
+	buf[1] = pt & 0x7F
+	binary.BigEndian.PutUint16(buf[2:4], seq)
+	binary.BigEndian.PutUint32(buf[4:8], timestamp)
+	binary.BigEndian.PutUint32(buf[8:12], ssrc)
+	copy(buf[12:], payload)
+	return buf
+}
+
+func decodeRTP(raw []byte) (ver byte, pt byte, seq uint16, ok bool) {
+	if len(raw) < 12 {
+		return 0, 0, 0, false
+	}
+	ver = raw[0] >> 6
+	pt = raw[1] & 0x7F
+	seq = binary.BigEndian.Uint16(raw[2:4])
+	return ver, pt, seq, ver == 2
 }

@@ -9,26 +9,29 @@ import (
 
 const (
 	DefaultPort          = 5060
+	DefaultTLSPort       = 5061
 	ServerConfigFileName = "sip-server.json"
 )
 
-// SIPUser defines an account accepted by the simulated SIP Registrar.
 type SIPUser struct {
 	UserName    string `json:"userName"`
 	Password    string `json:"password"`
 	DisplayName string `json:"displayName"`
 }
 
-// ServerConfig holds SIP UAS/Registrar settings persisted in sip-server.json.
 type ServerConfig struct {
 	Host           string    `json:"host"`
 	Port           int       `json:"port"`
+	EnableTLS      bool      `json:"enableTls"` // SIPS/TLS (5061)
+	TLSPort        int       `json:"tlsPort"`
 	Domain         string    `json:"domain"`
 	Realm          string    `json:"realm"`
 	RequireAuth    bool      `json:"requireAuth"`
+	ProxyAuth      bool      `json:"proxyAuth"`  // 407 instead of 401 on INVITE
 	AnswerMode     string    `json:"answerMode"` // "200" | "486" | "ringing"
 	RingingDelayMs int       `json:"ringingDelayMs"`
 	SDPAudioPort   int       `json:"sdpAudioPort"`
+	EnableRTP      bool      `json:"enableRtp"` // real RFC 3550 PCMU UDP echo on sdpAudioPort
 	Users          []SIPUser `json:"users"`
 }
 
@@ -41,12 +44,16 @@ func DefaultServerConfig() ServerConfig {
 	return ServerConfig{
 		Host:           "0.0.0.0",
 		Port:           DefaultPort,
+		EnableTLS:      false,
+		TLSPort:        DefaultTLSPort,
 		Domain:         "protosim.local",
 		Realm:          "protosim.local",
 		RequireAuth:    true,
+		ProxyAuth:      false,
 		AnswerMode:     "200",
 		RingingDelayMs: 80,
 		SDPAudioPort:   40000,
+		EnableRTP:      false,
 		Users: []SIPUser{
 			{UserName: "1001", Password: "sip1001", DisplayName: "Alice"},
 			{UserName: "1002", Password: "sip1002", DisplayName: "Bob"},
@@ -61,6 +68,9 @@ func (c *ServerConfig) normalize() {
 	if c.Port < 0 || c.Port > 65535 {
 		c.Port = DefaultPort
 	}
+	if c.TLSPort < 0 || c.TLSPort > 65535 {
+		c.TLSPort = DefaultTLSPort
+	}
 	if strings.TrimSpace(c.Domain) == "" {
 		c.Domain = "protosim.local"
 	}
@@ -73,7 +83,7 @@ func (c *ServerConfig) normalize() {
 	if c.RingingDelayMs < 0 {
 		c.RingingDelayMs = 0
 	}
-	if c.SDPAudioPort <= 0 || c.SDPAudioPort > 65535 {
+	if c.SDPAudioPort < 0 || c.SDPAudioPort > 65535 {
 		c.SDPAudioPort = 40000
 	}
 	if c.Users == nil {

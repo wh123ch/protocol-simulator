@@ -12,7 +12,7 @@ const registrations = ref([])
 const dialogs = ref([])
 const messages = ref([])
 const stats = reactive({ registrations: 0, activeDialogs: 0, requests: 0, messages: 0, authChallenges: 0 })
-const config = reactive({ host: '0.0.0.0', port: 5060, domain: 'protosim.local', realm: 'protosim.local', requireAuth: true, answerMode: '200', ringingDelayMs: 80, sdpAudioPort: 40000, users: [] })
+const config = reactive({ host: '0.0.0.0', port: 5060, enableTls: false, tlsPort: 5061, enableRtp: false, domain: 'protosim.local', realm: 'protosim.local', requireAuth: true, proxyAuth: false, answerMode: '200', ringingDelayMs: 80, sdpAudioPort: 40000, users: [] })
 
 function buildConfigPayload() {
   return { ...config, port: Number(config.port), ringingDelayMs: Number(config.ringingDelayMs), sdpAudioPort: Number(config.sdpAudioPort), users: config.users.map((u) => ({ ...u })) }
@@ -32,6 +32,12 @@ async function loadSnapshot(includeConfig = false) {
 }
 async function onSave() {
   try { await invoke('update_config', buildConfigPayload()); await loadSnapshot(true); ElMessage.success('已保存 sip-server.json') } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function onAnswer(row) {
+  try { await invoke('answer_dialog', { callId: row.callId }); ElMessage.success('已接听'); await loadSnapshot(false) } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function onReject(row) {
+  try { await invoke('reject_dialog', { callId: row.callId, code: 486 }); ElMessage.success('已拒接 486'); await loadSnapshot(false) } catch (e) { ElMessage.error(formatError(e)) }
 }
 function addUser() { config.users.push({ userName: '1003', password: 'sip1003', displayName: 'Charlie' }) }
 
@@ -68,7 +74,8 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
         <el-table-column prop="callId" label="Call-ID" width="180" class-name="mono" />
         <el-table-column prop="transport" label="传输" width="60" align="center" />
         <el-table-column prop="state" label="状态" width="95" />
-        <el-table-column prop="from" label="From" min-width="180" class-name="mono" />
+        <el-table-column prop="from" label="From" min-width="160" class-name="mono" />
+        <el-table-column label="操作" width="110"><template #default="{ row }"><template v-if="row.state==='Ringing'"><el-button size="small" type="success" link @click="onAnswer(row)">接听</el-button><el-button size="small" type="danger" link @click="onReject(row)">拒接</el-button></template></template></el-table-column>
       </el-table>
       <div class="section-title" style="margin-top: 8px">MESSAGE 短消息 ({{ messages.length }})</div>
       <el-table :data="messages" border stripe size="small" max-height="130" empty-text="暂无 MESSAGE">
@@ -87,6 +94,9 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
           <el-form-item label="Realm"><el-input v-model="config.realm" style="width: 140px" class="mono" /></el-form-item>
           <el-form-item label="应答策略"><el-select v-model="config.answerMode" style="width: 130px"><el-option value="200" label="200 OK 自动接听" /><el-option value="486" label="486 Busy 拒接" /><el-option value="ringing" label="保持 180 振铃" /></el-select></el-form-item>
           <el-form-item label="Digest 鉴权"><el-switch v-model="config.requireAuth" /></el-form-item>
+          <el-form-item label="407代理鉴权"><el-switch v-model="config.proxyAuth" /></el-form-item>
+          <el-form-item label="SIPS/TLS(5061)"><el-switch v-model="config.enableTls" /></el-form-item>
+          <el-form-item label="RTP回显(PCMU)"><el-switch v-model="config.enableRtp" /></el-form-item>
         </el-form>
       </div>
       <el-table :data="config.users" border stripe size="small" max-height="240">

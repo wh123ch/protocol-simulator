@@ -2,6 +2,7 @@ package sip
 
 import (
 	"bufio"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -27,8 +28,16 @@ type DialogInfo struct {
 	CallID    string `json:"callId"`
 	From      string `json:"from"`
 	To        string `json:"to"`
-	State     string `json:"state"` // "Ringing" | "Established" | "Terminated" | "Cancelled"
+	State     string `json:"state"` // "Ringing" | "Established" | "Held" | "Terminated" | "Cancelled"
 	Transport string `json:"transport"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+type SubscriptionInfo struct {
+	CallID    string `json:"callId"`
+	Event     string `json:"event"`
+	Expires   int    `json:"expires"`
+	State     string `json:"state"`
 	UpdatedAt string `json:"updatedAt"`
 }
 
@@ -36,22 +45,28 @@ type TextMessage struct {
 	Time string `json:"time"`
 	From string `json:"from"`
 	To   string `json:"to"`
+	Kind string `json:"kind"`
 	Body string `json:"body"`
 }
 
 type ServerStats struct {
 	Registrations int    `json:"registrations"`
 	ActiveDialogs int    `json:"activeDialogs"`
+	Subscriptions int    `json:"subscriptions"`
 	Requests      uint64 `json:"requests"`
 	Messages      uint64 `json:"messages"`
 	AuthChal      uint64 `json:"authChallenges"`
+	RTPEchoes     uint64 `json:"rtpEchoes"`
 }
 
 type activeDialog struct {
 	info     DialogInfo
 	toTag    string
+	rseq     uint32
+	req      Message
+	sendFn   func(Message)
 	cancelCh chan struct{}
-	canceled atomic.Bool
+	decided  atomic.Bool
 }
 
 type Server struct {
@@ -61,19 +76,26 @@ type Server struct {
 	cfg        ServerConfig
 	running    bool
 	udpConn    *net.UDPConn
+	rtpConn    *net.UDPConn
 	tcpLn      net.Listener
+	tlsLn      net.Listener
 	listenAddr string
+	tlsAddr    string
+	rtpAddr    string
 
 	users   map[string]SIPUser
 	nonces  map[string]time.Time
 	regs    map[string]Registration
 	dialogs map[string]*activeDialog
+	subs    map[string]SubscriptionInfo
 	msgs    []TextMessage
+	seenReq map[string]time.Time
 
-	requests atomic.Uint64
-	msgCount atomic.Uint64
-	authChal atomic.Uint64
-	wg       sync.WaitGroup
+	requests  atomic.Uint64
+	msgCount  atomic.Uint64
+	authChal  atomic.Uint64
+	rtpEchoes atomic.Uint64
+	wg        sync.WaitGroup
 }
 
 func NewServer(host core.Host) *Server {
@@ -84,6 +106,8 @@ func NewServer(host core.Host) *Server {
 		nonces:  make(map[string]time.Time),
 		regs:    make(map[string]Registration),
 		dialogs: make(map[string]*activeDialog),
+		subs:    make(map[string]SubscriptionInfo),
+		seenReq: make(map[string]time.Time),
 	}
 	s.loadUsersLocked(s.cfg)
 	return s
@@ -112,7 +136,9 @@ func (s *Server) ApplyConfig(cfg ServerConfig) {
 	s.mu.Unlock()
 }
 
-func (s *Server) ListenAddr() string { s.mu.RLock(); defer s.mu.RUnlock(); return s.listenAddr }
+func (s *Server) ListenAddr() string    { s.mu.RLock(); defer s.mu.RUnlock(); return s.listenAddr }
+func (s *Server) TLSListenAddr() string { s.mu.RLock(); defer s.mu.RUnlock(); return s.tlsAddr }
+func (s *Server) RTPListenAddr() string { s.mu.RLock(); defer s.mu.RUnlock(); return s.rtpAddr }
 
 func (s *Server) ListRegistrations() []Registration {
 	s.mu.RLock()
@@ -135,6 +161,16 @@ func (s *Server) ListDialogs() []DialogInfo {
 	return out
 }
 
+func (s *Server) ListSubscriptions() []SubscriptionInfo {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]SubscriptionInfo, 0, len(s.subs))
+	for _, sub := range s.subs {
+		out = append(out, sub)
+	}
+	return out
+}
+
 func (s *Server) ListMessages() []TextMessage {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -143,21 +179,83 @@ func (s *Server) ListMessages() []TextMessage {
 
 func (s *Server) Stats() ServerStats {
 	s.mu.RLock()
-	nr := len(s.regs)
+	nr, ns := len(s.regs), len(s.subs)
 	nd := 0
 	for _, d := range s.dialogs {
-		if d.info.State == "Ringing" || d.info.State == "Established" {
+		if d.info.State == "Ringing" || d.info.State == "Established" || d.info.State == "Held" {
 			nd++
 		}
 	}
 	s.mu.RUnlock()
 	return ServerStats{
-		Registrations: nr,
-		ActiveDialogs: nd,
-		Requests:      s.requests.Load(),
-		Messages:      s.msgCount.Load(),
-		AuthChal:      s.authChal.Load(),
+		Registrations: nr, ActiveDialogs: nd, Subscriptions: ns,
+		Requests: s.requests.Load(), Messages: s.msgCount.Load(),
+		AuthChal: s.authChal.Load(), RTPEchoes: s.rtpEchoes.Load(),
 	}
+}
+
+// AnswerDialog manually sends 200 OK + SDP for a ringing call.
+func (s *Server) AnswerDialog(callID string) error {
+	s.mu.Lock()
+	d, ok := s.dialogs[callID]
+	if !ok || d.info.State != "Ringing" {
+		s.mu.Unlock()
+		return errors.New("未找到振铃中的会话")
+	}
+	if !d.decided.CompareAndSwap(false, true) {
+		s.mu.Unlock()
+		return errors.New("会话已应答或已取消")
+	}
+	close(d.cancelCh)
+	hostIP := s.cfg.Host
+	rtpPort := s.rtpPortLocked()
+	d.info.State = "Established"
+	d.info.UpdatedAt = time.Now().Format("15:04:05")
+	s.mu.Unlock()
+	resp := makeResponse(d.req, 200, "OK", d.toTag)
+	resp.Set("Contact", fmt.Sprintf("<sip:uas@%s>", s.listenAddr))
+	resp.Set("Content-Type", "application/sdp")
+	resp.Body = buildSDP(hostIP, rtpPort)
+	d.sendFn(resp)
+	s.host.Emit("sip:dialogs", s.ListDialogs())
+	return nil
+}
+
+// RejectDialog manually rejects a ringing call with 486 Busy or 603 Decline.
+func (s *Server) RejectDialog(callID string, code int) error {
+	if code == 0 {
+		code = 603
+	}
+	reason := "Decline"
+	if code == 486 {
+		reason = "Busy Here"
+	}
+	s.mu.Lock()
+	d, ok := s.dialogs[callID]
+	if !ok || d.info.State != "Ringing" {
+		s.mu.Unlock()
+		return errors.New("未找到振铃中的会话")
+	}
+	if !d.decided.CompareAndSwap(false, true) {
+		s.mu.Unlock()
+		return errors.New("会话已处理")
+	}
+	close(d.cancelCh)
+	d.info.State = "Terminated"
+	d.info.UpdatedAt = time.Now().Format("15:04:05")
+	s.mu.Unlock()
+	d.sendFn(makeResponse(d.req, code, reason, d.toTag))
+	s.host.Emit("sip:dialogs", s.ListDialogs())
+	return nil
+}
+
+func (s *Server) rtpPortLocked() int {
+	if s.rtpConn != nil {
+		if ua, ok := s.rtpConn.LocalAddr().(*net.UDPAddr); ok {
+			return ua.Port
+		}
+	}
+	return s.cfg.SDPAudioPort
 }
 
 func (s *Server) Start(cfg ServerConfig) error {
@@ -190,13 +288,35 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.udpConn = uconn
 	s.tcpLn = tln
 	s.listenAddr = uconn.LocalAddr().String()
+
+	if cfg.EnableTLS {
+		if cert, cerr := generateSelfSignedTLS(cfg.Domain); cerr == nil {
+			tcfg := &tls.Config{Certificates: []tls.Certificate{cert}}
+			if sln, serr := tls.Listen("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.TLSPort)), tcfg); serr == nil {
+				s.tlsLn = sln
+				s.tlsAddr = sln.Addr().String()
+				s.wg.Add(1)
+				go s.serveTCP(sln, "TLS")
+			}
+		}
+	}
+	if cfg.EnableRTP {
+		if ra, rerr := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.SDPAudioPort))); rerr == nil {
+			if rc, lerr := net.ListenUDP("udp", ra); lerr == nil {
+				s.rtpConn = rc
+				s.rtpAddr = rc.LocalAddr().String()
+				s.wg.Add(1)
+				go s.serveRTP(rc)
+			}
+		}
+	}
 	s.running = true
 	s.mu.Unlock()
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("SIP 服务端已启动，监听 UDP+TCP %s", s.listenAddr)})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("SIP 服务端已启动: UDP+TCP %s | TLS %s | RTP %s", s.listenAddr, s.tlsAddr, s.rtpAddr)})
 	s.wg.Add(2)
 	go s.serveUDP(uconn)
-	go s.serveTCP(tln)
+	go s.serveTCP(tln, "TCP")
 	return nil
 }
 
@@ -207,18 +327,40 @@ func (s *Server) Stop() error {
 		return nil
 	}
 	s.running = false
-	uc, tl := s.udpConn, s.tcpLn
-	s.udpConn, s.tcpLn = nil, nil
+	uc, rc, tl, sl := s.udpConn, s.rtpConn, s.tcpLn, s.tlsLn
+	s.udpConn, s.rtpConn, s.tcpLn, s.tlsLn = nil, nil, nil, nil
 	s.mu.Unlock()
 	if uc != nil {
 		_ = uc.Close()
 	}
+	if rc != nil {
+		_ = rc.Close()
+	}
 	if tl != nil {
 		_ = tl.Close()
+	}
+	if sl != nil {
+		_ = sl.Close()
 	}
 	s.wg.Wait()
 	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "SIP 服务端已停止"})
 	return nil
+}
+
+func (s *Server) serveRTP(conn *net.UDPConn) {
+	defer s.wg.Done()
+	buf := make([]byte, 2048)
+	for {
+		n, remote, err := conn.ReadFromUDP(buf)
+		if err != nil {
+			return
+		}
+		if _, _, _, ok := decodeRTP(buf[:n]); !ok {
+			continue
+		}
+		s.rtpEchoes.Add(1)
+		_, _ = conn.WriteToUDP(buf[:n], remote)
+	}
 }
 
 func (s *Server) serveUDP(conn *net.UDPConn) {
@@ -243,7 +385,7 @@ func (s *Server) serveUDP(conn *net.UDPConn) {
 	}
 }
 
-func (s *Server) serveTCP(ln net.Listener) {
+func (s *Server) serveTCP(ln net.Listener, label string) {
 	defer s.wg.Done()
 	for {
 		c, err := ln.Accept()
@@ -260,7 +402,7 @@ func (s *Server) serveTCP(ln net.Listener) {
 				wmu.Lock()
 				_, _ = conn.Write(out)
 				wmu.Unlock()
-				s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "tcp:" + conn.RemoteAddr().String(), FC: fmt.Sprintf("%d", resp.StatusCode), Summary: formatSummary(resp), IsError: resp.StatusCode >= 400})
+				s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: strings.ToLower(label) + ":" + conn.RemoteAddr().String(), FC: fmt.Sprintf("%d", resp.StatusCode), Summary: formatSummary(resp), IsError: resp.StatusCode >= 400})
 			}
 			r := bufio.NewReader(conn)
 			for {
@@ -271,7 +413,7 @@ func (s *Server) serveTCP(ln net.Listener) {
 				if msg.IsResponse {
 					continue
 				}
-				s.handleRequest("TCP", conn.RemoteAddr().String(), msg, sendFn)
+				s.handleRequest(label, conn.RemoteAddr().String(), msg, sendFn)
 			}
 		}(c)
 	}
@@ -290,7 +432,7 @@ func makeResponse(req Message, code int, reason string, toTag string) Message {
 	r.Set("To", to)
 	r.Set("Call-ID", req.Get("Call-ID"))
 	r.Set("CSeq", req.Get("CSeq"))
-	r.Set("Server", "ProtoSim-SIP/1.0")
+	r.Set("Server", "ProtoSim-SIP/2.0")
 	return r
 }
 
@@ -298,26 +440,31 @@ func (s *Server) handleRequest(transport, remote string, req Message, send func(
 	s.requests.Add(1)
 	s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: strings.ToLower(transport) + ":" + remote, FC: req.Method, Summary: formatSummary(req)})
 
+	// RFC 3261 §16.3 Max-Forwards check
+	if mf := req.Get("Max-Forwards"); mf != "" {
+		if n, err := strconv.Atoi(mf); err == nil && n <= 0 && req.Method != "OPTIONS" {
+			send(makeResponse(req, 483, "Too Many Hops", randHex(6)))
+			return
+		}
+	}
+
 	callID := req.Get("Call-ID")
 	switch req.Method {
 	case "REGISTER":
 		s.mu.RLock()
-		reqAuth := s.cfg.RequireAuth
-		realm := s.cfg.Realm
+		reqAuth, realm := s.cfg.RequireAuth, s.cfg.Realm
 		s.mu.RUnlock()
 		user := extractSIPUser(req.Get("To"))
-		if reqAuth {
-			if !s.verifyDigest(req, realm) {
-				nonce := randHex(12)
-				s.mu.Lock()
-				s.nonces[nonce] = time.Now()
-				s.mu.Unlock()
-				s.authChal.Add(1)
-				resp := makeResponse(req, 401, "Unauthorized", randHex(6))
-				resp.Set("WWW-Authenticate", fmt.Sprintf(`Digest realm="%s", nonce="%s", algorithm=MD5, qop="auth"`, realm, nonce))
-				send(resp)
-				return
-			}
+		if reqAuth && !s.verifyDigest(req, "Authorization", realm) {
+			nonce := randHex(12)
+			s.mu.Lock()
+			s.nonces[nonce] = time.Now()
+			s.mu.Unlock()
+			s.authChal.Add(1)
+			resp := makeResponse(req, 401, "Unauthorized", randHex(6))
+			resp.Set("WWW-Authenticate", fmt.Sprintf(`Digest realm="%s", nonce="%s", algorithm=MD5, qop="auth"`, realm, nonce))
+			send(resp)
+			return
 		}
 		expires := 3600
 		if ex := req.Get("Expires"); ex != "" {
@@ -347,14 +494,15 @@ func (s *Server) handleRequest(transport, remote string, req Message, send func(
 
 	case "OPTIONS":
 		resp := makeResponse(req, 200, "OK", randHex(6))
-		resp.Set("Allow", "INVITE, ACK, CANCEL, BYE, OPTIONS, MESSAGE, REGISTER")
-		resp.Set("Accept", "application/sdp, text/plain")
+		resp.Set("Allow", "INVITE, ACK, CANCEL, BYE, OPTIONS, MESSAGE, INFO, PRACK, UPDATE, REFER, SUBSCRIBE, NOTIFY, REGISTER")
+		resp.Set("Supported", "100rel, timer, replaces")
+		resp.Set("Accept", "application/sdp, text/plain, application/dtmf-relay, message/sipfrag")
 		send(resp)
 
-	case "MESSAGE":
+	case "MESSAGE", "INFO":
 		s.msgCount.Add(1)
 		s.mu.Lock()
-		s.msgs = append([]TextMessage{{Time: time.Now().Format("15:04:05"), From: req.Get("From"), To: req.Get("To"), Body: req.Body}}, s.msgs...)
+		s.msgs = append([]TextMessage{{Time: time.Now().Format("15:04:05"), From: req.Get("From"), To: req.Get("To"), Kind: req.Method, Body: req.Body}}, s.msgs...)
 		if len(s.msgs) > 100 {
 			s.msgs = s.msgs[:100]
 		}
@@ -362,22 +510,137 @@ func (s *Server) handleRequest(transport, remote string, req Message, send func(
 		s.host.Emit("sip:messages", s.ListMessages())
 		send(makeResponse(req, 200, "OK", randHex(6)))
 
-	case "INVITE":
-		send(makeResponse(req, 100, "Trying", ""))
+	case "SUBSCRIBE":
+		event := req.Get("Event")
+		if event == "" {
+			event = "presence"
+		}
+		expires := 600
+		if ex := req.Get("Expires"); ex != "" {
+			if n, err := strconv.Atoi(ex); err == nil {
+				expires = n
+			}
+		}
+		toTag := randHex(6)
+		state := "active;expires=" + strconv.Itoa(expires)
+		if expires <= 0 {
+			state = "terminated;reason=timeout"
+			s.mu.Lock()
+			delete(s.subs, callID)
+			s.mu.Unlock()
+		} else {
+			s.mu.Lock()
+			s.subs[callID] = SubscriptionInfo{CallID: callID, Event: event, Expires: expires, State: "active", UpdatedAt: time.Now().Format("15:04:05")}
+			s.mu.Unlock()
+		}
+		s.host.Emit("sip:subs", s.ListSubscriptions())
+		resp := makeResponse(req, 200, "OK", toTag)
+		resp.Set("Expires", strconv.Itoa(expires))
+		send(resp)
+		// Send RFC 6665 NOTIFY
+		n := Message{Method: "NOTIFY", URI: req.Get("Contact"), Body: fmt.Sprintf("event=%s;status=online", event)}
+		n.Add("Via", req.Get("Via"))
+		n.Set("From", req.Get("To")+";tag="+toTag)
+		n.Set("To", req.Get("From"))
+		n.Set("Call-ID", callID)
+		n.Set("CSeq", "1 NOTIFY")
+		n.Set("Event", event)
+		n.Set("Subscription-State", state)
+		n.Set("Content-Type", "text/plain")
+		send(n)
+
+	case "REFER":
+		toTag := randHex(6)
+		resp := makeResponse(req, 202, "Accepted", toTag)
+		send(resp)
+		s.msgCount.Add(1)
+		s.mu.Lock()
+		s.msgs = append([]TextMessage{{Time: time.Now().Format("15:04:05"), From: req.Get("From"), To: req.Get("Refer-To"), Kind: "REFER", Body: "Refer-To: " + req.Get("Refer-To")}}, s.msgs...)
+		s.mu.Unlock()
+		s.host.Emit("sip:messages", s.ListMessages())
+
+	case "UPDATE":
 		s.mu.RLock()
+		d, ok := s.dialogs[callID]
+		hostIP := s.cfg.Host
+		rtpPort := s.rtpPortLocked()
+		s.mu.RUnlock()
+		if !ok {
+			send(makeResponse(req, 481, "Call/Transaction Does Not Exist", randHex(6)))
+			return
+		}
+		resp := makeResponse(req, 200, "OK", d.toTag)
+		resp.Set("Content-Type", "application/sdp")
+		resp.Body = buildSDP(hostIP, rtpPort)
+		send(resp)
+
+	case "PRACK":
+		s.mu.RLock()
+		d, ok := s.dialogs[callID]
+		s.mu.RUnlock()
+		if !ok {
+			send(makeResponse(req, 481, "Call/Transaction Does Not Exist", randHex(6)))
+			return
+		}
+		send(makeResponse(req, 200, "OK", d.toTag))
+
+	case "INVITE":
+		s.mu.RLock()
+		proxyAuth, realm := s.cfg.ProxyAuth, s.cfg.Realm
 		mode := s.cfg.AnswerMode
 		delay := time.Duration(s.cfg.RingingDelayMs) * time.Millisecond
 		hostIP := s.cfg.Host
-		audioPort := s.cfg.SDPAudioPort
+		rtpPort := s.rtpPortLocked()
+		existing, isReinvite := s.dialogs[callID]
 		s.mu.RUnlock()
+
+		// re-INVITE (Hold / Resume) inside established dialog
+		if isReinvite && (existing.info.State == "Established" || existing.info.State == "Held") {
+			dir := "sendrecv"
+			if strings.Contains(req.Body, "a=sendonly") {
+				dir = "recvonly"
+				s.mu.Lock()
+				existing.info.State = "Held"
+				s.mu.Unlock()
+			} else if strings.Contains(req.Body, "a=inactive") {
+				dir = "inactive"
+				s.mu.Lock()
+				existing.info.State = "Held"
+				s.mu.Unlock()
+			} else {
+				s.mu.Lock()
+				existing.info.State = "Established"
+				s.mu.Unlock()
+			}
+			s.host.Emit("sip:dialogs", s.ListDialogs())
+			resp := makeResponse(req, 200, "OK", existing.toTag)
+			resp.Set("Content-Type", "application/sdp")
+			resp.Body = buildSDPWithDir(hostIP, rtpPort, dir)
+			send(resp)
+			return
+		}
+
+		// Optional 407 Proxy Authentication challenge
+		if proxyAuth && !s.verifyDigest(req, "Proxy-Authorization", realm) {
+			nonce := randHex(12)
+			s.mu.Lock()
+			s.nonces[nonce] = time.Now()
+			s.mu.Unlock()
+			s.authChal.Add(1)
+			resp := makeResponse(req, 407, "Proxy Authentication Required", randHex(6))
+			resp.Set("Proxy-Authenticate", fmt.Sprintf(`Digest realm="%s", nonce="%s", algorithm=MD5, qop="auth"`, realm, nonce))
+			send(resp)
+			return
+		}
+
+		send(makeResponse(req, 100, "Trying", ""))
 		toTag := randHex(6)
 		if mode == "486" {
 			send(makeResponse(req, 486, "Busy Here", toTag))
 			return
 		}
 		d := &activeDialog{
-			toTag:    toTag,
-			cancelCh: make(chan struct{}),
+			toTag: toTag, rseq: 1, req: req, sendFn: send, cancelCh: make(chan struct{}),
 			info: DialogInfo{
 				CallID: callID, From: req.Get("From"), To: req.Get("To") + ";tag=" + toTag,
 				State: "Ringing", Transport: transport, UpdatedAt: time.Now().Format("15:04:05"),
@@ -387,7 +650,13 @@ func (s *Server) handleRequest(transport, remote string, req Message, send func(
 		s.dialogs[callID] = d
 		s.mu.Unlock()
 		s.host.Emit("sip:dialogs", s.ListDialogs())
-		send(makeResponse(req, 180, "Ringing", toTag))
+
+		ring := makeResponse(req, 180, "Ringing", toTag)
+		if strings.Contains(strings.ToLower(req.Get("Supported")), "100rel") || strings.Contains(strings.ToLower(req.Get("Require")), "100rel") {
+			ring.Set("Require", "100rel")
+			ring.Set("RSeq", "1")
+		}
+		send(ring)
 		if mode == "ringing" {
 			return
 		}
@@ -398,18 +667,21 @@ func (s *Server) handleRequest(transport, remote string, req Message, send func(
 			defer timer.Stop()
 			select {
 			case <-d.cancelCh:
-				send(makeResponse(req, 487, "Request Terminated", toTag))
 				return
 			case <-timer.C:
-				if d.canceled.Load() {
-					send(makeResponse(req, 487, "Request Terminated", toTag))
+				if !d.decided.CompareAndSwap(false, true) {
 					return
 				}
+				s.mu.Lock()
+				d.info.State = "Established"
+				d.info.UpdatedAt = time.Now().Format("15:04:05")
+				s.mu.Unlock()
 				resp := makeResponse(req, 200, "OK", toTag)
 				resp.Set("Contact", fmt.Sprintf("<sip:uas@%s>", s.listenAddr))
 				resp.Set("Content-Type", "application/sdp")
-				resp.Body = buildSDP(hostIP, audioPort)
+				resp.Body = buildSDP(hostIP, rtpPort)
 				send(resp)
+				s.host.Emit("sip:dialogs", s.ListDialogs())
 			}
 		}()
 
@@ -425,17 +697,20 @@ func (s *Server) handleRequest(transport, remote string, req Message, send func(
 	case "CANCEL":
 		s.mu.Lock()
 		d, ok := s.dialogs[callID]
-		if ok && d.info.State == "Ringing" {
-			if d.canceled.CompareAndSwap(false, true) {
-				close(d.cancelCh)
-			}
+		cancelledNow := false
+		if ok && d.info.State == "Ringing" && d.decided.CompareAndSwap(false, true) {
+			close(d.cancelCh)
 			d.info.State = "Cancelled"
 			d.info.UpdatedAt = time.Now().Format("15:04:05")
+			cancelledNow = true
 		}
 		s.mu.Unlock()
 		s.host.Emit("sip:dialogs", s.ListDialogs())
 		if ok {
 			send(makeResponse(req, 200, "OK", d.toTag))
+			if cancelledNow {
+				send(makeResponse(d.req, 487, "Request Terminated", d.toTag))
+			}
 		} else {
 			send(makeResponse(req, 481, "Call/Transaction Does Not Exist", randHex(6)))
 		}
@@ -460,15 +735,14 @@ func (s *Server) handleRequest(transport, remote string, req Message, send func(
 	}
 }
 
-func (s *Server) verifyDigest(req Message, realm string) bool {
-	auth := req.Get("Authorization")
+func (s *Server) verifyDigest(req Message, hdrName, realm string) bool {
+	auth := req.Get(hdrName)
 	if auth == "" || !strings.HasPrefix(strings.ToLower(auth), "digest ") {
 		return false
 	}
 	p := parseAuthParams(auth)
-	userName := p["username"]
 	s.mu.RLock()
-	u, uok := s.users[userName]
+	u, uok := s.users[p["username"]]
 	_, nok := s.nonces[p["nonce"]]
 	s.mu.RUnlock()
 	if !uok || !nok {

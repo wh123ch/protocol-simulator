@@ -20,10 +20,10 @@ func (f *factory) Info() core.Info {
 	return core.Info{
 		ID:          ProtocolID,
 		Name:        "SIP",
-		Description: "会话初始协议 (UDP/TCP 5060、REGISTER Digest MD5、INVITE/100/180/200/ACK/BYE/CANCEL + SDP、OPTIONS/MESSAGE)",
+		Description: "会话初始协议 (UDP/TCP/TLS 5060/5061、RFC 3261/3262/3515/6665/8866、Digest 401/407、Hold/REFER/PRACK/RTP回显)",
 		Roles:       []core.Role{core.RoleServer, core.RoleClient},
 		Available:   true,
-		Version:     "RFC 3261 / SDP RFC 8866",
+		Version:     "RFC 3261 / 3262 / 3515 / 6665",
 		DefaultPort: DefaultPort,
 	}
 }
@@ -89,11 +89,31 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 			"config":        si.srv.GetConfig(),
 			"configPath":    si.cfgPath,
 			"listenAddr":    si.srv.ListenAddr(),
+			"tlsAddr":       si.srv.TLSListenAddr(),
+			"rtpAddr":       si.srv.RTPListenAddr(),
 			"registrations": si.srv.ListRegistrations(),
 			"dialogs":       si.srv.ListDialogs(),
+			"subscriptions": si.srv.ListSubscriptions(),
 			"messages":      si.srv.ListMessages(),
 			"stats":         si.srv.Stats(),
 		}, nil
+	case "answer_dialog":
+		var p struct {
+			CallID string `json:"callId"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, si.srv.AnswerDialog(p.CallID)
+	case "reject_dialog":
+		var p struct {
+			CallID string `json:"callId"`
+			Code   int    `json:"code"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, si.srv.RejectDialog(p.CallID, p.Code)
 	case "update_config":
 		var cfg ServerConfig
 		if err := json.Unmarshal(params, &cfg); err != nil {
@@ -160,6 +180,31 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 			return nil, err
 		}
 		return ci.cli.SendMessage(p.Target, p.Body)
+	case "info":
+		var p struct {
+			Body string `json:"body"`
+		}
+		_ = json.Unmarshal(params, &p)
+		return ci.cli.SendInfo(p.Body)
+	case "subscribe":
+		var p struct {
+			Event   string `json:"event"`
+			Expires int    `json:"expires"`
+		}
+		_ = json.Unmarshal(params, &p)
+		return ci.cli.Subscribe(p.Event, p.Expires)
+	case "refer":
+		var p struct {
+			ReferTo string `json:"referTo"`
+		}
+		_ = json.Unmarshal(params, &p)
+		return ci.cli.Refer(p.ReferTo)
+	case "hold":
+		var p struct {
+			Hold bool `json:"hold"`
+		}
+		_ = json.Unmarshal(params, &p)
+		return ci.cli.HoldOrResume(p.Hold)
 	case "invite":
 		var p struct {
 			Target string `json:"target"`

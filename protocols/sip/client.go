@@ -2,6 +2,7 @@ package sip
 
 import (
 	"bufio"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -17,7 +18,7 @@ import (
 type ClientConfig struct {
 	Host             string `json:"host"`
 	Port             int    `json:"port"`
-	Transport        string `json:"transport"` // "udp" | "tcp"
+	Transport        string `json:"transport"` // "udp" | "tcp" | "tls"
 	Domain           string `json:"domain"`
 	UserName         string `json:"userName"`
 	Password         string `json:"password"`
@@ -27,14 +28,8 @@ type ClientConfig struct {
 
 func DefaultClientConfig() ClientConfig {
 	return ClientConfig{
-		Host:             "127.0.0.1",
-		Port:             DefaultPort,
-		Transport:        "udp",
-		Domain:           "protosim.local",
-		UserName:         "1001",
-		Password:         "sip1001",
-		RequestTimeoutMs: 5000,
-		AutoReconnect:    true,
+		Host: "127.0.0.1", Port: DefaultPort, Transport: "udp", Domain: "protosim.local",
+		UserName: "1001", Password: "sip1001", RequestTimeoutMs: 5000, AutoReconnect: true,
 	}
 }
 
@@ -43,7 +38,7 @@ type ClientStatus struct {
 	RemoteAddr string `json:"remoteAddr"`
 	Transport  string `json:"transport"`
 	Registered bool   `json:"registered"`
-	CallState  string `json:"callState"` // "idle" | "ringing" | "established"
+	CallState  string `json:"callState"`
 	CallID     string `json:"callId"`
 	LastError  string `json:"lastError"`
 }
@@ -95,22 +90,13 @@ func (c *Client) Status() ClientStatus {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return ClientStatus{
-		State:      c.state,
-		RemoteAddr: net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port)),
-		Transport:  strings.ToUpper(c.cfg.Transport),
-		Registered: c.regOK,
-		CallState:  c.callState,
-		CallID:     c.callID,
-		LastError:  c.lastError,
+		State: c.state, RemoteAddr: net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port)),
+		Transport: strings.ToUpper(c.cfg.Transport), Registered: c.regOK,
+		CallState: c.callState, CallID: c.callID, LastError: c.lastError,
 	}
 }
 
-func (c *Client) ListPolls() []PollTask {
-	c.pollsMu.RLock()
-	defer c.pollsMu.RUnlock()
-	return append([]PollTask(nil), c.polls...)
-}
-
+func (c *Client) ListPolls() []PollTask { c.pollsMu.RLock(); defer c.pollsMu.RUnlock(); return append([]PollTask(nil), c.polls...) }
 func (c *Client) SetPolls(tasks []PollTask) []PollTask {
 	c.pollsMu.Lock()
 	c.polls = append([]PollTask(nil), tasks...)
@@ -122,9 +108,11 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.Port <= 0 || cfg.Port > 65535 {
 		cfg.Port = DefaultPort
 	}
-	if cfg.Transport != "tcp" {
-		cfg.Transport = "udp"
+	tr := strings.ToLower(cfg.Transport)
+	if tr != "tcp" && tr != "tls" {
+		tr = "udp"
 	}
+	cfg.Transport = tr
 	if cfg.Domain == "" {
 		cfg.Domain = "protosim.local"
 	}
@@ -134,15 +122,23 @@ func (c *Client) Start(cfg ClientConfig) error {
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	var uconn *net.UDPConn
 	var tconn net.Conn
-	var tr *bufio.Reader
-	if cfg.Transport == "tcp" {
+	var r *bufio.Reader
+	switch tr {
+	case "tls":
+		tc, err := tls.DialWithDialer(&net.Dialer{Timeout: time.Duration(cfg.RequestTimeoutMs) * time.Millisecond}, "tcp", addr, &tls.Config{InsecureSkipVerify: true})
+		if err != nil {
+			return err
+		}
+		tconn = tc
+		r = bufio.NewReader(tc)
+	case "tcp":
 		tc, err := net.DialTimeout("tcp", addr, time.Duration(cfg.RequestTimeoutMs)*time.Millisecond)
 		if err != nil {
 			return err
 		}
 		tconn = tc
-		tr = bufio.NewReader(tc)
-	} else {
+		r = bufio.NewReader(tc)
+	default:
 		ra, err := net.ResolveUDPAddr("udp", addr)
 		if err != nil {
 			return err
@@ -157,7 +153,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.cfg = cfg
 	c.udpConn = uconn
 	c.tcpConn = tconn
-	c.tcpReader = tr
+	c.tcpReader = r
 	c.running = true
 	c.state = "connected"
 	c.callState = "idle"
@@ -202,7 +198,7 @@ func (c *Client) baseRequest(method, uri, to, callID string, cseq int, body, con
 	local := "127.0.0.1:5060"
 	if cfg.Transport == "udp" && c.udpConn != nil {
 		local = c.udpConn.LocalAddr().String()
-	} else if cfg.Transport == "tcp" && c.tcpConn != nil {
+	} else if c.tcpConn != nil {
 		local = c.tcpConn.LocalAddr().String()
 	}
 	c.mu.RUnlock()
@@ -217,6 +213,7 @@ func (c *Client) baseRequest(method, uri, to, callID string, cseq int, body, con
 	m.Set("Call-ID", callID)
 	m.Set("CSeq", fmt.Sprintf("%d %s", cseq, method))
 	m.Set("Contact", fmt.Sprintf("<sip:%s@%s>", cfg.UserName, local))
+	m.Set("Supported", "100rel, timer")
 	if contentType != "" {
 		m.Set("Content-Type", contentType)
 	}
@@ -285,21 +282,47 @@ func (c *Client) transceiveFinal(m Message) (Message, []int, error) {
 		if err != nil {
 			return Message{}, prov, err
 		}
+		if !resp.IsResponse {
+			continue // ignore server-initiated NOTIFY during RPC wait
+		}
 		if resp.StatusCode < 200 {
 			prov = append(prov, resp.StatusCode)
+			// Auto-send RFC 3262 PRACK if 180/183 requires 100rel!
+			if resp.StatusCode > 100 && strings.Contains(strings.ToLower(resp.Get("Require")), "100rel") && resp.Get("RSeq") != "" {
+				prack := c.baseRequest("PRACK", m.URI, resp.Get("To"), m.Get("Call-ID"), int(c.cseq.Add(1)), "", "")
+				prack.Set("From", m.Get("From"))
+				prack.Set("RAck", fmt.Sprintf("%s %s", resp.Get("RSeq"), resp.Get("CSeq")))
+				_ = c.sendRaw(prack)
+			}
 			continue
 		}
 		return resp, prov, nil
 	}
 }
 
+func (c *Client) buildDigestHeader(chalHeader, method, uri string) string {
+	c.mu.RLock()
+	user, pass := c.cfg.UserName, c.cfg.Password
+	c.mu.RUnlock()
+	chal := parseAuthParams(chalHeader)
+	realm, nonce, qop := chal["realm"], chal["nonce"], chal["qop"]
+	if strings.Contains(qop, ",") {
+		qop = "auth"
+	}
+	nc, cnonce := "00000001", randHex(4)
+	dig := computeDigestResponse(user, realm, pass, method, uri, nonce, nc, cnonce, qop)
+	hdr := fmt.Sprintf(`Digest username="%s", realm="%s", nonce="%s", uri="%s", response="%s", algorithm=MD5`, user, realm, nonce, uri, dig)
+	if qop != "" {
+		hdr += fmt.Sprintf(`, qop=%s, nc=%s, cnonce="%s"`, qop, nc, cnonce)
+	}
+	return hdr
+}
+
 func (c *Client) Register(expires int) (map[string]any, error) {
 	c.mu.RLock()
 	cfg := c.cfg
 	c.mu.RUnlock()
-	if expires == 0 {
-		// explicit 0 allowed for unregister; negative means default 3600
-	} else if expires < 0 {
+	if expires < 0 {
 		expires = 3600
 	}
 	uri := "sip:" + cfg.Domain
@@ -312,23 +335,9 @@ func (c *Client) Register(expires int) (map[string]any, error) {
 		return nil, err
 	}
 	if resp.StatusCode == 401 {
-		chal := parseAuthParams(resp.Get("WWW-Authenticate"))
-		realm := chal["realm"]
-		nonce := chal["nonce"]
-		qop := chal["qop"]
-		if strings.Contains(qop, ",") {
-			qop = "auth"
-		}
-		nc := "00000001"
-		cnonce := randHex(4)
-		dig := computeDigestResponse(cfg.UserName, realm, cfg.Password, "REGISTER", uri, nonce, nc, cnonce, qop)
 		req2 := c.baseRequest("REGISTER", uri, aor, callID, int(c.cseq.Add(1)), "", "")
 		req2.Set("Expires", strconv.Itoa(expires))
-		authHdr := fmt.Sprintf(`Digest username="%s", realm="%s", nonce="%s", uri="%s", response="%s", algorithm=MD5`, cfg.UserName, realm, nonce, uri, dig)
-		if qop != "" {
-			authHdr += fmt.Sprintf(`, qop=%s, nc=%s, cnonce="%s"`, qop, nc, cnonce)
-		}
-		req2.Set("Authorization", authHdr)
+		req2.Set("Authorization", c.buildDigestHeader(resp.Get("WWW-Authenticate"), "REGISTER", uri))
 		resp, _, err = c.transceiveFinal(req2)
 		if err != nil {
 			return nil, err
@@ -354,7 +363,7 @@ func (c *Client) Options(target string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"statusCode": resp.StatusCode, "reason": resp.Reason, "allow": resp.Get("Allow")}, nil
+	return map[string]any{"statusCode": resp.StatusCode, "reason": resp.Reason, "allow": resp.Get("Allow"), "supported": resp.Get("Supported")}, nil
 }
 
 func (c *Client) SendMessage(target, body string) (map[string]any, error) {
@@ -372,6 +381,93 @@ func (c *Client) SendMessage(target, body string) (map[string]any, error) {
 	return map[string]any{"statusCode": resp.StatusCode, "reason": resp.Reason}, nil
 }
 
+func (c *Client) SendInfo(body string) (map[string]any, error) {
+	c.mu.RLock()
+	id, from, to, uri := c.callID, c.callFrom, c.callTo, c.callURI
+	if uri == "" {
+		uri = "sip:1002@" + c.cfg.Domain
+	}
+	if id == "" {
+		id = randHex(8) + "@" + c.cfg.Domain
+	}
+	c.mu.RUnlock()
+	req := c.baseRequest("INFO", uri, to, id, int(c.cseq.Add(1)), body, "application/dtmf-relay")
+	if from != "" {
+		req.Set("From", from)
+	}
+	resp, _, err := c.transceiveFinal(req)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"statusCode": resp.StatusCode, "reason": resp.Reason}, nil
+}
+
+func (c *Client) Subscribe(event string, expires int) (map[string]any, error) {
+	c.mu.RLock()
+	cfg := c.cfg
+	c.mu.RUnlock()
+	if event == "" {
+		event = "presence"
+	}
+	uri := "sip:1002@" + cfg.Domain
+	req := c.baseRequest("SUBSCRIBE", uri, "", randHex(8)+"@"+cfg.Domain, int(c.cseq.Add(1)), "", "")
+	req.Set("Event", event)
+	req.Set("Expires", strconv.Itoa(expires))
+	resp, _, err := c.transceiveFinal(req)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"statusCode": resp.StatusCode, "reason": resp.Reason}, nil
+}
+
+func (c *Client) Refer(referTo string) (map[string]any, error) {
+	c.mu.RLock()
+	id, from, to, uri := c.callID, c.callFrom, c.callTo, c.callURI
+	if uri == "" {
+		uri = "sip:1002@" + c.cfg.Domain
+	}
+	if id == "" {
+		id = randHex(8) + "@" + c.cfg.Domain
+	}
+	c.mu.RUnlock()
+	req := c.baseRequest("REFER", uri, to, id, int(c.cseq.Add(1)), "", "")
+	if from != "" {
+		req.Set("From", from)
+	}
+	req.Set("Refer-To", referTo)
+	resp, _, err := c.transceiveFinal(req)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"statusCode": resp.StatusCode, "reason": resp.Reason}, nil
+}
+
+func (c *Client) HoldOrResume(hold bool) (map[string]any, error) {
+	c.mu.RLock()
+	id, from, to, uri := c.callID, c.callFrom, c.callTo, c.callURI
+	c.mu.RUnlock()
+	if id == "" {
+		return nil, errors.New("无活动通话")
+	}
+	dir := "sendrecv"
+	if hold {
+		dir = "sendonly"
+	}
+	cseq := int(c.cseq.Add(1))
+	req := c.baseRequest("INVITE", uri, to, id, cseq, buildSDPWithDir("127.0.0.1", 40002, dir), "application/sdp")
+	req.Set("From", from)
+	resp, _, err := c.transceiveFinal(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == 200 {
+		ack := c.baseRequest("ACK", uri, resp.Get("To"), id, cseq, "", "")
+		ack.Set("From", from)
+		_ = c.sendRaw(ack)
+	}
+	return map[string]any{"statusCode": resp.StatusCode, "reason": resp.Reason, "sdp": resp.Body}, nil
+}
+
 func (c *Client) Invite(target string) (map[string]any, error) {
 	c.mu.RLock()
 	cfg := c.cfg
@@ -383,12 +479,7 @@ func (c *Client) Invite(target string) (map[string]any, error) {
 	cseq := int(c.cseq.Add(1))
 	req := c.baseRequest("INVITE", target, "", callID, cseq, buildSDP("127.0.0.1", 40002), "application/sdp")
 	c.mu.Lock()
-	c.callID = callID
-	c.callFrom = req.Get("From")
-	c.callTo = req.Get("To")
-	c.callURI = target
-	c.callCSeq = cseq
-	c.callState = "ringing"
+	c.callID, c.callFrom, c.callTo, c.callURI, c.callCSeq, c.callState = callID, req.Get("From"), req.Get("To"), target, cseq, "ringing"
 	c.mu.Unlock()
 	c.host.Emit("sip:client_status", c.Status())
 
@@ -399,6 +490,20 @@ func (c *Client) Invite(target string) (map[string]any, error) {
 		c.mu.Unlock()
 		c.host.Emit("sip:client_status", c.Status())
 		return nil, err
+	}
+	if resp.StatusCode == 407 {
+		cseq2 := int(c.cseq.Add(1))
+		req2 := c.baseRequest("INVITE", target, "", callID, cseq2, buildSDP("127.0.0.1", 40002), "application/sdp")
+		req2.Set("From", req.Get("From"))
+		req2.Set("Proxy-Authorization", c.buildDigestHeader(resp.Get("Proxy-Authenticate"), "INVITE", target))
+		cseq = cseq2
+		c.mu.Lock()
+		c.callCSeq = cseq2
+		c.mu.Unlock()
+		resp, prov, err = c.transceiveFinal(req2)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if resp.StatusCode == 200 {
 		ack := c.baseRequest("ACK", target, resp.Get("To"), callID, cseq, "", "")
@@ -445,8 +550,7 @@ func (c *Client) Bye() (map[string]any, error) {
 	req.Set("From", from)
 	resp, _, err := c.transceiveFinal(req)
 	c.mu.Lock()
-	c.callState = "idle"
-	c.callID = ""
+	c.callState, c.callID = "idle", ""
 	c.mu.Unlock()
 	c.host.Emit("sip:client_status", c.Status())
 	if err != nil {
