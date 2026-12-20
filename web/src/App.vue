@@ -40,6 +40,8 @@ import CoapServer from './components/CoapServer.vue'
 import CoapClient from './components/CoapClient.vue'
 import ProfinetServer from './components/ProfinetServer.vue'
 import ProfinetClient from './components/ProfinetClient.vue'
+import SnmpServer from './components/SnmpServer.vue'
+import SnmpClient from './components/SnmpClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -346,6 +348,16 @@ onBeforeUnmount(() => {
         />
         <ProfinetClient
           v-else-if="state.selected === 'profinet-io' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <SnmpServer
+          v-else-if="state.selected === 'snmp' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <SnmpClient
+          v-else-if="state.selected === 'snmp' && !isServer"
           ref="panelRef"
           :running="state.running"
         />

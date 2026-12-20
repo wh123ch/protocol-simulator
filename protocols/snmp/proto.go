@@ -1,0 +1,554 @@
+package snmp
+
+import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"strings"
+)
+
+const (
+	Version1  int64 = 0
+	Version2c int64 = 1
+	Version3  int64 = 3
+
+	// SNMP error status codes (RFC 1157 / RFC 3416).
+	ErrNoError          int64 = 0
+	ErrTooBig           int64 = 1
+	ErrNoSuchName       int64 = 2
+	ErrBadValue         int64 = 3
+	ErrReadOnly         int64 = 4
+	ErrGenErr           int64 = 5
+	ErrNoAccess         int64 = 6
+	ErrWrongType        int64 = 7
+	ErrNotWritable      int64 = 17
+	ErrAuthorizationErr int64 = 16
+
+	// USM report OIDs (RFC 3414).
+	OIDStatsNotInTimeWindows = "1.3.6.1.6.3.15.1.1.2.0"
+	OIDStatsUnknownUserNames = "1.3.6.1.6.3.15.1.1.3.0"
+	OIDStatsUnknownEngineIDs = "1.3.6.1.6.3.15.1.1.4.0"
+	OIDStatsWrongDigests     = "1.3.6.1.6.3.15.1.1.5.0"
+	OIDStatsDecryptionErrors = "1.3.6.1.6.3.15.1.1.6.0"
+
+	OIDSnmpTrapOID = "1.3.6.1.6.3.1.1.4.1.0"
+	OIDSysUpTime   = "1.3.6.1.2.1.1.3.0"
+)
+
+type VarBind struct {
+	OID   string
+	Tag   byte
+	Value []byte
+}
+
+type PDU struct {
+	Type        byte
+	RequestID   int32
+	ErrorStatus int64 // non-repeaters for GetBulk
+	ErrorIndex  int64 // max-repetitions for GetBulk
+	VarBinds    []VarBind
+}
+
+type USMParams struct {
+	EngineID    []byte
+	EngineBoots uint32
+	EngineTime  uint32
+	UserName    string
+	AuthParams  []byte
+	PrivParams  []byte
+}
+
+type Message struct {
+	Version    int64
+	Community  string // v1 / v2c
+	MsgID      int32  // v3
+	MsgMaxSize int32  // v3
+	MsgFlags   byte   // bit0=auth, bit1=priv, bit2=reportable
+	USM        USMParams
+	CtxEngine  []byte
+	CtxName    string
+	PDU        PDU
+}
+
+func pduName(t byte) string {
+	switch t {
+	case PduGetRequest:
+		return "GetRequest"
+	case PduGetNextRequest:
+		return "GetNextRequest"
+	case PduResponse:
+		return "Response"
+	case PduSetRequest:
+		return "SetRequest"
+	case PduTrapV1:
+		return "TrapV1"
+	case PduGetBulkRequest:
+		return "GetBulkRequest"
+	case PduInformRequest:
+		return "InformRequest"
+	case PduTrapV2:
+		return "SNMPv2-Trap"
+	case PduReport:
+		return "Report"
+	default:
+		return fmt.Sprintf("PDU-0x%02X", t)
+	}
+}
+
+func errorStatusName(st int64) string {
+	switch st {
+	case ErrNoError:
+		return "noError"
+	case ErrTooBig:
+		return "tooBig"
+	case ErrNoSuchName:
+		return "noSuchName"
+	case ErrBadValue:
+		return "badValue"
+	case ErrReadOnly:
+		return "readOnly"
+	case ErrNoAccess:
+		return "noAccess"
+	case ErrWrongType:
+		return "wrongType"
+	case ErrAuthorizationErr:
+		return "authorizationError"
+	case ErrNotWritable:
+		return "notWritable"
+	default:
+		return fmt.Sprintf("err(%d)", st)
+	}
+}
+
+func parseEngineID(s string) []byte {
+	cleaned := strings.NewReplacer(" ", "", ":", "", "-", "").Replace(strings.TrimSpace(s))
+	b, err := hex.DecodeString(cleaned)
+	if err != nil || len(b) == 0 {
+		return []byte{0x80, 0x00, 0x1F, 0x88, 0x80, 'P', 'S', 0x01}
+	}
+	return b
+}
+
+func encodePDU(p PDU) ([]byte, error) {
+	var vbs bytes.Buffer
+	for _, vb := range p.VarBinds {
+		oidB, err := encodeOID(vb.OID)
+		if err != nil {
+			return nil, err
+		}
+		var item bytes.Buffer
+		item.Write(oidB)
+		item.Write(encodeTLV(vb.Tag, vb.Value))
+		vbs.Write(encodeTLV(TagSequence, item.Bytes()))
+	}
+	var body bytes.Buffer
+	body.Write(encodeSignedInt(TagInteger, int64(p.RequestID)))
+	body.Write(encodeSignedInt(TagInteger, p.ErrorStatus))
+	body.Write(encodeSignedInt(TagInteger, p.ErrorIndex))
+	body.Write(encodeTLV(TagSequence, vbs.Bytes()))
+	return encodeTLV(p.Type, body.Bytes()), nil
+}
+
+func decodePDU(tlv berTLV) (PDU, error) {
+	var p PDU
+	p.Type = tlv.Tag
+	off := 0
+	reqID, off, err := decodeTLV(tlv.Value, off)
+	if err != nil {
+		return p, err
+	}
+	errSt, off, err := decodeTLV(tlv.Value, off)
+	if err != nil {
+		return p, err
+	}
+	errIdx, off, err := decodeTLV(tlv.Value, off)
+	if err != nil {
+		return p, err
+	}
+	vbList, _, err := decodeTLV(tlv.Value, off)
+	if err != nil || vbList.Tag != TagSequence {
+		return p, errors.New("PDU VarBindList 非法")
+	}
+	p.RequestID = int32(decodeSignedInt(reqID.Value))
+	p.ErrorStatus = decodeSignedInt(errSt.Value)
+	p.ErrorIndex = decodeSignedInt(errIdx.Value)
+	voff := 0
+	for voff < len(vbList.Value) {
+		item, nOff, err := decodeTLV(vbList.Value, voff)
+		if err != nil || item.Tag != TagSequence {
+			return p, errors.New("VarBind 项非法")
+		}
+		voff = nOff
+		ot, ioff, err := decodeTLV(item.Value, 0)
+		if err != nil || ot.Tag != TagOID {
+			return p, errors.New("VarBind OID 非法")
+		}
+		oid, err := decodeOID(ot.Value)
+		if err != nil {
+			return p, err
+		}
+		vt, _, err := decodeTLV(item.Value, ioff)
+		if err != nil {
+			return p, err
+		}
+		p.VarBinds = append(p.VarBinds, VarBind{OID: oid, Tag: vt.Tag, Value: append([]byte(nil), vt.Value...)})
+	}
+	return p, nil
+}
+
+func encodeScopedPDU(ctxEngine []byte, ctxName string, p PDU) ([]byte, error) {
+	pb, err := encodePDU(p)
+	if err != nil {
+		return nil, err
+	}
+	var body bytes.Buffer
+	body.Write(encodeTLV(TagOctetString, ctxEngine))
+	body.Write(encodeTLV(TagOctetString, []byte(ctxName)))
+	body.Write(pb)
+	return encodeTLV(TagSequence, body.Bytes()), nil
+}
+
+func decodeScopedPDU(b []byte) ([]byte, string, PDU, error) {
+	seq, _, err := decodeTLV(b, 0)
+	if err != nil || seq.Tag != TagSequence {
+		return nil, "", PDU{}, errors.New("ScopedPDU 非 SEQUENCE")
+	}
+	ce, off, err := decodeTLV(seq.Value, 0)
+	if err != nil {
+		return nil, "", PDU{}, err
+	}
+	cn, off, err := decodeTLV(seq.Value, off)
+	if err != nil {
+		return nil, "", PDU{}, err
+	}
+	ptlv, _, err := decodeTLV(seq.Value, off)
+	if err != nil {
+		return nil, "", PDU{}, err
+	}
+	pdu, err := decodePDU(ptlv)
+	return append([]byte(nil), ce.Value...), string(cn.Value), pdu, err
+}
+
+// RFC 3414 §A.2.2 password-to-key (Ku) and key localization (Kul = H(Ku || engineID || Ku)).
+func localizeKey(authProto, password string, engineID []byte) ([]byte, int, func() hash.Hash) {
+	var newH func() hash.Hash
+	var macLen int
+	switch strings.ToUpper(authProto) {
+	case "SHA256":
+		newH = sha256.New
+		macLen = 24 // RFC 7860 usmHMAC192SHA256AuthProtocol
+	case "SHA1", "SHA":
+		newH = sha1.New
+		macLen = 12 // RFC 3414 usmHMACSHA1AuthProtocol
+	default:
+		return nil, 0, nil
+	}
+	pw := []byte(password)
+	if len(pw) == 0 {
+		return nil, macLen, newH
+	}
+	h := newH()
+	buf := make([]byte, 64)
+	pos := 0
+	for count := 0; count < 1048576; count += 64 {
+		for i := 0; i < 64; i++ {
+			buf[i] = pw[pos%len(pw)]
+			pos++
+		}
+		h.Write(buf)
+	}
+	ku := h.Sum(nil)
+	h2 := newH()
+	h2.Write(ku)
+	h2.Write(engineID)
+	h2.Write(ku)
+	return h2.Sum(nil), macLen, newH
+}
+
+func computeAuthMAC(authProto, password string, engineID, packetWithZeroedMAC []byte) ([]byte, error) {
+	kul, macLen, newH := localizeKey(authProto, password, engineID)
+	if newH == nil {
+		return nil, nil
+	}
+	mac := hmac.New(newH, kul)
+	mac.Write(packetWithZeroedMAC)
+	sum := mac.Sum(nil)
+	return sum[:macLen], nil
+}
+
+func encryptAES128CFB(authProto, privPass string, engineID []byte, boots, engTime uint32, plaintext []byte) (ciphertext, privParams []byte, err error) {
+	kul, _, _ := localizeKey(authProto, privPass, engineID)
+	if len(kul) < 16 {
+		return nil, nil, errors.New("AES128 密钥派生需要认证算法(SHA1/SHA256)")
+	}
+	salt := make([]byte, 8)
+	_, _ = rand.Read(salt)
+	iv := make([]byte, 16)
+	binary.BigEndian.PutUint32(iv[0:4], boots)
+	binary.BigEndian.PutUint32(iv[4:8], engTime)
+	copy(iv[8:16], salt)
+	block, err := aes.NewCipher(kul[:16])
+	if err != nil {
+		return nil, nil, err
+	}
+	ct := make([]byte, len(plaintext))
+	cipher.NewCFBEncrypter(block, iv).XORKeyStream(ct, plaintext)
+	return ct, salt, nil
+}
+
+func decryptAES128CFB(authProto, privPass string, engineID []byte, boots, engTime uint32, privParams, ciphertext []byte) ([]byte, error) {
+	if len(privParams) != 8 {
+		return nil, errors.New("msgPrivacyParameters 必须为 8 字节")
+	}
+	kul, _, _ := localizeKey(authProto, privPass, engineID)
+	if len(kul) < 16 {
+		return nil, errors.New("AES128 密钥派生失败")
+	}
+	iv := make([]byte, 16)
+	binary.BigEndian.PutUint32(iv[0:4], boots)
+	binary.BigEndian.PutUint32(iv[4:8], engTime)
+	copy(iv[8:16], privParams)
+	block, err := aes.NewCipher(kul[:16])
+	if err != nil {
+		return nil, err
+	}
+	pt := make([]byte, len(ciphertext))
+	cipher.NewCFBDecrypter(block, iv).XORKeyStream(pt, ciphertext)
+	return pt, nil
+}
+
+func encodeMessage(m Message, user *USMUser) ([]byte, error) {
+	if m.Version == Version1 || m.Version == Version2c {
+		pb, err := encodePDU(m.PDU)
+		if err != nil {
+			return nil, err
+		}
+		var body bytes.Buffer
+		body.Write(encodeSignedInt(TagInteger, m.Version))
+		body.Write(encodeTLV(TagOctetString, []byte(m.Community)))
+		body.Write(pb)
+		return encodeTLV(TagSequence, body.Bytes()), nil
+	}
+
+	// SNMPv3
+	scopedPlain, err := encodeScopedPDU(m.CtxEngine, m.CtxName, m.PDU)
+	if err != nil {
+		return nil, err
+	}
+	useAuth := (m.MsgFlags & 0x01) != 0
+	usePriv := (m.MsgFlags & 0x02) != 0
+	var authPlaceholder []byte
+	var macLen int
+	if useAuth && user != nil {
+		_, macLen, _ = localizeKey(user.AuthProto, user.AuthPass, m.USM.EngineID)
+		authPlaceholder = make([]byte, macLen)
+	}
+	var msgData []byte
+	privParams := m.USM.PrivParams
+	if usePriv && user != nil {
+		ct, salt, err := encryptAES128CFB(user.AuthProto, user.PrivPass, m.USM.EngineID, m.USM.EngineBoots, m.USM.EngineTime, scopedPlain)
+		if err != nil {
+			return nil, err
+		}
+		privParams = salt
+		msgData = encodeTLV(TagOctetString, ct)
+	} else {
+		msgData = scopedPlain
+	}
+
+	var usmBody bytes.Buffer
+	usmBody.Write(encodeTLV(TagOctetString, m.USM.EngineID))
+	usmBody.Write(encodeSignedInt(TagInteger, int64(m.USM.EngineBoots)))
+	usmBody.Write(encodeSignedInt(TagInteger, int64(m.USM.EngineTime)))
+	usmBody.Write(encodeTLV(TagOctetString, []byte(m.USM.UserName)))
+	usmBody.Write(encodeTLV(TagOctetString, authPlaceholder))
+	usmBody.Write(encodeTLV(TagOctetString, privParams))
+	secParams := encodeTLV(TagSequence, usmBody.Bytes())
+
+	var gBody bytes.Buffer
+	gBody.Write(encodeSignedInt(TagInteger, int64(m.MsgID)))
+	if m.MsgMaxSize <= 0 {
+		m.MsgMaxSize = 65507
+	}
+	gBody.Write(encodeSignedInt(TagInteger, int64(m.MsgMaxSize)))
+	gBody.Write(encodeTLV(TagOctetString, []byte{m.MsgFlags}))
+	gBody.Write(encodeSignedInt(TagInteger, 3)) // USM
+
+	var full bytes.Buffer
+	full.Write(encodeSignedInt(TagInteger, Version3))
+	full.Write(encodeTLV(TagSequence, gBody.Bytes()))
+	full.Write(encodeTLV(TagOctetString, secParams))
+	full.Write(msgData)
+	packet := encodeTLV(TagSequence, full.Bytes())
+
+	if useAuth && user != nil && macLen > 0 {
+		mac, err := computeAuthMAC(user.AuthProto, user.AuthPass, m.USM.EngineID, packet)
+		if err != nil {
+			return nil, err
+		}
+		// Locate zeroed authPlaceholder inside secParams (unique sequence with TagOctetString + len + zeros)
+		needle := encodeTLV(TagOctetString, authPlaceholder)
+		idx := bytes.Index(packet, needle)
+		if idx < 0 {
+			return nil, errors.New("无法定位 SNMPv3 msgAuthenticationParameters 偏移")
+		}
+		copy(packet[idx+2:idx+2+macLen], mac)
+	}
+	return packet, nil
+}
+
+// decodeMessage parses an SNMPv1/v2c/v3 packet; for v3 it optionally verifies auth & decrypts using lookupUser.
+func decodeMessage(raw []byte, lookupUser func(userName string) *USMUser) (Message, string, error) {
+	var m Message
+	seq, _, err := decodeTLV(raw, 0)
+	if err != nil || seq.Tag != TagSequence {
+		return m, "", errors.New("SNMP 报文非 SEQUENCE")
+	}
+	verTLV, off, err := decodeTLV(seq.Value, 0)
+	if err != nil {
+		return m, "", err
+	}
+	m.Version = decodeSignedInt(verTLV.Value)
+	if m.Version == Version1 || m.Version == Version2c {
+		comm, off, err := decodeTLV(seq.Value, off)
+		if err != nil {
+			return m, "", err
+		}
+		m.Community = string(comm.Value)
+		ptlv, _, err := decodeTLV(seq.Value, off)
+		if err != nil {
+			return m, "", err
+		}
+		p, err := decodePDU(ptlv)
+		m.PDU = p
+		return m, "", err
+	}
+	if m.Version != Version3 {
+		return m, "", fmt.Errorf("不支持的 SNMP 版本: %d", m.Version)
+	}
+
+	gTLV, off, err := decodeTLV(seq.Value, off)
+	if err != nil || gTLV.Tag != TagSequence {
+		return m, "", errors.New("SNMPv3 msgGlobalData 非法")
+	}
+	mid, goff, err := decodeTLV(gTLV.Value, 0)
+	if err != nil {
+		return m, "", err
+	}
+	mms, goff, err := decodeTLV(gTLV.Value, goff)
+	if err != nil {
+		return m, "", err
+	}
+	mfl, _, err := decodeTLV(gTLV.Value, goff)
+	if err != nil || len(mfl.Value) == 0 {
+		return m, "", errors.New("SNMPv3 msgFlags 非法")
+	}
+	m.MsgID = int32(decodeSignedInt(mid.Value))
+	m.MsgMaxSize = int32(decodeSignedInt(mms.Value))
+	m.MsgFlags = mfl.Value[0]
+
+	secTLV, off, err := decodeTLV(seq.Value, off)
+	if err != nil || secTLV.Tag != TagOctetString {
+		return m, "", errors.New("SNMPv3 msgSecurityParameters 非法")
+	}
+	uSeq, _, err := decodeTLV(secTLV.Value, 0)
+	if err != nil || uSeq.Tag != TagSequence {
+		return m, "", errors.New("USM SecurityParameters 非 SEQUENCE")
+	}
+	eID, uoff, err := decodeTLV(uSeq.Value, 0)
+	if err != nil {
+		return m, "", err
+	}
+	eBoots, uoff, err := decodeTLV(uSeq.Value, uoff)
+	if err != nil {
+		return m, "", err
+	}
+	eTime, uoff, err := decodeTLV(uSeq.Value, uoff)
+	if err != nil {
+		return m, "", err
+	}
+	uName, uoff, err := decodeTLV(uSeq.Value, uoff)
+	if err != nil {
+		return m, "", err
+	}
+	aPar, uoff, err := decodeTLV(uSeq.Value, uoff)
+	if err != nil {
+		return m, "", err
+	}
+	pPar, _, err := decodeTLV(uSeq.Value, uoff)
+	if err != nil {
+		return m, "", err
+	}
+	m.USM = USMParams{
+		EngineID:    append([]byte(nil), eID.Value...),
+		EngineBoots: uint32(decodeUnsignedInt(eBoots.Value)),
+		EngineTime:  uint32(decodeUnsignedInt(eTime.Value)),
+		UserName:    string(uName.Value),
+		AuthParams:  append([]byte(nil), aPar.Value...),
+		PrivParams:  append([]byte(nil), pPar.Value...),
+	}
+	dataTLV, _, err := decodeTLV(seq.Value, off)
+	if err != nil {
+		return m, "", err
+	}
+
+	useAuth := (m.MsgFlags & 0x01) != 0
+	usePriv := (m.MsgFlags & 0x02) != 0
+
+	// Engine discovery (empty EngineID) passes straight through before USM auth check.
+	var user *USMUser
+	if len(m.USM.EngineID) > 0 && lookupUser != nil && (useAuth || usePriv) {
+		user = lookupUser(m.USM.UserName)
+		if user == nil {
+			return m, OIDStatsUnknownUserNames, errors.New("未知 USM 用户")
+		}
+		if useAuth {
+			if len(m.USM.AuthParams) == 0 {
+				return m, OIDStatsWrongDigests, errors.New("缺少 USM 认证摘要")
+			}
+			zeroed := append([]byte(nil), raw...)
+			needle := encodeTLV(TagOctetString, m.USM.AuthParams)
+			if idx := bytes.Index(zeroed, needle); idx >= 0 {
+				for i := 0; i < len(m.USM.AuthParams); i++ {
+					zeroed[idx+2+i] = 0
+				}
+			}
+			exp, err := computeAuthMAC(user.AuthProto, user.AuthPass, m.USM.EngineID, zeroed)
+			if err != nil || !hmac.Equal(exp, m.USM.AuthParams) {
+				return m, OIDStatsWrongDigests, errors.New("SNMPv3 HMAC 认证失败")
+			}
+		}
+	}
+
+	scopedBytes := encodeTLV(dataTLV.Tag, dataTLV.Value)
+	if usePriv {
+		if dataTLV.Tag != TagOctetString || user == nil {
+			return m, OIDStatsDecryptionErrors, errors.New("SNMPv3 密文格式非法")
+		}
+		pt, err := decryptAES128CFB(user.AuthProto, user.PrivPass, m.USM.EngineID, m.USM.EngineBoots, m.USM.EngineTime, m.USM.PrivParams, dataTLV.Value)
+		if err != nil {
+			return m, OIDStatsDecryptionErrors, err
+		}
+		scopedBytes = pt
+	}
+	ce, cn, pdu, err := decodeScopedPDU(scopedBytes)
+	if err != nil {
+		if usePriv {
+			return m, OIDStatsDecryptionErrors, err
+		}
+		return m, "", err
+	}
+	m.CtxEngine = ce
+	m.CtxName = cn
+	m.PDU = pdu
+	return m, "", nil
+}
