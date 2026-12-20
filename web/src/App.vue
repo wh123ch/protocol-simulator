@@ -44,6 +44,8 @@ import SnmpServer from './components/SnmpServer.vue'
 import SnmpClient from './components/SnmpClient.vue'
 import SipServer from './components/SipServer.vue'
 import SipClient from './components/SipClient.vue'
+import TrdpServer from './components/TrdpServer.vue'
+import TrdpClient from './components/TrdpClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -370,6 +372,16 @@ onBeforeUnmount(() => {
         />
         <SipClient
           v-else-if="state.selected === 'sip' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <TrdpServer
+          v-else-if="state.selected === 'trdp' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <TrdpClient
+          v-else-if="state.selected === 'trdp' && !isServer"
           ref="panelRef"
           :running="state.running"
         />

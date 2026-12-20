@@ -1,0 +1,122 @@
+package trdp
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	DefaultPDPort        = 17224
+	DefaultMDPort        = 17225
+	ServerConfigFileName = "trdp-server.json"
+)
+
+// ComIDEntry defines a TRDP Process Data or Message Data ComID entry.
+type ComIDEntry struct {
+	ComID      uint32 `json:"comId"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"` // "PD" | "MD"
+	ReplyComID uint32 `json:"replyComId"`
+	DataHex    string `json:"dataHex"`
+	Text       string `json:"text"`
+}
+
+// ServerConfig holds TRDP node settings persisted in trdp-server.json.
+type ServerConfig struct {
+	Host             string       `json:"host"`
+	PDPort           int          `json:"pdPort"`
+	MDPort           int          `json:"mdPort"`
+	EtbTopoCnt       uint32       `json:"etbTopoCnt"`
+	OpTrnTopoCnt     uint32       `json:"opTrnTopoCnt"`
+	MDRequireConfirm bool         `json:"mdRequireConfirm"` // true => reply Mq and wait for Mc
+	SourceURI        string       `json:"sourceUri"`
+	ComIDs           []ComIDEntry `json:"comIds"`
+}
+
+type ServerFileConfig struct {
+	Version int          `json:"version"`
+	Server  ServerConfig `json:"server"`
+}
+
+func DefaultServerConfig() ServerConfig {
+	return ServerConfig{
+		Host:             "0.0.0.0",
+		PDPort:           DefaultPDPort,
+		MDPort:           DefaultMDPort,
+		EtbTopoCnt:       1,
+		OpTrnTopoCnt:     1,
+		MDRequireConfirm: true,
+		SourceURI:        "svc.protosim.train",
+		ComIDs: []ComIDEntry{
+			{ComID: 1000, Name: "TCMS Speed/Traction PD", Kind: "PD", ReplyComID: 1001, DataHex: "00 50 01 2C 00 00 00 01", Text: ""},
+			{ComID: 1001, Name: "TCMS Brake Status PD", Kind: "PD", ReplyComID: 1001, DataHex: "01 00 00 64 00 00 00 00", Text: ""},
+			{ComID: 2000, Name: "Door Control Status MD", Kind: "MD", ReplyComID: 2001, DataHex: "", Text: `{"doors":"closed","speedKmh":80}`},
+			{ComID: 2001, Name: "HVAC Telemetry MD", Kind: "MD", ReplyComID: 2001, DataHex: "", Text: `{"tempC":23.5,"mode":"cool"}`},
+		},
+	}
+}
+
+func (c *ServerConfig) normalize() {
+	if strings.TrimSpace(c.Host) == "" {
+		c.Host = "0.0.0.0"
+	}
+	if c.PDPort < 0 || c.PDPort > 65535 {
+		c.PDPort = DefaultPDPort
+	}
+	if c.MDPort < 0 || c.MDPort > 65535 {
+		c.MDPort = DefaultMDPort
+	}
+	if strings.TrimSpace(c.SourceURI) == "" {
+		c.SourceURI = "svc.protosim.train"
+	}
+	if c.ComIDs == nil {
+		c.ComIDs = []ComIDEntry{}
+	}
+}
+
+func saveServerFileConfig(path string, fc ServerFileConfig) error {
+	fc.Server.normalize()
+	if fc.Version <= 0 {
+		fc.Version = 1
+	}
+	b, err := json.MarshalIndent(fc, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func loadServerFileConfig(path string) (ServerFileConfig, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ServerFileConfig{}, err
+	}
+	fc := ServerFileConfig{Version: 1, Server: DefaultServerConfig()}
+	var probe struct {
+		Server struct {
+			ComIDs json.RawMessage `json:"comIds"`
+		} `json:"server"`
+	}
+	_ = json.Unmarshal(raw, &probe)
+	if err := json.Unmarshal(raw, &fc); err != nil {
+		return ServerFileConfig{}, err
+	}
+	if strings.TrimSpace(string(probe.Server.ComIDs)) == "[]" {
+		fc.Server.ComIDs = []ComIDEntry{}
+	}
+	fc.Server.normalize()
+	return fc, nil
+}

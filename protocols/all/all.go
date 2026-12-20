@@ -18,8 +18,9 @@ import (
 	_ "protosim/protocols/sip"
 	_ "protosim/protocols/snmp"
 	_ "protosim/protocols/telnet"
+	_ "protosim/protocols/trdp"
 )
 
 func init() {
-	core.SetOrder("modbus-tcp", "mms", "iec104", "ftp", "dnp3", "telnet", "s7", "mqtt", "http", "opcua", "enip", "coap", "profinet-io", "snmp", "sip")
+	core.SetOrder("modbus-tcp", "mms", "iec104", "ftp", "dnp3", "telnet", "s7", "mqtt", "http", "opcua", "enip", "coap", "profinet-io", "snmp", "sip", "trdp")
 }
