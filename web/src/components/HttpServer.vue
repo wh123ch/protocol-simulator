@@ -26,7 +26,7 @@ const stats = reactive({
 
 const config = reactive({
   host: '0.0.0.0',
-  port: 8080,
+  port: 80,
   serverName: 'ProtoSim-HTTP/1.1',
   maxConnections: 64,
   idleTimeoutSec: 60,

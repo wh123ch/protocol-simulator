@@ -529,7 +529,13 @@ func (c *Client) sendSingle(cfg ClientConfig, method, target string, headers []H
 	if expect100 && len(body) > 0 && cfg.HttpVersion == "HTTP/1.1" && getHeader(hdrs, "Expect") == "" {
 		hdrs = append(hdrs, HeaderKV{Key: "Expect", Value: "100-continue"})
 	}
-	hostHdr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	hostHdr := cfg.Host
+	if strings.Contains(hostHdr, ":") && !strings.HasPrefix(hostHdr, "[") {
+		hostHdr = "[" + hostHdr + "]"
+	}
+	if cfg.Port != DefaultPort {
+		hostHdr = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	}
 	head, wireBody := BuildRequestHeadAndBody(method, target, cfg.HttpVersion, hostHdr, hdrs, body, sendChunked)
 
 	timeout := time.Duration(cfg.RequestTimeoutMs) * time.Millisecond

@@ -640,10 +640,13 @@ func BuildRequestHeadAndBody(method, target, version, hostHeader string, headers
 		if strings.EqualFold(h.Key, "Transfer-Encoding") {
 			hasTE = true
 		}
-		fmt.Fprintf(&buf, "%s: %s\r\n", h.Key, h.Value)
 	}
+	// RFC 9110 §7.2: SHOULD send Host as the first header field.
 	if !hasHost && hostHeader != "" {
 		fmt.Fprintf(&buf, "Host: %s\r\n", hostHeader)
+	}
+	for _, h := range headers {
+		fmt.Fprintf(&buf, "%s: %s\r\n", h.Key, h.Value)
 	}
 	if useChunked && version == "HTTP/1.1" {
 		if !hasTE {

@@ -13,7 +13,7 @@ const showAdv = ref(false)
 
 const config = reactive({
   host: '127.0.0.1',
-  port: 8080,
+  port: 80,
   httpVersion: 'HTTP/1.1',
   keepAlive: true,
   followRedirects: true,
@@ -43,7 +43,7 @@ const expectContinue = ref(false)
 const connMode = ref('')
 const resp = ref(null)
 
-const rawText = ref('POST /echo HTTP/1.1\\r\\nHost: 127.0.0.1:8080\\r\\nTransfer-Encoding: chunked\\r\\nContent-Length: 5\\r\\n\\r\\n0\\r\\n\\r\\n')
+const rawText = ref('POST /echo HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nTransfer-Encoding: chunked\\r\\nContent-Length: 5\\r\\n\\r\\n0\\r\\n\\r\\n')
 const rawResult = ref(null)
 const polls = ref([])
 

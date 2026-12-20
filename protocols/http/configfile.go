@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	DefaultPort          = 8080
+	DefaultPort          = 80
 	ServerConfigFileName = "http-server.json"
 )
 

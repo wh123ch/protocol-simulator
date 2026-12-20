@@ -52,7 +52,7 @@ func TestHTTPConfigAutoGenerateAndEmptyRoutes(t *testing.T) {
 	if _, err := os.Stat(p); err != nil {
 		t.Fatalf("expected %s: %v", p, err)
 	}
-	if err := os.WriteFile(p, []byte(`{"version":1,"server":{"host":"127.0.0.1","port":8080,"routes":[]}}`), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(`{"version":1,"server":{"host":"127.0.0.1","port":80,"routes":[]}}`), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	fc, err := loadServerFileConfig(p)
