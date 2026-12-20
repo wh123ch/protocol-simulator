@@ -98,5 +98,3 @@ Pop-Location
 ## 许可与说明
 
 本项目源代码采用 [MIT License](LICENSE) 开源许可。
-
-> 说明：协议标准 PDF 与厂商参考 SDK 等外部资料仅保存在本地参考目录 `docs/`（已通过 `.gitignore` 排除，不纳入本仓库）。
