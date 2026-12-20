@@ -12,6 +12,6 @@
   "info": {
     "productName": "协议模拟器 - 服务端",
     "productVersion": "1.0.0",
-    "comments": "Windows 10/11 多协议模拟器服务端 (Modbus-TCP)"
+    "comments": "Windows 10/11 多协议模拟器服务端 (支持 17 种工业/网络协议)"
   }
 }
