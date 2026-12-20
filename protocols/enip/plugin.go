@@ -107,15 +107,32 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		si.cfgMu.RLock()
 		cp, dp := si.configPath, si.defaultConfigPath
 		si.cfgMu.RUnlock()
+		inHex, outHex := si.server.AssemblySnapshot()
 		return map[string]any{
 			"config":            si.server.GetConfig(),
 			"configPath":        cp,
 			"defaultConfigPath": dp,
 			"listenAddr":        si.server.ListenAddr(),
+			"discAddr":          si.server.DiscListenAddr(),
+			"ioAddr":            si.server.IOListenAddr(),
+			"assemblyInHex":     inHex,
+			"assemblyOutHex":    outHex,
 			"sessions":          si.server.ListSessions(),
 			"tags":              si.server.ListTags(),
 			"stats":             si.server.Stats(),
 		}, nil
+	case "set_assembly_in":
+		var p struct {
+			Hex string `json:"hex"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := si.server.SetAssemblyInHex(p.Hex); err != nil {
+			return nil, err
+		}
+		inHex, outHex := si.server.AssemblySnapshot()
+		return map[string]any{"inHex": inHex, "outHex": outHex}, nil
 	case "update_config":
 		var cfg ServerConfig
 		if err := json.Unmarshal(params, &cfg); err != nil {
@@ -198,7 +215,42 @@ func (ci *clientInstance) Stop() error { return ci.client.Stop() }
 func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, error) {
 	switch method {
 	case "get_snapshot":
-		return map[string]any{"config": ci.client.GetConfig(), "status": ci.client.Status(), "polls": ci.client.ListPolls()}, nil
+		return map[string]any{"config": ci.client.GetConfig(), "status": ci.client.Status(), "ioStatus": ci.client.GetIOStatus(), "polls": ci.client.ListPolls()}, nil
+	case "udp_discover":
+		var p struct {
+			Command   string `json:"command"`
+			Host      string `json:"host"`
+			Port      int    `json:"port"`
+			TimeoutMs int    `json:"timeoutMs"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.UDPDiscover(p.Command, p.Host, p.Port, p.TimeoutMs)
+	case "io_exchange":
+		var p struct {
+			Host      string `json:"host"`
+			IOPort    int    `json:"ioPort"`
+			OTHex     string `json:"otHex"`
+			TimeoutMs int    `json:"timeoutMs"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.IOExchange(p.Host, p.IOPort, p.OTHex, p.TimeoutMs)
+	case "start_io":
+		var p struct {
+			Host   string `json:"host"`
+			IOPort int    `json:"ioPort"`
+			RPIMs  int    `json:"rpiMs"`
+			OTHex  string `json:"otHex"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.client.StartIO(p.Host, p.IOPort, p.RPIMs, p.OTHex)
+	case "stop_io":
+		return ci.client.StopIO(), nil
 	case "reconnect":
 		return map[string]any{"ok": ci.client.Reconnect() == nil}, nil
 	case "list_identity":

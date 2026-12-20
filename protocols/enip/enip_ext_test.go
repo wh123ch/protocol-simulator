@@ -3,6 +3,8 @@ package enip
 import (
 	"encoding/binary"
 	"net"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,5 +84,48 @@ func TestENIPExtendedCIPAndClass1IO(t *testing.T) {
 	items, err := DecodeCPF(buf[:n])
 	if err != nil || len(items) < 2 || items[0].TypeID != CPFSeqAddress || items[1].TypeID != CPFConnData {
 		t.Fatalf("invalid Class1 I/O reply: %+v err=%v", items, err)
+	}
+
+	// 4. UDP 44818 discovery (ListIdentity / ListServices / ListInterfaces) via Client.UDPDiscover
+	_, discPortStr, _ := net.SplitHostPort(srv.DiscListenAddr())
+	discPort, _ := strconv.Atoi(discPortStr)
+	_, ioPortStr, _ := net.SplitHostPort(ioAddr)
+	ioPort, _ := strconv.Atoi(ioPortStr)
+	cli := NewClient(extTestHost{})
+	ids, err := cli.UDPDiscover("list_identity", "127.0.0.1", discPort, 500)
+	if err != nil || len(ids) != 1 || ids[0]["productName"] != cfg.ProductName {
+		t.Fatalf("UDP ListIdentity failed: %+v err=%v", ids, err)
+	}
+	svcs, err := cli.UDPDiscover("list_services", "127.0.0.1", discPort, 500)
+	if err != nil || len(svcs) != 1 || !strings.Contains(svcs[0]["serviceName"].(string), "Communications") {
+		t.Fatalf("UDP ListServices failed: %+v err=%v", svcs, err)
+	}
+	ifaces, err := cli.UDPDiscover("list_interfaces", "127.0.0.1", discPort, 500)
+	if err != nil || len(ifaces) != 1 {
+		t.Fatalf("UDP ListInterfaces failed: %+v err=%v", ifaces, err)
+	}
+
+	// 5. Client UDP 2222 Class 1 Implicit I/O single exchange & cyclic StartIO/StopIO
+	if err := srv.SetAssemblyInHex("11 22 33 44"); err != nil {
+		t.Fatal(err)
+	}
+	ex, err := cli.IOExchange("127.0.0.1", ioPort, "AA BB CC DD", 1000)
+	if err != nil || !strings.HasPrefix(ex["toHex"].(string), "11 22 33 44") {
+		t.Fatalf("IOExchange failed: %+v err=%v", ex, err)
+	}
+	_, outHex := srv.AssemblySnapshot()
+	if !strings.HasPrefix(outHex, "AA BB CC DD") {
+		t.Fatalf("server assemblyOut did not receive O->T data: %s", outHex)
+	}
+	if _, err := cli.StartIO("127.0.0.1", ioPort, 60, "05 06 07 08"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(220 * time.Millisecond)
+	ioSt := cli.StopIO()
+	if ioSt.RxCount < 2 || !strings.HasPrefix(ioSt.LastTOHex, "11 22 33 44") {
+		t.Fatalf("cyclic StartIO/StopIO failed: %+v", ioSt)
+	}
+	if st := srv.Stats(); st.UDPDiscCount < 3 || st.UDPIOCount < 3 {
+		t.Fatalf("unexpected UDP server stats: %+v", st)
 	}
 }

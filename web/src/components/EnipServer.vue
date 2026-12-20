@@ -8,9 +8,14 @@ defineProps({ running: Boolean })
 const tab = ref('overview')
 const configPath = ref('')
 const listenAddr = ref('')
+const discAddr = ref('')
+const ioAddr = ref('')
+const assemblyInHex = ref('')
+const assemblyOutHex = ref('')
+const editInHex = ref('01 02 03 04')
 const sessions = ref([])
 const tags = ref([])
-const stats = reactive({ activeSessions: 0, activeCipConns: 0, requests: 0, readCount: 0, writeCount: 0, errors: 0 })
+const stats = reactive({ activeSessions: 0, activeCipConns: 0, requests: 0, readCount: 0, writeCount: 0, udpDiscCount: 0, udpIoCount: 0, errors: 0 })
 const config = reactive({
   host: '0.0.0.0', port: 44818, ioPort: 2222, vendorId: 1, deviceType: 12, productCode: 100,
   majorRev: 1, minorRev: 2, serialNumber: 539365920, productName: 'ProtoSim-ENIP-Adapter',
@@ -31,6 +36,10 @@ async function loadSnapshot(includeConfig = false) {
     if (includeConfig && snap.config) applyCfg(snap.config)
     configPath.value = snap.configPath || snap.defaultConfigPath || ''
     listenAddr.value = snap.listenAddr || ''
+    discAddr.value = snap.discAddr || ''
+    ioAddr.value = snap.ioAddr || ''
+    if (snap.assemblyInHex !== undefined) assemblyInHex.value = snap.assemblyInHex || ''
+    if (snap.assemblyOutHex !== undefined) assemblyOutHex.value = snap.assemblyOutHex || ''
     sessions.value = Array.isArray(snap.sessions) ? snap.sessions : []
     tags.value = Array.isArray(snap.tags) ? snap.tags : []
     if (snap.stats) Object.assign(stats, snap.stats)
@@ -39,6 +48,14 @@ async function loadSnapshot(includeConfig = false) {
 
 async function onSetTag() {
   try { await invoke('set_tag', { name: editName.value, dataType: editType.value, value: editVal.value }); await loadSnapshot(false); ElMessage.success('Tag 已更新') } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function onSetAssemblyIn() {
+  try {
+    const r = await invoke('set_assembly_in', { hex: editInHex.value })
+    assemblyInHex.value = r.inHex || ''
+    assemblyOutHex.value = r.outHex || ''
+    ElMessage.success('Assembly T->O (Input) 已更新')
+  } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function onSaveConfig() {
   try { await invoke('update_config', buildConfigPayload()); await loadSnapshot(true); ElMessage.success('已保存 enip-server.json') } catch (e) { ElMessage.error(formatError(e)) }
@@ -59,6 +76,7 @@ onMounted(async () => {
   await loadSnapshot(true)
   unsubs.push(onEvent('enip:sessions', (l) => { if (Array.isArray(l)) sessions.value = l }))
   unsubs.push(onEvent('enip:tags', (l) => { if (Array.isArray(l)) tags.value = l }))
+  unsubs.push(onEvent('enip:assembly', (a) => { if (a) { assemblyInHex.value = a.inHex || ''; assemblyOutHex.value = a.outHex || '' } }))
   timer = setInterval(() => loadSnapshot(false), 2000)
 })
 onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(timer) })
@@ -71,11 +89,19 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
         <div class="stat-card"><div class="stat-label">ENIP 会话 / CIP 连接</div><div class="stat-val">{{ sessions.length }} / {{ stats.activeCipConns }}</div></div>
         <div class="stat-card"><div class="stat-label">总请求</div><div class="stat-val">{{ stats.requests }}</div></div>
         <div class="stat-card"><div class="stat-label">读 / 写 Tag</div><div class="stat-val ok">{{ stats.readCount }} / {{ stats.writeCount }}</div></div>
-        <div class="stat-card"><div class="stat-label">错误</div><div class="stat-val" :class="stats.errors ? 'err' : ''">{{ stats.errors }}</div></div>
+        <div class="stat-card"><div class="stat-label">UDP发现 / 隐式I/O</div><div class="stat-val">{{ stats.udpDiscCount }} / {{ stats.udpIoCount }}</div></div>
       </div>
       <div class="toolbar">
-        <span class="muted">监听：<span class="mono">{{ listenAddr || `${config.host}:${config.port}` }}</span> | UDP I/O: {{ config.ioPort }}</span>
+        <span class="muted">TCP: <span class="mono">{{ listenAddr || `${config.host}:${config.port}` }}</span> | UDP发现: <span class="mono">{{ discAddr || `${config.host}:${config.port}` }}</span> | UDP I/O: <span class="mono">{{ ioAddr || `${config.host}:${config.ioPort}` }}</span></span>
         <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button>
+      </div>
+      <div class="section-card" style="margin-bottom: 8px">
+        <div class="toolbar-group" style="margin-bottom: 6px">
+          <span class="muted">Class 1 隐式 I/O (T->O Input Hex):</span>
+          <el-input v-model="editInHex" size="small" style="width: 240px" class="mono" placeholder="如 01 02 03 04" />
+          <el-button size="small" type="primary" @click="onSetAssemblyIn">更新 T->O</el-button>
+        </div>
+        <div class="mono muted" style="white-space: normal; word-break: break-all">当前 T->O: {{ assemblyInHex || '-' }} | 收到 O->T: {{ assemblyOutHex || '-' }}</div>
       </div>
       <el-table :data="sessions" border stripe size="small" height="100%" empty-text="暂无 ENIP 会话">
         <el-table-column prop="handle" label="SessionHandle" width="130" class-name="mono" />

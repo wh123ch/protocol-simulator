@@ -1,13 +1,16 @@
 package enip
 
 import (
+	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,6 +24,8 @@ type ServerStats struct {
 	Requests       uint64 `json:"requests"`
 	ReadCount      uint64 `json:"readCount"`
 	WriteCount     uint64 `json:"writeCount"`
+	UDPDiscCount   uint64 `json:"udpDiscCount"`
+	UDPIOCount     uint64 `json:"udpIoCount"`
 	Errors         uint64 `json:"errors"`
 }
 
@@ -65,9 +70,11 @@ type Server struct {
 	mu         sync.RWMutex
 	cfg        ServerConfig
 	running    bool
-	ln         net.Listener
-	udpConn    *net.UDPConn
-	listenAddr string
+	ln          net.Listener
+	udpDiscConn *net.UDPConn
+	udpConn     *net.UDPConn
+	listenAddr  string
+	discAddr    string
 
 	tags        map[string]*tagEntry
 	assemblyIn  []byte
@@ -80,10 +87,12 @@ type Server struct {
 	stopCh     chan struct{}
 	wg         sync.WaitGroup
 
-	requests   atomic.Uint64
-	readCount  atomic.Uint64
-	writeCount atomic.Uint64
-	errCount   atomic.Uint64
+	requests     atomic.Uint64
+	readCount    atomic.Uint64
+	writeCount   atomic.Uint64
+	udpDiscCount atomic.Uint64
+	udpIOCount   atomic.Uint64
+	errCount     atomic.Uint64
 }
 
 func NewServer(host core.Host) *Server {
@@ -153,6 +162,8 @@ func (s *Server) Stats() ServerStats {
 		Requests:       s.requests.Load(),
 		ReadCount:      s.readCount.Load(),
 		WriteCount:     s.writeCount.Load(),
+		UDPDiscCount:   s.udpDiscCount.Load(),
+		UDPIOCount:     s.udpIOCount.Load(),
 		Errors:         s.errCount.Load(),
 	}
 }
@@ -201,6 +212,45 @@ func (s *Server) SetTagValue(name, dataType, val string) error {
 	return nil
 }
 
+func (s *Server) AssemblySnapshot() (inHex, outHex string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return FormatHex(s.assemblyIn), FormatHex(s.assemblyOut)
+}
+
+func (s *Server) SetAssemblyInHex(h string) error {
+	cleaned := strings.NewReplacer(" ", "", ":", "", "-", "", "\t", "").Replace(strings.TrimSpace(h))
+	var b []byte
+	if cleaned != "" {
+		if len(cleaned)%2 != 0 {
+			return errors.New("十六进制长度必须为偶数")
+		}
+		var err error
+		b, err = hex.DecodeString(cleaned)
+		if err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	if len(b) > len(s.assemblyIn) {
+		s.assemblyIn = make([]byte, len(b))
+	} else {
+		for i := range s.assemblyIn {
+			s.assemblyIn[i] = 0
+		}
+	}
+	copy(s.assemblyIn, b)
+	s.mu.Unlock()
+	s.host.Emit("enip:assembly", map[string]string{"inHex": FormatHex(s.assemblyIn), "outHex": FormatHex(s.assemblyOut)})
+	return nil
+}
+
+func (s *Server) DiscListenAddr() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.discAddr
+}
+
 func (s *Server) Start(cfg ServerConfig) error {
 	cfg.normalize()
 	s.mu.Lock()
@@ -218,9 +268,22 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.ln = ln
 	s.listenAddr = ln.Addr().String()
+	actualPort := ln.Addr().(*net.TCPAddr).Port
 	s.running = true
 	s.stopCh = make(chan struct{})
 	s.mu.Unlock()
+
+	// UDP 44818 discovery listener (ODVA Vol 2 §2-4: ListIdentity / ListServices / ListInterfaces).
+	if discAddr, derr := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(actualPort))); derr == nil {
+		if dc, lerr := net.ListenUDP("udp", discAddr); lerr == nil {
+			s.mu.Lock()
+			s.udpDiscConn = dc
+			s.discAddr = dc.LocalAddr().String()
+			s.mu.Unlock()
+			s.wg.Add(1)
+			go s.udpDiscLoop(dc)
+		}
+	}
 
 	// Optional UDP 2222 implicit I/O socket (non-fatal if busy).
 	if udpAddr, uerr := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.IOPort))); uerr == nil {
@@ -233,7 +296,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		}
 	}
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("EtherNet/IP 服务端已启动: %s (Product=%s)", s.listenAddr, cfg.ProductName)})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("EtherNet/IP 服务端已启动: TCP %s | UDP发现 %s | UDP I/O %s (Product=%s)", s.listenAddr, s.DiscListenAddr(), s.IOListenAddr(), cfg.ProductName)})
 	s.wg.Add(1)
 	go s.acceptLoop(ln)
 	return nil
@@ -249,6 +312,9 @@ func (s *Server) Stop() error {
 	close(s.stopCh)
 	ln := s.ln
 	s.ln = nil
+	dc := s.udpDiscConn
+	s.udpDiscConn = nil
+	s.discAddr = ""
 	uc := s.udpConn
 	s.udpConn = nil
 	conns := make([]net.Conn, 0, len(s.sessions))
@@ -259,6 +325,9 @@ func (s *Server) Stop() error {
 
 	if ln != nil {
 		_ = ln.Close()
+	}
+	if dc != nil {
+		_ = dc.Close()
 	}
 	if uc != nil {
 		_ = uc.Close()
@@ -281,6 +350,46 @@ func (s *Server) IOListenAddr() string {
 	return ""
 }
 
+func (s *Server) encodeServicesCPF() []byte {
+	d := make([]byte, 20)
+	binary.LittleEndian.PutUint16(d[0:2], 1)
+	binary.LittleEndian.PutUint16(d[2:4], 0x0120)
+	copy(d[4:], []byte("Communications"))
+	return EncodeCPF([]CPFItem{{TypeID: CPFListServicesResp, Data: d}})
+}
+
+func (s *Server) udpDiscLoop(dc *net.UDPConn) {
+	defer s.wg.Done()
+	buf := make([]byte, 2048)
+	for {
+		n, remote, err := dc.ReadFromUDP(buf)
+		if err != nil {
+			return
+		}
+		pkt, err := ReadEncap(bytes.NewReader(buf[:n]))
+		if err != nil {
+			continue
+		}
+		var replyData []byte
+		switch pkt.Command {
+		case CmdListIdentity:
+			replyData = s.encodeIdentityCPF()
+		case CmdListServices:
+			replyData = s.encodeServicesCPF()
+		case CmdListInterfaces:
+			replyData = EncodeCPF(nil)
+		default:
+			// ODVA Vol 2 §2-4: session/connected commands are TCP-only; ignore on UDP.
+			continue
+		}
+		s.udpDiscCount.Add(1)
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: "udp:" + remote.String(), FC: CmdName(pkt.Command), Summary: fmt.Sprintf("UDP %s 发现请求 (%d B)", CmdName(pkt.Command), n), RawHex: FormatHex(buf[:n])})
+		wire := BuildEncap(pkt.Command, 0, EncapOK, pkt.Context, replyData)
+		_, _ = dc.WriteToUDP(wire, remote)
+		s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + remote.String(), FC: CmdName(pkt.Command), Summary: fmt.Sprintf("UDP %s 应答 (%d B)", CmdName(pkt.Command), len(wire)), RawHex: FormatHex(wire)})
+	}
+}
+
 func (s *Server) udpIOLoop(uc *net.UDPConn) {
 	defer s.wg.Done()
 	buf := make([]byte, 2048)
@@ -301,9 +410,15 @@ func (s *Server) udpIOLoop(uc *net.UDPConn) {
 				inData = inData[2:] // skip 16-bit sequence count
 			}
 			s.mu.Lock()
+			if len(inData) > len(s.assemblyOut) {
+				s.assemblyOut = make([]byte, len(inData))
+			}
 			copy(s.assemblyOut, inData)
 			toBuf := append([]byte(nil), s.assemblyIn...)
+			outSnap := append([]byte(nil), s.assemblyOut...)
 			s.mu.Unlock()
+			s.udpIOCount.Add(1)
+			s.host.Emit("enip:assembly", map[string]string{"inHex": FormatHex(toBuf), "outHex": FormatHex(outSnap)})
 
 			seqAddr := make([]byte, 8)
 			binary.LittleEndian.PutUint32(seqAddr[0:4], connID)
@@ -369,12 +484,7 @@ func (s *Server) handleConn(conn net.Conn) {
 
 		switch pkt.Command {
 		case CmdListServices:
-			d := make([]byte, 20)
-			binary.LittleEndian.PutUint16(d[0:2], 1)
-			binary.LittleEndian.PutUint16(d[2:4], 0x0120)
-			copy(d[4:], []byte("Communications"))
-			cpf := EncodeCPF([]CPFItem{{TypeID: CPFListServicesResp, Data: d}})
-			s.writeReply(conn, remote, CmdListServices, pkt.Session, EncapOK, pkt.Context, cpf)
+			s.writeReply(conn, remote, CmdListServices, pkt.Session, EncapOK, pkt.Context, s.encodeServicesCPF())
 
 		case CmdListIdentity:
 			s.writeReply(conn, remote, CmdListIdentity, pkt.Session, EncapOK, pkt.Context, s.encodeIdentityCPF())

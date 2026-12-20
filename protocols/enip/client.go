@@ -1,7 +1,9 @@
 package enip
 
 import (
+	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -17,6 +19,7 @@ import (
 type ClientConfig struct {
 	Host                string `json:"host"`
 	Port                int    `json:"port"`
+	IOPort              int    `json:"ioPort"`
 	ConnectTimeoutMs    int    `json:"connectTimeoutMs"`
 	RequestTimeoutMs    int    `json:"requestTimeoutMs"`
 	AutoReconnect       bool   `json:"autoReconnect"`
@@ -27,6 +30,7 @@ func DefaultClientConfig() ClientConfig {
 	return ClientConfig{
 		Host:                "127.0.0.1",
 		Port:                DefaultPort,
+		IOPort:              DefaultIOPort,
 		ConnectTimeoutMs:    5000,
 		RequestTimeoutMs:    5000,
 		AutoReconnect:       true,
@@ -40,6 +44,9 @@ func (c *ClientConfig) normalize() {
 	}
 	if c.Port <= 0 || c.Port > 65535 {
 		c.Port = DefaultPort
+	}
+	if c.IOPort <= 0 || c.IOPort > 65535 {
+		c.IOPort = DefaultIOPort
 	}
 	if c.ConnectTimeoutMs <= 0 {
 		c.ConnectTimeoutMs = 5000
@@ -98,8 +105,29 @@ type Client struct {
 	reconnectCh chan struct{}
 	wg          sync.WaitGroup
 
+	ioMu      sync.Mutex
+	ioRunning bool
+	ioStopCh  chan struct{}
+	ioConn    *net.UDPConn
+	ioStatus  IOStatus
+	ioSeq     atomic.Uint32
+	ioWG      sync.WaitGroup
+
 	requests atomic.Uint64
 	errCount atomic.Uint64
+}
+
+// IOStatus tracks live UDP 2222 Class 1 Implicit I/O cyclic exchange.
+type IOStatus struct {
+	Running   bool   `json:"running"`
+	Target    string `json:"target"`
+	RPIMs     int    `json:"rpiMs"`
+	TxCount   uint64 `json:"txCount"`
+	RxCount   uint64 `json:"rxCount"`
+	LastOTHex string `json:"lastOtHex"`
+	LastTOHex string `json:"lastToHex"`
+	LastError string `json:"lastError"`
+	UpdatedAt string `json:"updatedAt"`
 }
 
 func NewClient(host core.Host) *Client {
@@ -215,6 +243,7 @@ func (c *Client) Stop() error {
 	}
 	c.failPending()
 	c.wg.Wait()
+	c.StopIO()
 	c.emitStatus()
 	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "EtherNet/IP 客户端已断开"})
 	return nil
@@ -608,6 +637,307 @@ func (c *Client) ForwardClose() (map[string]any, error) {
 	c.mu.Unlock()
 	c.emitStatus()
 	return map[string]any{"ok": st == CIPOK, "status": CIPStatusName(st)}, nil
+}
+
+func (c *Client) GetIOStatus() IOStatus {
+	c.ioMu.Lock()
+	defer c.ioMu.Unlock()
+	return c.ioStatus
+}
+
+// parseHexBytes accepts space/colon/dash separated hex strings.
+func parseHexBytes(s string) ([]byte, error) {
+	cleaned := strings.NewReplacer(" ", "", ":", "", "-", "", "\t", "", "\r", "", "\n", "").Replace(strings.TrimSpace(s))
+	if cleaned == "" {
+		return nil, nil
+	}
+	if len(cleaned)%2 != 0 {
+		return nil, errors.New("十六进制长度必须为偶数")
+	}
+	return hex.DecodeString(cleaned)
+}
+
+// UDPDiscover sends an ENIP ListIdentity/ListServices/ListInterfaces packet over UDP (unicast or broadcast 255.255.255.255).
+func (c *Client) UDPDiscover(cmdName, targetHost string, port, timeoutMs int) ([]map[string]any, error) {
+	var cmd uint16
+	switch strings.ToLower(strings.TrimSpace(cmdName)) {
+	case "list_services", "services", "0x0004":
+		cmd = CmdListServices
+	case "list_interfaces", "interfaces", "0x0064":
+		cmd = CmdListInterfaces
+	default:
+		cmd = CmdListIdentity
+	}
+	if strings.TrimSpace(targetHost) == "" {
+		targetHost = "255.255.255.255"
+	}
+	if port <= 0 || port > 65535 {
+		port = DefaultPort
+	}
+	if timeoutMs < 200 {
+		timeoutMs = 1200
+	}
+	raddr, err := net.ResolveUDPAddr("udp4", net.JoinHostPort(targetHost, strconv.Itoa(port)))
+	if err != nil {
+		return nil, err
+	}
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = conn.Close() }()
+
+	var ctx [8]byte
+	binary.LittleEndian.PutUint64(ctx[:], c.nextCtx.Add(1))
+	wire := BuildEncap(cmd, 0, EncapOK, ctx, nil)
+	if _, err := conn.WriteToUDP(wire, raddr); err != nil {
+		return nil, err
+	}
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + raddr.String(), FC: CmdName(cmd), Summary: fmt.Sprintf("UDP 发现 %s -> %s", CmdName(cmd), raddr.String()), RawHex: FormatHex(wire)})
+
+	deadline := time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)
+	buf := make([]byte, 4096)
+	results := []map[string]any{}
+	seen := make(map[string]bool)
+	for {
+		_ = conn.SetReadDeadline(deadline)
+		n, peer, err := conn.ReadFromUDP(buf)
+		if err != nil {
+			break
+		}
+		pkt, perr := ReadEncap(bytes.NewReader(buf[:n]))
+		if perr != nil {
+			continue
+		}
+		key := peer.String() + "|" + CmdName(pkt.Command)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: "udp:" + peer.String(), FC: CmdName(pkt.Command), Summary: fmt.Sprintf("UDP %s 发现应答 (%d B)", CmdName(pkt.Command), n), RawHex: FormatHex(buf[:n])})
+		entry := map[string]any{"peer": peer.String(), "command": CmdName(pkt.Command)}
+		items, _ := DecodeCPF(pkt.Data)
+		switch pkt.Command {
+		case CmdListIdentity:
+			if len(items) > 0 && len(items[0].Data) >= 34 {
+				d := items[0].Data
+				nl := int(d[32])
+				name := ""
+				state := byte(0)
+				if 33+nl <= len(d) {
+					name = string(d[33 : 33+nl])
+				}
+				if 33+nl < len(d) {
+					state = d[33+nl]
+				}
+				entry["vendorId"] = binary.LittleEndian.Uint16(d[18:20])
+				entry["deviceType"] = binary.LittleEndian.Uint16(d[20:22])
+				entry["productCode"] = binary.LittleEndian.Uint16(d[22:24])
+				entry["revision"] = fmt.Sprintf("%d.%d", d[24], d[25])
+				entry["serialNumber"] = fmt.Sprintf("0x%08X", binary.LittleEndian.Uint32(d[28:32]))
+				entry["productName"] = name
+				entry["state"] = fmt.Sprintf("0x%02X", state)
+			} else {
+				entry["rawHex"] = FormatHex(pkt.Data)
+			}
+		case CmdListServices:
+			if len(items) > 0 && len(items[0].Data) >= 20 {
+				entry["version"] = binary.LittleEndian.Uint16(items[0].Data[0:2])
+				entry["flags"] = fmt.Sprintf("0x%04X", binary.LittleEndian.Uint16(items[0].Data[2:4]))
+				entry["serviceName"] = strings.TrimRight(string(items[0].Data[4:]), "\x00")
+			} else {
+				entry["rawHex"] = FormatHex(pkt.Data)
+			}
+		default:
+			entry["rawHex"] = FormatHex(pkt.Data)
+		}
+		results = append(results, entry)
+	}
+	return results, nil
+}
+
+// IOExchange sends a single UDP 2222 Class 1 Implicit I/O frame (CPF 0x8002 + 0x00B1) and waits for T->O reply.
+func (c *Client) IOExchange(targetHost string, ioPort int, otHex string, timeoutMs int) (map[string]any, error) {
+	c.mu.RLock()
+	cfg := c.cfg
+	connID := c.connID
+	c.mu.RUnlock()
+	if strings.TrimSpace(targetHost) == "" {
+		targetHost = cfg.Host
+	}
+	if ioPort <= 0 || ioPort > 65535 {
+		ioPort = cfg.IOPort
+	}
+	if ioPort <= 0 {
+		ioPort = DefaultIOPort
+	}
+	if connID == 0 {
+		connID = 0x10000001
+	}
+	if timeoutMs <= 0 {
+		timeoutMs = 1500
+	}
+	otBytes, err := parseHexBytes(otHex)
+	if err != nil {
+		return nil, err
+	}
+	raddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(targetHost, strconv.Itoa(ioPort)))
+	if err != nil {
+		return nil, err
+	}
+	uc, err := net.DialUDP("udp", nil, raddr)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = uc.Close() }()
+	toBytes, seq, err := c.sendAndRecvIOFrame(uc, connID, otBytes, time.Duration(timeoutMs)*time.Millisecond)
+	if err != nil {
+		return nil, err
+	}
+	toHex := FormatHex(toBytes)
+	c.ioMu.Lock()
+	c.ioStatus.Target = raddr.String()
+	c.ioStatus.TxCount++
+	c.ioStatus.RxCount++
+	c.ioStatus.LastOTHex = FormatHex(otBytes)
+	c.ioStatus.LastTOHex = toHex
+	c.ioStatus.LastError = ""
+	c.ioStatus.UpdatedAt = time.Now().Format("15:04:05.000")
+	st := c.ioStatus
+	c.ioMu.Unlock()
+	c.host.Emit("enip:io_status", st)
+	return map[string]any{"target": raddr.String(), "connId": fmt.Sprintf("0x%08X", connID), "seq": seq, "otHex": FormatHex(otBytes), "toHex": toHex}, nil
+}
+
+func (c *Client) sendAndRecvIOFrame(uc *net.UDPConn, connID uint32, otBytes []byte, timeout time.Duration) ([]byte, uint32, error) {
+	seq := c.ioSeq.Add(1)
+	seqAddr := make([]byte, 8)
+	binary.LittleEndian.PutUint32(seqAddr[0:4], connID)
+	binary.LittleEndian.PutUint32(seqAddr[4:8], seq)
+	data := make([]byte, 2+len(otBytes))
+	binary.LittleEndian.PutUint16(data[0:2], uint16(seq))
+	copy(data[2:], otBytes)
+	frame := EncodeCPF([]CPFItem{
+		{TypeID: CPFSeqAddress, Data: seqAddr},
+		{TypeID: CPFConnData, Data: data},
+	})
+	_ = uc.SetDeadline(time.Now().Add(timeout))
+	if _, err := uc.Write(frame); err != nil {
+		return nil, seq, err
+	}
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + uc.RemoteAddr().String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 O->T conn=0x%08X seq=%d (%d B)", connID, seq, len(otBytes)), RawHex: FormatHex(frame)})
+	buf := make([]byte, 2048)
+	n, err := uc.Read(buf)
+	if err != nil {
+		return nil, seq, err
+	}
+	items, err := DecodeCPF(buf[:n])
+	if err != nil || len(items) < 2 || items[1].TypeID != CPFConnData {
+		return nil, seq, errors.New("Class1 T->O 响应格式非法")
+	}
+	toBytes := items[1].Data
+	if len(toBytes) >= 2 {
+		toBytes = toBytes[2:]
+	}
+	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: "udp:" + uc.RemoteAddr().String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 T->O conn=0x%08X (%d B)", connID, len(toBytes)), RawHex: FormatHex(buf[:n])})
+	return toBytes, seq, nil
+}
+
+// StartIO starts cyclic UDP 2222 Class 1 Implicit I/O at the given RPI interval (ms).
+func (c *Client) StartIO(targetHost string, ioPort, rpiMs int, otHex string) (IOStatus, error) {
+	c.StopIO()
+	c.mu.RLock()
+	cfg := c.cfg
+	connID := c.connID
+	c.mu.RUnlock()
+	if strings.TrimSpace(targetHost) == "" {
+		targetHost = cfg.Host
+	}
+	if ioPort <= 0 || ioPort > 65535 {
+		ioPort = cfg.IOPort
+	}
+	if ioPort <= 0 {
+		ioPort = DefaultIOPort
+	}
+	if rpiMs < 50 {
+		rpiMs = 200
+	}
+	if connID == 0 {
+		connID = 0x10000001
+	}
+	otBytes, err := parseHexBytes(otHex)
+	if err != nil {
+		return IOStatus{}, err
+	}
+	raddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(targetHost, strconv.Itoa(ioPort)))
+	if err != nil {
+		return IOStatus{}, err
+	}
+	uc, err := net.DialUDP("udp", nil, raddr)
+	if err != nil {
+		return IOStatus{}, err
+	}
+	stopCh := make(chan struct{})
+	c.ioMu.Lock()
+	c.ioRunning = true
+	c.ioStopCh = stopCh
+	c.ioConn = uc
+	c.ioStatus = IOStatus{Running: true, Target: raddr.String(), RPIMs: rpiMs, LastOTHex: FormatHex(otBytes)}
+	st := c.ioStatus
+	c.ioMu.Unlock()
+	c.host.Emit("enip:io_status", st)
+
+	c.ioWG.Add(1)
+	go func() {
+		defer c.ioWG.Done()
+		tk := time.NewTicker(time.Duration(rpiMs) * time.Millisecond)
+		defer tk.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case now := <-tk.C:
+				toBytes, _, err := c.sendAndRecvIOFrame(uc, connID, otBytes, time.Duration(rpiMs*2+500)*time.Millisecond)
+				c.ioMu.Lock()
+				c.ioStatus.TxCount++
+				c.ioStatus.UpdatedAt = now.Format("15:04:05.000")
+				if err != nil {
+					c.ioStatus.LastError = err.Error()
+				} else {
+					c.ioStatus.RxCount++
+					c.ioStatus.LastTOHex = FormatHex(toBytes)
+					c.ioStatus.LastError = ""
+				}
+				cur := c.ioStatus
+				c.ioMu.Unlock()
+				c.host.Emit("enip:io_status", cur)
+			}
+		}
+	}()
+	return st, nil
+}
+
+// StopIO stops cyclic UDP 2222 Class 1 Implicit I/O.
+func (c *Client) StopIO() IOStatus {
+	c.ioMu.Lock()
+	if !c.ioRunning {
+		st := c.ioStatus
+		c.ioMu.Unlock()
+		return st
+	}
+	c.ioRunning = false
+	close(c.ioStopCh)
+	uc := c.ioConn
+	c.ioConn = nil
+	c.ioStatus.Running = false
+	st := c.ioStatus
+	c.ioMu.Unlock()
+	if uc != nil {
+		_ = uc.Close()
+	}
+	c.ioWG.Wait()
+	c.host.Emit("enip:io_status", st)
+	return st
 }
 
 func (c *Client) pollLoop() {
