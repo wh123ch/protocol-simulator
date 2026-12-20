@@ -26,6 +26,8 @@ import Dnp3Server from './components/Dnp3Server.vue'
 import Dnp3Client from './components/Dnp3Client.vue'
 import TelnetServer from './components/TelnetServer.vue'
 import TelnetClient from './components/TelnetClient.vue'
+import S7Server from './components/S7Server.vue'
+import S7Client from './components/S7Client.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -262,6 +264,16 @@ onBeforeUnmount(() => {
         />
         <TelnetClient
           v-else-if="state.selected === 'telnet' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <S7Server
+          v-else-if="state.selected === 's7' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <S7Client
+          v-else-if="state.selected === 's7' && !isServer"
           ref="panelRef"
           :running="state.running"
         />

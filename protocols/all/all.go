@@ -8,9 +8,10 @@ import (
 	_ "protosim/protocols/iec104"
 	_ "protosim/protocols/mms"
 	_ "protosim/protocols/modbustcp"
+	_ "protosim/protocols/s7"
 	_ "protosim/protocols/telnet"
 )
 
 func init() {
-	core.SetOrder("modbus-tcp", "mms", "iec104", "ftp", "dnp3", "telnet")
+	core.SetOrder("modbus-tcp", "mms", "iec104", "ftp", "dnp3", "telnet", "s7")
 }
