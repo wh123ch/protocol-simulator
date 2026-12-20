@@ -26,11 +26,10 @@ npm --prefix web run build:client
 
 ## 新增协议的标准流程
 
-1. 在本地 `docs/<Protocol>/` 目录整理协议规范依据与分析说明（该目录已在 `.gitignore` 中忽略，请勿提交第三方版权文档或 SDK）。
-2. 在 `protocols/<name>/` 实现 `core.Factory` 与 `core.Instance`，并在 `init()` 中调用 `core.Register(...)`。
-3. 在 `protocols/all/all.go` 中空导入该协议包，并按显示顺序更新 `core.SetOrder(...)`。
-4. 在 `web/src/components/` 添加对应的 `*Server.vue` 与 `*Client.vue` 组件，并在 `web/src/App.vue` 中挂载。
-5. 注意事项：
+1. 在 `protocols/<name>/` 实现 `core.Factory` 与 `core.Instance`，并在 `init()` 中调用 `core.Register(...)`。
+2. 在 `protocols/all/all.go` 中空导入该协议包，并按显示顺序更新 `core.SetOrder(...)`。
+3. 在 `web/src/components/` 添加对应的 `*Server.vue` 与 `*Client.vue` 组件，并在 `web/src/App.vue` 中挂载。
+4. 注意事项：
    - 服务端轮询刷新快照时保持 `loadSnapshot(includeConfig = false)`，避免覆盖用户正在编辑的服务配置。
    - Wails JSON 绑定结构体中避免直接暴露 `[]byte`/`[]uint8` 原始切片。
    - 补齐单元测试与回环端到端测试，运行 `go vet`、`go test` 与双端前端构建确认通过。
