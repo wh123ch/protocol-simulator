@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Delete } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
@@ -16,6 +16,39 @@ const req = reactive({ op: 'get', oid: '1.3.6.1.2.1.1.1.0', type: 'STRING', valu
 const resp = ref(null)
 const traps = ref([])
 const polls = ref([])
+
+// RFC 3414 / RFC 7860 Authentication Protocols (authProtocol)
+const authOptions = [
+  { value: 'none', label: '无认证 (noAuth)' },
+  { value: 'MD5', label: 'HMAC-MD5-96 (RFC 3414)' },
+  { value: 'SHA1', label: 'HMAC-SHA-96 (RFC 3414)' },
+  { value: 'SHA224', label: 'HMAC-SHA-224-128 (RFC 7860)' },
+  { value: 'SHA256', label: 'HMAC-SHA-256-192 (RFC 7860)' },
+  { value: 'SHA384', label: 'HMAC-SHA-384-256 (RFC 7860)' },
+  { value: 'SHA512', label: 'HMAC-SHA-512-384 (RFC 7860)' },
+]
+
+// RFC 3414 / RFC 3826 Privacy (Encryption) Protocols (privProtocol)
+const privOptions = [
+  { value: 'none', label: '无加密 (noPriv)' },
+  { value: 'DES', label: 'CBC-DES (RFC 3414)' },
+  { value: 'AES128', label: 'CFB128-AES-128 (RFC 3826)' },
+  { value: 'AES192', label: 'CFB128-AES-192' },
+  { value: 'AES256', label: 'CFB128-AES-256' },
+]
+
+// RFC 3411 §3.4.3 / RFC 3414: noAuthPriv is forbidden; force noPriv when authProtocol=none.
+watch(() => config.authProto, (val) => {
+  if (val === 'none' && config.privProto !== 'none') {
+    config.privProto = 'none'
+  }
+})
+
+const securityLevel = computed(() => {
+  if (config.authProto === 'none') return 'noAuthNoPriv'
+  if (config.privProto === 'none') return 'authNoPriv'
+  return 'authPriv'
+})
 
 const statusLabel = computed(() => status.state === 'connected' ? '已就绪' : '未连接')
 function buildConfigPayload() { return { ...config, port: Number(config.port), trapPort: Number(config.trapPort) } }
@@ -50,37 +83,85 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 
 <template>
   <div style="display: flex; flex-direction: column; height: 100%; min-height: 0">
-    <div class="toolbar" style="padding: 8px 12px 0; margin-bottom: 6px">
-      <div class="toolbar-group">
-        <el-input v-model="config.host" :disabled="running" size="small" style="width: 115px" />
-        <el-input-number v-model="config.port" :disabled="running" :min="1" :max="65535" size="small" style="width: 85px" controls-position="right" />
-        <el-select v-model="config.transport" :disabled="running" size="small" style="width: 72px"><el-option value="udp" label="UDP" /><el-option value="tcp" label="TCP" /></el-select>
-        <el-select v-model="config.version" :disabled="running" size="small" style="width: 75px"><el-option value="v1" label="v1" /><el-option value="v2c" label="v2c" /><el-option value="v3" label="v3" /></el-select>
-        <el-input v-if="config.version!=='v3'" v-model="config.community" :disabled="running" size="small" style="width: 95px" placeholder="community" />
-        <el-input v-else v-model="config.userName" :disabled="running" size="small" style="width: 95px" placeholder="USM user" />
+    <!-- 统一连接与安全配置区域 -->
+    <div class="section-card" style="margin: 8px 12px 6px; padding: 10px 12px">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+        <span class="section-title" style="margin: 0">连接与安全配置</span>
+        <div class="toolbar-group">
+          <el-tag v-if="config.version==='v3'" size="small" type="info" class="mono">安全级别: {{ securityLevel }}</el-tag>
+          <span v-if="config.version==='v3' && status.engineId" class="muted mono" style="font-size: 12px">EngineID: {{ status.engineId }}</span>
+          <span class="status-pill" :class="{ running: status.state === 'connected' }"><span class="dot"></span>{{ statusLabel }}</span>
+        </div>
       </div>
-      <span class="status-pill" :class="{ running: status.state === 'connected' }"><span class="dot"></span>{{ statusLabel }}</span>
+
+      <el-form size="small" label-position="top" class="snmp-cfg-form">
+        <div class="cfg-row">
+          <el-form-item label="目标地址 (Host)" style="flex: 0 0 140px">
+            <el-input v-model="config.host" :disabled="running" placeholder="127.0.0.1" />
+          </el-form-item>
+          <el-form-item label="端口 (Port)" style="flex: 0 0 92px">
+            <el-input-number v-model="config.port" :disabled="running" :min="1" :max="65535" controls-position="right" style="width: 100%" />
+          </el-form-item>
+          <el-form-item label="传输协议" style="flex: 0 0 105px">
+            <el-select v-model="config.transport" :disabled="running">
+              <el-option value="udp" label="UDP" />
+              <el-option value="tcp" label="TCP (3430)" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="Trap 接收端口" style="flex: 0 0 100px">
+            <el-input-number v-model="config.trapPort" :disabled="running" :min="-1" :max="65535" controls-position="right" style="width: 100%" />
+          </el-form-item>
+          <el-form-item label="SNMP 版本" style="flex: 0 0 155px">
+            <el-select v-model="config.version" :disabled="running">
+              <el-option value="v1" label="v1 (RFC 1157)" />
+              <el-option value="v2c" label="v2c (RFC 3416)" />
+              <el-option value="v3" label="v3 USM (RFC 3414)" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="config.version !== 'v3'" label="团体名 (Community)" style="flex: 0 0 150px">
+            <el-input v-model="config.community" :disabled="running" placeholder="public / private" />
+          </el-form-item>
+          <el-form-item v-else label="用户名 (msgUserName)" style="flex: 0 0 150px">
+            <el-input v-model="config.userName" :disabled="running" placeholder="simuser" class="mono" />
+          </el-form-item>
+        </div>
+
+        <div v-if="config.version === 'v3'" class="cfg-row usm-row">
+          <el-form-item label="认证算法 / 协议 (authProtocol)" style="flex: 1 1 225px">
+            <el-select v-model="config.authProto" :disabled="running">
+              <el-option v-for="o in authOptions" :key="o.value" :value="o.value" :label="o.label" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="认证口令 (authKey)" style="flex: 1 1 150px">
+            <el-input v-model="config.authPass" :disabled="running || config.authProto === 'none'" type="password" show-password placeholder="至少 8 位" />
+          </el-form-item>
+          <el-form-item label="加密 / 隐私协议 (privProtocol)" style="flex: 1 1 225px">
+            <el-select v-model="config.privProto" :disabled="running || config.authProto === 'none'">
+              <el-option v-for="o in privOptions" :key="o.value" :value="o.value" :label="o.label" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="加密口令 (privKey)" style="flex: 1 1 150px">
+            <el-input v-model="config.privPass" :disabled="running || config.privProto === 'none'" type="password" show-password placeholder="至少 8 位" />
+          </el-form-item>
+        </div>
+      </el-form>
     </div>
+
     <el-tabs v-model="tab" class="pane-tabs" style="flex: 1; min-height: 0">
       <el-tab-pane label="OID 读写与 Walk" name="op">
         <div class="section-card">
-          <div v-if="config.version==='v3'" class="toolbar-group" style="margin-bottom: 6px">
-            <el-select v-model="config.authProto" :disabled="running" size="small" style="width: 95px"><el-option v-for="a in ['none','MD5','SHA1','SHA224','SHA256','SHA384','SHA512']" :key="a" :value="a" :label="a" /></el-select>
-            <el-input v-model="config.authPass" :disabled="running" size="small" style="width: 120px" placeholder="Auth口令" />
-            <el-select v-model="config.privProto" :disabled="running" size="small" style="width: 95px"><el-option v-for="p in ['none','DES','AES128','AES192','AES256']" :key="p" :value="p" :label="p" /></el-select>
-            <el-input v-model="config.privPass" :disabled="running" size="small" style="width: 120px" placeholder="Priv口令" />
-            <span v-if="status.engineId" class="muted mono">EID={{ status.engineId.slice(0,14) }}...</span>
-          </div>
           <div class="toolbar-group" style="margin-bottom: 6px">
-            <el-select v-model="req.op" size="small" style="width: 100px"><el-option v-for="o in ['get','getnext','getbulk','walk','set']" :key="o" :value="o" :label="o.toUpperCase()" /></el-select>
-            <el-input v-model="req.oid" size="small" style="width: 220px" class="mono" />
-            <el-input-number v-if="req.op==='getbulk'" v-model="req.maxRep" :min="1" :max="30" size="small" style="width: 75px" controls-position="right" />
+            <el-select v-model="req.op" size="small" style="width: 105px"><el-option v-for="o in ['get','getnext','getbulk','walk','set']" :key="o" :value="o" :label="o.toUpperCase()" /></el-select>
+            <el-input v-model="req.oid" size="small" style="width: 240px" class="mono" placeholder="输入目标 OID" />
+            <el-input-number v-if="req.op==='getbulk'" v-model="req.maxRep" :min="1" :max="30" size="small" style="width: 85px" controls-position="right" />
             <el-button size="small" type="primary" @click="onExec()">发送</el-button>
             <el-button size="small" @click="req.oid='1.3.6.1.2.1.1'; onExec('walk')">Walk system</el-button>
           </div>
           <div v-if="req.op==='set'" class="toolbar-group">
-            <el-select v-model="req.type" size="small" style="width: 105px"><el-option v-for="t in ['STRING','INT','GAUGE32','COUNTER32','IP','OID']" :key="t" :value="t" :label="t" /></el-select>
-            <el-input v-model="req.value" size="small" style="width: 240px" class="mono" />
+            <span class="muted">数据类型:</span>
+            <el-select v-model="req.type" size="small" style="width: 115px"><el-option v-for="t in ['STRING','INT','GAUGE32','COUNTER32','IP','OID']" :key="t" :value="t" :label="t" /></el-select>
+            <span class="muted">写入值:</span>
+            <el-input v-model="req.value" size="small" style="width: 260px" class="mono" />
           </div>
         </div>
         <div v-if="resp" class="toolbar"><span class="muted">errorStatus: <strong class="mono">{{ resp.errorStatus }}</strong> (varBinds: {{ (resp.varBinds || []).length }})</span></div>
@@ -113,3 +194,26 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
     </el-tabs>
   </div>
 </template>
+
+<style scoped>
+.snmp-cfg-form :deep(.el-form-item) {
+  margin-bottom: 0;
+}
+.snmp-cfg-form :deep(.el-form-item__label) {
+  padding-bottom: 2px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--el-text-color-secondary);
+}
+.cfg-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  align-items: flex-end;
+}
+.usm-row {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--el-border-color);
+}
+</style>
