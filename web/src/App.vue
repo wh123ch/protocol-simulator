@@ -32,6 +32,8 @@ import MqttServer from './components/MqttServer.vue'
 import MqttClient from './components/MqttClient.vue'
 import HttpServer from './components/HttpServer.vue'
 import HttpClient from './components/HttpClient.vue'
+import OpcuaServer from './components/OpcuaServer.vue'
+import OpcuaClient from './components/OpcuaClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -298,6 +300,16 @@ onBeforeUnmount(() => {
         />
         <HttpClient
           v-else-if="state.selected === 'http' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <OpcuaServer
+          v-else-if="state.selected === 'opcua' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <OpcuaClient
+          v-else-if="state.selected === 'opcua' && !isServer"
           ref="panelRef"
           :running="state.running"
         />

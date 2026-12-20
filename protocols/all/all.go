@@ -10,10 +10,11 @@ import (
 	_ "protosim/protocols/mms"
 	_ "protosim/protocols/modbustcp"
 	_ "protosim/protocols/mqtt"
+	_ "protosim/protocols/opcua"
 	_ "protosim/protocols/s7"
 	_ "protosim/protocols/telnet"
 )
 
 func init() {
-	core.SetOrder("modbus-tcp", "mms", "iec104", "ftp", "dnp3", "telnet", "s7", "mqtt", "http")
+	core.SetOrder("modbus-tcp", "mms", "iec104", "ftp", "dnp3", "telnet", "s7", "mqtt", "http", "opcua")
 }
