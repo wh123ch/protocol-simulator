@@ -41,20 +41,30 @@ const (
 	CPFSeqAddress       uint16 = 0x8002
 
 	// CIP Common & Logix Services.
-	SvcGetAttrAll     byte = 0x01
-	SvcGetAttrSingle  byte = 0x0E
-	SvcSetAttrSingle  byte = 0x10
-	SvcReadTag        byte = 0x4C
-	SvcWriteTag       byte = 0x4D
-	SvcForwardClose   byte = 0x4E
-	SvcUnconnSend     byte = 0x52
-	SvcForwardOpen    byte = 0x54
+	SvcGetAttrAll      byte = 0x01
+	SvcReset           byte = 0x05
+	SvcMultiService    byte = 0x0A
+	SvcGetAttrSingle   byte = 0x0E
+	SvcSetAttrSingle   byte = 0x10
+	SvcReadTag         byte = 0x4C
+	SvcWriteTag        byte = 0x4D
+	SvcForwardClose    byte = 0x4E
+	SvcUnconnSend      byte = 0x52
+	SvcReadTagFrag     byte = 0x52 // same code as UnconnSend, distinguished by EPATH (Symbolic vs Class 0x06)
+	SvcWriteTagFrag    byte = 0x53
+	SvcForwardOpen     byte = 0x54
+	SvcGetInstAttrList byte = 0x55
+	SvcLargeFwdOpen    byte = 0x5B
 
 	// CIP Classes.
 	ClassIdentity uint16 = 0x01
 	ClassRouter   uint16 = 0x02
 	ClassAssembly uint16 = 0x04
 	ClassConnMgr  uint16 = 0x06
+	ClassSymbol   uint16 = 0x6B
+	ClassTemplate uint16 = 0x6C
+	ClassTCPIP    uint16 = 0xF5
+	ClassEthLink  uint16 = 0xF6
 
 	// CIP Data Types.
 	CIPBool   uint16 = 0x00C1
@@ -65,10 +75,11 @@ const (
 	CIPString uint16 = 0x02A0 // Logix abbreviated struct string
 
 	// CIP General Status Codes.
-	CIPOK                byte = 0x00
-	CIPPathSegErr        byte = 0x04
-	CIPPathUnknown       byte = 0x05
-	CIPServiceNotSup     byte = 0x08
+	CIPOK               byte = 0x00
+	CIPPathSegErr       byte = 0x04
+	CIPPathUnknown      byte = 0x05
+	CIPPartialTransfer  byte = 0x06
+	CIPServiceNotSup    byte = 0x08
 	CIPInvalidAttrVal    byte = 0x09
 	CIPAttrNotSettable   byte = 0x0E
 	CIPAttrNotSupported  byte = 0x14

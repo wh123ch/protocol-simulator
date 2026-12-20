@@ -272,16 +272,51 @@ func (s *Server) Stop() error {
 	return nil
 }
 
+func (s *Server) IOListenAddr() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.udpConn != nil {
+		return s.udpConn.LocalAddr().String()
+	}
+	return ""
+}
+
 func (s *Server) udpIOLoop(uc *net.UDPConn) {
 	defer s.wg.Done()
 	buf := make([]byte, 2048)
+	var seqOut atomic.Uint32
 	for {
 		n, remote, err := uc.ReadFromUDP(buf)
 		if err != nil {
 			return
 		}
-		if items, err := DecodeCPF(buf[:n]); err == nil && len(items) >= 2 {
-			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "IO-UDP", Summary: fmt.Sprintf("隐式 I/O 帧 (%d B)", n), RawHex: FormatHex(buf[:n])})
+		if items, err := DecodeCPF(buf[:n]); err == nil && len(items) >= 2 && items[0].TypeID == CPFSeqAddress {
+			// Class 1 Implicit I/O (O->T -> T->O).
+			var connID uint32
+			if len(items[0].Data) >= 4 {
+				connID = binary.LittleEndian.Uint32(items[0].Data[:4])
+			}
+			inData := items[1].Data
+			if len(inData) > 2 {
+				inData = inData[2:] // skip 16-bit sequence count
+			}
+			s.mu.Lock()
+			copy(s.assemblyOut, inData)
+			toBuf := append([]byte(nil), s.assemblyIn...)
+			s.mu.Unlock()
+
+			seqAddr := make([]byte, 8)
+			binary.LittleEndian.PutUint32(seqAddr[0:4], connID)
+			binary.LittleEndian.PutUint32(seqAddr[4:8], seqOut.Add(1))
+			toData := make([]byte, 2+len(toBuf))
+			binary.LittleEndian.PutUint16(toData[0:2], uint16(seqOut.Load()))
+			copy(toData[2:], toBuf)
+			reply := EncodeCPF([]CPFItem{
+				{TypeID: CPFSeqAddress, Data: seqAddr},
+				{TypeID: CPFConnData, Data: toData},
+			})
+			_, _ = uc.WriteToUDP(reply, remote)
+			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 隐式 I/O conn=0x%08X O->T=%dB T->O=%dB", connID, len(inData), len(toBuf)), RawHex: FormatHex(buf[:n])})
 		}
 	}
 }
@@ -482,7 +517,92 @@ func (s *Server) handleCIP(req []byte) []byte {
 			s.mu.RUnlock()
 			return BuildCIPReply(svc, CIPOK, buf)
 		}
+		if epath.ClassID == ClassTCPIP {
+			// Minimal ODVA Vol 2 §5-3 TCP/IP Interface Object Get_Attributes_All
+			out := make([]byte, 36)
+			binary.LittleEndian.PutUint32(out[0:4], 1) // Status: configured
+			binary.LittleEndian.PutUint32(out[4:8], 0) // Capability
+			binary.LittleEndian.PutUint32(out[8:12], 0)
+			copy(out[12:16], []byte{127, 0, 0, 1}) // IP
+			copy(out[16:20], []byte{255, 255, 255, 0})
+			return BuildCIPReply(svc, CIPOK, out)
+		}
+		if epath.ClassID == ClassEthLink {
+			out := make([]byte, 16)
+			binary.LittleEndian.PutUint32(out[0:4], 1000) // Speed Mbps
+			binary.LittleEndian.PutUint32(out[4:8], 0x03) // Link active + full duplex
+			copy(out[8:14], []byte{0x02, 0x00, 0x45, 0x4E, 0x49, 0x50})
+			return BuildCIPReply(svc, CIPOK, out)
+		}
 		return BuildCIPReply(svc, CIPPathUnknown, nil)
+
+	case SvcReset:
+		if epath.ClassID == ClassIdentity {
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RESET", Summary: "收到 CIP Identity Reset (0x05)"})
+			return BuildCIPReply(svc, CIPOK, nil)
+		}
+		return BuildCIPReply(svc, CIPServiceNotSup, nil)
+
+	case SvcMultiService:
+		// ODVA Vol 1 Appendix A-4.10 Multiple_Service_Packet (0x0A)
+		if len(data) < 2 {
+			return BuildCIPReply(svc, CIPInvalidAttrVal, nil)
+		}
+		cnt := int(binary.LittleEndian.Uint16(data[0:2]))
+		if 2+cnt*2 > len(data) {
+			return BuildCIPReply(svc, CIPInvalidAttrVal, nil)
+		}
+		var replies [][]byte
+		for i := 0; i < cnt; i++ {
+			off := int(binary.LittleEndian.Uint16(data[2+i*2 : 4+i*2]))
+			end := len(data)
+			if i+1 < cnt {
+				end = int(binary.LittleEndian.Uint16(data[4+i*2 : 6+i*2]))
+			}
+			if off > len(data) || end > len(data) || end < off {
+				replies = append(replies, BuildCIPReply(0, CIPInvalidAttrVal, nil))
+				continue
+			}
+			replies = append(replies, s.handleCIP(data[off:end]))
+		}
+		hdrSize := 2 + cnt*2
+		var out []byte
+		out = make([]byte, hdrSize)
+		binary.LittleEndian.PutUint16(out[0:2], uint16(cnt))
+		cur := hdrSize
+		for i, r := range replies {
+			binary.LittleEndian.PutUint16(out[2+i*2:4+i*2], uint16(cur))
+			cur += len(r)
+		}
+		for _, r := range replies {
+			out = append(out, r...)
+		}
+		return BuildCIPReply(svc, CIPOK, out)
+
+	case SvcGetInstAttrList:
+		// Logix Symbol Object (0x6B) tag browsing (0x55)!
+		if epath.ClassID != ClassSymbol {
+			return BuildCIPReply(svc, CIPPathUnknown, nil)
+		}
+		s.mu.RLock()
+		names := make([]string, 0, len(s.tags))
+		for k := range s.tags {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		var out []byte
+		for idx, name := range names {
+			t := s.tags[name]
+			instID := uint32(idx + 1)
+			rec := make([]byte, 4+2+len(name)+2)
+			binary.LittleEndian.PutUint32(rec[0:4], instID)
+			binary.LittleEndian.PutUint16(rec[4:6], uint16(len(name)))
+			copy(rec[6:6+len(name)], []byte(name))
+			binary.LittleEndian.PutUint16(rec[6+len(name):8+len(name)], t.typeCode)
+			out = append(out, rec...)
+		}
+		s.mu.RUnlock()
+		return BuildCIPReply(svc, CIPOK, out)
 
 	case SvcGetAttrSingle:
 		if epath.ClassID == ClassIdentity {
@@ -558,7 +678,7 @@ func (s *Server) handleCIP(req []byte) []byte {
 		s.host.Emit("enip:tags", s.ListTags())
 		return BuildCIPReply(svc, CIPOK, nil)
 
-	case SvcForwardOpen:
+	case SvcForwardOpen, SvcLargeFwdOpen:
 		otID := 0x10000000 + s.nextConnID.Add(1)
 		toID := 0x20000000 + s.nextConnID.Add(1)
 		s.mu.Lock()
@@ -570,9 +690,38 @@ func (s *Server) handleCIP(req []byte) []byte {
 		binary.LittleEndian.PutUint16(out[8:10], 1)
 		binary.LittleEndian.PutUint16(out[10:12], s.cfg.VendorID)
 		binary.LittleEndian.PutUint32(out[12:16], s.cfg.SerialNumber)
-		binary.LittleEndian.PutUint32(out[16:20], 100000) // O->T API (100ms)
-		binary.LittleEndian.PutUint32(out[20:24], 100000) // T->O API
+		binary.LittleEndian.PutUint32(out[16:20], 100000)
+		binary.LittleEndian.PutUint32(out[20:24], 100000)
 		return BuildCIPReply(svc, CIPOK, out)
+
+	case SvcWriteTagFrag:
+		s.writeCount.Add(1)
+		if len(data) < 8 {
+			return BuildCIPReply(svc, CIPInvalidAttrVal, nil)
+		}
+		typeCode := binary.LittleEndian.Uint16(data[0:2])
+		offset := int(binary.LittleEndian.Uint32(data[4:8]))
+		chunk := data[8:]
+		s.mu.Lock()
+		t, ok := s.tags[epath.TagName]
+		if !ok {
+			s.mu.Unlock()
+			return BuildCIPReply(svc, CIPPathUnknown, nil)
+		}
+		if !t.writable {
+			s.mu.Unlock()
+			return BuildCIPReply(svc, CIPAttrNotSettable, nil)
+		}
+		t.typeCode = typeCode
+		if offset+len(chunk) > len(t.raw) {
+			grown := make([]byte, offset+len(chunk))
+			copy(grown, t.raw)
+			t.raw = grown
+		}
+		copy(t.raw[offset:], chunk)
+		s.mu.Unlock()
+		s.host.Emit("enip:tags", s.ListTags())
+		return BuildCIPReply(svc, CIPOK, nil)
 
 	case SvcForwardClose:
 		s.mu.Lock()
@@ -588,6 +737,35 @@ func (s *Server) handleCIP(req []byte) []byte {
 		return BuildCIPReply(svc, CIPOK, out)
 
 	case SvcUnconnSend:
+		// 0x52 is Read_Tag_Fragmented on Symbolic tag paths, Unconnected_Send on Class 0x06 Connection Manager!
+		if epath.TagName != "" {
+			s.readCount.Add(1)
+			offset := 0
+			if len(data) >= 6 {
+				offset = int(binary.LittleEndian.Uint32(data[2:6]))
+			}
+			s.mu.RLock()
+			t, ok := s.tags[epath.TagName]
+			s.mu.RUnlock()
+			if !ok {
+				return BuildCIPReply(svc, CIPPathUnknown, nil)
+			}
+			if offset > len(t.raw) {
+				return BuildCIPReply(svc, CIPInvalidAttrVal, nil)
+			}
+			const maxFrag = 64
+			end := offset + maxFrag
+			status := CIPOK
+			if end < len(t.raw) {
+				status = CIPPartialTransfer
+			} else {
+				end = len(t.raw)
+			}
+			out := make([]byte, 2+(end-offset))
+			binary.LittleEndian.PutUint16(out[0:2], t.typeCode)
+			copy(out[2:], t.raw[offset:end])
+			return BuildCIPReply(svc, status, out)
+		}
 		if len(data) > 6 {
 			msgLen := int(binary.LittleEndian.Uint16(data[2:4]))
 			if 4+msgLen <= len(data) {
