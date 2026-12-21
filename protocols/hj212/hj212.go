@@ -47,6 +47,8 @@ type Packet struct {
 	PW   string            `json:"pw"`
 	MN   string            `json:"mn"`
 	Flag string            `json:"flag"`
+	PNUM int               `json:"pnum,omitempty"`
+	PNO  int               `json:"pno,omitempty"`
 	CP   string            `json:"cp"`
 	Raw  string            `json:"raw,omitempty"`
 	Tags map[string]string `json:"tags,omitempty"`
@@ -59,7 +61,11 @@ func EncodePacket(p Packet) string {
 	if p.Flag == "" {
 		p.Flag = "4"
 	}
-	body := fmt.Sprintf("QN=%s;ST=%s;CN=%s;PW=%s;MN=%s;Flag=%s;CP=&&%s&&", p.QN, p.ST, p.CN, p.PW, p.MN, p.Flag, p.CP)
+	pseg := ""
+	if p.PNUM > 0 {
+		pseg = fmt.Sprintf("PNUM=%d;PNO=%d;", p.PNUM, p.PNO)
+	}
+	body := fmt.Sprintf("QN=%s;ST=%s;CN=%s;PW=%s;MN=%s;Flag=%s;%sCP=&&%s&&", p.QN, p.ST, p.CN, p.PW, p.MN, p.Flag, pseg, p.CP)
 	crc := CRC16([]byte(body))
 	return fmt.Sprintf("##%04d%s%04X\r\n", len(body), body, crc)
 }
@@ -110,6 +116,10 @@ func DecodePacket(line string) (Packet, error) {
 			p.MN = kv[1]
 		case "Flag":
 			p.Flag = kv[1]
+		case "PNUM":
+			p.PNUM, _ = strconv.Atoi(kv[1])
+		case "PNO":
+			p.PNO, _ = strconv.Atoi(kv[1])
 		}
 		p.Tags[kv[0]] = kv[1]
 	}
@@ -117,11 +127,12 @@ func DecodePacket(line string) (Packet, error) {
 }
 
 type ServerConfig struct {
-	Host    string `json:"host"`
-	Port    int    `json:"port"`
-	ST      string `json:"st"`
-	PW      string `json:"pw"`
-	AutoAck bool   `json:"autoAck"`
+	Host       string `json:"host"`
+	Port       int    `json:"port"`
+	ST         string `json:"st"`
+	PW         string `json:"pw"`
+	AutoAck    bool   `json:"autoAck"`
+	AutoExeRtn bool   `json:"autoExeRtn,omitempty"`
 }
 
 type ServerFileConfig struct {
@@ -146,6 +157,7 @@ type Server struct {
 	host       core.Host
 	mu         sync.RWMutex
 	cfg        ServerConfig
+	assembler  *PacketAssembler
 	ln         net.Listener
 	listenAddr string
 	records    []Record
@@ -154,7 +166,9 @@ type Server struct {
 	wg         sync.WaitGroup
 }
 
-func NewServer(host core.Host) *Server { return &Server{host: host, cfg: DefaultServerConfig()} }
+func NewServer(host core.Host) *Server {
+	return &Server{host: host, cfg: DefaultServerConfig(), assembler: NewPacketAssembler()}
+}
 func (s *Server) ApplyConfig(cfg ServerConfig) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -277,13 +291,22 @@ func (s *Server) serveConn(c net.Conn) {
 			continue
 		}
 		s.log(core.DirRX, peer, "CN="+p.CN, line)
+		if s.assembler != nil {
+			merged, done := s.assembler.Add(p)
+			if !done {
+				continue
+			}
+			p = merged
+		}
 		s.mu.Lock()
 		s.records = append([]Record{{Time: time.Now().Format("15:04:05.000"), Peer: peer, CN: p.CN, MN: p.MN, ST: p.ST, CP: p.CP}}, s.records...)
 		if len(s.records) > 100 {
 			s.records = s.records[:100]
 		}
 		autoAck := s.cfg.AutoAck
+		autoExe := s.cfg.AutoExeRtn
 		pw := s.cfg.PW
+		st := s.cfg.ST
 		s.mu.Unlock()
 		if s.host != nil {
 			s.host.Emit("hj212:records", s.ListRecords())
@@ -296,9 +319,14 @@ func (s *Server) serveConn(c net.Conn) {
 				ackCN = "9011"
 				ackCP = "QnRtn=1"
 			}
-			ack := EncodePacket(Packet{QN: p.QN, ST: "91", CN: ackCN, PW: pw, MN: p.MN, Flag: "4", CP: ackCP})
+			ack := EncodePacket(Packet{QN: p.QN, ST: st, CN: ackCN, PW: pw, MN: p.MN, Flag: "4", CP: ackCP})
 			_, _ = c.Write([]byte(ack))
 			s.log(core.DirTX, peer, "CN="+ackCN, strings.TrimSpace(ack))
+			if autoExe && ackCN == "9011" {
+				ex := EncodePacket(BuildExeRtnPacket(p, st, pw, 1))
+				_, _ = c.Write([]byte(ex))
+				s.log(core.DirTX, peer, "CN=9012", strings.TrimSpace(ex))
+			}
 		}
 	}
 }
