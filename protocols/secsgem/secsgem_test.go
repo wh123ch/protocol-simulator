@@ -52,4 +52,11 @@ func TestSECSGEMServerClientE2E(t *testing.T) {
 	if len(cli.ListInbox()) == 0 || cli.ListInbox()[0].SF != "S6F11" {
 		t.Fatalf("expected S6F11 in inbox, got %+v", cli.ListInbox())
 	}
+	// DescribeFields & Deselect/Reject check
+	if fds := DescribeFields(HSMSMessage{SessionID: 1, HeaderByte2: 0x81, HeaderByte3: 13, SType: STypeData, SystemBytes: 9, Body: EncodeItem(L(A("TEST")))}); len(fds) < 8 {
+		t.Fatalf("expected rich DescribeFields, got %+v", fds)
+	}
+	if _, err := cli.sendControl(STypeDeselectReq, 1); err != nil {
+		t.Fatalf("Deselect failed: %v", err)
+	}
 }

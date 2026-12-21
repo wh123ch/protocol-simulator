@@ -195,6 +195,17 @@ func (s *Server) serveConn(conn net.Conn) {
 			_ = s.writeMsg(conn, HSMSMessage{SessionID: m.SessionID, HeaderByte3: status, SType: STypeSelectRsp, SystemBytes: m.SystemBytes})
 		case STypeLinktestReq:
 			_ = s.writeMsg(conn, HSMSMessage{SessionID: 0xFFFF, SType: STypeLinktestRsp, SystemBytes: m.SystemBytes})
+		case STypeDeselectReq:
+			st := byte(0)
+			if !selected {
+				st = 1 // not established
+			}
+			selected = false
+			s.mu.Lock()
+			s.stats.Selected = false
+			s.stats.Online = false
+			s.mu.Unlock()
+			_ = s.writeMsg(conn, HSMSMessage{SessionID: m.SessionID, HeaderByte3: st, SType: STypeDeselectRsp, SystemBytes: m.SystemBytes})
 		case STypeSeparateReq:
 			return
 		case STypeData:
@@ -324,5 +335,12 @@ func (s *Server) logFrame(dir core.Direction, peer, fc, summary string, raw []by
 	if len(raw) > 0 {
 		hx = strings.ToUpper(hex.EncodeToString(raw))
 	}
-	s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: summary, RawHex: hx, IsError: isErr})
+	var fds []core.FieldDetail
+	if len(raw) >= 14 {
+		fds = DescribeFields(HSMSMessage{
+			SessionID: uint16(raw[4])<<8 | uint16(raw[5]), HeaderByte2: raw[6], HeaderByte3: raw[7],
+			PType: raw[8], SType: raw[9], Body: raw[14:],
+		})
+	}
+	s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: summary, RawHex: hx, Fields: fds, IsError: isErr})
 }
