@@ -48,6 +48,30 @@ import TrdpServer from './components/TrdpServer.vue'
 import TrdpClient from './components/TrdpClient.vue'
 import OracleServer from './components/OracleServer.vue'
 import OracleClient from './components/OracleClient.vue'
+import BacnetServer from './components/BacnetServer.vue'
+import BacnetClient from './components/BacnetClient.vue'
+import KnxServer from './components/KnxServer.vue'
+import KnxClient from './components/KnxClient.vue'
+import DlmsServer from './components/DlmsServer.vue'
+import DlmsClient from './components/DlmsClient.vue'
+import HartServer from './components/HartServer.vue'
+import HartClient from './components/HartClient.vue'
+import SecsServer from './components/SecsServer.vue'
+import SecsClient from './components/SecsClient.vue'
+import SparkplugServer from './components/SparkplugServer.vue'
+import SparkplugClient from './components/SparkplugClient.vue'
+import MtconnectServer from './components/MtconnectServer.vue'
+import MtconnectClient from './components/MtconnectClient.vue'
+import Hj212Server from './components/Hj212Server.vue'
+import Hj212Client from './components/Hj212Client.vue'
+import OcppServer from './components/OcppServer.vue'
+import OcppClient from './components/OcppClient.vue'
+import AmqpServer from './components/AmqpServer.vue'
+import AmqpClient from './components/AmqpClient.vue'
+import FinsServer from './components/FinsServer.vue'
+import FinsClient from './components/FinsClient.vue'
+import McServer from './components/McServer.vue'
+import McClient from './components/McClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -397,6 +421,30 @@ onBeforeUnmount(() => {
           ref="panelRef"
           :running="state.running"
         />
+        <BacnetServer v-else-if="state.selected === 'bacnet-ip' && isServer" ref="panelRef" :running="state.running" />
+        <BacnetClient v-else-if="state.selected === 'bacnet-ip' && !isServer" ref="panelRef" :running="state.running" />
+        <KnxServer v-else-if="state.selected === 'knxnet-ip' && isServer" ref="panelRef" :running="state.running" />
+        <KnxClient v-else-if="state.selected === 'knxnet-ip' && !isServer" ref="panelRef" :running="state.running" />
+        <DlmsServer v-else-if="state.selected === 'dlms-cosem' && isServer" ref="panelRef" :running="state.running" />
+        <DlmsClient v-else-if="state.selected === 'dlms-cosem' && !isServer" ref="panelRef" :running="state.running" />
+        <HartServer v-else-if="state.selected === 'hart-ip' && isServer" ref="panelRef" :running="state.running" />
+        <HartClient v-else-if="state.selected === 'hart-ip' && !isServer" ref="panelRef" :running="state.running" />
+        <SecsServer v-else-if="state.selected === 'secs-gem' && isServer" ref="panelRef" :running="state.running" />
+        <SecsClient v-else-if="state.selected === 'secs-gem' && !isServer" ref="panelRef" :running="state.running" />
+        <SparkplugServer v-else-if="state.selected === 'sparkplug-b' && isServer" ref="panelRef" :running="state.running" />
+        <SparkplugClient v-else-if="state.selected === 'sparkplug-b' && !isServer" ref="panelRef" :running="state.running" />
+        <MtconnectServer v-else-if="state.selected === 'mtconnect' && isServer" ref="panelRef" :running="state.running" />
+        <MtconnectClient v-else-if="state.selected === 'mtconnect' && !isServer" ref="panelRef" :running="state.running" />
+        <Hj212Server v-else-if="state.selected === 'hj212' && isServer" ref="panelRef" :running="state.running" />
+        <Hj212Client v-else-if="state.selected === 'hj212' && !isServer" ref="panelRef" :running="state.running" />
+        <OcppServer v-else-if="state.selected === 'ocpp' && isServer" ref="panelRef" :running="state.running" />
+        <OcppClient v-else-if="state.selected === 'ocpp' && !isServer" ref="panelRef" :running="state.running" />
+        <AmqpServer v-else-if="state.selected === 'amqp' && isServer" ref="panelRef" :running="state.running" />
+        <AmqpClient v-else-if="state.selected === 'amqp' && !isServer" ref="panelRef" :running="state.running" />
+        <FinsServer v-else-if="state.selected === 'fins' && isServer" ref="panelRef" :running="state.running" />
+        <FinsClient v-else-if="state.selected === 'fins' && !isServer" ref="panelRef" :running="state.running" />
+        <McServer v-else-if="state.selected === 'mc' && isServer" ref="panelRef" :running="state.running" />
+        <McClient v-else-if="state.selected === 'mc' && !isServer" ref="panelRef" :running="state.running" />
         <div v-else class="placeholder-panel">
           <strong>{{ state.selected }} 尚未实现</strong>
           <span class="muted">请选择 Modbus-TCP 开始模拟</span>

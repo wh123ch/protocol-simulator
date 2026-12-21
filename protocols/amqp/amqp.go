@@ -1,0 +1,773 @@
+package amqp
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"protosim/core"
+)
+
+const (
+	ProtocolID           = "amqp"
+	DefaultPort          = 5672
+	ServerConfigFileName = "amqp-server.json"
+
+	FrameMethod    byte = 1
+	FrameHeader    byte = 2
+	FrameBody      byte = 3
+	FrameHeartbeat byte = 8
+	FrameEnd       byte = 0xCE
+)
+
+func init() { core.Register(&factory{}) }
+
+var ProtoHeader = []byte{'A', 'M', 'Q', 'P', 0x00, 0x00, 0x09, 0x01}
+
+func writeFrame(w io.Writer, ftype byte, ch uint16, payload []byte) error {
+	buf := make([]byte, 7+len(payload)+1)
+	buf[0] = ftype
+	binary.BigEndian.PutUint16(buf[1:3], ch)
+	binary.BigEndian.PutUint32(buf[3:7], uint32(len(payload)))
+	copy(buf[7:], payload)
+	buf[len(buf)-1] = FrameEnd
+	_, err := w.Write(buf)
+	return err
+}
+
+func readFrame(r io.Reader) (ftype byte, ch uint16, payload []byte, err error) {
+	var hdr [7]byte
+	if _, err = io.ReadFull(r, hdr[:]); err != nil {
+		return 0, 0, nil, err
+	}
+	ftype = hdr[0]
+	ch = binary.BigEndian.Uint16(hdr[1:3])
+	sz := binary.BigEndian.Uint32(hdr[3:7])
+	if sz > 16*1024*1024 {
+		return 0, 0, nil, fmt.Errorf("AMQP 帧过大: %d", sz)
+	}
+	payload = make([]byte, sz)
+	if sz > 0 {
+		if _, err = io.ReadFull(r, payload); err != nil {
+			return 0, 0, nil, err
+		}
+	}
+	var end [1]byte
+	if _, err = io.ReadFull(r, end[:]); err != nil {
+		return 0, 0, nil, err
+	}
+	if end[0] != FrameEnd {
+		return 0, 0, nil, fmt.Errorf("无效 AMQP frame-end: 0x%02X", end[0])
+	}
+	return ftype, ch, payload, nil
+}
+
+func putShortStr(dst []byte, s string) []byte { return append(append(dst, byte(len(s))), s...) }
+func putLongStr(dst []byte, s string) []byte {
+	var b [4]byte
+	binary.BigEndian.PutUint32(b[:], uint32(len(s)))
+	return append(append(dst, b[:]...), s...)
+}
+func putMethod(classID, methodID uint16, args []byte) []byte {
+	out := make([]byte, 4+len(args))
+	binary.BigEndian.PutUint16(out[0:2], classID)
+	binary.BigEndian.PutUint16(out[2:4], methodID)
+	copy(out[4:], args)
+	return out
+}
+func getShortStr(b []byte, pos int) (string, int) {
+	if pos >= len(b) {
+		return "", pos
+	}
+	ln := int(b[pos])
+	if pos+1+ln > len(b) {
+		return "", len(b)
+	}
+	return string(b[pos+1 : pos+1+ln]), pos + 1 + ln
+}
+
+func buildContentFrames(w io.Writer, ch uint16, body []byte) error {
+	hdr := make([]byte, 14)
+	binary.BigEndian.PutUint16(hdr[0:2], 60) // class Basic
+	binary.BigEndian.PutUint64(hdr[4:12], uint64(len(body)))
+	if err := writeFrame(w, FrameHeader, ch, hdr); err != nil {
+		return err
+	}
+	return writeFrame(w, FrameBody, ch, body)
+}
+
+type ServerConfig struct {
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+type ServerFileConfig struct {
+	Version int          `json:"version"`
+	Server  ServerConfig `json:"server"`
+}
+
+func DefaultServerConfig() ServerConfig {
+	return ServerConfig{Host: "0.0.0.0", Port: DefaultPort, Username: "guest", Password: "guest"}
+}
+
+type ClientConfig struct {
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+	VHost    string `json:"vhost"`
+	Exchange string `json:"exchange"`
+	Queue    string `json:"queue"`
+	Routing  string `json:"routingKey"`
+}
+
+func DefaultClientConfig() ClientConfig {
+	return ClientConfig{Host: "127.0.0.1", Port: DefaultPort, Username: "guest", Password: "guest", VHost: "/", Exchange: "industrial", Queue: "telemetry", Routing: "plc.data"}
+}
+
+type MsgLog struct {
+	Time     string `json:"time"`
+	Exchange string `json:"exchange"`
+	Routing  string `json:"routingKey"`
+	Queue    string `json:"queue"`
+	Body     string `json:"body"`
+}
+
+type binding struct{ exchange, routing, queue string }
+type consumer struct {
+	conn net.Conn
+	mu   sync.Mutex
+	ch   uint16
+	tag  string
+}
+
+type Server struct {
+	host       core.Host
+	mu         sync.RWMutex
+	cfg        ServerConfig
+	exchanges  map[string]string
+	queues     map[string][]string
+	bindings   []binding
+	consumers  map[string][]*consumer
+	messages   []MsgLog
+	delivSeq   atomic.Uint64
+	ln         net.Listener
+	listenAddr string
+	stopCh     chan struct{}
+	wg         sync.WaitGroup
+}
+
+func NewServer(host core.Host) *Server {
+	return &Server{
+		host: host, cfg: DefaultServerConfig(),
+		exchanges: map[string]string{"": "direct"},
+		queues:    make(map[string][]string),
+		consumers: make(map[string][]*consumer),
+	}
+}
+func (s *Server) ApplyConfig(cfg ServerConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cfg.Host == "" {
+		cfg.Host = "0.0.0.0"
+	}
+	if cfg.Port <= 0 || cfg.Port > 65535 {
+		cfg.Port = DefaultPort
+	}
+	s.cfg = cfg
+}
+func (s *Server) GetConfig() ServerConfig { s.mu.RLock(); defer s.mu.RUnlock(); return s.cfg }
+func (s *Server) ListenAddr() string      { s.mu.RLock(); defer s.mu.RUnlock(); return s.listenAddr }
+func (s *Server) Snapshot() map[string]any {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return map[string]any{
+		"config":     s.cfg,
+		"listenAddr": s.listenAddr,
+		"exchanges":  len(s.exchanges),
+		"queues":     len(s.queues),
+		"messages":   s.messages,
+	}
+}
+
+func (s *Server) Start(cfg ServerConfig) error {
+	s.ApplyConfig(cfg)
+	s.mu.Lock()
+	if s.ln != nil {
+		s.mu.Unlock()
+		return nil
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port)))
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.ln = ln
+	s.listenAddr = ln.Addr().String()
+	s.stopCh = make(chan struct{})
+	s.mu.Unlock()
+	s.log(core.DirSYS, "", "START", fmt.Sprintf("AMQP 0-9-1 Broker 已监听 TCP %s", s.listenAddr))
+	s.wg.Add(1)
+	go s.acceptLoop(ln, s.stopCh)
+	return nil
+}
+
+func (s *Server) Stop() error {
+	s.mu.Lock()
+	ln := s.ln
+	ch := s.stopCh
+	s.ln = nil
+	s.listenAddr = ""
+	s.mu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+	if ln != nil {
+		_ = ln.Close()
+	}
+	s.wg.Wait()
+	s.log(core.DirSYS, "", "STOP", "AMQP Broker 已停止")
+	return nil
+}
+
+func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
+	defer s.wg.Done()
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+				continue
+			}
+		}
+		s.wg.Add(1)
+		go s.serveConn(c)
+	}
+}
+
+func (s *Server) serveConn(c net.Conn) {
+	defer s.wg.Done()
+	defer c.Close()
+	var ph [8]byte
+	if _, err := io.ReadFull(c, ph[:]); err != nil || string(ph[:4]) != "AMQP" {
+		return
+	}
+	var startArgs []byte
+	startArgs = append(startArgs, 0, 9) // 0-9
+	startArgs = append(startArgs, 0, 0, 0, 0)
+	startArgs = putLongStr(startArgs, "PLAIN")
+	startArgs = putLongStr(startArgs, "en_US")
+	_ = writeFrame(c, FrameMethod, 0, putMethod(10, 10, startArgs))
+
+	var pubEx, pubRk string
+	var pubCh uint16
+	var pubNeedBody uint64
+	var pubBody []byte
+
+	for {
+		ft, ch, pl, err := readFrame(c)
+		if err != nil {
+			return
+		}
+		switch ft {
+		case FrameHeartbeat:
+			_ = writeFrame(c, FrameHeartbeat, 0, nil)
+		case FrameMethod:
+			if len(pl) < 4 {
+				continue
+			}
+			cls := binary.BigEndian.Uint16(pl[0:2])
+			mth := binary.BigEndian.Uint16(pl[2:4])
+			args := pl[4:]
+			switch {
+			case cls == 10 && mth == 11: // StartOk
+				var tune [12]byte
+				binary.BigEndian.PutUint16(tune[0:2], 2047)
+				binary.BigEndian.PutUint32(tune[2:6], 131072)
+				binary.BigEndian.PutUint16(tune[6:8], 60)
+				_ = writeFrame(c, FrameMethod, 0, putMethod(10, 30, tune[:8]))
+			case cls == 10 && mth == 40: // Open
+				_ = writeFrame(c, FrameMethod, 0, putMethod(10, 41, []byte{0}))
+			case cls == 10 && mth == 50: // Close
+				_ = writeFrame(c, FrameMethod, 0, putMethod(10, 51, nil))
+				return
+			case cls == 20 && mth == 10: // Channel.Open
+				_ = writeFrame(c, FrameMethod, ch, putMethod(20, 11, []byte{0, 0, 0, 0}))
+			case cls == 20 && mth == 40: // Channel.Close
+				_ = writeFrame(c, FrameMethod, ch, putMethod(20, 41, nil))
+			case cls == 40 && mth == 10: // Exchange.Declare
+				ex, p := getShortStr(args, 2)
+				et, _ := getShortStr(args, p)
+				s.mu.Lock()
+				s.exchanges[ex] = et
+				s.mu.Unlock()
+				_ = writeFrame(c, FrameMethod, ch, putMethod(40, 11, nil))
+			case cls == 50 && mth == 10: // Queue.Declare
+				q, _ := getShortStr(args, 2)
+				if q == "" {
+					q = fmt.Sprintf("amq.gen-%d", time.Now().UnixNano())
+				}
+				s.mu.Lock()
+				cnt := uint32(len(s.queues[q]))
+				if _, ok := s.queues[q]; !ok {
+					s.queues[q] = nil
+				}
+				cc := uint32(len(s.consumers[q]))
+				s.mu.Unlock()
+				res := putShortStr(nil, q)
+				var tail [8]byte
+				binary.BigEndian.PutUint32(tail[0:4], cnt)
+				binary.BigEndian.PutUint32(tail[4:8], cc)
+				_ = writeFrame(c, FrameMethod, ch, putMethod(50, 11, append(res, tail[:]...)))
+			case cls == 50 && mth == 20: // Queue.Bind
+				q, p := getShortStr(args, 2)
+				ex, p := getShortStr(args, p)
+				rk, _ := getShortStr(args, p)
+				s.mu.Lock()
+				s.bindings = append(s.bindings, binding{exchange: ex, routing: rk, queue: q})
+				s.mu.Unlock()
+				_ = writeFrame(c, FrameMethod, ch, putMethod(50, 21, nil))
+			case cls == 60 && mth == 20: // Basic.Consume
+				q, p := getShortStr(args, 2)
+				tag, _ := getShortStr(args, p)
+				if tag == "" {
+					tag = fmt.Sprintf("ctag-%d", time.Now().UnixNano())
+				}
+				cs := &consumer{conn: c, ch: ch, tag: tag}
+				s.mu.Lock()
+				s.consumers[q] = append(s.consumers[q], cs)
+				s.mu.Unlock()
+				_ = writeFrame(c, FrameMethod, ch, putMethod(60, 21, putShortStr(nil, tag)))
+			case cls == 60 && mth == 40: // Basic.Publish
+				ex, p := getShortStr(args, 2)
+				rk, _ := getShortStr(args, p)
+				pubEx, pubRk, pubCh, pubBody = ex, rk, ch, nil
+			}
+		case FrameHeader:
+			if len(pl) >= 12 {
+				pubNeedBody = binary.BigEndian.Uint64(pl[4:12])
+				if pubNeedBody == 0 {
+					s.routeMessage(pubEx, pubRk, pubBody)
+					_ = pubCh
+				}
+			}
+		case FrameBody:
+			pubBody = append(pubBody, pl...)
+			if uint64(len(pubBody)) >= pubNeedBody {
+				s.routeMessage(pubEx, pubRk, pubBody)
+				pubBody = nil
+				pubNeedBody = 0
+			}
+		}
+	}
+}
+
+func (s *Server) routeMessage(ex, rk string, body []byte) {
+	text := string(body)
+	s.mu.Lock()
+	var targets []string
+	if ex == "" {
+		targets = []string{rk}
+	} else {
+		et := s.exchanges[ex]
+		for _, b := range s.bindings {
+			if b.exchange == ex && (et == "fanout" || b.routing == rk || b.routing == "#" || b.routing == "") {
+				targets = append(targets, b.queue)
+			}
+		}
+	}
+	var deliver []*consumer
+	var deliverQ string
+	for _, q := range targets {
+		s.queues[q] = append(s.queues[q], text)
+		deliverQ = q
+		deliver = append(deliver, s.consumers[q]...)
+	}
+	s.messages = append([]MsgLog{{Time: time.Now().Format("15:04:05.000"), Exchange: ex, Routing: rk, Queue: deliverQ, Body: text}}, s.messages...)
+	if len(s.messages) > 100 {
+		s.messages = s.messages[:100]
+	}
+	s.mu.Unlock()
+	s.log(core.DirRX, ex, "PUBLISH", fmt.Sprintf("ex=%s rk=%s body=%s", ex, rk, text))
+	if s.host != nil {
+		s.host.Emit("amqp:messages", s.Snapshot()["messages"])
+	}
+	for _, cs := range deliver {
+		tag := s.delivSeq.Add(1)
+		var args []byte
+		args = putShortStr(args, cs.tag)
+		var dt [8]byte
+		binary.BigEndian.PutUint64(dt[:], tag)
+		args = append(args, dt[:]...)
+		args = append(args, 0) // redelivered=false
+		args = putShortStr(args, ex)
+		args = putShortStr(args, rk)
+		cs.mu.Lock()
+		_ = writeFrame(cs.conn, FrameMethod, cs.ch, putMethod(60, 60, args))
+		_ = buildContentFrames(cs.conn, cs.ch, body)
+		cs.mu.Unlock()
+	}
+}
+
+func (s *Server) log(dir core.Direction, peer, fc, sum string) {
+	if s.host != nil {
+		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum})
+	}
+}
+
+// --- Client ---
+
+type Client struct {
+	host      core.Host
+	mu        sync.Mutex
+	cfg       ClientConfig
+	conn      net.Conn
+	connected bool
+	inbox     []MsgLog
+	stopCh    chan struct{}
+	wg        sync.WaitGroup
+}
+
+func NewClient(host core.Host) *Client { return &Client{host: host, cfg: DefaultClientConfig()} }
+func (c *Client) GetConfig() ClientConfig { c.mu.Lock(); defer c.mu.Unlock(); return c.cfg }
+func (c *Client) Status() map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return map[string]any{"connected": c.connected, "target": net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))}
+}
+func (c *Client) ListInbox() []MsgLog {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]MsgLog, len(c.inbox))
+	copy(out, c.inbox)
+	return out
+}
+
+func (c *Client) Start(cfg ClientConfig) error {
+	if cfg.Host == "" {
+		cfg.Host = "127.0.0.1"
+	}
+	if cfg.Port <= 0 || cfg.Port > 65535 {
+		cfg.Port = DefaultPort
+	}
+	if cfg.VHost == "" {
+		cfg.VHost = "/"
+	}
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), 3*time.Second)
+	if err != nil {
+		return err
+	}
+	_, err = conn.Write(ProtoHeader)
+	if err != nil {
+		_ = conn.Close()
+		return err
+	}
+	// Read Connection.Start
+	if _, _, _, err := readFrame(conn); err != nil {
+		_ = conn.Close()
+		return err
+	}
+	// Send StartOk
+	var okArgs []byte
+	okArgs = append(okArgs, 0, 0, 0, 0)
+	okArgs = putShortStr(okArgs, "PLAIN")
+	okArgs = putLongStr(okArgs, "\x00"+cfg.Username+"\x00"+cfg.Password)
+	okArgs = putShortStr(okArgs, "en_US")
+	_ = writeFrame(conn, FrameMethod, 0, putMethod(10, 11, okArgs))
+	// Read Tune -> Send TuneOk
+	if _, _, _, err := readFrame(conn); err != nil {
+		_ = conn.Close()
+		return err
+	}
+	var tuneOk [8]byte
+	binary.BigEndian.PutUint16(tuneOk[0:2], 2047)
+	binary.BigEndian.PutUint32(tuneOk[2:6], 131072)
+	binary.BigEndian.PutUint16(tuneOk[6:8], 60)
+	_ = writeFrame(conn, FrameMethod, 0, putMethod(10, 31, tuneOk[:]))
+	// Open vhost
+	openArgs := append(putShortStr(nil, cfg.VHost), 0, 0)
+	_ = writeFrame(conn, FrameMethod, 0, putMethod(10, 40, openArgs))
+	if _, _, _, err := readFrame(conn); err != nil {
+		_ = conn.Close()
+		return err
+	}
+	// Channel.Open ch=1
+	_ = writeFrame(conn, FrameMethod, 1, putMethod(20, 10, []byte{0}))
+	if _, _, _, err := readFrame(conn); err != nil {
+		_ = conn.Close()
+		return err
+	}
+	c.mu.Lock()
+	c.cfg = cfg
+	c.conn = conn
+	c.connected = true
+	c.stopCh = make(chan struct{})
+	c.mu.Unlock()
+	c.wg.Add(1)
+	go c.readLoop(conn, c.stopCh)
+	c.log(core.DirSYS, "", "CONNECT", fmt.Sprintf("AMQP 0-9-1 已连接 %s:%d (vhost=%s)", cfg.Host, cfg.Port, cfg.VHost))
+	return nil
+}
+
+func (c *Client) Stop() error {
+	c.mu.Lock()
+	conn := c.conn
+	stop := c.stopCh
+	c.conn = nil
+	c.connected = false
+	c.mu.Unlock()
+	if stop != nil {
+		close(stop)
+	}
+	if conn != nil {
+		_ = writeFrame(conn, FrameMethod, 0, putMethod(10, 50, []byte{0, 200, 2, 'O', 'K', 0, 0, 0, 0}))
+		_ = conn.Close()
+	}
+	c.wg.Wait()
+	c.log(core.DirSYS, "", "STOP", "AMQP 客户端已断开")
+	return nil
+}
+
+func (c *Client) DeclareAndConsume(ex, q, rk string) error {
+	c.mu.Lock()
+	conn := c.conn
+	c.mu.Unlock()
+	if conn == nil {
+		return errors.New("AMQP 客户端未连接")
+	}
+	exArgs := append(append([]byte{0, 0}, putShortStr(nil, ex)...), putShortStr(nil, "direct")...)
+	exArgs = append(exArgs, 0, 0, 0, 0, 0)
+	_ = writeFrame(conn, FrameMethod, 1, putMethod(40, 10, exArgs))
+	qArgs := append(append([]byte{0, 0}, putShortStr(nil, q)...), 0, 0, 0, 0, 0)
+	_ = writeFrame(conn, FrameMethod, 1, putMethod(50, 10, qArgs))
+	bArgs := append([]byte{0, 0}, putShortStr(nil, q)...)
+	bArgs = append(bArgs, putShortStr(nil, ex)...)
+	bArgs = append(bArgs, putShortStr(nil, rk)...)
+	bArgs = append(bArgs, 0, 0, 0, 0, 0)
+	_ = writeFrame(conn, FrameMethod, 1, putMethod(50, 20, bArgs))
+	cArgs := append([]byte{0, 0}, putShortStr(nil, q)...)
+	cArgs = append(cArgs, putShortStr(nil, "protosim-c1")...)
+	cArgs = append(cArgs, 0, 0, 0, 0, 0)
+	return writeFrame(conn, FrameMethod, 1, putMethod(60, 20, cArgs))
+}
+
+func (c *Client) Publish(ex, rk, body string) error {
+	c.mu.Lock()
+	conn := c.conn
+	c.mu.Unlock()
+	if conn == nil {
+		return errors.New("AMQP 客户端未连接")
+	}
+	args := append([]byte{0, 0}, putShortStr(nil, ex)...)
+	args = append(args, putShortStr(nil, rk)...)
+	args = append(args, 0)
+	if err := writeFrame(conn, FrameMethod, 1, putMethod(60, 40, args)); err != nil {
+		return err
+	}
+	c.log(core.DirTX, ex, "PUBLISH", fmt.Sprintf("ex=%s rk=%s body=%s", ex, rk, body))
+	return buildContentFrames(conn, 1, []byte(body))
+}
+
+func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
+	defer c.wg.Done()
+	var delivEx, delivRk string
+	var need uint64
+	var body []byte
+	for {
+		ft, _, pl, err := readFrame(conn)
+		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+				c.mu.Lock()
+				c.connected = false
+				c.mu.Unlock()
+				c.log(core.DirSYS, "", "DISCONNECT", fmt.Sprintf("AMQP Broker 连接已断开: %v", err))
+				return
+			}
+		}
+		if ft == FrameMethod && len(pl) >= 4 && binary.BigEndian.Uint16(pl[0:2]) == 60 && binary.BigEndian.Uint16(pl[2:4]) == 60 {
+			_, p := getShortStr(pl[4:], 0)
+			p += 9
+			delivEx, p = getShortStr(pl[4:], p)
+			delivRk, _ = getShortStr(pl[4:], p)
+			body = nil
+		} else if ft == FrameHeader && len(pl) >= 12 {
+			need = binary.BigEndian.Uint64(pl[4:12])
+		} else if ft == FrameBody {
+			body = append(body, pl...)
+			if uint64(len(body)) >= need {
+				rec := MsgLog{Time: time.Now().Format("15:04:05.000"), Exchange: delivEx, Routing: delivRk, Body: string(body)}
+				c.mu.Lock()
+				c.inbox = append([]MsgLog{rec}, c.inbox...)
+				c.mu.Unlock()
+				c.log(core.DirRX, delivEx, "DELIVER", rec.Body)
+				if c.host != nil {
+					c.host.Emit("amqp:inbox", c.ListInbox())
+				}
+				body = nil
+			}
+		}
+	}
+}
+
+func (c *Client) log(dir core.Direction, peer, fc, sum string) {
+	if c.host != nil {
+		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum})
+	}
+}
+
+// --- Plugin ---
+
+type factory struct{}
+
+func (f *factory) Info() core.Info {
+	return core.Info{
+		ID:          ProtocolID,
+		Name:        "AMQP",
+		Description: "OASIS AMQP 0-9-1 消息队列协议 (TCP 5672、Exchange/Queue/Bind、Publish/Consume/Deliver)",
+		Roles:       []core.Role{core.RoleServer, core.RoleClient},
+		Available:   true,
+		Version:     "AMQP 0-9-1",
+		DefaultPort: DefaultPort,
+	}
+}
+func (f *factory) DefaultConfigFileName(role core.Role) string {
+	if role == core.RoleServer {
+		return ServerConfigFileName
+	}
+	return ""
+}
+func (f *factory) DefaultConfigJSON(role core.Role) ([]byte, error) {
+	return json.MarshalIndent(ServerFileConfig{Version: 1, Server: DefaultServerConfig()}, "", "  ")
+}
+func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
+	if role == core.RoleServer {
+		si := &serverInst{srv: NewServer(host)}
+		if dir := host.ConfigDir(); dir != "" {
+			p := filepath.Join(dir, ServerConfigFileName)
+			si.cfgPath = p
+			if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+				_ = saveCfg(p, ServerFileConfig{Version: 1, Server: si.srv.GetConfig()})
+			} else if err == nil {
+				if fc, lerr := loadCfg(p); lerr == nil {
+					si.srv.ApplyConfig(fc.Server)
+				}
+			}
+		}
+		return si, nil
+	}
+	return &clientInst{cli: NewClient(host)}, nil
+}
+
+type serverInst struct {
+	srv     *Server
+	cfgPath string
+}
+
+func (si *serverInst) Start(raw json.RawMessage) error {
+	cfg := si.srv.GetConfig()
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &cfg)
+	}
+	if err := si.srv.Start(cfg); err != nil {
+		return err
+	}
+	if si.cfgPath != "" {
+		_ = saveCfg(si.cfgPath, ServerFileConfig{Version: 1, Server: si.srv.GetConfig()})
+	}
+	return nil
+}
+func (si *serverInst) Stop() error { return si.srv.Stop() }
+func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error) {
+	switch method {
+	case "get_snapshot":
+		snap := si.srv.Snapshot()
+		snap["configPath"] = si.cfgPath
+		return snap, nil
+	case "update_config":
+		var cfg ServerConfig
+		if err := json.Unmarshal(params, &cfg); err != nil {
+			return nil, err
+		}
+		si.srv.ApplyConfig(cfg)
+		if si.cfgPath != "" {
+			_ = saveCfg(si.cfgPath, ServerFileConfig{Version: 1, Server: si.srv.GetConfig()})
+		}
+		return si.srv.GetConfig(), nil
+	default:
+		return nil, fmt.Errorf("未知 AMQP 服务端指令: %s", method)
+	}
+}
+
+type clientInst struct{ cli *Client }
+
+func (ci *clientInst) Start(raw json.RawMessage) error {
+	cfg := DefaultClientConfig()
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &cfg)
+	}
+	return ci.cli.Start(cfg)
+}
+func (ci *clientInst) Stop() error { return ci.cli.Stop() }
+func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error) {
+	switch method {
+	case "get_snapshot":
+		return map[string]any{"config": ci.cli.GetConfig(), "status": ci.cli.Status(), "inbox": ci.cli.ListInbox()}, nil
+	case "setup_consume":
+		var p struct {
+			Exchange string `json:"exchange"`
+			Queue    string `json:"queue"`
+			Routing  string `json:"routingKey"`
+		}
+		_ = json.Unmarshal(params, &p)
+		return map[string]any{"ok": true}, ci.cli.DeclareAndConsume(p.Exchange, p.Queue, p.Routing)
+	case "publish":
+		var p struct {
+			Exchange string `json:"exchange"`
+			Routing  string `json:"routingKey"`
+			Body     string `json:"body"`
+		}
+		_ = json.Unmarshal(params, &p)
+		return map[string]any{"ok": true}, ci.cli.Publish(p.Exchange, p.Routing, p.Body)
+	default:
+		return nil, fmt.Errorf("未知 AMQP 客户端指令: %s", method)
+	}
+}
+
+func loadCfg(path string) (ServerFileConfig, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ServerFileConfig{}, err
+	}
+	var fc ServerFileConfig
+	err = json.Unmarshal(b, &fc)
+	return fc, err
+}
+
+func saveCfg(path string, fc ServerFileConfig) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(fc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o644)
+}
+
+var _ = strings.TrimSpace

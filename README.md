@@ -7,7 +7,7 @@
 
 两个程序均内置统一的协议插件注册表，支持多协议动态切换；**模拟运行期间锁定协议切换，停止模拟后方可切换**（前后端双重校验）。
 
-## 支持的协议（17 种）
+## 支持的协议（29 种）
 
 | 顺序 | 协议 ID | 显示名称 | 默认端口 / 传输 | 核心能力概述 |
 |---:|---|---|---|---|
@@ -28,12 +28,26 @@
 | 15 | `sip` | SIP | UDP/TCP `5060` / TLS `5061` | RFC 3261/3262/3311/3515/6665/2976/3550/8866、Digest `401`/`407`、`PRACK`、re-INVITE Hold/Resume、`REFER`/`INFO`/`UPDATE`/`SUBSCRIBE`/`NOTIFY`、SIPS/TLS、PCMU RTP UDP 回显 |
 | 16 | `trdp` | TRDP | PD UDP `17224` / MD UDP+TCP `17225` | IEC 61375-2-3、PD 周期发布与组播、拓扑校验、Typed Dataset、SDTv2/SC-32、`Pr`/`Pp`/`Pd`/`Mn`/`Mr`/`Mp`/`Mq`/`Mc` |
 | 17 | `oracle` | ORACLE | TCP `1521` / TCPS `2484` | Oracle TNS + 二进制 TTC 帧（`OSESSKEY`/`OAUTH` HMAC-SHA256、`OALL8`/`OPING`/`OCOMMIT`/`OROLLBACK`）、TCPS/TLS、多表事务性内存 SQL 引擎 |
+| 18 | `bacnet-ip` | BACnet/IP | UDP `47808` | ASHRAE 135 Annex J、BVLC/BBMD/FDT、Who-Is/Who-Has、RP/RPM/WP/WPM、16 级 PriorityArray、COV 订阅推送、AtomicRead/WriteFile、Create/DeleteObject、DCC/Reinit |
+| 19 | `knxnet-ip` | KNXnet/IP | UDP `3671` | ISO/IEC 14543、Search/Description/Connect/Heartbeat/Disconnect、Tunneling cEMI (`L_Data.req/con/ind`)、Routing（可选组播 `224.0.23.12`）、DPT 1/5/9/14/16/20 |
+| 20 | `dlms-cosem` | DLMS/COSEM | TCP `4059` | IEC 62056 TCP Wrapper (`0x0001`)、ACSE `AARQ/AARE` (LLS)、xDLMS `GET/SET/ACTION`、COSEM 数据类型与 OBIS 对象模型 |
+| 21 | `hart-ip` | HART-IP | TCP/UDP `5094` | HCF_SPEC-085、Session Initiate/Close/Keep-Alive、Pass-Through HART PDU + LRC + Packed-ASCII、CMD `0/1/2/3/6/9/12/13/14/16/17/18/33/48` |
+| 22 | `secs-gem` | SECS/GEM | TCP `5000` | SEMI E37/E5/E30 HSMS、`Select`/`Linktest`/`Separate`、递归 SECS-II 编解码、`S1/S2/S5/S6/S10` 与 SML 展示 |
+| 23 | `sparkplug-b` | Sparkplug B | TCP `1883` | Eclipse Sparkplug 3.0.0、内置 MQTT 3.1.1 Broker + EdgeNode + HostApp、Protobuf 载荷、`NBIRTH`/`DBIRTH`/`DDATA`/`NCMD`/`DCMD`/`STATE`、Rebirth |
+| 24 | `mtconnect` | MTConnect | HTTP `5000` | ANSI/MTC1.4 CNC 机床采集、XML Agent `/probe`/`/current`/`/sample`/`/assets` |
+| 25 | `hj212` | HJ 212 | TCP `9000` | 生态环境部 HJ 212-2017、`##` 长度 + `CP=&&...&&` + `CRC16(0xA001)`、`CN=2011/2051/2061/2031/3020` 与 `9014/9011` 及平台指令下发 |
+| 26 | `ocpp` | OCPP | WS `8887` | OCPP 1.6J (`ocpp1.6`)、BootNotification/Heartbeat/Authorize/StatusNotification/Start+StopTransaction/MeterValues、CSMS RemoteStart/Stop/Reset |
+| 27 | `amqp` | AMQP | TCP `5672` | AMQP 0-9-1 嵌入式 Broker + 客户端、Exchange/Queue/Bind、`Basic.Publish`/`Consume`/`Deliver` |
+| 28 | `fins` | FINS | TCP/UDP `9600` | 欧姆龙 PLC 以太网协议、FINS/TCP 节点握手、`0101`/`0102`/`0501`、`DM`/`CIO`/`WR`/`HR` 读写 |
+| 29 | `mc` | MC / SLMP | TCP `5000` | 三菱 MELSEC 3E/4E 二进制帧、`0401`/`1401`/`0101`、`D`/`W`/`R`/`ZR`/`M`/`X`/`Y`/`B` 字与位读写 |
 
 ## 已知边界与限制
 
 - **PROFINET-IO L2 EtherType `0x8892`（RT/IRT、DCP、LLDP、PTCP）**：在 Windows 上需要 Npcap/原始套接字管理员驱动，当前循环 I/O 使用 UDP `34965` 仿真。
 - **CoAP DTLS（`coaps://` `5684`）**：Go 标准库不包含 DTLS，当前未引入第三方 DTLS 依赖。
 - **Oracle TNS/TTC**：二进制 TTC 交互已在内置服务端与客户端之间完成验证，但不等同于官方 `sqlplus` / JDBC Thin 的完整私有协议与全功能 RDBMS。
+- **新增 12 协议的进阶可选项边界**：
+  - `BACnet/IP` 暂不含 APDU 多段分片与 BACnet/SC TLS；`KNXnet/IP` 暂不含 KNX IP Secure 与 Device Management；`DLMS/COSEM` 暂不含 HLS-GMAC 加密、HDLC 帧与分块传输；`HART-IP` 暂不含 TLS/DTLS v2 与 Burst 发布；`SECS/GEM` 暂不含 Recipe (`S7`) 与动态事件报告 (`S2F33/35`)；`Sparkplug B` 暂不含 Template/DataSet/TLS；`MTConnect` 暂不含 multipart 流式采样与 XPath 过滤；`HJ 212` 暂不含分包传输与国密加密；`OCPP` 当前实现 `1.6J`（不含 `2.0.1` 与 WSS）；`AMQP` 当前实现 `0-9-1`（不含 `1.0` 与 topic 通配路由）；`FINS` 暂不含位级指令与路由表；`MC/SLMP` 当前实现 3E/4E 二进制 TCP 帧（不含 ASCII 帧与随机读写）。
 
 ## 目录结构
 

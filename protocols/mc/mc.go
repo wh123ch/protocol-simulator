@@ -1,0 +1,661 @@
+package mc
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"protosim/core"
+)
+
+const (
+	ProtocolID           = "mc"
+	DefaultPort          = 5000
+	ServerConfigFileName = "mc-server.json"
+
+	DevM  byte = 0x90
+	DevX  byte = 0x9C
+	DevY  byte = 0x9D
+	DevB  byte = 0xA0
+	DevD  byte = 0xA8
+	DevR  byte = 0xAF
+	DevZR byte = 0xB0
+	DevW  byte = 0xB4
+)
+
+func init() { core.Register(&factory{}) }
+
+func parseDeviceCode(s string) (byte, bool) {
+	switch strings.ToUpper(strings.TrimSpace(s)) {
+	case "D":
+		return DevD, false
+	case "W":
+		return DevW, false
+	case "R":
+		return DevR, false
+	case "ZR":
+		return DevZR, false
+	case "M":
+		return DevM, true
+	case "X":
+		return DevX, true
+	case "Y":
+		return DevY, true
+	case "B":
+		return DevB, true
+	default:
+		return DevD, false
+	}
+}
+
+type ServerConfig struct {
+	Host      string `json:"host"`
+	Port      int    `json:"port"`
+	FrameType string `json:"frameType"` // "3E" or "4E"
+	Model     string `json:"model"`
+}
+type ServerFileConfig struct {
+	Version int          `json:"version"`
+	Server  ServerConfig `json:"server"`
+}
+
+func DefaultServerConfig() ServerConfig {
+	return ServerConfig{Host: "0.0.0.0", Port: DefaultPort, FrameType: "3E", Model: "Q06UDVCPU"}
+}
+
+type ClientConfig struct {
+	Host      string `json:"host"`
+	Port      int    `json:"port"`
+	FrameType string `json:"frameType"` // "3E" or "4E"
+}
+
+func DefaultClientConfig() ClientConfig {
+	return ClientConfig{Host: "127.0.0.1", Port: DefaultPort, FrameType: "3E"}
+}
+
+type Server struct {
+	host       core.Host
+	mu         sync.RWMutex
+	cfg        ServerConfig
+	words      map[byte][]uint16
+	bits       map[byte][]bool
+	ln         net.Listener
+	listenAddr string
+	stopCh     chan struct{}
+	wg         sync.WaitGroup
+}
+
+func NewServer(host core.Host) *Server {
+	s := &Server{
+		host: host, cfg: DefaultServerConfig(),
+		words: map[byte][]uint16{DevD: make([]uint16, 1024), DevW: make([]uint16, 256), DevR: make([]uint16, 256), DevZR: make([]uint16, 256)},
+		bits:  map[byte][]bool{DevM: make([]bool, 512), DevX: make([]bool, 256), DevY: make([]bool, 256), DevB: make([]bool, 256)},
+	}
+	s.words[DevD][0] = 1234
+	s.words[DevD][1] = 5678
+	s.words[DevD][100] = 0x2222
+	s.bits[DevM][0] = true
+	s.bits[DevM][2] = true
+	return s
+}
+
+func (s *Server) ApplyConfig(cfg ServerConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cfg.Host == "" {
+		cfg.Host = "0.0.0.0"
+	}
+	if cfg.Port <= 0 || cfg.Port > 65535 {
+		cfg.Port = DefaultPort
+	}
+	if cfg.FrameType != "4E" {
+		cfg.FrameType = "3E"
+	}
+	s.cfg = cfg
+}
+func (s *Server) GetConfig() ServerConfig { s.mu.RLock(); defer s.mu.RUnlock(); return s.cfg }
+func (s *Server) ListenAddr() string      { s.mu.RLock(); defer s.mu.RUnlock(); return s.listenAddr }
+func (s *Server) ReadWordSlice(dev byte, start, count int) []uint16 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	b := s.words[dev]
+	if start < 0 || start >= len(b) {
+		return nil
+	}
+	end := start + count
+	if end > len(b) {
+		end = len(b)
+	}
+	out := make([]uint16, end-start)
+	copy(out, b[start:end])
+	return out
+}
+
+func (s *Server) Start(cfg ServerConfig) error {
+	s.ApplyConfig(cfg)
+	s.mu.Lock()
+	if s.ln != nil {
+		s.mu.Unlock()
+		return nil
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port)))
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.ln = ln
+	s.listenAddr = ln.Addr().String()
+	s.stopCh = make(chan struct{})
+	s.mu.Unlock()
+	s.log(core.DirSYS, "", "START", fmt.Sprintf("三菱 MC/SLMP 服务端已监听 TCP %s (%s)", s.listenAddr, s.cfg.FrameType))
+	s.wg.Add(1)
+	go s.acceptLoop(ln, s.stopCh)
+	return nil
+}
+
+func (s *Server) Stop() error {
+	s.mu.Lock()
+	ln := s.ln
+	ch := s.stopCh
+	s.ln = nil
+	s.listenAddr = ""
+	s.mu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+	if ln != nil {
+		_ = ln.Close()
+	}
+	s.wg.Wait()
+	s.log(core.DirSYS, "", "STOP", "三菱 MC 服务端已停止")
+	return nil
+}
+
+func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
+	defer s.wg.Done()
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+				continue
+			}
+		}
+		s.wg.Add(1)
+		go s.serveConn(c)
+	}
+}
+
+func (s *Server) serveConn(c net.Conn) {
+	defer s.wg.Done()
+	defer c.Close()
+	peer := c.RemoteAddr().String()
+	for {
+		var sub [2]byte
+		if _, err := io.ReadFull(c, sub[:]); err != nil {
+			return
+		}
+		is4E := sub[0] == 0x54 && sub[1] == 0x00
+		if !is4E && !(sub[0] == 0x50 && sub[1] == 0x00) {
+			return
+		}
+		var serial [4]byte
+		if is4E {
+			if _, err := io.ReadFull(c, serial[:]); err != nil {
+				return
+			}
+		}
+		var route [7]byte // net(1) pc(1) io(2) sta(1) len(2)
+		if _, err := io.ReadFull(c, route[:]); err != nil {
+			return
+		}
+		dataLen := int(binary.LittleEndian.Uint16(route[5:7]))
+		if dataLen < 6 || dataLen > 65535 {
+			return
+		}
+		body := make([]byte, dataLen)
+		if _, err := io.ReadFull(c, body); err != nil {
+			return
+		}
+		endCode, respData := s.execCommand(peer, body[2:])
+		var resp []byte
+		if is4E {
+			resp = append(resp, 0xD4, 0x00, serial[0], serial[1], serial[2], serial[3])
+		} else {
+			resp = append(resp, 0xD0, 0x00)
+		}
+		resp = append(resp, route[0], route[1], route[2], route[3], route[4])
+		var dl [2]byte
+		binary.LittleEndian.PutUint16(dl[:], uint16(2+len(respData)))
+		resp = append(resp, dl[:]...)
+		var ec [2]byte
+		binary.LittleEndian.PutUint16(ec[:], endCode)
+		resp = append(resp, ec[:]...)
+		resp = append(resp, respData...)
+		_, _ = c.Write(resp)
+	}
+}
+
+func (s *Server) execCommand(peer string, req []byte) (uint16, []byte) {
+	if len(req) < 4 {
+		return 0xC059, nil
+	}
+	cmd := binary.LittleEndian.Uint16(req[0:2])
+	subcmd := binary.LittleEndian.Uint16(req[2:4])
+	s.log(core.DirRX, peer, fmt.Sprintf("%04X/%04X", cmd, subcmd), fmt.Sprintf("cmd=0x%04X sub=0x%04X len=%d", cmd, subcmd, len(req)))
+
+	switch cmd {
+	case 0x0101: // Read Type Name
+		s.mu.RLock()
+		model := s.cfg.Model
+		s.mu.RUnlock()
+		out := make([]byte, 18)
+		copy(out[:16], []byte(model))
+		return 0, out
+	case 0x0401: // Batch Read
+		if len(req) < 10 {
+			return 0xC059, nil
+		}
+		head := int(req[4]) | int(req[5])<<8 | int(req[6])<<16
+		dev := req[7]
+		pts := int(binary.LittleEndian.Uint16(req[8:10]))
+		if subcmd == 0x0001 { // Bit
+			s.mu.RLock()
+			bs, ok := s.bits[dev]
+			if !ok || head+pts > len(bs) {
+				s.mu.RUnlock()
+				return 0xC056, nil
+			}
+			out := make([]byte, (pts+1)/2)
+			for i := 0; i < pts; i++ {
+				if bs[head+i] {
+					if i%2 == 0 {
+						out[i/2] |= 0x10
+					} else {
+						out[i/2] |= 0x01
+					}
+				}
+			}
+			s.mu.RUnlock()
+			return 0, out
+		}
+		// Word
+		s.mu.RLock()
+		ws, ok := s.words[dev]
+		if !ok || head+pts > len(ws) {
+			s.mu.RUnlock()
+			return 0xC056, nil
+		}
+		out := make([]byte, pts*2)
+		for i := 0; i < pts; i++ {
+			binary.LittleEndian.PutUint16(out[i*2:i*2+2], ws[head+i])
+		}
+		s.mu.RUnlock()
+		return 0, out
+	case 0x1401: // Batch Write
+		if len(req) < 10 {
+			return 0xC059, nil
+		}
+		head := int(req[4]) | int(req[5])<<8 | int(req[6])<<16
+		dev := req[7]
+		pts := int(binary.LittleEndian.Uint16(req[8:10]))
+		data := req[10:]
+		if subcmd == 0x0001 { // Bit
+			s.mu.Lock()
+			bs, ok := s.bits[dev]
+			if !ok || head+pts > len(bs) {
+				s.mu.Unlock()
+				return 0xC056, nil
+			}
+			for i := 0; i < pts; i++ {
+				b := data[i/2]
+				if i%2 == 0 {
+					bs[head+i] = b&0x10 != 0
+				} else {
+					bs[head+i] = b&0x01 != 0
+				}
+			}
+			s.mu.Unlock()
+			return 0, nil
+		}
+		// Word
+		if len(data) < pts*2 {
+			return 0xC051, nil
+		}
+		s.mu.Lock()
+		ws, ok := s.words[dev]
+		if !ok || head+pts > len(ws) {
+			s.mu.Unlock()
+			return 0xC056, nil
+		}
+		for i := 0; i < pts; i++ {
+			ws[head+i] = binary.LittleEndian.Uint16(data[i*2 : i*2+2])
+		}
+		s.mu.Unlock()
+		return 0, nil
+	default:
+		return 0xC059, nil
+	}
+}
+
+func (s *Server) log(dir core.Direction, peer, fc, sum string) {
+	if s.host != nil {
+		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum})
+	}
+}
+
+// --- Client ---
+
+type Client struct {
+	host   core.Host
+	mu     sync.Mutex
+	cfg    ClientConfig
+	conn   net.Conn
+	serial atomic.Uint32
+}
+
+func NewClient(host core.Host) *Client { return &Client{host: host, cfg: DefaultClientConfig()} }
+func (c *Client) GetConfig() ClientConfig { c.mu.Lock(); defer c.mu.Unlock(); return c.cfg }
+func (c *Client) Status() map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return map[string]any{"connected": c.conn != nil, "frameType": c.cfg.FrameType}
+}
+
+func (c *Client) Start(cfg ClientConfig) error {
+	if cfg.Host == "" {
+		cfg.Host = "127.0.0.1"
+	}
+	if cfg.Port <= 0 || cfg.Port > 65535 {
+		cfg.Port = DefaultPort
+	}
+	if cfg.FrameType != "4E" {
+		cfg.FrameType = "3E"
+	}
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), 3*time.Second)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.cfg = cfg
+	c.conn = conn
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *Client) Stop() error {
+	c.mu.Lock()
+	cn := c.conn
+	c.conn = nil
+	c.mu.Unlock()
+	if cn != nil {
+		_ = cn.Close()
+	}
+	return nil
+}
+
+func (c *Client) exchange(cmd, subcmd uint16, payload []byte) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.conn == nil {
+		return nil, errors.New("MC 客户端未连接")
+	}
+	is4E := c.cfg.FrameType == "4E"
+	var frame []byte
+	if is4E {
+		sn := uint16(c.serial.Add(1))
+		frame = append(frame, 0x54, 0x00, byte(sn), byte(sn>>8), 0x00, 0x00)
+	} else {
+		frame = append(frame, 0x50, 0x00)
+	}
+	dataLen := 6 + len(payload)
+	frame = append(frame, 0x00, 0xFF, 0xFF, 0x03, 0x00, byte(dataLen), byte(dataLen>>8))
+	frame = append(frame, 0x10, 0x00) // monitoring timer
+	frame = append(frame, byte(cmd), byte(cmd>>8), byte(subcmd), byte(subcmd>>8))
+	frame = append(frame, payload...)
+
+	_ = c.conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := c.conn.Write(frame); err != nil {
+		return nil, err
+	}
+	var sub [2]byte
+	if _, err := io.ReadFull(c.conn, sub[:]); err != nil {
+		return nil, err
+	}
+	if sub[0] == 0xD4 {
+		var ser [4]byte
+		if _, err := io.ReadFull(c.conn, ser[:]); err != nil {
+			return nil, err
+		}
+	}
+	var route [7]byte
+	if _, err := io.ReadFull(c.conn, route[:]); err != nil {
+		return nil, err
+	}
+	rl := int(binary.LittleEndian.Uint16(route[5:7]))
+	body := make([]byte, rl)
+	if _, err := io.ReadFull(c.conn, body); err != nil {
+		return nil, err
+	}
+	ec := binary.LittleEndian.Uint16(body[0:2])
+	if ec != 0 {
+		return nil, fmt.Errorf("MC EndCode=0x%04X", ec)
+	}
+	return body[2:], nil
+}
+
+func (c *Client) ReadWords(devName string, start uint32, count uint16) ([]uint16, error) {
+	dev, _ := parseDeviceCode(devName)
+	p := []byte{byte(start), byte(start >> 8), byte(start >> 16), dev, byte(count), byte(count >> 8)}
+	data, err := c.exchange(0x0401, 0x0000, p)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]uint16, len(data)/2)
+	for i := range out {
+		out[i] = binary.LittleEndian.Uint16(data[i*2 : i*2+2])
+	}
+	return out, nil
+}
+
+func (c *Client) WriteWords(devName string, start uint32, vals []uint16) error {
+	dev, _ := parseDeviceCode(devName)
+	p := []byte{byte(start), byte(start >> 8), byte(start >> 16), dev, byte(len(vals)), byte(len(vals) >> 8)}
+	for _, v := range vals {
+		p = append(p, byte(v), byte(v>>8))
+	}
+	_, err := c.exchange(0x1401, 0x0000, p)
+	return err
+}
+
+func (c *Client) ReadBits(devName string, start uint32, count uint16) ([]bool, error) {
+	dev, _ := parseDeviceCode(devName)
+	p := []byte{byte(start), byte(start >> 8), byte(start >> 16), dev, byte(count), byte(count >> 8)}
+	data, err := c.exchange(0x0401, 0x0001, p)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]bool, count)
+	for i := uint16(0); i < count; i++ {
+		b := data[i/2]
+		if i%2 == 0 {
+			out[i] = b&0x10 != 0
+		} else {
+			out[i] = b&0x01 != 0
+		}
+	}
+	return out, nil
+}
+
+func (c *Client) ReadModel() (string, error) {
+	data, err := c.exchange(0x0101, 0x0000, nil)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(data[:16]), "\x00 "), nil
+}
+
+// --- Plugin ---
+
+type factory struct{}
+
+func (f *factory) Info() core.Info {
+	return core.Info{
+		ID:          ProtocolID,
+		Name:        "MC / SLMP",
+		Description: "三菱 MELSEC MC/SLMP 协议 (TCP 5000、3E/4E 二进制帧、0401/1401 D/W/R/ZR/M/X/Y/B 读写、型号查询)",
+		Roles:       []core.Role{core.RoleServer, core.RoleClient},
+		Available:   true,
+		Version:     "MC 3E/4E",
+		DefaultPort: DefaultPort,
+	}
+}
+func (f *factory) DefaultConfigFileName(role core.Role) string {
+	if role == core.RoleServer {
+		return ServerConfigFileName
+	}
+	return ""
+}
+func (f *factory) DefaultConfigJSON(role core.Role) ([]byte, error) {
+	return json.MarshalIndent(ServerFileConfig{Version: 1, Server: DefaultServerConfig()}, "", "  ")
+}
+func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
+	if role == core.RoleServer {
+		si := &serverInst{srv: NewServer(host)}
+		if dir := host.ConfigDir(); dir != "" {
+			p := filepath.Join(dir, ServerConfigFileName)
+			si.cfgPath = p
+			if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+				_ = saveCfg(p, ServerFileConfig{Version: 1, Server: si.srv.GetConfig()})
+			} else if err == nil {
+				if fc, lerr := loadCfg(p); lerr == nil {
+					si.srv.ApplyConfig(fc.Server)
+				}
+			}
+		}
+		return si, nil
+	}
+	return &clientInst{cli: NewClient(host)}, nil
+}
+
+type serverInst struct {
+	srv     *Server
+	cfgPath string
+}
+
+func (si *serverInst) Start(raw json.RawMessage) error {
+	cfg := si.srv.GetConfig()
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &cfg)
+	}
+	if err := si.srv.Start(cfg); err != nil {
+		return err
+	}
+	if si.cfgPath != "" {
+		_ = saveCfg(si.cfgPath, ServerFileConfig{Version: 1, Server: si.srv.GetConfig()})
+	}
+	return nil
+}
+func (si *serverInst) Stop() error { return si.srv.Stop() }
+func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error) {
+	switch method {
+	case "get_snapshot":
+		return map[string]any{"config": si.srv.GetConfig(), "configPath": si.cfgPath, "listenAddr": si.srv.ListenAddr(), "d": si.srv.ReadWordSlice(DevD, 0, 120)}, nil
+	case "update_config":
+		var cfg ServerConfig
+		_ = json.Unmarshal(params, &cfg)
+		si.srv.ApplyConfig(cfg)
+		if si.cfgPath != "" {
+			_ = saveCfg(si.cfgPath, ServerFileConfig{Version: 1, Server: si.srv.GetConfig()})
+		}
+		return si.srv.GetConfig(), nil
+	default:
+		return nil, fmt.Errorf("未知 MC 服务端指令: %s", method)
+	}
+}
+
+type clientInst struct{ cli *Client }
+
+func (ci *clientInst) Start(raw json.RawMessage) error {
+	cfg := DefaultClientConfig()
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &cfg)
+	}
+	return ci.cli.Start(cfg)
+}
+func (ci *clientInst) Stop() error { return ci.cli.Stop() }
+func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error) {
+	switch method {
+	case "get_snapshot":
+		return map[string]any{"config": ci.cli.GetConfig(), "status": ci.cli.Status()}, nil
+	case "read_words":
+		var p struct {
+			Device string `json:"device"`
+			Start  uint32 `json:"start"`
+			Count  uint16 `json:"count"`
+		}
+		_ = json.Unmarshal(params, &p)
+		if p.Count == 0 {
+			p.Count = 1
+		}
+		vals, err := ci.cli.ReadWords(p.Device, p.Start, p.Count)
+		return map[string]any{"values": vals}, err
+	case "write_words":
+		var p struct {
+			Device string   `json:"device"`
+			Start  uint32   `json:"start"`
+			Values []uint16 `json:"values"`
+		}
+		_ = json.Unmarshal(params, &p)
+		return map[string]any{"ok": true}, ci.cli.WriteWords(p.Device, p.Start, p.Values)
+	case "read_bits":
+		var p struct {
+			Device string `json:"device"`
+			Start  uint32 `json:"start"`
+			Count  uint16 `json:"count"`
+		}
+		_ = json.Unmarshal(params, &p)
+		if p.Count == 0 {
+			p.Count = 1
+		}
+		vals, err := ci.cli.ReadBits(p.Device, p.Start, p.Count)
+		return map[string]any{"values": vals}, err
+	case "model":
+		m, err := ci.cli.ReadModel()
+		return map[string]any{"model": m}, err
+	default:
+		return nil, fmt.Errorf("未知 MC 客户端指令: %s", method)
+	}
+}
+
+func loadCfg(path string) (ServerFileConfig, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ServerFileConfig{}, err
+	}
+	var fc ServerFileConfig
+	err = json.Unmarshal(b, &fc)
+	return fc, err
+}
+func saveCfg(path string, fc ServerFileConfig) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(fc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o644)
+}

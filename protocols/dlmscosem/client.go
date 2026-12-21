@@ -1,0 +1,212 @@
+package dlmscosem
+
+import (
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"protosim/core"
+)
+
+type Client struct {
+	host core.Host
+
+	mu         sync.RWMutex
+	cfg        ClientConfig
+	conn       net.Conn
+	associated bool
+	invokeSeq  atomic.Uint32
+}
+
+func NewClient(host core.Host) *Client { return &Client{host: host, cfg: DefaultClientConfig()} }
+
+func (c *Client) GetConfig() ClientConfig { c.mu.RLock(); defer c.mu.RUnlock(); return c.cfg }
+
+func (c *Client) Status() map[string]any {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return map[string]any{"connected": c.conn != nil, "associated": c.associated, "target": fmt.Sprintf("%s:%d", c.cfg.Host, c.cfg.Port)}
+}
+
+func (c *Client) Start(cfg ClientConfig) error {
+	if cfg.Host == "" {
+		cfg.Host = "127.0.0.1"
+	}
+	if cfg.Port <= 0 || cfg.Port > 65535 {
+		cfg.Port = DefaultPort
+	}
+	if cfg.ClientWPort == 0 {
+		cfg.ClientWPort = 16
+	}
+	if cfg.ServerWPort == 0 {
+		cfg.ServerWPort = 1
+	}
+	if cfg.MaxPDUSize < 128 {
+		cfg.MaxPDUSize = 1024
+	}
+	if cfg.TimeoutMs < 300 {
+		cfg.TimeoutMs = 3000
+	}
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", cfg.Host, cfg.Port), time.Duration(cfg.TimeoutMs)*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.cfg = cfg
+	c.conn = conn
+	c.associated = false
+	c.mu.Unlock()
+
+	resp, err := c.exchange(BuildAARQ(cfg.Password, cfg.MaxPDUSize))
+	if err != nil {
+		_ = c.Stop()
+		return err
+	}
+	if !ParseAAREAccepted(resp) {
+		_ = c.Stop()
+		return errors.New("DLMS AARE 拒绝建立应用关联（请检查 LLS 密码）")
+	}
+	c.mu.Lock()
+	c.associated = true
+	c.mu.Unlock()
+	c.logSys("ASSOC", fmt.Sprintf("已建立 DLMS/COSEM 关联 %s:%d (WPort %d→%d)", cfg.Host, cfg.Port, cfg.ClientWPort, cfg.ServerWPort))
+	return nil
+}
+
+func (c *Client) Stop() error {
+	c.mu.Lock()
+	conn := c.conn
+	assoc := c.associated
+	c.associated = false
+	c.conn = nil
+	c.mu.Unlock()
+	if conn != nil {
+		if assoc {
+			_, _ = conn.Write(EncodeWrapper(c.cfg.ClientWPort, c.cfg.ServerWPort, berTLV(TagRLRQ, berTLV(0x80, []byte{0x00}))))
+		}
+		_ = conn.Close()
+	}
+	c.logSys("STOP", "DLMS/COSEM 客户端已断开")
+	return nil
+}
+
+func (c *Client) exchange(apdu []byte) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.conn == nil {
+		return nil, errors.New("DLMS/COSEM 客户端未连接")
+	}
+	_ = c.conn.SetDeadline(time.Now().Add(time.Duration(c.cfg.TimeoutMs) * time.Millisecond))
+	out := EncodeWrapper(c.cfg.ClientWPort, c.cfg.ServerWPort, apdu)
+	if _, err := c.conn.Write(out); err != nil {
+		_ = c.conn.Close()
+		c.conn = nil
+		c.associated = false
+		c.logSys("DISCONNECT", fmt.Sprintf("与服务端连接已断开: %v", err))
+		return nil, err
+	}
+	fc, sum := DescribeAPDU(apdu)
+	c.logFrame(core.DirTX, c.conn.RemoteAddr().String(), fc, sum, apdu, false)
+
+	wf, err := ReadWrapper(c.conn)
+	if err != nil {
+		_ = c.conn.Close()
+		c.conn = nil
+		c.associated = false
+		c.logSys("DISCONNECT", fmt.Sprintf("与服务端连接已断开: %v", err))
+		return nil, err
+	}
+	rfc, rsum := DescribeAPDU(wf.Payload)
+	c.logFrame(core.DirRX, fmt.Sprintf("%s:%d", c.cfg.Host, c.cfg.Port), rfc, rsum, wf.Payload, rfc == "EXC")
+	return wf.Payload, nil
+}
+
+func (c *Client) Get(classID uint16, obisStr string, attr byte) (COSEMValue, error) {
+	ob, err := ParseOBIS(obisStr)
+	if err != nil {
+		return COSEMValue{}, err
+	}
+	inv := byte(c.invokeSeq.Add(1) & 0x7F)
+	req := make([]byte, 13)
+	req[0], req[1], req[2] = TagGetRequest, 0x01, inv
+	binary.BigEndian.PutUint16(req[3:5], classID)
+	copy(req[5:11], ob[:])
+	req[11], req[12] = attr, 0x00 // access-selection absent
+	resp, err := c.exchange(req)
+	if err != nil {
+		return COSEMValue{}, err
+	}
+	if len(resp) < 5 || resp[0] != TagGetResponse {
+		return COSEMValue{}, fmt.Errorf("异常 GET 应答: % X", resp)
+	}
+	if resp[3] != 0x00 {
+		return COSEMValue{}, fmt.Errorf("Data-Access-Result 错误码: %d", resp[4])
+	}
+	val, _, err := DecodeCOSEMData(resp[4:])
+	return val, err
+}
+
+func (c *Client) Set(classID uint16, obisStr string, attr byte, val COSEMValue) error {
+	ob, err := ParseOBIS(obisStr)
+	if err != nil {
+		return err
+	}
+	enc, err := EncodeCOSEMData(val)
+	if err != nil {
+		return err
+	}
+	inv := byte(c.invokeSeq.Add(1) & 0x7F)
+	req := make([]byte, 13)
+	req[0], req[1], req[2] = TagSetRequest, 0x01, inv
+	binary.BigEndian.PutUint16(req[3:5], classID)
+	copy(req[5:11], ob[:])
+	req[11], req[12] = attr, 0x00
+	req = append(req, enc...)
+	resp, err := c.exchange(req)
+	if err != nil {
+		return err
+	}
+	if len(resp) < 4 || resp[0] != TagSetResponse || resp[3] != ResSuccess {
+		return fmt.Errorf("SET 失败: % X", resp)
+	}
+	return nil
+}
+
+func (c *Client) Action(classID uint16, obisStr string, method byte) error {
+	ob, err := ParseOBIS(obisStr)
+	if err != nil {
+		return err
+	}
+	inv := byte(c.invokeSeq.Add(1) & 0x7F)
+	req := make([]byte, 13)
+	req[0], req[1], req[2] = TagActionRequest, 0x01, inv
+	binary.BigEndian.PutUint16(req[3:5], classID)
+	copy(req[5:11], ob[:])
+	req[11], req[12] = method, 0x00
+	resp, err := c.exchange(req)
+	if err != nil {
+		return err
+	}
+	if len(resp) < 4 || resp[0] != TagActionResponse || resp[3] != ResSuccess {
+		return fmt.Errorf("ACTION 失败: % X", resp)
+	}
+	return nil
+}
+
+func (c *Client) logSys(fc, msg string) { c.logFrame(core.DirSYS, "", fc, msg, nil, false) }
+func (c *Client) logFrame(dir core.Direction, peer, fc, summary string, raw []byte, isErr bool) {
+	if c.host == nil {
+		return
+	}
+	var hx string
+	if len(raw) > 0 {
+		hx = strings.ToUpper(hex.EncodeToString(raw))
+	}
+	c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: summary, RawHex: hx, IsError: isErr})
+}

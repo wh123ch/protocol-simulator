@@ -1,0 +1,272 @@
+package secsgem
+
+import (
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"protosim/core"
+)
+
+type InboxMsg struct {
+	Time string `json:"time"`
+	SF   string `json:"sf"`
+	SML  string `json:"sml"`
+}
+
+type Client struct {
+	host core.Host
+
+	mu        sync.RWMutex
+	cfg       ClientConfig
+	conn      net.Conn
+	selected  bool
+	sysSeq    atomic.Uint32
+	pending   map[uint32]chan HSMSMessage
+	inbox     []InboxMsg
+	stopCh    chan struct{}
+	wg        sync.WaitGroup
+}
+
+func NewClient(host core.Host) *Client {
+	return &Client{host: host, cfg: DefaultClientConfig(), pending: make(map[uint32]chan HSMSMessage)}
+}
+
+func (c *Client) GetConfig() ClientConfig { c.mu.RLock(); defer c.mu.RUnlock(); return c.cfg }
+func (c *Client) Status() map[string]any {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return map[string]any{"connected": c.conn != nil, "selected": c.selected, "target": net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))}
+}
+func (c *Client) ListInbox() []InboxMsg {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]InboxMsg, len(c.inbox))
+	copy(out, c.inbox)
+	return out
+}
+
+func (c *Client) Start(cfg ClientConfig) error {
+	if cfg.Host == "" {
+		cfg.Host = "127.0.0.1"
+	}
+	if cfg.Port <= 0 || cfg.Port > 65535 {
+		cfg.Port = DefaultPort
+	}
+	if cfg.TimeoutMs < 300 {
+		cfg.TimeoutMs = 3000
+	}
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), time.Duration(cfg.TimeoutMs)*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.cfg = cfg
+	c.conn = conn
+	c.selected = false
+	c.stopCh = make(chan struct{})
+	c.pending = make(map[uint32]chan HSMSMessage)
+	c.mu.Unlock()
+
+	c.wg.Add(1)
+	go c.readLoop(conn, c.stopCh)
+
+	rsp, err := c.sendControl(STypeSelectReq, cfg.SessionID)
+	if err != nil || rsp.SType != STypeSelectRsp || rsp.HeaderByte3 != 0 {
+		_ = c.Stop()
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("Select.rsp 拒绝: status=%d", rsp.HeaderByte3)
+	}
+	c.mu.Lock()
+	c.selected = true
+	c.mu.Unlock()
+	c.logSys("SELECTED", fmt.Sprintf("HSMS 会话已建立 (SessionID=%d)", cfg.SessionID))
+	return nil
+}
+
+func (c *Client) Stop() error {
+	c.mu.Lock()
+	conn := c.conn
+	stop := c.stopCh
+	c.conn = nil
+	c.selected = false
+	for k, ch := range c.pending {
+		close(ch)
+		delete(c.pending, k)
+	}
+	c.mu.Unlock()
+	if stop != nil {
+		select {
+		case <-stop:
+		default:
+			close(stop)
+		}
+	}
+	if conn != nil {
+		_, _ = conn.Write(EncodeHSMS(HSMSMessage{SessionID: c.cfg.SessionID, SType: STypeSeparateReq, SystemBytes: c.sysSeq.Add(1)}))
+		_ = conn.Close()
+	}
+	c.wg.Wait()
+	c.logSys("STOP", "SECS/GEM 客户端已断开")
+	return nil
+}
+
+func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
+	defer c.wg.Done()
+	for {
+		m, err := ReadHSMS(conn)
+		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+				c.mu.Lock()
+				if c.conn == conn {
+					c.conn = nil
+					c.selected = false
+				}
+				for k, ch := range c.pending {
+					close(ch)
+					delete(c.pending, k)
+				}
+				c.mu.Unlock()
+				c.logSys("DISCONNECT", fmt.Sprintf("与 SECS/GEM 服务端连接已断开: %v", err))
+				return
+			}
+		}
+		fc, sum := DescribeHSMS(m)
+		c.logFrame(core.DirRX, conn.RemoteAddr().String(), fc, sum, EncodeHSMS(m), m.SType == STypeRejectReq)
+
+		if m.SType == STypeLinktestReq {
+			raw := EncodeHSMS(HSMSMessage{SessionID: 0xFFFF, SType: STypeLinktestRsp, SystemBytes: m.SystemBytes})
+			_, _ = conn.Write(raw)
+			continue
+		}
+		if m.SType == STypeData && m.Function()%2 == 1 {
+			// Primary message from equipment (e.g. S6F11 event or S5F1 alarm)
+			sml := ""
+			if len(m.Body) > 0 {
+				if it, _, derr := DecodeItem(m.Body); derr == nil {
+					sml = FormatSML(it, 0)
+				}
+			}
+			c.mu.Lock()
+			c.inbox = append([]InboxMsg{{Time: time.Now().Format("15:04:05.000"), SF: fmt.Sprintf("S%dF%d", m.Stream(), m.Function()), SML: sml}}, c.inbox...)
+			if len(c.inbox) > 100 {
+				c.inbox = c.inbox[:100]
+			}
+			c.mu.Unlock()
+			if c.host != nil {
+				c.host.Emit("secs:inbox", c.ListInbox())
+			}
+			if m.WBit() {
+				ack := HSMSMessage{SessionID: m.SessionID, HeaderByte2: m.Stream(), HeaderByte3: m.Function() + 1, SystemBytes: m.SystemBytes, Body: EncodeItem(B(0))}
+				_, _ = conn.Write(EncodeHSMS(ack))
+			}
+			continue
+		}
+		c.mu.Lock()
+		ch, ok := c.pending[m.SystemBytes]
+		if ok {
+			delete(c.pending, m.SystemBytes)
+		}
+		c.mu.Unlock()
+		if ok {
+			ch <- m
+		}
+	}
+}
+
+func (c *Client) sendAndWait(m HSMSMessage) (HSMSMessage, error) {
+	c.mu.Lock()
+	conn := c.conn
+	timeout := time.Duration(c.cfg.TimeoutMs) * time.Millisecond
+	if conn == nil {
+		c.mu.Unlock()
+		return HSMSMessage{}, errors.New("SECS/GEM 客户端未连接")
+	}
+	sys := c.sysSeq.Add(1)
+	m.SystemBytes = sys
+	ch := make(chan HSMSMessage, 1)
+	c.pending[sys] = ch
+	c.mu.Unlock()
+
+	raw := EncodeHSMS(m)
+	if _, err := conn.Write(raw); err != nil {
+		c.mu.Lock()
+		delete(c.pending, sys)
+		c.mu.Unlock()
+		return HSMSMessage{}, err
+	}
+	fc, sum := DescribeHSMS(m)
+	c.logFrame(core.DirTX, conn.RemoteAddr().String(), fc, sum, raw, false)
+
+	select {
+	case rsp, ok := <-ch:
+		if !ok {
+			return HSMSMessage{}, errors.New("连接已断开")
+		}
+		return rsp, nil
+	case <-time.After(timeout):
+		c.mu.Lock()
+		delete(c.pending, sys)
+		c.mu.Unlock()
+		return HSMSMessage{}, errors.New("T3/T6 超时")
+	}
+}
+
+func (c *Client) sendControl(stype byte, sessionID uint16) (HSMSMessage, error) {
+	return c.sendAndWait(HSMSMessage{SessionID: sessionID, SType: stype})
+}
+
+func (c *Client) Linktest() error {
+	rsp, err := c.sendControl(STypeLinktestReq, 0xFFFF)
+	if err != nil {
+		return err
+	}
+	if rsp.SType != STypeLinktestRsp {
+		return fmt.Errorf("异常 Linktest 应答: %d", rsp.SType)
+	}
+	return nil
+}
+
+func (c *Client) SendSF(stream, fn byte, body *Item) (map[string]any, error) {
+	var raw []byte
+	if body != nil {
+		raw = EncodeItem(*body)
+	}
+	c.mu.RLock()
+	sid := c.cfg.SessionID
+	c.mu.RUnlock()
+	rsp, err := c.sendAndWait(HSMSMessage{SessionID: sid, HeaderByte2: 0x80 | stream, HeaderByte3: fn, SType: STypeData, Body: raw})
+	if err != nil {
+		return nil, err
+	}
+	sml := ""
+	if len(rsp.Body) > 0 {
+		if it, _, derr := DecodeItem(rsp.Body); derr == nil {
+			sml = FormatSML(it, 0)
+		}
+	}
+	return map[string]any{"sf": fmt.Sprintf("S%dF%d", rsp.Stream(), rsp.Function()), "sml": sml}, nil
+}
+
+func (c *Client) logSys(fc, msg string) { c.logFrame(core.DirSYS, "", fc, msg, nil, false) }
+func (c *Client) logFrame(dir core.Direction, peer, fc, summary string, raw []byte, isErr bool) {
+	if c.host == nil {
+		return
+	}
+	var hx string
+	if len(raw) > 0 {
+		hx = strings.ToUpper(hex.EncodeToString(raw))
+	}
+	c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: summary, RawHex: hx, IsError: isErr})
+}
