@@ -48,4 +48,15 @@ func TestHJ212CRCAndE2E(t *testing.T) {
 	if len(cli.ListAcks()) != 1 || cli.ListAcks()[0].CN != "9014" {
 		t.Fatalf("expected 9014 ack, got %+v", cli.ListAcks())
 	}
+	if fds := DescribeFields(raw); len(fds) < 8 {
+		t.Fatalf("expected rich DescribeFields, got %+v", fds)
+	}
+	// Verify CN=1011 triggers CN=9011 ack with QnRtn=1
+	if err := cli.Send("1011", "", true); err != nil {
+		t.Fatalf("Send 1011: %v", err)
+	}
+	time.Sleep(120 * time.Millisecond)
+	if cli.ListAcks()[0].CN != "9011" {
+		t.Fatalf("expected 9011 ack, got %+v", cli.ListAcks()[0])
+	}
 }

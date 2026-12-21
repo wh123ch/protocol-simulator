@@ -305,7 +305,11 @@ func (s *Server) serveConn(c net.Conn) {
 
 func (s *Server) log(dir core.Direction, peer, fc, sum string) {
 	if s.host != nil {
-		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum})
+		var fds []core.FieldDetail
+		if len(sum) > 2 && sum[:2] == "##" {
+			fds = DescribeFields(sum)
+		}
+		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, Fields: fds})
 	}
 }
 
