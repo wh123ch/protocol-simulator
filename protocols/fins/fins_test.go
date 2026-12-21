@@ -40,6 +40,9 @@ func TestFINSServerClientE2E(t *testing.T) {
 			if err != nil || !strings.HasPrefix(m, "CJ2M-CPU33") {
 				t.Fatalf("Model failed: %q err=%v", m, err)
 			}
+			if fds := DescribeFields("800002000A00000100010101820064000002"); len(fds) < 9 {
+				t.Fatalf("expected 9 DescribeFields, got %+v", fds)
+			}
 		})
 	}
 }
