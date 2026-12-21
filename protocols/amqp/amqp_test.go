@@ -33,8 +33,15 @@ func TestAMQPServerClientE2E(t *testing.T) {
 	if err := cli.Publish("industrial", "plc.data", `{"temp":42.5}`); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
-	time.Sleep(150 * time.Millisecond)
-	inbox := cli.ListInbox()
+	deadline := time.Now().Add(2 * time.Second)
+	var inbox []MsgLog
+	for time.Now().Before(deadline) {
+		inbox = cli.ListInbox()
+		if len(inbox) > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	if len(inbox) == 0 || inbox[0].Body != `{"temp":42.5}` {
 		t.Fatalf("expected delivered msg, got %+v", inbox)
 	}
