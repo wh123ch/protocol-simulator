@@ -91,6 +91,7 @@ type Server struct {
 	bdSeq      atomic.Uint64
 	seq        atomic.Uint64
 	ln         net.Listener
+	tlsLn      net.Listener
 	listenAddr string
 	clients    map[*brokerClient]bool
 	birthsSent uint64
@@ -144,19 +145,31 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.ln = ln
 	s.listenAddr = ln.Addr().String()
-	s.stopCh = make(chan struct{})
+	if s.stopCh == nil {
+		s.stopCh = make(chan struct{})
+	}
+	ch := s.stopCh
 	s.mu.Unlock()
 	s.log(core.DirSYS, "", "START", fmt.Sprintf("Sparkplug B 内置 Broker+EdgeNode 已监听 TCP %s (%s/%s)", s.listenAddr, s.cfg.GroupID, s.cfg.EdgeNodeID))
 	s.wg.Add(1)
-	go s.acceptLoop(ln, s.stopCh)
+	go s.acceptLoop(ln, ch)
 	return nil
 }
 
 func (s *Server) Stop() error {
+	s.mu.RLock()
+	hasClients := len(s.clients) > 0
+	s.mu.RUnlock()
+	if hasClients && s.bdSeq.Load() > 0 {
+		s.PublishNDeath()
+	}
 	s.mu.Lock()
 	ln := s.ln
+	tln := s.tlsLn
 	ch := s.stopCh
 	s.ln = nil
+	s.tlsLn = nil
+	s.stopCh = nil
 	s.listenAddr = ""
 	var cs []*brokerClient
 	for c := range s.clients {
@@ -169,6 +182,9 @@ func (s *Server) Stop() error {
 	}
 	if ln != nil {
 		_ = ln.Close()
+	}
+	if tln != nil {
+		_ = tln.Close()
 	}
 	for _, c := range cs {
 		_ = c.conn.Close()
