@@ -27,7 +27,7 @@ const (
 func init() { core.Register(&factory{}) }
 
 var upgrader = websocket.Upgrader{
-	Subprotocols: []string{"ocpp1.6"},
+	Subprotocols: []string{"ocpp1.6", "ocpp2.0.1"},
 	CheckOrigin:  func(r *http.Request) bool { return true },
 }
 
@@ -219,7 +219,17 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(arr[2], &action)
 		var payload map[string]any
 		_ = json.Unmarshal(arr[3], &payload)
-		res := s.handleCall(cpID, action, payload)
+		var res map[string]any
+		if conn.Subprotocol() == "ocpp2.0.1" {
+			var ok bool
+			if res, ok = s.handleCall201(cpID, action, payload); ok {
+				s.emitChargers()
+			} else {
+				res = s.handleCall(cpID, action, payload)
+			}
+		} else {
+			res = s.handleCall(cpID, action, payload)
+		}
 		out, _ := json.Marshal([]any{3, uid, res})
 		s.writeMu.Lock()
 		_ = conn.WriteMessage(websocket.TextMessage, out)
@@ -294,6 +304,7 @@ type Client struct {
 	mu        sync.Mutex
 	writeMu   sync.Mutex
 	cfg       ClientConfig
+	ext       *CPExtState
 	conn      *websocket.Conn
 	connected bool
 	txID      int
@@ -304,7 +315,7 @@ type Client struct {
 }
 
 func NewClient(host core.Host) *Client {
-	return &Client{host: host, cfg: DefaultClientConfig(), pending: make(map[string]chan string)}
+	return &Client{host: host, cfg: DefaultClientConfig(), ext: NewCPExtState(), pending: make(map[string]chan string)}
 }
 func (c *Client) GetConfig() ClientConfig { c.mu.Lock(); defer c.mu.Unlock(); return c.cfg }
 func (c *Client) Status() map[string]any {
@@ -400,10 +411,18 @@ func (c *Client) readLoop(conn *websocket.Conn, stopCh chan struct{}) {
 				ch <- string(arr[2])
 			}
 		} else if mtype == 2 {
-			// CSMS->CP command (RemoteStartTransaction, Reset, etc.) -> Accept
+			// CSMS->CP command (ChangeConfiguration, GetConfiguration, UnlockConnector, ChangeAvailability, Reset, etc.)
 			var action string
 			_ = json.Unmarshal(arr[2], &action)
-			out, _ := json.Marshal([]any{3, uid, map[string]any{"status": "Accepted"}})
+			var payload map[string]any
+			if len(arr) >= 4 {
+				_ = json.Unmarshal(arr[3], &payload)
+			}
+			res := map[string]any{"status": "Accepted"}
+			if c.ext != nil {
+				res = c.ext.HandleCSMSCall(action, payload)
+			}
+			out, _ := json.Marshal([]any{3, uid, res})
 			c.writeMu.Lock()
 			_ = conn.WriteMessage(websocket.TextMessage, out)
 			c.writeMu.Unlock()
