@@ -28,6 +28,7 @@ type Server struct {
 	mu         sync.RWMutex
 	cfg        ServerConfig
 	stats      ServerStats
+	ext        *GEMExtensionStore
 	ln         net.Listener
 	listenAddr string
 	activeConn net.Conn
@@ -35,7 +36,9 @@ type Server struct {
 	wg         sync.WaitGroup
 }
 
-func NewServer(host core.Host) *Server { return &Server{host: host, cfg: DefaultServerConfig()} }
+func NewServer(host core.Host) *Server {
+	return &Server{host: host, cfg: DefaultServerConfig(), ext: NewGEMExtensionStore()}
+}
 
 func (s *Server) ApplyConfig(cfg ServerConfig) {
 	s.mu.Lock()
@@ -314,6 +317,11 @@ func (s *Server) handleData(stream, fn byte, body []byte) []byte {
 		}
 		return EncodeItem(B(0))
 	default:
+		if s.ext != nil {
+			if out, ok := s.ext.HandleExtendedSF(stream, fn, body); ok {
+				return out
+			}
+		}
 		return nil
 	}
 }
