@@ -25,6 +25,8 @@ type Server struct {
 	cfg        ServerConfig
 	stats      ServerStats
 	tcpLn      net.Listener
+	tlsLn      net.Listener
+	conns      map[net.Conn]bool
 	udpConn    *net.UDPConn
 	udpSess    map[string]bool
 	listenAddr string
@@ -33,7 +35,7 @@ type Server struct {
 }
 
 func NewServer(host core.Host) *Server {
-	s := &Server{host: host, cfg: DefaultServerConfig(), udpSess: make(map[string]bool)}
+	s := &Server{host: host, cfg: DefaultServerConfig(), conns: make(map[net.Conn]bool), udpSess: make(map[string]bool)}
 	return s
 }
 
@@ -63,7 +65,9 @@ func (s *Server) Start(cfg ServerConfig) error {
 		s.mu.Unlock()
 		return nil
 	}
-	s.stopCh = make(chan struct{})
+	if s.stopCh == nil {
+		s.stopCh = make(chan struct{})
+	}
 	s.udpSess = make(map[string]bool)
 	s.mu.Unlock()
 
@@ -103,17 +107,31 @@ func (s *Server) Start(cfg ServerConfig) error {
 func (s *Server) Stop() error {
 	s.mu.Lock()
 	ln := s.tcpLn
+	tln := s.tlsLn
 	uc := s.udpConn
 	ch := s.stopCh
 	s.tcpLn = nil
+	s.tlsLn = nil
 	s.udpConn = nil
+	s.stopCh = nil
 	s.listenAddr = ""
+	var cs []net.Conn
+	for c := range s.conns {
+		cs = append(cs, c)
+	}
+	s.conns = make(map[net.Conn]bool)
 	s.mu.Unlock()
 	if ch != nil {
 		close(ch)
 	}
 	if ln != nil {
 		_ = ln.Close()
+	}
+	if tln != nil {
+		_ = tln.Close()
+	}
+	for _, c := range cs {
+		_ = c.Close()
 	}
 	if uc != nil {
 		_ = uc.Close()
@@ -142,7 +160,18 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 
 func (s *Server) serveTCP(conn net.Conn) {
 	defer s.wg.Done()
-	defer conn.Close()
+	s.mu.Lock()
+	if s.conns == nil {
+		s.conns = make(map[net.Conn]bool)
+	}
+	s.conns[conn] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.conns, conn)
+		s.mu.Unlock()
+		_ = conn.Close()
+	}()
 	hasSess := false
 	peer := conn.RemoteAddr().String()
 	for {
@@ -244,6 +273,11 @@ func (s *Server) processFrame(f Frame, hasSess bool) (Frame, bool) {
 		}
 		respPDU := EncodeHARTPDU(HARTPDU{Delimiter: respDelim, Addr: hp.Addr, Command: hp.Command, Data: respData})
 		return Frame{Version: Version1, MsgType: MsgTypeResponse, MsgID: f.MsgID, Status: StatusOK, SeqNum: f.SeqNum, Payload: respPDU}, true
+	case MsgIDReadAuditLog:
+		s.mu.RLock()
+		sessions := s.stats.Sessions
+		s.mu.RUnlock()
+		return BuildAuditLogResponse(f.SeqNum, sessions), hasSess
 	default:
 		return Frame{Version: Version1, MsgType: MsgTypeNAK, MsgID: f.MsgID, Status: StatusUnsupportedMsgID, SeqNum: f.SeqNum}, hasSess
 	}
@@ -340,6 +374,9 @@ func (s *Server) execHARTCmd(cmd byte, req []byte) []byte {
 	case 48: // Read Additional Device Status
 		return append(hdr(0), c.AdditionalState, 0, 0, 0, 0, 0, 0, 0, 0)
 	default:
+		if out, ok := s.execExtendedCommandLocked(cmd, req); ok {
+			return out
+		}
 		return hdr(64) // Command not implemented
 	}
 }
