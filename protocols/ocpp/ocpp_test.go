@@ -41,4 +41,7 @@ func TestOCPPServerClientE2E(t *testing.T) {
 	if err != nil || !strings.Contains(res, "Accepted") {
 		t.Fatalf("StopTransaction failed: %s err=%v", res, err)
 	}
+	if fds := DescribeFields(`[2,"u1","BootNotification",{"chargePointVendor":"A"}]`); len(fds) < 4 {
+		t.Fatalf("expected 4 DescribeFields, got %+v", fds)
+	}
 }

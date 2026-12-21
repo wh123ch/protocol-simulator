@@ -283,7 +283,7 @@ func (s *Server) emitChargers() {
 }
 func (s *Server) log(dir core.Direction, peer, fc, sum string) {
 	if s.host != nil {
-		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum})
+		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, Fields: DescribeFields(sum)})
 	}
 }
 
