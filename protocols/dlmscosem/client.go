@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,9 @@ type Client struct {
 	cfg        ClientConfig
 	conn       net.Conn
 	associated bool
+	running    bool
+	stopCh     chan struct{}
+	wg         sync.WaitGroup
 	invokeSeq  atomic.Uint32
 }
 
@@ -55,6 +59,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	}
 	conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", cfg.Host, cfg.Port), time.Duration(cfg.TimeoutMs)*time.Millisecond)
 	if err != nil {
+		c.logFrame(core.DirSYS, fmt.Sprintf("%s:%d", cfg.Host, cfg.Port), "ERROR", fmt.Sprintf("连接 DLMS/COSEM 服务端 %s:%d 失败: %v", cfg.Host, cfg.Port, err), nil, true)
 		return err
 	}
 	c.mu.Lock()
@@ -62,36 +67,101 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.conn = conn
 	c.associated = false
 	c.mu.Unlock()
+	c.logSys("CONNECT", fmt.Sprintf("TCP 已连接到 DLMS/COSEM 服务端 %s:%d", cfg.Host, cfg.Port))
 
 	resp, err := c.exchange(BuildAARQ(cfg.Password, cfg.MaxPDUSize))
 	if err != nil {
 		_ = c.Stop()
+		c.logFrame(core.DirSYS, "", "ERROR", fmt.Sprintf("DLMS AARQ 握手失败: %v", err), nil, true)
 		return err
 	}
 	if !ParseAAREAccepted(resp) {
 		_ = c.Stop()
+		c.logFrame(core.DirSYS, "", "ERROR", "DLMS AARE 拒绝建立应用关联（请检查 LLS 密码）", nil, true)
 		return errors.New("DLMS AARE 拒绝建立应用关联（请检查 LLS 密码）")
 	}
 	c.mu.Lock()
 	c.associated = true
+	c.running = true
+	c.stopCh = make(chan struct{})
+	stopCh := c.stopCh
 	c.mu.Unlock()
+	c.wg.Add(1)
+	go c.reconnectLoop(stopCh)
 	c.logSys("ASSOC", fmt.Sprintf("已建立 DLMS/COSEM 关联 %s:%d (WPort %d→%d)", cfg.Host, cfg.Port, cfg.ClientWPort, cfg.ServerWPort))
 	return nil
+}
+
+func (c *Client) reconnectLoop(stopCh chan struct{}) {
+	defer c.wg.Done()
+	t := time.NewTicker(3 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-stopCh:
+			return
+		case <-t.C:
+			c.mu.RLock()
+			need := c.running && c.conn == nil
+			cfg := c.cfg
+			c.mu.RUnlock()
+			if !need {
+				continue
+			}
+			addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+			conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.TimeoutMs)*time.Millisecond)
+			if err != nil {
+				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 DLMS/COSEM %s 失败: %v", addr, err), nil, true)
+				continue
+			}
+			c.mu.Lock()
+			if !c.running {
+				_ = conn.Close()
+				c.mu.Unlock()
+				return
+			}
+			c.conn = conn
+			c.associated = false
+			c.mu.Unlock()
+			resp, err := c.exchange(BuildAARQ(cfg.Password, cfg.MaxPDUSize))
+			if err != nil || !ParseAAREAccepted(resp) {
+				c.mu.Lock()
+				if c.conn != nil {
+					_ = c.conn.Close()
+					c.conn = nil
+				}
+				c.mu.Unlock()
+				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 DLMS/COSEM %s AARQ 握手失败", addr), nil, true)
+				continue
+			}
+			c.mu.Lock()
+			c.associated = true
+			c.mu.Unlock()
+			c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接并建立 DLMS/COSEM 关联成功: %s", addr), nil, false)
+		}
+	}
 }
 
 func (c *Client) Stop() error {
 	c.mu.Lock()
 	conn := c.conn
 	assoc := c.associated
+	stop := c.stopCh
+	c.running = false
 	c.associated = false
 	c.conn = nil
+	c.stopCh = nil
 	c.mu.Unlock()
+	if stop != nil {
+		close(stop)
+	}
 	if conn != nil {
 		if assoc {
 			_, _ = conn.Write(EncodeWrapper(c.cfg.ClientWPort, c.cfg.ServerWPort, berTLV(TagRLRQ, berTLV(0x80, []byte{0x00}))))
 		}
 		_ = conn.Close()
 	}
+	c.wg.Wait()
 	c.logSys("STOP", "DLMS/COSEM 客户端已断开")
 	return nil
 }

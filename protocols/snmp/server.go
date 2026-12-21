@@ -33,6 +33,7 @@ type Server struct {
 	running    bool
 	conn       *net.UDPConn
 	tcpLn      net.Listener
+	tcpConns   map[net.Conn]bool
 	listenAddr string
 	tcpAddr    string
 	startedAt  time.Time
@@ -60,6 +61,7 @@ func NewServer(host core.Host) *Server {
 		oids:      make(map[string]*MIBObject),
 		users:     make(map[string]*USMUser),
 		views:     make(map[string]*VACMView),
+		tcpConns:  make(map[net.Conn]bool),
 	}
 	s.loadStateLocked(s.cfg)
 	return s
@@ -217,12 +219,20 @@ func (s *Server) Stop() error {
 	s.running = false
 	conn, tl := s.conn, s.tcpLn
 	s.conn, s.tcpLn = nil, nil
+	active := make([]net.Conn, 0, len(s.tcpConns))
+	for c := range s.tcpConns {
+		active = append(active, c)
+	}
+	s.tcpConns = make(map[net.Conn]bool)
 	s.mu.Unlock()
 	if conn != nil {
 		_ = conn.Close()
 	}
 	if tl != nil {
 		_ = tl.Close()
+	}
+	for _, c := range active {
+		_ = c.Close()
 	}
 	s.wg.Wait()
 	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "SNMP Agent 已停止"})
@@ -265,7 +275,21 @@ func (s *Server) serveTCP(ln net.Listener) {
 		s.wg.Add(1)
 		go func(conn net.Conn) {
 			defer s.wg.Done()
-			defer func() { _ = conn.Close() }()
+			peer := conn.RemoteAddr().String()
+			s.mu.Lock()
+			if s.tcpConns == nil {
+				s.tcpConns = make(map[net.Conn]bool)
+			}
+			s.tcpConns[conn] = true
+			s.mu.Unlock()
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "CONNECT", Summary: fmt.Sprintf("SNMP/TCP 客户端已连接: %s", peer)})
+			defer func() {
+				_ = conn.Close()
+				s.mu.Lock()
+				delete(s.tcpConns, conn)
+				s.mu.Unlock()
+				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "DISCONNECT", Summary: fmt.Sprintf("SNMP/TCP 客户端已断开: %s", peer)})
+			}()
 			for {
 				raw, err := readBERPacket(conn)
 				if err != nil {

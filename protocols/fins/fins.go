@@ -142,16 +142,18 @@ type Server struct {
 	routes      map[byte]byte
 	clockOffset time.Duration
 	nextNode    byte
-	ln         net.Listener
-	uconn      *net.UDPConn
-	listenAddr string
-	stopCh     chan struct{}
-	wg         sync.WaitGroup
+	ln          net.Listener
+	conns       map[net.Conn]bool
+	uconn       *net.UDPConn
+	listenAddr  string
+	stopCh      chan struct{}
+	wg          sync.WaitGroup
 }
 
 func NewServer(host core.Host) *Server {
 	s := &Server{
 		host: host, cfg: DefaultServerConfig(), nextNode: 1,
+		conns: make(map[net.Conn]bool),
 		mem: map[byte][]uint16{
 			AreaDMWord:  make([]uint16, 1024),
 			AreaCIOWord: make([]uint16, 256),
@@ -257,13 +259,22 @@ func (s *Server) Stop() error {
 	ch := s.stopCh
 	s.ln = nil
 	s.uconn = nil
+	s.stopCh = nil
 	s.listenAddr = ""
+	active := make([]net.Conn, 0, len(s.conns))
+	for c := range s.conns {
+		active = append(active, c)
+	}
+	s.conns = make(map[net.Conn]bool)
 	s.mu.Unlock()
 	if ch != nil {
 		close(ch)
 	}
 	if ln != nil {
 		_ = ln.Close()
+	}
+	for _, c := range active {
+		_ = c.Close()
 	}
 	if uc != nil {
 		_ = uc.Close()
@@ -292,8 +303,21 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 
 func (s *Server) serveTCP(c net.Conn) {
 	defer s.wg.Done()
-	defer c.Close()
 	peer := c.RemoteAddr().String()
+	s.mu.Lock()
+	if s.conns == nil {
+		s.conns = make(map[net.Conn]bool)
+	}
+	s.conns[c] = true
+	s.mu.Unlock()
+	s.log(core.DirSYS, peer, "CONNECT", fmt.Sprintf("FINS/TCP 客户端已连接: %s", peer))
+	defer func() {
+		_ = c.Close()
+		s.mu.Lock()
+		delete(s.conns, c)
+		s.mu.Unlock()
+		s.log(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf("FINS/TCP 客户端已断开: %s", peer))
+	}()
 	for {
 		cmd, _, body, err := readTCPFrame(c)
 		if err != nil {
@@ -301,6 +325,7 @@ func (s *Server) serveTCP(c net.Conn) {
 		}
 		switch cmd {
 		case TCPCmdNodeReq:
+			s.logRaw(core.DirRX, peer, "NODE_REQ", fmt.Sprintf("节点地址请求 bodyLen=%d", len(body)), body)
 			s.mu.Lock()
 			reqNode := byte(0)
 			if len(body) >= 4 {
@@ -319,10 +344,11 @@ func (s *Server) serveTCP(c net.Conn) {
 			res[3] = reqNode
 			res[7] = srvNode
 			_ = writeTCPFrame(c, TCPCmdNodeRes, 0, res[:])
-			s.log(core.DirTX, peer, "HANDSHAKE", fmt.Sprintf("分配 ClientNode=%d ServerNode=%d", reqNode, srvNode))
+			s.logRaw(core.DirTX, peer, "NODE_RES", fmt.Sprintf("分配 ClientNode=%d ServerNode=%d", reqNode, srvNode), res[:])
 		case TCPCmdFrame:
 			resp := s.handleFINS(peer, body)
 			_ = writeTCPFrame(c, TCPCmdFrame, 0, resp)
+			s.logRaw(core.DirTX, peer, "FINS_RSP", fmt.Sprintf("FINS 响应 (%d B)", len(resp)), resp)
 		}
 	}
 }
@@ -340,8 +366,10 @@ func (s *Server) udpLoop(uc *net.UDPConn, stopCh chan struct{}) {
 				continue
 			}
 		}
-		resp := s.handleFINS(remote.String(), buf[:n])
+		peer := remote.String()
+		resp := s.handleFINS(peer, buf[:n])
 		_, _ = uc.WriteToUDP(resp, remote)
+		s.logRaw(core.DirTX, peer, "FINS_RSP", fmt.Sprintf("FINS UDP 响应 (%d B)", len(resp)), resp)
 	}
 }
 
@@ -423,9 +451,23 @@ func (s *Server) handleFINS(peer string, raw []byte) []byte {
 	}
 }
 
+func (s *Server) logRaw(dir core.Direction, peer, fc, sum string, raw []byte) {
+	if s.host == nil {
+		return
+	}
+	hx := strings.ToUpper(hex.EncodeToString(raw))
+	s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, RawHex: hx, Fields: DescribeFields(hx)})
+}
+
 func (s *Server) log(dir core.Direction, peer, fc, sum string) {
 	if s.host != nil {
-		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, Fields: DescribeFields(sum)})
+		hx := ""
+		var fds []core.FieldDetail
+		if dir == core.DirRX || dir == core.DirTX {
+			hx = sum
+			fds = DescribeFields(sum)
+		}
+		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, RawHex: hx, Fields: fds})
 	}
 }
 
@@ -440,6 +482,9 @@ type Client struct {
 	uaddr      *net.UDPAddr
 	clientNode byte
 	serverNode byte
+	running    bool
+	stopCh     chan struct{}
+	wg         sync.WaitGroup
 	sid        atomic.Uint32
 }
 
@@ -468,10 +513,12 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.Transport == "udp" {
 		ua, err := net.ResolveUDPAddr("udp", addr)
 		if err != nil {
+			c.logErr("ERROR", fmt.Sprintf("解析 FINS UDP 地址 %s 失败: %v", addr, err))
 			return err
 		}
 		uc, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
 		if err != nil {
+			c.logErr("ERROR", fmt.Sprintf("绑定 FINS UDP 端口失败: %v", err))
 			return err
 		}
 		c.mu.Lock()
@@ -483,43 +530,112 @@ func (c *Client) Start(cfg ClientConfig) error {
 		}
 		c.serverNode = cfg.ServerNode
 		c.mu.Unlock()
+		c.log(core.DirSYS, addr, "START", fmt.Sprintf("FINS/UDP 客户端已就绪 → %s", addr))
 		return nil
 	}
 	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
 	if err != nil {
+		c.logErr("ERROR", fmt.Sprintf("连接 FINS/TCP 服务端 %s 失败: %v", addr, err))
 		return err
 	}
 	var req [4]byte
 	req[3] = cfg.ClientNode
 	if err := writeTCPFrame(conn, TCPCmdNodeReq, 0, req[:]); err != nil {
 		_ = conn.Close()
+		c.logErr("ERROR", fmt.Sprintf("发送 FINS 节点握手失败: %v", err))
 		return err
 	}
+	c.logRaw(core.DirTX, addr, "NODE_REQ", "节点地址请求", req[:])
 	cmd, ec, body, err := readTCPFrame(conn)
 	if err != nil || cmd != TCPCmdNodeRes || ec != 0 || len(body) < 8 {
 		_ = conn.Close()
-		return fmt.Errorf("FINS/TCP 节点握手失败: cmd=%d err=0x%X %v", cmd, ec, err)
+		errMsg := fmt.Errorf("FINS/TCP 节点握手失败: cmd=%d err=0x%X %v", cmd, ec, err)
+		c.logErr("ERROR", errMsg.Error())
+		return errMsg
 	}
+	c.logRaw(core.DirRX, addr, "NODE_RES", fmt.Sprintf("ClientNode=%d ServerNode=%d", body[3], body[7]), body)
 	c.mu.Lock()
 	c.tcp = conn
 	c.clientNode = body[3]
 	c.serverNode = body[7]
+	c.running = true
+	c.stopCh = make(chan struct{})
+	stopCh := c.stopCh
 	c.mu.Unlock()
-	c.log(core.DirSYS, addr, "HANDSHAKE", fmt.Sprintf("ClientNode=%d ServerNode=%d", body[3], body[7]))
+	c.wg.Add(1)
+	go c.reconnectLoop(stopCh)
+	c.log(core.DirSYS, addr, "CONNECT", fmt.Sprintf("已连接到 FINS/TCP 服务端 %s (ClientNode=%d ServerNode=%d)", addr, body[3], body[7]))
 	return nil
+}
+
+func (c *Client) reconnectLoop(stopCh chan struct{}) {
+	defer c.wg.Done()
+	t := time.NewTicker(3 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-stopCh:
+			return
+		case <-t.C:
+			c.mu.Lock()
+			need := c.running && c.tcp == nil && c.cfg.Transport == "tcp"
+			cfg := c.cfg
+			c.mu.Unlock()
+			if !need {
+				continue
+			}
+			addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+			conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+			if err != nil {
+				c.logErr("RECONNECT", fmt.Sprintf("重连 FINS/TCP %s 失败: %v", addr, err))
+				continue
+			}
+			var req [4]byte
+			req[3] = cfg.ClientNode
+			if err := writeTCPFrame(conn, TCPCmdNodeReq, 0, req[:]); err != nil {
+				_ = conn.Close()
+				c.logErr("RECONNECT", fmt.Sprintf("重连 FINS/TCP %s 握手失败: %v", addr, err))
+				continue
+			}
+			cmd, ec, body, err := readTCPFrame(conn)
+			if err != nil || cmd != TCPCmdNodeRes || ec != 0 || len(body) < 8 {
+				_ = conn.Close()
+				c.logErr("RECONNECT", fmt.Sprintf("重连 FINS/TCP %s 握手应答异常", addr))
+				continue
+			}
+			c.mu.Lock()
+			if !c.running {
+				_ = conn.Close()
+				c.mu.Unlock()
+				return
+			}
+			c.tcp = conn
+			c.clientNode = body[3]
+			c.serverNode = body[7]
+			c.mu.Unlock()
+			c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 FINS/TCP 成功: %s (ClientNode=%d ServerNode=%d)", addr, body[3], body[7]))
+		}
+	}
 }
 
 func (c *Client) Stop() error {
 	c.mu.Lock()
 	t, u := c.tcp, c.udp
-	c.tcp, c.udp = nil, nil
+	stop := c.stopCh
+	c.running = false
+	c.tcp, c.udp, c.stopCh = nil, nil, nil
 	c.mu.Unlock()
+	if stop != nil {
+		close(stop)
+	}
 	if t != nil {
 		_ = t.Close()
 	}
 	if u != nil {
 		_ = u.Close()
 	}
+	c.wg.Wait()
+	c.log(core.DirSYS, "", "STOP", "FINS 客户端已断开并停止")
 	return nil
 }
 
@@ -529,32 +645,45 @@ func (c *Client) exchange(mrc, src byte, payload []byte) ([]byte, error) {
 	sid := byte(c.sid.Add(1) & 0xFF)
 	fins := []byte{0x80, 0x00, 0x02, 0x00, c.serverNode, 0x00, 0x00, c.clientNode, 0x00, sid, mrc, src}
 	fins = append(fins, payload...)
+	peer := net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))
+	fc := fmt.Sprintf("%02X%02X", mrc, src)
 
 	var resp []byte
 	if c.udp != nil {
 		_ = c.udp.SetDeadline(time.Now().Add(2 * time.Second))
 		if _, err := c.udp.WriteToUDP(fins, c.uaddr); err != nil {
+			c.logErr("ERROR", fmt.Sprintf("FINS/UDP 发送失败: %v", err))
 			return nil, err
 		}
+		c.logRaw(core.DirTX, peer, fc, fmt.Sprintf("FINS UDP %s (%d B)", fc, len(fins)), fins)
 		buf := make([]byte, 2048)
 		n, _, err := c.udp.ReadFromUDP(buf)
 		if err != nil {
+			c.logErr("ERROR", fmt.Sprintf("FINS/UDP 接收失败: %v", err))
 			return nil, err
 		}
 		resp = buf[:n]
 	} else if c.tcp != nil {
 		_ = c.tcp.SetDeadline(time.Now().Add(2 * time.Second))
 		if err := writeTCPFrame(c.tcp, TCPCmdFrame, 0, fins); err != nil {
+			_ = c.tcp.Close()
+			c.tcp = nil
+			c.logErr("DISCONNECT", fmt.Sprintf("与 FINS/TCP 服务端 %s 的连接已断开: %v", peer, err))
 			return nil, err
 		}
+		c.logRaw(core.DirTX, peer, fc, fmt.Sprintf("FINS TCP %s (%d B)", fc, len(fins)), fins)
 		_, _, body, err := readTCPFrame(c.tcp)
 		if err != nil {
+			_ = c.tcp.Close()
+			c.tcp = nil
+			c.logErr("DISCONNECT", fmt.Sprintf("与 FINS/TCP 服务端 %s 的连接已断开: %v", peer, err))
 			return nil, err
 		}
 		resp = body
 	} else {
 		return nil, errors.New("FINS 客户端未连接")
 	}
+	c.logRaw(core.DirRX, peer, fc, fmt.Sprintf("FINS 响应 %s (%d B)", fc, len(resp)), resp)
 	if len(resp) < 14 {
 		return nil, errors.New("FINS 应答过短")
 	}
@@ -593,6 +722,20 @@ func (c *Client) ReadControllerModel() (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(data)), nil
+}
+
+func (c *Client) logRaw(dir core.Direction, peer, fc, sum string, raw []byte) {
+	if c.host == nil {
+		return
+	}
+	hx := strings.ToUpper(hex.EncodeToString(raw))
+	c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, RawHex: hx, Fields: DescribeFields(hx)})
+}
+
+func (c *Client) logErr(fc, sum string) {
+	if c.host != nil {
+		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, FC: fc, Summary: sum, IsError: true})
+	}
 }
 
 func (c *Client) log(dir core.Direction, peer, fc, sum string) {

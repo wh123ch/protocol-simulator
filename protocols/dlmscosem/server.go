@@ -30,6 +30,7 @@ type Server struct {
 	objOrder   []string
 	stats      ServerStats
 	activeCnt  uint64
+	conns      map[net.Conn]bool
 	ln         net.Listener
 	listenAddr string
 	stopCh     chan struct{}
@@ -37,7 +38,7 @@ type Server struct {
 }
 
 func NewServer(host core.Host) *Server {
-	s := &Server{host: host, objects: make(map[string]*COSEMObject)}
+	s := &Server{host: host, objects: make(map[string]*COSEMObject), conns: make(map[net.Conn]bool)}
 	s.ApplyConfig(DefaultServerConfig())
 	return s
 }
@@ -145,13 +146,22 @@ func (s *Server) Stop() error {
 	ln := s.ln
 	ch := s.stopCh
 	s.ln = nil
+	s.stopCh = nil
 	s.listenAddr = ""
+	active := make([]net.Conn, 0, len(s.conns))
+	for c := range s.conns {
+		active = append(active, c)
+	}
+	s.conns = make(map[net.Conn]bool)
 	s.mu.Unlock()
 	if ch != nil {
 		close(ch)
 	}
 	if ln != nil {
 		_ = ln.Close()
+	}
+	for _, c := range active {
+		_ = c.Close()
 	}
 	s.wg.Wait()
 	s.logSys("STOP", "DLMS/COSEM 服务端已停止")
@@ -177,17 +187,26 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 
 func (s *Server) serveConn(conn net.Conn) {
 	defer s.wg.Done()
-	defer conn.Close()
+	peer := conn.RemoteAddr().String()
 	s.mu.Lock()
+	if s.conns == nil {
+		s.conns = make(map[net.Conn]bool)
+	}
+	s.conns[conn] = true
 	s.activeCnt++
 	s.mu.Unlock()
+	s.logFrame(core.DirSYS, peer, "CONNECT", fmt.Sprintf("DLMS/COSEM 客户端已连接: %s", peer), nil, false)
 	defer func() {
+		_ = conn.Close()
 		s.mu.Lock()
-		s.activeCnt--
+		delete(s.conns, conn)
+		if s.activeCnt > 0 {
+			s.activeCnt--
+		}
 		s.mu.Unlock()
+		s.logFrame(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf("DLMS/COSEM 客户端已断开: %s", peer), nil, false)
 	}()
 	associated := false
-	peer := conn.RemoteAddr().String()
 	for {
 		wf, err := ReadWrapper(conn)
 		if err != nil {

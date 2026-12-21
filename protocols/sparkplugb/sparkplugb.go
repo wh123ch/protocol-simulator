@@ -1,6 +1,7 @@
 package sparkplugb
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -283,11 +284,14 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 
 func (s *Server) serveClient(bc *brokerClient) {
 	defer s.wg.Done()
+	peer := bc.conn.RemoteAddr().String()
+	s.log(core.DirSYS, peer, "CONNECT", fmt.Sprintf("Sparkplug B 客户端已连接: %s", peer))
 	defer func() {
 		s.mu.Lock()
 		delete(s.clients, bc)
 		s.mu.Unlock()
 		_ = bc.conn.Close()
+		s.log(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf("Sparkplug B 客户端已断开: %s", peer))
 	}()
 	for {
 		hdr, body, err := readMQTTPacket(bc.conn)
@@ -297,10 +301,14 @@ func (s *Server) serveClient(bc *brokerClient) {
 		ptype := hdr & 0xF0
 		switch ptype {
 		case mqttCONNECT:
+			s.logRaw(core.DirRX, peer, "CONNECT", "MQTT CONNECT", body)
+			ack := []byte{mqttCONNACK, 0x02, 0x00, 0x00}
 			bc.mu.Lock()
-			_, _ = bc.conn.Write([]byte{mqttCONNACK, 0x02, 0x00, 0x00})
+			_, _ = bc.conn.Write(ack)
 			bc.mu.Unlock()
+			s.logRaw(core.DirTX, peer, "CONNACK", "MQTT CONNACK rc=0", ack)
 		case 0x80: // SUBSCRIBE
+			s.logRaw(core.DirRX, peer, "SUBSCRIBE", fmt.Sprintf("MQTT SUBSCRIBE (%d B)", len(body)), body)
 			if len(body) >= 4 {
 				pid := body[:2]
 				pos := 2
@@ -318,16 +326,18 @@ func (s *Server) serveClient(bc *brokerClient) {
 					bc.mu.Unlock()
 					codes = append(codes, 0x00)
 				}
+				suback := encodeMQTTPacket(mqttSUBACK, append(pid, codes...))
 				bc.mu.Lock()
-				_, _ = bc.conn.Write(encodeMQTTPacket(mqttSUBACK, append(pid, codes...)))
+				_, _ = bc.conn.Write(suback)
 				bc.mu.Unlock()
+				s.logRaw(core.DirTX, peer, "SUBACK", fmt.Sprintf("MQTT SUBACK (%d topics)", len(codes)), suback)
 				// Auto-publish NBIRTH/DBIRTH when a host subscribes to spBv1.0
 				go s.PublishBirth()
 			}
 		case mqttPUBLISH:
 			qos := (hdr >> 1) & 0x03
 			if topic, payload, perr := parsePublish(body, qos); perr == nil {
-				s.log(core.DirRX, topic, "PUBLISH", fmt.Sprintf("收到 %s (%d B)", topic, len(payload)))
+				s.logRaw(core.DirRX, topic, "PUBLISH", fmt.Sprintf("收到 %s (%d B)", topic, len(payload)), payload)
 				if strings.Contains(topic, "/NCMD/") {
 					if pl, derr := DecodePayload(payload); derr == nil {
 						for _, m := range pl.Metrics {
@@ -356,12 +366,26 @@ func (s *Server) serveClient(bc *brokerClient) {
 				}
 			}
 		case mqttPINGREQ:
+			s.logRaw(core.DirRX, peer, "PINGREQ", "MQTT PINGREQ", nil)
+			pr := []byte{mqttPINGRESP, 0x00}
 			bc.mu.Lock()
-			_, _ = bc.conn.Write([]byte{mqttPINGRESP, 0x00})
+			_, _ = bc.conn.Write(pr)
 			bc.mu.Unlock()
+			s.logRaw(core.DirTX, peer, "PINGRESP", "MQTT PINGRESP", pr)
 		case mqttDISCONNECT:
+			s.logRaw(core.DirRX, peer, "DISCONNECT", "MQTT DISCONNECT", nil)
 			return
 		}
+	}
+}
+
+func (s *Server) logRaw(dir core.Direction, peer, fc, sum string, raw []byte) {
+	if s.host != nil {
+		hx := ""
+		if len(raw) > 0 {
+			hx = strings.ToUpper(hex.EncodeToString(raw))
+		}
+		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, RawHex: hx, Fields: DescribeFields(peer, raw)})
 	}
 }
 
@@ -407,6 +431,43 @@ func (c *Client) ListMessages() []ReceivedMsg {
 	return out
 }
 
+func (c *Client) dialSPB(cfg ClientConfig) (net.Conn, error) {
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	var body []byte
+	body = putMQTTString(body, "MQTT")
+	body = append(body, 0x04, 0x06, 0x00, 60)
+	body = putMQTTString(body, cfg.ClientID)
+	body = putMQTTString(body, "spBv1.0/STATE/"+cfg.HostAppID)
+	body = putMQTTBytes(body, []byte(`{"online":false}`))
+	connPkt := encodeMQTTPacket(mqttCONNECT, body)
+	if _, err = conn.Write(connPkt); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	c.logRaw(core.DirTX, addr, "CONNECT", "MQTT CONNECT (with STATE Will)", connPkt)
+	hdr, ackBody, err := readMQTTPacket(conn)
+	if err != nil || hdr != mqttCONNACK {
+		_ = conn.Close()
+		return nil, errors.New("MQTT CONNACK 失败")
+	}
+	c.logRaw(core.DirRX, addr, "CONNACK", "MQTT CONNACK rc=0", append([]byte{hdr}, ackBody...))
+	stateTopic := "spBv1.0/STATE/" + cfg.HostAppID
+	_, _ = conn.Write(buildPublish(stateTopic, []byte(`{"online":true}`), true))
+	c.logRaw(core.DirTX, stateTopic, "PUBLISH", "STATE online", []byte(`{"online":true}`))
+	subBody := []byte{0x00, 0x01}
+	subFilter := fmt.Sprintf("spBv1.0/%s/#", cfg.GroupID)
+	subBody = putMQTTString(subBody, subFilter)
+	subBody = append(subBody, 0x00)
+	subPkt := encodeMQTTPacket(mqttSUBSCRIBE, subBody)
+	_, _ = conn.Write(subPkt)
+	c.logRaw(core.DirTX, subFilter, "SUBSCRIBE", "订阅 "+subFilter, subPkt)
+	return conn, nil
+}
+
 func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.Host == "" {
 		cfg.Host = "127.0.0.1"
@@ -420,46 +481,67 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.HostAppID == "" {
 		cfg.HostAppID = "ProtoSim-HostApp"
 	}
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), 3*time.Second)
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	conn, err := c.dialSPB(cfg)
 	if err != nil {
+		if c.host != nil {
+			c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 Sparkplug B 服务端 %s 失败: %v", addr, err), IsError: true})
+		}
 		return err
 	}
-	// MQTT 3.1.1 CONNECT with clean session + Will for STATE offline
-	var body []byte
-	body = putMQTTString(body, "MQTT")
-	body = append(body, 0x04, 0x06, 0x00, 60) // clean session + will flag
-	body = putMQTTString(body, cfg.ClientID)
-	body = putMQTTString(body, "spBv1.0/STATE/"+cfg.HostAppID)
-	body = putMQTTBytes(body, []byte(`{"online":false}`))
-	_, err = conn.Write(encodeMQTTPacket(mqttCONNECT, body))
-	if err != nil {
-		_ = conn.Close()
-		return err
-	}
-	if hdr, _, err := readMQTTPacket(conn); err != nil || hdr != mqttCONNACK {
-		_ = conn.Close()
-		return errors.New("MQTT CONNACK 失败")
-	}
-
 	c.mu.Lock()
 	c.cfg = cfg
 	c.conn = conn
 	c.connected = true
 	c.stopCh = make(chan struct{})
+	stopCh := c.stopCh
 	c.mu.Unlock()
-
-	// Publish Host Application STATE online
-	_, _ = conn.Write(buildPublish("spBv1.0/STATE/"+cfg.HostAppID, []byte(`{"online":true}`), true))
-	// Subscribe spBv1.0/<group>/#
-	subBody := []byte{0x00, 0x01}
-	subBody = putMQTTString(subBody, fmt.Sprintf("spBv1.0/%s/#", cfg.GroupID))
-	subBody = append(subBody, 0x00)
-	_, _ = conn.Write(encodeMQTTPacket(mqttSUBSCRIBE, subBody))
-
 	c.wg.Add(1)
-	go c.readLoop(conn, c.stopCh)
-	c.log(core.DirSYS, "", "CONNECT", fmt.Sprintf("已订阅 spBv1.0/%s/#", cfg.GroupID))
+	go c.connLoop(conn, stopCh)
+	c.log(core.DirSYS, addr, "CONNECT", fmt.Sprintf("已连接并订阅 spBv1.0/%s/#", cfg.GroupID))
 	return nil
+}
+
+func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
+	defer c.wg.Done()
+	conn := initial
+	for {
+		c.readLoop(conn, stopCh)
+		_ = conn.Close()
+		select {
+		case <-stopCh:
+			return
+		default:
+		}
+		c.mu.Lock()
+		c.conn = nil
+		c.connected = false
+		cfg := c.cfg
+		c.mu.Unlock()
+		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+		c.log(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf("与 Sparkplug B 服务端 %s 连接已断开，准备重连", addr))
+		for {
+			t := time.NewTimer(3 * time.Second)
+			select {
+			case <-stopCh:
+				t.Stop()
+				return
+			case <-t.C:
+			}
+			next, err := c.dialSPB(cfg)
+			if err != nil {
+				c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 Sparkplug B %s 失败: %v", addr, err))
+				continue
+			}
+			conn = next
+			c.mu.Lock()
+			c.conn = conn
+			c.connected = true
+			c.mu.Unlock()
+			c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 Sparkplug B 服务端成功: %s", addr))
+			break
+		}
+	}
 }
 
 func (c *Client) Stop() error {
@@ -482,20 +564,10 @@ func (c *Client) Stop() error {
 }
 
 func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
-	defer c.wg.Done()
 	for {
 		hdr, body, err := readMQTTPacket(conn)
 		if err != nil {
-			select {
-			case <-stopCh:
-				return
-			default:
-				c.mu.Lock()
-				c.connected = false
-				c.mu.Unlock()
-				c.log(core.DirSYS, "", "DISCONNECT", fmt.Sprintf("连接已断开: %v", err))
-				return
-			}
+			return
 		}
 		if hdr&0xF0 == mqttPUBLISH {
 			qos := (hdr >> 1) & 0x03
@@ -516,11 +588,15 @@ func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
 					c.messages = c.messages[:100]
 				}
 				c.mu.Unlock()
-				c.log(core.DirRX, topic, mt, fmt.Sprintf("%s seq=%d metrics=%d", topic, rec.Seq, len(rec.Metrics)))
+				c.logRaw(core.DirRX, topic, mt, fmt.Sprintf("%s seq=%d metrics=%d", topic, rec.Seq, len(rec.Metrics)), payload)
 				if c.host != nil {
 					c.host.Emit("spb:messages", c.ListMessages())
 				}
 			}
+		} else if hdr&0xF0 == mqttSUBACK {
+			c.logRaw(core.DirRX, conn.RemoteAddr().String(), "SUBACK", "MQTT SUBACK", body)
+		} else if hdr&0xF0 == mqttPINGRESP {
+			c.logRaw(core.DirRX, conn.RemoteAddr().String(), "PINGRESP", "MQTT PINGRESP", nil)
 		}
 	}
 }
@@ -543,8 +619,18 @@ func (c *Client) publish(topic string, payload []byte) error {
 		return errors.New("Sparkplug B 客户端未连接")
 	}
 	_, err := conn.Write(buildPublish(topic, payload, false))
-	c.log(core.DirTX, topic, "CMD", fmt.Sprintf("发送 %s (%d B)", topic, len(payload)))
+	c.logRaw(core.DirTX, topic, "CMD", fmt.Sprintf("发送 %s (%d B)", topic, len(payload)), payload)
 	return err
+}
+
+func (c *Client) logRaw(dir core.Direction, peer, fc, sum string, raw []byte) {
+	if c.host != nil {
+		hx := ""
+		if len(raw) > 0 {
+			hx = strings.ToUpper(hex.EncodeToString(raw))
+		}
+		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, RawHex: hx, Fields: DescribeFields(peer, raw)})
+	}
 }
 
 func (c *Client) log(dir core.Direction, peer, fc, sum string) {

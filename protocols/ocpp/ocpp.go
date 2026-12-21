@@ -76,6 +76,7 @@ type Server struct {
 	ln         net.Listener
 	listenAddr string
 	conns      map[string]*websocket.Conn
+	allConns   map[*websocket.Conn]bool
 	writeMu    sync.Mutex
 	chargers   map[string]*ChargerState
 	txSeq      atomic.Int64
@@ -83,7 +84,7 @@ type Server struct {
 }
 
 func NewServer(host core.Host) *Server {
-	return &Server{host: host, cfg: DefaultServerConfig(), conns: make(map[string]*websocket.Conn), chargers: make(map[string]*ChargerState)}
+	return &Server{host: host, cfg: DefaultServerConfig(), conns: make(map[string]*websocket.Conn), allConns: make(map[*websocket.Conn]bool), chargers: make(map[string]*ChargerState)}
 }
 func (s *Server) ApplyConfig(cfg ServerConfig) {
 	s.mu.Lock()
@@ -146,6 +147,10 @@ func (s *Server) Stop() error {
 		_ = c.Close()
 		delete(s.conns, k)
 	}
+	for c := range s.allConns {
+		_ = c.Close()
+		delete(s.allConns, c)
+	}
 	s.mu.Unlock()
 	if srv != nil {
 		_ = srv.Close()
@@ -185,17 +190,26 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 	s.mu.Lock()
+	if s.allConns == nil {
+		s.allConns = make(map[*websocket.Conn]bool)
+	}
+	s.allConns[conn] = true
 	s.conns[cpID] = conn
 	s.chargers[cpID] = &ChargerState{ID: cpID, Status: "Connected", LastSeen: time.Now().Format("15:04:05")}
 	s.mu.Unlock()
+	s.log(core.DirSYS, cpID, "CONNECT", fmt.Sprintf("OCPP 充电桩已连接: %s (%s)", cpID, conn.RemoteAddr().String()))
 	s.emitChargers()
 	defer func() {
 		s.mu.Lock()
-		delete(s.conns, cpID)
+		delete(s.allConns, conn)
+		if s.conns[cpID] == conn {
+			delete(s.conns, cpID)
+		}
 		if st, ok := s.chargers[cpID]; ok {
 			st.Status = "Disconnected"
 		}
 		s.mu.Unlock()
+		s.log(core.DirSYS, cpID, "DISCONNECT", fmt.Sprintf("OCPP 充电桩已断开: %s", cpID))
 		s.emitChargers()
 	}()
 
@@ -338,6 +352,9 @@ func (c *Client) Start(cfg ClientConfig) error {
 	d := websocket.Dialer{Subprotocols: []string{"ocpp1.6"}, HandshakeTimeout: 3 * time.Second}
 	conn, _, err := d.Dial(url, nil)
 	if err != nil {
+		if c.host != nil {
+			c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, Peer: url, FC: "ERROR", Summary: fmt.Sprintf("连接 OCPP CSMS %s 失败: %v", url, err), IsError: true})
+		}
 		return err
 	}
 	c.mu.Lock()
@@ -346,11 +363,53 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.connected = true
 	c.pending = make(map[string]chan string)
 	c.stopCh = make(chan struct{})
+	stopCh := c.stopCh
 	c.mu.Unlock()
 	c.wg.Add(1)
-	go c.readLoop(conn, c.stopCh)
+	go c.connLoop(conn, url, stopCh)
 	c.log(core.DirSYS, url, "CONNECT", "OCPP 1.6J WebSocket 已连接")
 	return nil
+}
+
+func (c *Client) connLoop(initial *websocket.Conn, url string, stopCh chan struct{}) {
+	defer c.wg.Done()
+	conn := initial
+	for {
+		c.readLoopOnce(conn, stopCh)
+		_ = conn.Close()
+		select {
+		case <-stopCh:
+			return
+		default:
+		}
+		c.mu.Lock()
+		c.conn = nil
+		c.connected = false
+		c.mu.Unlock()
+		c.log(core.DirSYS, url, "DISCONNECT", "OCPP CSMS 连接已断开，准备重连")
+		for {
+			t := time.NewTimer(3 * time.Second)
+			select {
+			case <-stopCh:
+				t.Stop()
+				return
+			case <-t.C:
+			}
+			d := websocket.Dialer{Subprotocols: []string{"ocpp1.6"}, HandshakeTimeout: 3 * time.Second}
+			next, _, err := d.Dial(url, nil)
+			if err != nil {
+				c.log(core.DirSYS, url, "RECONNECT", fmt.Sprintf("重连 OCPP CSMS %s 失败: %v", url, err))
+				continue
+			}
+			conn = next
+			c.mu.Lock()
+			c.conn = conn
+			c.connected = true
+			c.mu.Unlock()
+			c.log(core.DirSYS, url, "RECONNECT", "重新连接 OCPP CSMS 成功: "+url)
+			break
+		}
+	}
 }
 
 func (c *Client) Stop() error {
@@ -377,6 +436,10 @@ func (c *Client) Stop() error {
 
 func (c *Client) readLoop(conn *websocket.Conn, stopCh chan struct{}) {
 	defer c.wg.Done()
+	c.readLoopOnce(conn, stopCh)
+}
+
+func (c *Client) readLoopOnce(conn *websocket.Conn, stopCh chan struct{}) {
 	for {
 		_, msg, err := conn.ReadMessage()
 		if err != nil {
@@ -387,7 +450,6 @@ func (c *Client) readLoop(conn *websocket.Conn, stopCh chan struct{}) {
 				c.mu.Lock()
 				c.connected = false
 				c.mu.Unlock()
-				c.log(core.DirSYS, "", "DISCONNECT", fmt.Sprintf("CSMS 连接断开: %v", err))
 				return
 			}
 		}
@@ -479,7 +541,7 @@ func (c *Client) Call(action string, payload map[string]any) (string, error) {
 
 func (c *Client) log(dir core.Direction, peer, fc, sum string) {
 	if c.host != nil {
-		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum})
+		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, Fields: DescribeFields(sum)})
 	}
 }
 

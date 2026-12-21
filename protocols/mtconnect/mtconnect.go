@@ -229,6 +229,7 @@ func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
 	if wantsJSON(r) {
 		writeJSON(w, map[string]any{"instanceId": inst, "deviceId": cfg.DeviceID, "deviceName": cfg.DeviceName, "uuid": cfg.UUID, "dataItems": pickedItems})
 		s.log(core.DirRX, r.RemoteAddr, "PROBE", "GET "+r.URL.RequestURI())
+		s.log(core.DirTX, r.RemoteAddr, "200", fmt.Sprintf("PROBE JSON (%d items)", len(pickedItems)))
 		return
 	}
 	var items strings.Builder
@@ -252,6 +253,7 @@ func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	_, _ = w.Write([]byte(body))
 	s.log(core.DirRX, r.RemoteAddr, "PROBE", "GET "+r.URL.RequestURI())
+	s.log(core.DirTX, r.RemoteAddr, "200", fmt.Sprintf("PROBE XML (%d B)", len(body)))
 }
 
 func (s *Server) handleCurrent(w http.ResponseWriter, r *http.Request) {
@@ -269,6 +271,7 @@ func (s *Server) handleCurrent(w http.ResponseWriter, r *http.Request) {
 	if wantsJSON(r) {
 		writeJSON(w, map[string]any{"instanceId": inst, "firstSequence": first, "lastSequence": last, "nextSequence": last + 1, "deviceId": cfg.DeviceID, "dataItems": pickedItems})
 		s.log(core.DirRX, r.RemoteAddr, "CURRENT", "GET "+r.URL.RequestURI())
+		s.log(core.DirTX, r.RemoteAddr, "200", fmt.Sprintf("CURRENT JSON (%d items)", len(pickedItems)))
 		return
 	}
 	var samples, events, conds strings.Builder
@@ -308,6 +311,7 @@ func (s *Server) handleCurrent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	_, _ = w.Write([]byte(body))
 	s.log(core.DirRX, r.RemoteAddr, "CURRENT", "GET "+r.URL.RequestURI())
+	s.log(core.DirTX, r.RemoteAddr, "200", fmt.Sprintf("CURRENT XML (%d B)", len(body)))
 }
 
 func (s *Server) handleSample(w http.ResponseWriter, r *http.Request) {
@@ -348,12 +352,14 @@ func (s *Server) handleSample(w http.ResponseWriter, r *http.Request) {
 	if wantsJSON(r) {
 		writeJSON(w, map[string]any{"instanceId": inst, "firstSequence": first, "lastSequence": last, "nextSequence": last + 1, "samples": picked})
 		s.log(core.DirRX, r.RemoteAddr, "SAMPLE", "GET "+r.URL.RequestURI())
+		s.log(core.DirTX, r.RemoteAddr, "200", fmt.Sprintf("SAMPLE JSON (%d rows)", len(picked)))
 		return
 	}
 	body := s.buildSampleXML(cfg, inst, first, last, picked)
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	_, _ = w.Write([]byte(body))
 	s.log(core.DirRX, r.RemoteAddr, "SAMPLE", "GET "+r.URL.RequestURI())
+	s.log(core.DirTX, r.RemoteAddr, "200", fmt.Sprintf("SAMPLE XML (%d B)", len(body)))
 }
 
 func (s *Server) handleAssets(w http.ResponseWriter, r *http.Request) {
@@ -373,6 +379,7 @@ func (s *Server) handleAssets(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	_, _ = w.Write([]byte(body))
 	s.log(core.DirRX, r.RemoteAddr, "ASSETS", "GET "+r.URL.RequestURI())
+	s.log(core.DirTX, r.RemoteAddr, "200", fmt.Sprintf("ASSETS XML (%d B)", len(body)))
 }
 
 func (s *Server) log(dir core.Direction, peer, fc, sum string) {
@@ -411,9 +418,20 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.cfg = cfg
 	c.running = true
 	c.mu.Unlock()
+	if c.host != nil {
+		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("MTConnect 客户端已就绪 → http://%s", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))})
+	}
 	return nil
 }
-func (c *Client) Stop() error { c.mu.Lock(); c.running = false; c.mu.Unlock(); return nil }
+func (c *Client) Stop() error {
+	c.mu.Lock()
+	c.running = false
+	c.mu.Unlock()
+	if c.host != nil {
+		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, FC: "STOP", Summary: "MTConnect 客户端已停止"})
+	}
+	return nil
+}
 
 func (c *Client) Fetch(path string) (string, error) {
 	c.mu.RLock()
@@ -423,8 +441,14 @@ func (c *Client) Fetch(path string) (string, error) {
 	}
 	url := fmt.Sprintf("http://%s%s", net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port)), path)
 	c.mu.RUnlock()
+	if c.host != nil {
+		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirTX, Peer: url, FC: "GET", Summary: "GET " + path, Fields: DescribeHTTPFields("GET", path, "-", "-")})
+	}
 	resp, err := c.hc.Get(url)
 	if err != nil {
+		if c.host != nil {
+			c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, Peer: url, FC: "ERROR", Summary: fmt.Sprintf("请求 %s 失败: %v", url, err), IsError: true})
+		}
 		return "", err
 	}
 	defer resp.Body.Close()
@@ -433,7 +457,7 @@ func (c *Client) Fetch(path string) (string, error) {
 		return "", err
 	}
 	if c.host != nil {
-		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirRX, Peer: url, FC: strconv.Itoa(resp.StatusCode), Summary: fmt.Sprintf("GET %s (%d B)", path, len(b))})
+		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirRX, Peer: url, FC: strconv.Itoa(resp.StatusCode), Summary: fmt.Sprintf("GET %s (%d B)", path, len(b)), Fields: DescribeHTTPFields(strconv.Itoa(resp.StatusCode), path, resp.Header.Get("Content-Type"), strconv.Itoa(len(b))), IsError: resp.StatusCode >= 400})
 	}
 	return string(b), nil
 }

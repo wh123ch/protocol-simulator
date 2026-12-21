@@ -138,6 +138,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		tc, err := net.DialTimeout("tcp", mdAddr, time.Duration(cfg.RequestTimeoutMs)*time.Millisecond)
 		if err != nil {
 			_ = pdConn.Close()
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "ERROR", Summary: fmt.Sprintf("连接 TRDP MD/TCP 服务端 %s 失败: %v", mdAddr, err), IsError: true})
 			return err
 		}
 		mdTCP = tc
@@ -145,11 +146,13 @@ func (c *Client) Start(cfg ClientConfig) error {
 		mda, err := net.ResolveUDPAddr("udp", mdAddr)
 		if err != nil {
 			_ = pdConn.Close()
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "ERROR", Summary: fmt.Sprintf("解析 TRDP MD/UDP 地址 %s 失败: %v", mdAddr, err), IsError: true})
 			return err
 		}
 		uc, err := net.DialUDP("udp", nil, mda)
 		if err != nil {
 			_ = pdConn.Close()
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "ERROR", Summary: fmt.Sprintf("连接 TRDP MD/UDP 服务端 %s 失败: %v", mdAddr, err), IsError: true})
 			return err
 		}
 		mdUDP = uc
@@ -164,6 +167,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.lastError = ""
 	c.stopCh = make(chan struct{})
 	c.mu.Unlock()
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "START", Summary: fmt.Sprintf("TRDP 客户端已启动 (PD %s:%d | MD %s %s)", cfg.Host, cfg.PDPort, strings.ToUpper(cfg.MDTransport), mdAddr)})
 	c.host.Emit("trdp:client_status", c.Status())
 	c.wg.Add(1)
 	go c.pollLoop()
@@ -192,6 +196,7 @@ func (c *Client) Stop() error {
 		_ = mt.Close()
 	}
 	c.wg.Wait()
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "TRDP 客户端已断开并停止"})
 	c.host.Emit("trdp:client_status", c.Status())
 	return nil
 }

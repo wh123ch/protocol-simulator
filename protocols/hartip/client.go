@@ -24,6 +24,9 @@ type Client struct {
 	udpTarget *net.UDPAddr
 	seq       atomic.Uint32
 	connected bool
+	running   bool
+	stopCh    chan struct{}
+	wg        sync.WaitGroup
 }
 
 func NewClient(host core.Host) *Client { return &Client{host: host, cfg: DefaultClientConfig()} }
@@ -68,6 +71,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.TimeoutMs)*time.Millisecond)
 		if err != nil {
 			c.mu.Unlock()
+			c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf("连接 HART-IP 服务端 %s 失败: %v", addr, err), nil, true)
 			return err
 		}
 		c.tcpConn = conn
@@ -79,18 +83,86 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if err != nil || resp.Status != StatusOK {
 		_ = c.Stop()
 		if err != nil {
+			c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf("HART-IP 会话建立失败: %v", err), nil, true)
 			return err
 		}
-		return fmt.Errorf("SessionInitiate 失败: status=0x%02X", resp.Status)
+		errMsg := fmt.Errorf("SessionInitiate 失败: status=0x%02X", resp.Status)
+		c.logFrame(core.DirSYS, addr, "ERROR", errMsg.Error(), nil, true)
+		return errMsg
+	}
+	c.mu.Lock()
+	if cfg.Transport == "tcp" {
+		c.running = true
+		c.stopCh = make(chan struct{})
+		stopCh := c.stopCh
+		c.mu.Unlock()
+		c.wg.Add(1)
+		go c.reconnectLoop(stopCh)
+	} else {
+		c.mu.Unlock()
 	}
 	c.logSys("CONNECT", fmt.Sprintf("HART-IP 会话已建立 (%s %s)", strings.ToUpper(cfg.Transport), addr))
 	return nil
 }
 
+func (c *Client) reconnectLoop(stopCh chan struct{}) {
+	defer c.wg.Done()
+	t := time.NewTicker(3 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-stopCh:
+			return
+		case <-t.C:
+			c.mu.Lock()
+			need := c.running && !c.connected && c.cfg.Transport == "tcp"
+			cfg := c.cfg
+			c.mu.Unlock()
+			if !need {
+				continue
+			}
+			addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+			conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.TimeoutMs)*time.Millisecond)
+			if err != nil {
+				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 HART-IP %s 失败: %v", addr, err), nil, true)
+				continue
+			}
+			c.mu.Lock()
+			if !c.running {
+				_ = conn.Close()
+				c.mu.Unlock()
+				return
+			}
+			c.tcpConn = conn
+			c.connected = true
+			c.mu.Unlock()
+			resp, err := c.exchange(Frame{Version: Version1, MsgType: MsgTypeRequest, MsgID: MsgIDSessionInitiate, Payload: []byte{1, 0, 0, 0x75, 0x30}})
+			if err != nil || resp.Status != StatusOK {
+				c.mu.Lock()
+				c.connected = false
+				if c.tcpConn != nil {
+					_ = c.tcpConn.Close()
+					c.tcpConn = nil
+				}
+				c.mu.Unlock()
+				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 HART-IP %s 会话建立失败", addr), nil, true)
+				continue
+			}
+			c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 HART-IP 会话成功: %s", addr), nil, false)
+		}
+	}
+}
+
 func (c *Client) Stop() error {
 	c.mu.Lock()
 	has := c.connected
+	stop := c.stopCh
+	c.running = false
+	c.stopCh = nil
 	c.mu.Unlock()
+	if stop != nil {
+		close(stop)
+	}
 	if has {
 		_, _ = c.exchange(Frame{Version: Version1, MsgType: MsgTypeRequest, MsgID: MsgIDSessionClose})
 	}
@@ -107,6 +179,7 @@ func (c *Client) Stop() error {
 	if uc != nil {
 		_ = uc.Close()
 	}
+	c.wg.Wait()
 	c.logSys("STOP", "HART-IP 客户端已断开")
 	return nil
 }

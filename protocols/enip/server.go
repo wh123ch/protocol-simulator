@@ -80,6 +80,7 @@ type Server struct {
 	assemblyIn  []byte
 	assemblyOut []byte
 	sessions    map[uint32]*enipSession
+	rawConns    map[net.Conn]bool
 	cipConns    map[uint32]*cipConn
 
 	nextSess   atomic.Uint32
@@ -101,6 +102,7 @@ func NewServer(host core.Host) *Server {
 		cfg:      DefaultServerConfig(),
 		tags:     make(map[string]*tagEntry),
 		sessions: make(map[uint32]*enipSession),
+		rawConns: make(map[net.Conn]bool),
 		cipConns: make(map[uint32]*cipConn),
 	}
 	s.initDataLocked(s.cfg)
@@ -317,10 +319,14 @@ func (s *Server) Stop() error {
 	s.discAddr = ""
 	uc := s.udpConn
 	s.udpConn = nil
-	conns := make([]net.Conn, 0, len(s.sessions))
+	conns := make([]net.Conn, 0, len(s.sessions)+len(s.rawConns))
 	for _, sess := range s.sessions {
 		conns = append(conns, sess.conn)
 	}
+	for c := range s.rawConns {
+		conns = append(conns, c)
+	}
+	s.rawConns = make(map[net.Conn]bool)
 	s.mu.Unlock()
 
 	if ln != nil {
@@ -431,7 +437,8 @@ func (s *Server) udpIOLoop(uc *net.UDPConn) {
 				{TypeID: CPFConnData, Data: toData},
 			})
 			_, _ = uc.WriteToUDP(reply, remote)
-			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 隐式 I/O conn=0x%08X O->T=%dB T->O=%dB", connID, len(inData), len(toBuf)), RawHex: FormatHex(buf[:n])})
+			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 隐式 I/O O->T conn=0x%08X %dB", connID, len(inData)), RawHex: FormatHex(buf[:n])})
+			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 隐式 I/O T->O conn=0x%08X %dB", connID, len(toBuf)), RawHex: FormatHex(reply)})
 		}
 	}
 }
@@ -456,15 +463,26 @@ func (s *Server) acceptLoop(ln net.Listener) {
 func (s *Server) handleConn(conn net.Conn) {
 	defer s.wg.Done()
 	remote := conn.RemoteAddr().String()
+	s.mu.Lock()
+	if s.rawConns == nil {
+		s.rawConns = make(map[net.Conn]bool)
+	}
+	s.rawConns[conn] = true
+	s.mu.Unlock()
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "CONNECT", Summary: fmt.Sprintf("EtherNet/IP 客户端已连接: %s", remote)})
 	var myHandle uint32
 	defer func() {
 		_ = conn.Close()
+		s.mu.Lock()
+		delete(s.rawConns, conn)
 		if myHandle != 0 {
-			s.mu.Lock()
 			delete(s.sessions, myHandle)
-			s.mu.Unlock()
+		}
+		s.mu.Unlock()
+		if myHandle != 0 {
 			s.host.Emit("enip:sessions", s.ListSessions())
 		}
+		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "DISCONNECT", Summary: fmt.Sprintf("EtherNet/IP 客户端已断开: %s", remote)})
 	}()
 
 	for {

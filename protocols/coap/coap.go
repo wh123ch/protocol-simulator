@@ -61,6 +61,7 @@ type Server struct {
 	conn       *net.UDPConn
 	mcastConn  *net.UDPConn
 	tcpLn      net.Listener
+	tcpConns   map[net.Conn]bool
 	listenAddr string
 	tcpAddr    string
 	mcastAddr  string
@@ -90,6 +91,7 @@ func NewServer(host core.Host) *Server {
 		dedup:     make(map[string]dedupEntry),
 		block1Buf: make(map[string]*block1State),
 		conPend:   make(map[uint16]chan byte),
+		tcpConns:  make(map[net.Conn]bool),
 	}
 	s.loadResourcesLocked(s.cfg)
 	return s
@@ -319,6 +321,11 @@ func (s *Server) Stop() error {
 	s.running = false
 	conn, mc, tl := s.conn, s.mcastConn, s.tcpLn
 	s.conn, s.mcastConn, s.tcpLn = nil, nil, nil
+	active := make([]net.Conn, 0, len(s.tcpConns))
+	for c := range s.tcpConns {
+		active = append(active, c)
+	}
+	s.tcpConns = make(map[net.Conn]bool)
 	s.mu.Unlock()
 	if conn != nil {
 		_ = conn.Close()
@@ -328,6 +335,9 @@ func (s *Server) Stop() error {
 	}
 	if tl != nil {
 		_ = tl.Close()
+	}
+	for _, c := range active {
+		_ = c.Close()
 	}
 	s.wg.Wait()
 	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "CoAP 服务端已停止"})
@@ -344,7 +354,21 @@ func (s *Server) serveTCP(ln net.Listener) {
 		s.wg.Add(1)
 		go func(conn net.Conn) {
 			defer s.wg.Done()
-			defer func() { _ = conn.Close() }()
+			peer := conn.RemoteAddr().String()
+			s.mu.Lock()
+			if s.tcpConns == nil {
+				s.tcpConns = make(map[net.Conn]bool)
+			}
+			s.tcpConns[conn] = true
+			s.mu.Unlock()
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "CONNECT", Summary: fmt.Sprintf("CoAP/TCP 客户端已连接: %s", peer)})
+			defer func() {
+				_ = conn.Close()
+				s.mu.Lock()
+				delete(s.tcpConns, conn)
+				s.mu.Unlock()
+				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "DISCONNECT", Summary: fmt.Sprintf("CoAP/TCP 客户端已断开: %s", peer)})
+			}()
 			for {
 				req, raw, err := ReadTCPMessage(conn)
 				if err != nil {
@@ -951,16 +975,19 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.Transport == "tcp" {
 		tc, err := net.DialTimeout("tcp", addr, time.Duration(cfg.RequestTimeoutMs)*time.Millisecond)
 		if err != nil {
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 CoAP/TCP 服务端 %s 失败: %v", addr, err), IsError: true})
 			return err
 		}
 		tconn = tc
 	} else {
 		ra, err := net.ResolveUDPAddr("udp", addr)
 		if err != nil {
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("解析 CoAP/UDP 地址 %s 失败: %v", addr, err), IsError: true})
 			return err
 		}
 		uc, err := net.DialUDP("udp", nil, ra)
 		if err != nil {
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 CoAP/UDP 服务端 %s 失败: %v", addr, err), IsError: true})
 			return err
 		}
 		uconn = uc
@@ -975,6 +1002,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.lastError = ""
 	c.stopCh = make(chan struct{})
 	c.mu.Unlock()
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "CONNECT", Summary: fmt.Sprintf("CoAP 客户端已连接到 %s (%s)", addr, strings.ToUpper(cfg.Transport))})
 	c.host.Emit("coap:client_status", c.Status())
 	c.wg.Add(2)
 	if tconn != nil {
@@ -1005,6 +1033,7 @@ func (c *Client) Stop() error {
 		_ = tc.Close()
 	}
 	c.wg.Wait()
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "CoAP 客户端已断开并停止"})
 	c.host.Emit("coap:client_status", c.Status())
 	return nil
 }

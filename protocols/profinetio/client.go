@@ -140,20 +140,24 @@ func (c *Client) Start(cfg ClientConfig) error {
 	}
 	raddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))
 	if err != nil {
+		c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf("解析 PROFINET-IO 地址失败: %v", err), IsError: true})
 		return err
 	}
 	conn, err := net.DialUDP("udp", nil, raddr)
 	if err != nil {
+		c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf("连接 PROFINET-IO RPC UDP 失败: %v", err), IsError: true})
 		return err
 	}
 	rtAddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.RTPort)))
 	if err != nil {
 		_ = conn.Close()
+		c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf("解析 PROFINET-IO RT 地址失败: %v", err), IsError: true})
 		return err
 	}
 	rtConn, err := net.DialUDP("udp", nil, rtAddr)
 	if err != nil {
 		_ = conn.Close()
+		c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf("连接 PROFINET-IO RT UDP 失败: %v", err), IsError: true})
 		return err
 	}
 
@@ -171,6 +175,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.stopCh = make(chan struct{})
 	c.mu.Unlock()
 
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: raddr.String(), FC: "START", Summary: fmt.Sprintf("PROFINET-IO 客户端已启动 (RPC %s | RT %s)", raddr, rtAddr)})
 	c.host.Emit("pnio:client_status", c.Status())
 	c.wg.Add(1)
 	go c.pollLoop()
@@ -198,6 +203,7 @@ func (c *Client) Stop() error {
 		_ = rtConn.Close()
 	}
 	c.wg.Wait()
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "PROFINET-IO 客户端已停止"})
 	c.host.Emit("pnio:client_status", c.Status())
 	return nil
 }

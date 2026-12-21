@@ -268,13 +268,18 @@ func (s *Server) expireLoop(stopCh chan struct{}) {
 		case <-stopCh:
 			return
 		case <-t.C:
+			var expired []string
 			s.mu.Lock()
 			for id, sess := range s.sessions {
 				if time.Since(sess.LastSeen) > 120*time.Second {
+					expired = append(expired, fmt.Sprintf("ChannelID=%d (%s)", id, sess.CtrlAddr))
 					delete(s.sessions, id)
 				}
 			}
 			s.mu.Unlock()
+			for _, desc := range expired {
+				s.logSys("DISCONNECT", "KNXnet/IP Tunnel 心跳超时断开: "+desc)
+			}
 		}
 	}
 }
@@ -386,6 +391,7 @@ func (s *Server) handlePacket(remote *net.UDPAddr, raw []byte) {
 		resp = append(resp, EncodeHPAI(s.serverHPAI())...)
 		resp = append(resp, 0x04, ConnTypeTunnel, byte(tAddr>>8), byte(tAddr)) // CRD
 		s.sendRaw(ctrlAddr, EncodeFrame(SvcConnectRes, resp))
+		s.logSys("CONNECT", fmt.Sprintf("KNXnet/IP Tunnel 客户端已连接: %s (ChannelID=%d %s)", ctrlAddr, ch, FormatIndividualAddr(tAddr)))
 
 	case SvcConnectionStateReq:
 		if len(body) < 1 {
@@ -418,6 +424,9 @@ func (s *Server) handlePacket(remote *net.UDPAddr, raw []byte) {
 			st = ErrConnectionID
 		}
 		s.sendRaw(remote, EncodeFrame(SvcDisconnectRes, []byte{ch, st}))
+		if ok {
+			s.logSys("DISCONNECT", fmt.Sprintf("KNXnet/IP Tunnel 客户端已断开: %s (ChannelID=%d)", remote, ch))
+		}
 
 	case SvcTunnellingReq:
 		if len(body) < 4 || body[0] != 0x04 {

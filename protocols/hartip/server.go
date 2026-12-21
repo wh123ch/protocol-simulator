@@ -160,20 +160,22 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 
 func (s *Server) serveTCP(conn net.Conn) {
 	defer s.wg.Done()
+	peer := conn.RemoteAddr().String()
 	s.mu.Lock()
 	if s.conns == nil {
 		s.conns = make(map[net.Conn]bool)
 	}
 	s.conns[conn] = true
 	s.mu.Unlock()
+	s.logSys("CONNECT", fmt.Sprintf("HART-IP TCP 客户端已连接: %s", peer))
 	defer func() {
 		s.mu.Lock()
 		delete(s.conns, conn)
 		s.mu.Unlock()
 		_ = conn.Close()
+		s.logSys("DISCONNECT", fmt.Sprintf("HART-IP TCP 客户端已断开: %s", peer))
 	}()
 	hasSess := false
-	peer := conn.RemoteAddr().String()
 	for {
 		f, err := ReadFrame(conn)
 		if err != nil {

@@ -127,6 +127,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	case "tls":
 		tc, err := tls.DialWithDialer(&net.Dialer{Timeout: time.Duration(cfg.RequestTimeoutMs) * time.Millisecond}, "tcp", addr, &tls.Config{InsecureSkipVerify: true})
 		if err != nil {
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 SIP/TLS 服务端 %s 失败: %v", addr, err), IsError: true})
 			return err
 		}
 		tconn = tc
@@ -134,6 +135,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	case "tcp":
 		tc, err := net.DialTimeout("tcp", addr, time.Duration(cfg.RequestTimeoutMs)*time.Millisecond)
 		if err != nil {
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 SIP/TCP 服务端 %s 失败: %v", addr, err), IsError: true})
 			return err
 		}
 		tconn = tc
@@ -141,10 +143,12 @@ func (c *Client) Start(cfg ClientConfig) error {
 	default:
 		ra, err := net.ResolveUDPAddr("udp", addr)
 		if err != nil {
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("解析 SIP/UDP 地址 %s 失败: %v", addr, err), IsError: true})
 			return err
 		}
 		uc, err := net.DialUDP("udp", nil, ra)
 		if err != nil {
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 SIP/UDP 服务端 %s 失败: %v", addr, err), IsError: true})
 			return err
 		}
 		uconn = uc
@@ -161,6 +165,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.lastError = ""
 	c.stopCh = make(chan struct{})
 	c.mu.Unlock()
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "CONNECT", Summary: fmt.Sprintf("SIP 客户端已连接到 %s (%s)", addr, strings.ToUpper(tr))})
 	c.host.Emit("sip:client_status", c.Status())
 	c.wg.Add(1)
 	go c.pollLoop()
@@ -188,6 +193,7 @@ func (c *Client) Stop() error {
 		_ = tc.Close()
 	}
 	c.wg.Wait()
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "SIP 客户端已断开并停止"})
 	c.host.Emit("sip:client_status", c.Status())
 	return nil
 }

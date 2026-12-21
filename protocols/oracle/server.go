@@ -225,19 +225,35 @@ func (s *Server) acceptLoop(ln net.Listener) {
 		s.sessions[sid] = &SessionInfo{ID: sid, Remote: c.RemoteAddr().String(), State: "Connecting", ConnectedAt: time.Now().Format("15:04:05")}
 		s.mu.Unlock()
 		s.host.Emit("oracle:sessions", s.ListSessions())
+		s.logSys("CONNECT", fmt.Sprintf("Oracle 客户端已连接: %s (sid=%d)", c.RemoteAddr().String(), sid))
 		s.wg.Add(1)
 		go s.handleConn(sid, c)
 	}
 }
 
+func (s *Server) logSys(fc, sum string) {
+	if s.host != nil {
+		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, FC: fc, Summary: sum})
+	}
+}
+
+func (s *Server) writePkt(conn net.Conn, raw []byte, fc, sum string, isErr bool) {
+	_, _ = conn.Write(raw)
+	if s.host != nil {
+		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: fc, Summary: sum, RawHex: formatHex(raw), IsError: isErr})
+	}
+}
+
 func (s *Server) handleConn(sid uint64, conn net.Conn) {
 	defer s.wg.Done()
+	peer := conn.RemoteAddr().String()
 	defer func() {
 		_ = conn.Close()
 		s.mu.Lock()
 		delete(s.conns, sid)
 		delete(s.sessions, sid)
 		s.mu.Unlock()
+		s.logSys("DISCONNECT", fmt.Sprintf("Oracle 客户端已断开: %s (sid=%d)", peer, sid))
 		s.host.Emit("oracle:sessions", s.ListSessions())
 	}()
 
@@ -258,14 +274,14 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 			ver, sdu, cd, err := decodeConnect(pkt.Body)
 			if err != nil {
 				s.refCnt.Add(1)
-				_, _ = conn.Write(encodeRefuse(0x04, 0x00, "(DESCRIPTION=(ERR=12502)(ERROR_STACK=(ERROR=(CODE=12502))))"))
+				s.writePkt(conn, encodeRefuse(0x04, 0x00, "(DESCRIPTION=(ERR=12502)(ERROR_STACK=(ERROR=(CODE=12502))))"), "REFUSE", "ORA-12502 invalid CONNECT", true)
 				return
 			}
 			svc := extractServiceName(cd)
 			if !s.matchService(svc) {
 				s.refCnt.Add(1)
 				ref := encodeRefuse(0x22, 0x00, fmt.Sprintf("(DESCRIPTION=(TMP=)(VSNNUM=318767104)(ERR=12514)(ERROR_STACK=(ERROR=(CODE=12514)(EMFI=4)))(MSG=ORA-12514: TNS:listener does not currently know of service '%s'))", svc))
-				_, _ = conn.Write(ref)
+				s.writePkt(conn, ref, "REFUSE", fmt.Sprintf("ORA-12514 unknown service '%s'", svc), true)
 				return
 			}
 			s.mu.Lock()
@@ -282,10 +298,10 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 			if ver == 0 {
 				ver = TNSVersion
 			}
-			_, _ = conn.Write(encodeAccept(ver, sdu, ""))
+			s.writePkt(conn, encodeAccept(ver, sdu, ""), "ACCEPT", fmt.Sprintf("TNS ACCEPT svc=%s sdu=%d", svc, sdu), false)
 
 		case TNSTypeMarker:
-			_, _ = conn.Write(encodeMarker(1, 2))
+			s.writePkt(conn, encodeMarker(1, 2), "MARKER", "TNS MARKER reset", false)
 
 		case TNSTypeData:
 			_, fc, payload, err := decodeData(pkt.Body)
@@ -296,17 +312,17 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 			switch fc {
 			case TTCFuncPRO:
 				kv := encodeTTCKV([][2]string{{"TTC_PROTO", "6"}, {"SERVER", "ProtoSim-Oracle-BinaryTTC"}})
-				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncPRO, kv))
+				s.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncPRO, kv), "TTC_PRO", "TTC Protocol Negotiation OK", false)
 			case TTCFuncDTY:
 				kv := encodeTTCKV([][2]string{{"CHARSET", "AL32UTF8"}, {"NCHARSET", "AL16UTF16"}, {"DTY", "OK"}})
-				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncDTY, kv))
+				s.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncDTY, kv), "TTC_DTY", "TTC DataType Negotiation OK", false)
 
 			case TTCFuncOSessKey:
 				kv, _ := decodeTTCKV(payload)
 				authUser = strings.ToUpper(strings.TrimSpace(kv["AUTH_USER"]))
 				authNonce = newAuthNonce()
 				reply := encodeTTCKV([][2]string{{"AUTH_SESSKEY_NONCE", authNonce}, {"AUTH_ALG", "HMAC-SHA256"}})
-				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncOSessKey, reply))
+				s.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncOSessKey, reply), "OSESSKEY", "TTC Challenge user="+authUser, false)
 
 			case TTCFuncOAuth:
 				kv, _ := decodeTTCKV(payload)
@@ -325,7 +341,7 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 				if !ok || authNonce == "" || !strings.EqualFold(exp, proof) {
 					s.errCnt.Add(1)
 					reply := encodeTTCKV([][2]string{{"STATUS", "ERR"}, {"ERROR", "ORA-01017: invalid username/password; logon denied"}})
-					_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncOAuth, reply))
+					s.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncOAuth, reply), "OAUTH", "ORA-01017 logon denied", true)
 					continue
 				}
 				authed = true
@@ -338,10 +354,10 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 				s.mu.Unlock()
 				s.host.Emit("oracle:sessions", s.ListSessions())
 				reply := encodeTTCKV([][2]string{{"STATUS", "OK"}, {"ROLE", u.Role}})
-				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncOAuth, reply))
+				s.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncOAuth, reply), "OAUTH", "Auth OK user="+u.UserName, false)
 
 			case TTCFuncOPing:
-				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncOPing, []byte{TTCRetOK}))
+				s.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncOPing, []byte{TTCRetOK}), "OPING", "OPING OK", false)
 
 			case TTCFuncOCommit:
 				if authed && txTables != nil {
@@ -350,7 +366,7 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 					s.mu.Unlock()
 					s.host.Emit("oracle:rows", s.ListRows())
 				}
-				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncOCommit, encodeBinarySQLResult(SQLResult{})))
+				s.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncOCommit, encodeBinarySQLResult(SQLResult{})), "OCOMMIT", "COMMIT OK", false)
 
 			case TTCFuncORollbk:
 				if authed {
@@ -358,13 +374,13 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 					txTables = cloneTables(s.tables)
 					s.mu.RUnlock()
 				}
-				_, _ = conn.Write(encodeData(TNSFlagNormal, TTCFuncORollbk, encodeBinarySQLResult(SQLResult{})))
+				s.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncORollbk, encodeBinarySQLResult(SQLResult{})), "OROLLBACK", "ROLLBACK OK", false)
 
 			case TTCFuncSQL, TTCFuncOAll8:
 				s.qryCnt.Add(1)
 				if !authed {
 					s.errCnt.Add(1)
-					_, _ = conn.Write(encodeData(TNSFlagNormal, fc, encodeBinarySQLResult(SQLResult{Error: "ORA-01012: not logged on"})))
+					s.writePkt(conn, encodeData(TNSFlagNormal, fc, encodeBinarySQLResult(SQLResult{Error: "ORA-01012: not logged on"})), "OALL8", "ORA-01012 not logged on", true)
 					continue
 				}
 				sqlText := string(payload)
@@ -373,14 +389,14 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 					s.tables = cloneTables(txTables)
 					s.mu.Unlock()
 					s.host.Emit("oracle:rows", s.ListRows())
-					_, _ = conn.Write(encodeData(TNSFlagNormal, fc, encodeBinarySQLResult(SQLResult{})))
+					s.writePkt(conn, encodeData(TNSFlagNormal, fc, encodeBinarySQLResult(SQLResult{})), "OALL8", "COMMIT OK", false)
 					continue
 				}
 				if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(sqlText)), "ROLLBACK") {
 					s.mu.RLock()
 					txTables = cloneTables(s.tables)
 					s.mu.RUnlock()
-					_, _ = conn.Write(encodeData(TNSFlagNormal, fc, encodeBinarySQLResult(SQLResult{})))
+					s.writePkt(conn, encodeData(TNSFlagNormal, fc, encodeBinarySQLResult(SQLResult{})), "OALL8", "ROLLBACK OK", false)
 					continue
 				}
 				s.mu.RLock()
@@ -398,10 +414,10 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 					s.mu.Unlock()
 					s.host.Emit("oracle:rows", s.ListRows())
 				}
-				_, _ = conn.Write(encodeData(TNSFlagNormal, fc, encodeBinarySQLResult(qres)))
+				s.writePkt(conn, encodeData(TNSFlagNormal, fc, encodeBinarySQLResult(qres)), "OALL8", fmt.Sprintf("SQL rows=%d err=%s", len(qres.Rows), qres.Error), qres.Error != "")
 
 			case TTCFuncLogoff:
-				_, _ = conn.Write(encodeData(TNSFlagEOF, TTCFuncLogoff, []byte{TTCRetOK}))
+				s.writePkt(conn, encodeData(TNSFlagEOF, TTCFuncLogoff, []byte{TTCRetOK}), "LOGOFF", "LOGOFF OK", false)
 				return
 			}
 		}

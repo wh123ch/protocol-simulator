@@ -166,6 +166,7 @@ type Server struct {
 	listenAddr string
 
 	clients  map[string]*brokerConn
+	rawConns map[net.Conn]bool
 	sessions map[string]*brokerSession
 	retained map[string]*retainedMsg
 	shareRR  map[string]uint64
@@ -185,6 +186,7 @@ func NewServer(host core.Host) *Server {
 		host:     host,
 		cfg:      DefaultServerConfig(),
 		clients:  make(map[string]*brokerConn),
+		rawConns: make(map[net.Conn]bool),
 		sessions: make(map[string]*brokerSession),
 		retained: make(map[string]*retainedMsg),
 		shareRR:  make(map[string]uint64),
@@ -392,6 +394,11 @@ func (s *Server) Stop() error {
 	for _, bc := range s.clients {
 		conns = append(conns, bc)
 	}
+	raws := make([]net.Conn, 0, len(s.rawConns))
+	for c := range s.rawConns {
+		raws = append(raws, c)
+	}
+	s.rawConns = make(map[net.Conn]bool)
 	for _, sess := range s.sessions {
 		if sess.willTimer != nil {
 			sess.willTimer.Stop()
@@ -408,6 +415,9 @@ func (s *Server) Stop() error {
 			_ = bc.sendRaw(EncodeDisconnect(true, RCServerUnavailable, "Broker shutting down"), PktDISCONNECT, nil, "Broker 关闭", false)
 		}
 		_ = bc.conn.Close()
+	}
+	for _, c := range raws {
+		_ = c.Close()
 	}
 	s.wg.Wait()
 	s.emitSnapshots()
@@ -449,6 +459,13 @@ func (s *Server) acceptLoop(ln net.Listener) {
 func (s *Server) handleConn(conn net.Conn, maxPkt int) {
 	defer s.wg.Done()
 	remote := conn.RemoteAddr().String()
+	s.mu.Lock()
+	if s.rawConns == nil {
+		s.rawConns = make(map[net.Conn]bool)
+	}
+	s.rawConns[conn] = true
+	s.mu.Unlock()
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "CONNECT", Summary: fmt.Sprintf("MQTT TCP 客户端已连接: %s", remote)})
 	bc := &brokerConn{
 		server:       s,
 		conn:         conn,
@@ -460,8 +477,13 @@ func (s *Server) handleConn(conn net.Conn, maxPkt int) {
 	defer func() {
 		bc.closed.Store(true)
 		_ = conn.Close()
+		s.mu.Lock()
+		delete(s.rawConns, conn)
+		s.mu.Unlock()
 		if bc.clientID != "" {
 			s.cleanupConn(bc)
+		} else {
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "DISCONNECT", Summary: fmt.Sprintf("MQTT TCP 客户端已断开: %s", remote)})
 		}
 	}()
 

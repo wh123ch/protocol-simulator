@@ -45,9 +45,10 @@ type Server struct {
 	running   bool
 	pdConn    *net.UDPConn
 	mcConns   []*net.UDPConn
-	mdUDP     *net.UDPConn
-	mdTCP     net.Listener
-	pdAddr    string
+	mdUDP      *net.UDPConn
+	mdTCP      net.Listener
+	mdTCPConns map[net.Conn]bool
+	pdAddr     string
 	mdAddr    string
 	comIDs    map[uint32]*ComIDEntry
 	mdLog     []MDLogEntry
@@ -71,8 +72,9 @@ func NewServer(host core.Host) *Server {
 		host:      host,
 		cfg:       DefaultServerConfig(),
 		comIDs:    make(map[uint32]*ComIDEntry),
-		pendingMc: make(map[[16]byte]chan struct{}),
-		sscMap:    make(map[uint32]uint32),
+		pendingMc:  make(map[[16]byte]chan struct{}),
+		sscMap:     make(map[uint32]uint32),
+		mdTCPConns: make(map[net.Conn]bool),
 	}
 	s.loadComIDsLocked(s.cfg)
 	return s
@@ -262,6 +264,11 @@ func (s *Server) Stop() error {
 	pc, mu, mt := s.pdConn, s.mdUDP, s.mdTCP
 	mcs := s.mcConns
 	s.pdConn, s.mdUDP, s.mdTCP, s.mcConns = nil, nil, nil, nil
+	active := make([]net.Conn, 0, len(s.mdTCPConns))
+	for c := range s.mdTCPConns {
+		active = append(active, c)
+	}
+	s.mdTCPConns = make(map[net.Conn]bool)
 	s.mu.Unlock()
 	if pc != nil {
 		_ = pc.Close()
@@ -274,6 +281,9 @@ func (s *Server) Stop() error {
 	}
 	if mt != nil {
 		_ = mt.Close()
+	}
+	for _, c := range active {
+		_ = c.Close()
 	}
 	s.wg.Wait()
 	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "TRDP 服务端已停止"})
@@ -446,7 +456,21 @@ func (s *Server) serveMDTCP(ln net.Listener) {
 		s.wg.Add(1)
 		go func(conn net.Conn) {
 			defer s.wg.Done()
-			defer func() { _ = conn.Close() }()
+			peer := conn.RemoteAddr().String()
+			s.mu.Lock()
+			if s.mdTCPConns == nil {
+				s.mdTCPConns = make(map[net.Conn]bool)
+			}
+			s.mdTCPConns[conn] = true
+			s.mu.Unlock()
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "CONNECT", Summary: fmt.Sprintf("TRDP MD/TCP 客户端已连接: %s", peer)})
+			defer func() {
+				_ = conn.Close()
+				s.mu.Lock()
+				delete(s.mdTCPConns, conn)
+				s.mu.Unlock()
+				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "DISCONNECT", Summary: fmt.Sprintf("TRDP MD/TCP 客户端已断开: %s", peer)})
+			}()
 			for {
 				m, _, err := readTCPMD(conn)
 				if err != nil {

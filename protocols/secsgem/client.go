@@ -62,8 +62,10 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.TimeoutMs < 300 {
 		cfg.TimeoutMs = 3000
 	}
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), time.Duration(cfg.TimeoutMs)*time.Millisecond)
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.TimeoutMs)*time.Millisecond)
 	if err != nil {
+		c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf("连接 SECS/GEM 服务端 %s 失败: %v", addr, err), nil, true)
 		return err
 	}
 	c.mu.Lock()
@@ -71,25 +73,86 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.conn = conn
 	c.selected = false
 	c.stopCh = make(chan struct{})
+	stopCh := c.stopCh
 	c.pending = make(map[uint32]chan HSMSMessage)
 	c.mu.Unlock()
+	c.logFrame(core.DirSYS, addr, "CONNECT", fmt.Sprintf("TCP 已连接到 SECS/GEM 服务端 %s", addr), nil, false)
 
 	c.wg.Add(1)
-	go c.readLoop(conn, c.stopCh)
+	go c.connLoop(conn, stopCh)
 
 	rsp, err := c.sendControl(STypeSelectReq, cfg.SessionID)
 	if err != nil || rsp.SType != STypeSelectRsp || rsp.HeaderByte3 != 0 {
 		_ = c.Stop()
 		if err != nil {
+			c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf("HSMS Select 握手失败: %v", err), nil, true)
 			return err
 		}
-		return fmt.Errorf("Select.rsp 拒绝: status=%d", rsp.HeaderByte3)
+		errMsg := fmt.Errorf("Select.rsp 拒绝: status=%d", rsp.HeaderByte3)
+		c.logFrame(core.DirSYS, addr, "ERROR", errMsg.Error(), nil, true)
+		return errMsg
 	}
 	c.mu.Lock()
 	c.selected = true
 	c.mu.Unlock()
 	c.logSys("SELECTED", fmt.Sprintf("HSMS 会话已建立 (SessionID=%d)", cfg.SessionID))
 	return nil
+}
+
+func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
+	defer c.wg.Done()
+	conn := initial
+	for {
+		c.readLoop(conn, stopCh)
+		_ = conn.Close()
+		select {
+		case <-stopCh:
+			return
+		default:
+		}
+		c.mu.Lock()
+		if c.conn == conn {
+			c.conn = nil
+			c.selected = false
+		}
+		for k, ch := range c.pending {
+			close(ch)
+			delete(c.pending, k)
+		}
+		cfg := c.cfg
+		c.mu.Unlock()
+		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+		c.logFrame(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf("与 SECS/GEM 服务端 %s 连接已断开，准备重连", addr), nil, true)
+		for {
+			t := time.NewTimer(3 * time.Second)
+			select {
+			case <-stopCh:
+				t.Stop()
+				return
+			case <-t.C:
+			}
+			next, err := net.DialTimeout("tcp", addr, time.Duration(cfg.TimeoutMs)*time.Millisecond)
+			if err != nil {
+				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 SECS/GEM %s 失败: %v", addr, err), nil, true)
+				continue
+			}
+			conn = next
+			c.mu.Lock()
+			c.conn = conn
+			c.selected = false
+			c.mu.Unlock()
+			// Re-run Select.req asynchronously after readLoop starts
+			go func() {
+				if rsp, err := c.sendControl(STypeSelectReq, cfg.SessionID); err == nil && rsp.SType == STypeSelectRsp && rsp.HeaderByte3 == 0 {
+					c.mu.Lock()
+					c.selected = true
+					c.mu.Unlock()
+					c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接并 Select 成功: %s", addr), nil, false)
+				}
+			}()
+			break
+		}
+	}
 }
 
 func (c *Client) Stop() error {
@@ -111,7 +174,11 @@ func (c *Client) Stop() error {
 		}
 	}
 	if conn != nil {
-		_, _ = conn.Write(EncodeHSMS(HSMSMessage{SessionID: c.cfg.SessionID, SType: STypeSeparateReq, SystemBytes: c.sysSeq.Add(1)}))
+		sep := HSMSMessage{SessionID: c.cfg.SessionID, SType: STypeSeparateReq, SystemBytes: c.sysSeq.Add(1)}
+		raw := EncodeHSMS(sep)
+		_, _ = conn.Write(raw)
+		fc, sum := DescribeHSMS(sep)
+		c.logFrame(core.DirTX, conn.RemoteAddr().String(), fc, sum, raw, false)
 		_ = conn.Close()
 	}
 	c.wg.Wait()
@@ -120,34 +187,20 @@ func (c *Client) Stop() error {
 }
 
 func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
-	defer c.wg.Done()
 	for {
 		m, err := ReadHSMS(conn)
 		if err != nil {
-			select {
-			case <-stopCh:
-				return
-			default:
-				c.mu.Lock()
-				if c.conn == conn {
-					c.conn = nil
-					c.selected = false
-				}
-				for k, ch := range c.pending {
-					close(ch)
-					delete(c.pending, k)
-				}
-				c.mu.Unlock()
-				c.logSys("DISCONNECT", fmt.Sprintf("与 SECS/GEM 服务端连接已断开: %v", err))
-				return
-			}
+			return
 		}
 		fc, sum := DescribeHSMS(m)
 		c.logFrame(core.DirRX, conn.RemoteAddr().String(), fc, sum, EncodeHSMS(m), m.SType == STypeRejectReq)
 
 		if m.SType == STypeLinktestReq {
-			raw := EncodeHSMS(HSMSMessage{SessionID: 0xFFFF, SType: STypeLinktestRsp, SystemBytes: m.SystemBytes})
+			rsp := HSMSMessage{SessionID: 0xFFFF, SType: STypeLinktestRsp, SystemBytes: m.SystemBytes}
+			raw := EncodeHSMS(rsp)
 			_, _ = conn.Write(raw)
+			rfc, rsum := DescribeHSMS(rsp)
+			c.logFrame(core.DirTX, conn.RemoteAddr().String(), rfc, rsum, raw, false)
 			continue
 		}
 		if m.SType == STypeData && m.Function()%2 == 1 {
@@ -169,7 +222,10 @@ func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
 			}
 			if m.WBit() {
 				ack := HSMSMessage{SessionID: m.SessionID, HeaderByte2: m.Stream(), HeaderByte3: m.Function() + 1, SystemBytes: m.SystemBytes, Body: EncodeItem(B(0))}
-				_, _ = conn.Write(EncodeHSMS(ack))
+				raw := EncodeHSMS(ack)
+				_, _ = conn.Write(raw)
+				afc, asum := DescribeHSMS(ack)
+				c.logFrame(core.DirTX, conn.RemoteAddr().String(), afc, asum, raw, false)
 			}
 			continue
 		}

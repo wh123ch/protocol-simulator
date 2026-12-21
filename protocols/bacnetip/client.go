@@ -133,14 +133,17 @@ func (c *Client) Start(cfg ClientConfig) error {
 	}
 	target, err := net.ResolveUDPAddr("udp", fmt.Sprintf("%s:%d", cfg.Host, cfg.Port))
 	if err != nil {
+		c.logFrame(core.DirSYS, "", "ERROR", fmt.Sprintf("解析 BACnet/IP 地址失败: %v", err), nil, true)
 		return err
 	}
 	laddr, err := net.ResolveUDPAddr("udp", fmt.Sprintf("0.0.0.0:%d", cfg.LocalPort))
 	if err != nil {
+		c.logFrame(core.DirSYS, "", "ERROR", fmt.Sprintf("解析本地 UDP 端口失败: %v", err), nil, true)
 		return err
 	}
 	conn, err := net.ListenUDP("udp", laddr)
 	if err != nil {
+		c.logFrame(core.DirSYS, "", "ERROR", fmt.Sprintf("绑定 BACnet/IP UDP 端口失败: %v", err), nil, true)
 		return err
 	}
 

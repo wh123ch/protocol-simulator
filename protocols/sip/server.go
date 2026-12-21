@@ -79,6 +79,7 @@ type Server struct {
 	rtpConn    *net.UDPConn
 	tcpLn      net.Listener
 	tlsLn      net.Listener
+	tcpConns   map[net.Conn]bool
 	listenAddr string
 	tlsAddr    string
 	rtpAddr    string
@@ -106,8 +107,9 @@ func NewServer(host core.Host) *Server {
 		nonces:  make(map[string]time.Time),
 		regs:    make(map[string]Registration),
 		dialogs: make(map[string]*activeDialog),
-		subs:    make(map[string]SubscriptionInfo),
-		seenReq: make(map[string]time.Time),
+		subs:     make(map[string]SubscriptionInfo),
+		seenReq:  make(map[string]time.Time),
+		tcpConns: make(map[net.Conn]bool),
 	}
 	s.loadUsersLocked(s.cfg)
 	return s
@@ -329,6 +331,11 @@ func (s *Server) Stop() error {
 	s.running = false
 	uc, rc, tl, sl := s.udpConn, s.rtpConn, s.tcpLn, s.tlsLn
 	s.udpConn, s.rtpConn, s.tcpLn, s.tlsLn = nil, nil, nil, nil
+	active := make([]net.Conn, 0, len(s.tcpConns))
+	for c := range s.tcpConns {
+		active = append(active, c)
+	}
+	s.tcpConns = make(map[net.Conn]bool)
 	s.mu.Unlock()
 	if uc != nil {
 		_ = uc.Close()
@@ -341,6 +348,9 @@ func (s *Server) Stop() error {
 	}
 	if sl != nil {
 		_ = sl.Close()
+	}
+	for _, c := range active {
+		_ = c.Close()
 	}
 	s.wg.Wait()
 	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "SIP 服务端已停止"})
@@ -395,7 +405,21 @@ func (s *Server) serveTCP(ln net.Listener, label string) {
 		s.wg.Add(1)
 		go func(conn net.Conn) {
 			defer s.wg.Done()
-			defer func() { _ = conn.Close() }()
+			peer := conn.RemoteAddr().String()
+			s.mu.Lock()
+			if s.tcpConns == nil {
+				s.tcpConns = make(map[net.Conn]bool)
+			}
+			s.tcpConns[conn] = true
+			s.mu.Unlock()
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: strings.ToLower(label) + ":" + peer, FC: "CONNECT", Summary: fmt.Sprintf("SIP %s 客户端已连接: %s", label, peer)})
+			defer func() {
+				_ = conn.Close()
+				s.mu.Lock()
+				delete(s.tcpConns, conn)
+				s.mu.Unlock()
+				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: strings.ToLower(label) + ":" + peer, FC: "DISCONNECT", Summary: fmt.Sprintf("SIP %s 客户端已断开: %s", label, peer)})
+			}()
 			var wmu sync.Mutex
 			sendFn := func(resp Message) {
 				out := resp.Encode()

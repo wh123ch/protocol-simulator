@@ -110,6 +110,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 
 	if cfg.Mode != "routing" {
 		if err := c.connectTunnel(); err != nil {
+			c.logFrame(core.DirSYS, target.String(), "ERROR", fmt.Sprintf("建立 KNXnet/IP Tunnel 失败: %v", err), nil, true)
 			_ = c.Stop()
 			return err
 		}

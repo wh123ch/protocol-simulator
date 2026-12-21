@@ -79,6 +79,34 @@ func (c *Client) SetPolls(tasks []PollTask) []PollTask {
 	return c.ListPolls()
 }
 
+func (c *Client) logRaw(dir core.Direction, peer, fc, sum string, raw []byte, isErr bool) {
+	if c.host != nil {
+		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, RawHex: formatHex(raw), IsError: isErr})
+	}
+}
+
+func (c *Client) logSys(fc, sum string, isErr bool) {
+	if c.host != nil {
+		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, FC: fc, Summary: sum, IsError: isErr})
+	}
+}
+
+func (c *Client) writePkt(conn net.Conn, raw []byte, fc, sum string) error {
+	_, err := conn.Write(raw)
+	if err == nil {
+		c.logRaw(core.DirTX, conn.RemoteAddr().String(), fc, sum, raw, false)
+	}
+	return err
+}
+
+func (c *Client) readPkt(conn net.Conn, fc string) (TNSPacket, error) {
+	pkt, raw, err := readTNSPacket(conn)
+	if err == nil {
+		c.logRaw(core.DirRX, conn.RemoteAddr().String(), tnsTypeName(pkt.Type), fmt.Sprintf("TNS %s (%s, %d B)", tnsTypeName(pkt.Type), fc, len(raw)), raw, pkt.Type == TNSTypeRefuse)
+	}
+	return pkt, err
+}
+
 func (c *Client) dialAndLogin(cfg ClientConfig) (net.Conn, error) {
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	timeout := time.Duration(cfg.RequestTimeoutMs) * time.Millisecond
@@ -94,12 +122,11 @@ func (c *Client) dialAndLogin(cfg ClientConfig) (net.Conn, error) {
 	}
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
-	// 1. TNS Connect -> Accept / Refuse
-	if _, err := conn.Write(encodeConnect(cfg.Host, cfg.Port, cfg.ServiceName, 8192)); err != nil {
+	if err := c.writePkt(conn, encodeConnect(cfg.Host, cfg.Port, cfg.ServiceName, 8192), "CONNECT", "TNS CONNECT svc="+cfg.ServiceName); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
-	resp, _, err := readTNSPacket(conn)
+	resp, err := c.readPkt(conn, "CONNECT")
 	if err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -113,31 +140,29 @@ func (c *Client) dialAndLogin(cfg ClientConfig) (net.Conn, error) {
 		return nil, fmt.Errorf("预期 TNS Accept(2)，实际 %s(%d)", tnsTypeName(resp.Type), resp.Type)
 	}
 
-	// 2. Binary TTC PRO + DTY
-	if _, err := conn.Write(encodeData(TNSFlagNormal, TTCFuncPRO, encodeTTCKV([][2]string{{"TTC_PROTO", "6"}}))); err != nil {
+	if err := c.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncPRO, encodeTTCKV([][2]string{{"TTC_PROTO", "6"}})), "TTC_PRO", "TTC Protocol Negotiation"); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
-	if _, _, err := readTNSPacket(conn); err != nil {
+	if _, err := c.readPkt(conn, "TTC_PRO"); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
-	if _, err := conn.Write(encodeData(TNSFlagNormal, TTCFuncDTY, encodeTTCKV([][2]string{{"CHARSET", "AL32UTF8"}}))); err != nil {
+	if err := c.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncDTY, encodeTTCKV([][2]string{{"CHARSET", "AL32UTF8"}})), "TTC_DTY", "TTC DataType Negotiation"); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
-	if _, _, err := readTNSPacket(conn); err != nil {
+	if _, err := c.readPkt(conn, "TTC_DTY"); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
 
-	// 3. Binary TTC OSESSKEY (nonce challenge) -> OAUTH (HMAC-SHA256 proof)
 	userUp := strings.ToUpper(strings.TrimSpace(cfg.UserName))
-	if _, err := conn.Write(encodeData(TNSFlagNormal, TTCFuncOSessKey, encodeTTCKV([][2]string{{"AUTH_USER", userUp}}))); err != nil {
+	if err := c.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncOSessKey, encodeTTCKV([][2]string{{"AUTH_USER", userUp}})), "OSESSKEY", "OSESSKEY user="+userUp); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
-	skPkt, _, err := readTNSPacket(conn)
+	skPkt, err := c.readPkt(conn, "OSESSKEY")
 	if err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -153,11 +178,11 @@ func (c *Client) dialAndLogin(cfg ClientConfig) (net.Conn, error) {
 		return nil, errors.New("TTC OSESSKEY 应答缺少 nonce")
 	}
 	proof := computeAuthProof(userUp, cfg.Password, skKV["AUTH_SESSKEY_NONCE"])
-	if _, err := conn.Write(encodeData(TNSFlagNormal, TTCFuncOAuth, encodeTTCKV([][2]string{{"AUTH_USER", userUp}, {"AUTH_PASSWORD", proof}}))); err != nil {
+	if err := c.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncOAuth, encodeTTCKV([][2]string{{"AUTH_USER", userUp}, {"AUTH_PASSWORD", proof}})), "OAUTH", "OAUTH user="+userUp); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
-	ap, _, err := readTNSPacket(conn)
+	ap, err := c.readPkt(conn, "OAUTH")
 	if err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -189,6 +214,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	}
 	conn, err := c.dialAndLogin(cfg)
 	if err != nil {
+		c.logSys("ERROR", fmt.Sprintf("连接/登录 Oracle %s/%s 失败: %v", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), cfg.ServiceName, err), true)
 		return err
 	}
 	c.mu.Lock()
@@ -200,7 +226,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.stopCh = make(chan struct{})
 	c.reconnectCh = make(chan struct{}, 1)
 	c.mu.Unlock()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "LOGIN", Summary: fmt.Sprintf("已通过二进制 TTC 登录 Oracle %s/%s (%s)", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), cfg.ServiceName, cfg.UserName)})
+	c.logSys("CONNECT", fmt.Sprintf("已连接并登录 Oracle %s/%s (%s)", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), cfg.ServiceName, cfg.UserName), false)
 	c.host.Emit("oracle:client_status", c.Status())
 	c.wg.Add(2)
 	go c.reconnectLoop()
@@ -221,10 +247,11 @@ func (c *Client) Stop() error {
 	c.state = "stopped"
 	c.mu.Unlock()
 	if conn != nil {
-		_, _ = conn.Write(encodeData(TNSFlagEOF, TTCFuncLogoff, nil))
+		_ = c.writePkt(conn, encodeData(TNSFlagEOF, TTCFuncLogoff, nil), "LOGOFF", "TTC LOGOFF")
 		_ = conn.Close()
 	}
 	c.wg.Wait()
+	c.logSys("STOP", "Oracle 客户端已断开并停止", false)
 	c.host.Emit("oracle:client_status", c.Status())
 	return nil
 }
@@ -260,6 +287,7 @@ func (c *Client) markDisconnected(err error) {
 		c.state = "disconnected"
 	}
 	c.mu.Unlock()
+	c.logSys("DISCONNECT", fmt.Sprintf("与 Oracle 服务端连接已断开: %v", err), true)
 	c.host.Emit("oracle:client_status", c.Status())
 }
 
@@ -293,6 +321,7 @@ func (c *Client) tryReconnect() {
 		c.mu.Lock()
 		c.lastError = err.Error()
 		c.mu.Unlock()
+		c.logSys("RECONNECT", fmt.Sprintf("重连 Oracle 失败: %v", err), true)
 		c.host.Emit("oracle:client_status", c.Status())
 		return
 	}
@@ -306,6 +335,7 @@ func (c *Client) tryReconnect() {
 	c.state = "connected"
 	c.lastError = ""
 	c.mu.Unlock()
+	c.logSys("RECONNECT", fmt.Sprintf("重新连接 Oracle 成功: %s/%s", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), cfg.ServiceName), false)
 	c.host.Emit("oracle:client_status", c.Status())
 }
 
@@ -320,11 +350,11 @@ func (c *Client) Query(sqlText string) (SQLResult, error) {
 		return SQLResult{}, errors.New("未连接到 Oracle 服务端")
 	}
 	_ = conn.SetDeadline(time.Now().Add(timeout))
-	if _, err := conn.Write(encodeData(TNSFlagNormal, TTCFuncOAll8, []byte(sqlText))); err != nil {
+	if err := c.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncOAll8, []byte(sqlText)), "OALL8", sqlText); err != nil {
 		c.markDisconnected(err)
 		return SQLResult{}, err
 	}
-	resp, _, err := readTNSPacket(conn)
+	resp, err := c.readPkt(conn, "OALL8")
 	if err != nil {
 		c.markDisconnected(err)
 		return SQLResult{}, err
@@ -347,11 +377,11 @@ func (c *Client) SendMarker() (map[string]any, error) {
 		return nil, errors.New("未连接到 Oracle 服务端")
 	}
 	_ = conn.SetDeadline(time.Now().Add(timeout))
-	if _, err := conn.Write(encodeMarker(1, 2)); err != nil {
+	if err := c.writePkt(conn, encodeMarker(1, 2), "MARKER", "TNS MARKER"); err != nil {
 		c.markDisconnected(err)
 		return nil, err
 	}
-	resp, _, err := readTNSPacket(conn)
+	resp, err := c.readPkt(conn, "MARKER")
 	if err != nil {
 		c.markDisconnected(err)
 		return nil, err

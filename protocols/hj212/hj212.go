@@ -2,6 +2,7 @@ package hj212
 
 import (
 	"bufio"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -162,12 +163,13 @@ type Server struct {
 	listenAddr string
 	records    []Record
 	active     net.Conn
+	conns      map[net.Conn]bool
 	stopCh     chan struct{}
 	wg         sync.WaitGroup
 }
 
 func NewServer(host core.Host) *Server {
-	return &Server{host: host, cfg: DefaultServerConfig(), assembler: NewPacketAssembler()}
+	return &Server{host: host, cfg: DefaultServerConfig(), assembler: NewPacketAssembler(), conns: make(map[net.Conn]bool)}
 }
 func (s *Server) ApplyConfig(cfg ServerConfig) {
 	s.mu.Lock()
@@ -215,20 +217,25 @@ func (s *Server) Start(cfg ServerConfig) error {
 func (s *Server) Stop() error {
 	s.mu.Lock()
 	ln := s.ln
-	ac := s.active
 	ch := s.stopCh
 	s.ln = nil
 	s.active = nil
+	s.stopCh = nil
 	s.listenAddr = ""
+	cs := make([]net.Conn, 0, len(s.conns))
+	for c := range s.conns {
+		cs = append(cs, c)
+	}
+	s.conns = make(map[net.Conn]bool)
 	s.mu.Unlock()
 	if ch != nil {
 		close(ch)
 	}
-	if ac != nil {
-		_ = ac.Close()
-	}
 	if ln != nil {
 		_ = ln.Close()
+	}
+	for _, c := range cs {
+		_ = c.Close()
 	}
 	s.wg.Wait()
 	s.log(core.DirSYS, "", "STOP", "HJ 212 服务端已停止")
@@ -268,17 +275,24 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 
 func (s *Server) serveConn(c net.Conn) {
 	defer s.wg.Done()
-	defer c.Close()
 	peer := c.RemoteAddr().String()
 	s.mu.Lock()
+	if s.conns == nil {
+		s.conns = make(map[net.Conn]bool)
+	}
+	s.conns[c] = true
 	s.active = c
 	s.mu.Unlock()
+	s.log(core.DirSYS, peer, "CONNECT", fmt.Sprintf("HJ 212 数采仪已连接: %s", peer))
 	defer func() {
+		_ = c.Close()
 		s.mu.Lock()
+		delete(s.conns, c)
 		if s.active == c {
 			s.active = nil
 		}
 		s.mu.Unlock()
+		s.log(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf("HJ 212 数采仪已断开: %s", peer))
 	}()
 
 	sc := bufio.NewScanner(c)
@@ -334,10 +348,12 @@ func (s *Server) serveConn(c net.Conn) {
 func (s *Server) log(dir core.Direction, peer, fc, sum string) {
 	if s.host != nil {
 		var fds []core.FieldDetail
+		hx := ""
 		if len(sum) > 2 && sum[:2] == "##" {
 			fds = DescribeFields(sum)
+			hx = strings.ToUpper(hex.EncodeToString([]byte(sum)))
 		}
-		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, Fields: fds})
+		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, RawHex: hx, Fields: fds})
 	}
 }
 
@@ -388,8 +404,12 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.Port <= 0 || cfg.Port > 65535 {
 		cfg.Port = DefaultPort
 	}
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), 3*time.Second)
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
 	if err != nil {
+		if c.host != nil {
+			c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 HJ 212 服务端 %s 失败: %v", addr, err), IsError: true})
+		}
 		return err
 	}
 	c.mu.Lock()
@@ -397,11 +417,56 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.conn = conn
 	c.connected = true
 	c.stopCh = make(chan struct{})
+	stopCh := c.stopCh
 	c.mu.Unlock()
 	c.wg.Add(1)
-	go c.readLoop(conn, c.stopCh)
-	c.log(core.DirSYS, "", "CONNECT", fmt.Sprintf("HJ 212 数采仪已连接 %s:%d", cfg.Host, cfg.Port))
+	go c.connLoop(conn, stopCh)
+	c.log(core.DirSYS, addr, "CONNECT", fmt.Sprintf("HJ 212 数采仪已连接到 %s", addr))
 	return nil
+}
+
+func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
+	defer c.wg.Done()
+	conn := initial
+	for {
+		c.readLoop(conn, stopCh)
+		_ = conn.Close()
+		select {
+		case <-stopCh:
+			return
+		default:
+		}
+		c.mu.Lock()
+		if c.conn == conn {
+			c.conn = nil
+			c.connected = false
+		}
+		cfg := c.cfg
+		c.mu.Unlock()
+		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+		c.log(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf("与 HJ 212 服务端 %s 连接已断开，准备重连", addr))
+		for {
+			t := time.NewTimer(3 * time.Second)
+			select {
+			case <-stopCh:
+				t.Stop()
+				return
+			case <-t.C:
+			}
+			next, err := net.DialTimeout("tcp", addr, 3*time.Second)
+			if err != nil {
+				c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 HJ 212 %s 失败: %v", addr, err))
+				continue
+			}
+			conn = next
+			c.mu.Lock()
+			c.conn = conn
+			c.connected = true
+			c.mu.Unlock()
+			c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 HJ 212 服务端成功: %s", addr))
+			break
+		}
+	}
 }
 
 func (c *Client) Stop() error {
@@ -423,7 +488,6 @@ func (c *Client) Stop() error {
 }
 
 func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
-	defer c.wg.Done()
 	sc := bufio.NewScanner(conn)
 	for sc.Scan() {
 		line := sc.Text()
@@ -441,14 +505,6 @@ func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
 		if c.host != nil {
 			c.host.Emit("hj212:acks", c.ListAcks())
 		}
-	}
-	select {
-	case <-stopCh:
-	default:
-		c.mu.Lock()
-		c.connected = false
-		c.mu.Unlock()
-		c.log(core.DirSYS, "", "DISCONNECT", "与 HJ 212 平台连接已断开")
 	}
 }
 
@@ -472,7 +528,13 @@ func (c *Client) Send(cn, cp string, needAck bool) error {
 
 func (c *Client) log(dir core.Direction, peer, fc, sum string) {
 	if c.host != nil {
-		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum})
+		var fds []core.FieldDetail
+		hx := ""
+		if len(sum) > 2 && sum[:2] == "##" {
+			fds = DescribeFields(sum)
+			hx = strings.ToUpper(hex.EncodeToString([]byte(sum)))
+		}
+		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, RawHex: hx, Fields: fds})
 	}
 }
 

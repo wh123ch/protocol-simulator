@@ -32,12 +32,13 @@ type Server struct {
 	ln         net.Listener
 	listenAddr string
 	activeConn net.Conn
+	conns      map[net.Conn]bool
 	stopCh     chan struct{}
 	wg         sync.WaitGroup
 }
 
 func NewServer(host core.Host) *Server {
-	return &Server{host: host, cfg: DefaultServerConfig(), ext: NewGEMExtensionStore()}
+	return &Server{host: host, cfg: DefaultServerConfig(), ext: NewGEMExtensionStore(), conns: make(map[net.Conn]bool)}
 }
 
 func (s *Server) ApplyConfig(cfg ServerConfig) {
@@ -87,18 +88,23 @@ func (s *Server) Start(cfg ServerConfig) error {
 func (s *Server) Stop() error {
 	s.mu.Lock()
 	ln := s.ln
-	ac := s.activeConn
 	ch := s.stopCh
 	s.ln = nil
 	s.activeConn = nil
+	s.stopCh = nil
 	s.listenAddr = ""
 	s.stats.Selected = false
+	active := make([]net.Conn, 0, len(s.conns))
+	for c := range s.conns {
+		active = append(active, c)
+	}
+	s.conns = make(map[net.Conn]bool)
 	s.mu.Unlock()
 	if ch != nil {
 		close(ch)
 	}
-	if ac != nil {
-		_ = ac.Close()
+	for _, c := range active {
+		_ = c.Close()
 	}
 	if ln != nil {
 		_ = ln.Close()
@@ -161,19 +167,26 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 
 func (s *Server) serveConn(conn net.Conn) {
 	defer s.wg.Done()
-	defer conn.Close()
 	peer := conn.RemoteAddr().String()
 	s.mu.Lock()
+	if s.conns == nil {
+		s.conns = make(map[net.Conn]bool)
+	}
+	s.conns[conn] = true
 	s.activeConn = conn
 	s.mu.Unlock()
+	s.logFrame(core.DirSYS, peer, "CONNECT", fmt.Sprintf("SECS/GEM HSMS 客户端已连接: %s", peer), nil, false)
 	defer func() {
+		_ = conn.Close()
 		s.mu.Lock()
+		delete(s.conns, conn)
 		if s.activeConn == conn {
 			s.activeConn = nil
 			s.stats.Selected = false
 			s.stats.Online = false
 		}
 		s.mu.Unlock()
+		s.logFrame(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf("SECS/GEM HSMS 客户端已断开: %s", peer), nil, false)
 	}()
 
 	selected := false

@@ -429,6 +429,7 @@ func (s *Server) acceptLoop(ln net.Listener) {
 		s.mu.Lock()
 		s.conns[conn] = sc
 		s.mu.Unlock()
+		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: sc.remoteAddr, FC: "CONNECT", Summary: fmt.Sprintf("OPC UA 客户端已连接: %s", sc.remoteAddr)})
 
 		s.wg.Add(1)
 		go s.handleConn(sc)
@@ -446,6 +447,7 @@ func (s *Server) handleConn(sc *secureChannel) {
 			_ = sess
 		}
 		s.mu.Unlock()
+		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: sc.remoteAddr, FC: "DISCONNECT", Summary: fmt.Sprintf("OPC UA 客户端已断开: %s", sc.remoteAddr)})
 		s.host.Emit("opcua:sessions", s.ListSessions())
 	}()
 

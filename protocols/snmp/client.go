@@ -137,16 +137,19 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.Transport == "tcp" {
 		tc, err := net.DialTimeout("tcp", addr, time.Duration(cfg.RequestTimeoutMs)*time.Millisecond)
 		if err != nil {
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 SNMP/TCP 服务端 %s 失败: %v", addr, err), IsError: true})
 			return err
 		}
 		tconn = tc
 	} else {
 		ra, err := net.ResolveUDPAddr("udp", addr)
 		if err != nil {
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("解析 SNMP/UDP 地址 %s 失败: %v", addr, err), IsError: true})
 			return err
 		}
 		uc, err := net.DialUDP("udp", nil, ra)
 		if err != nil {
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 SNMP/UDP 服务端 %s 失败: %v", addr, err), IsError: true})
 			return err
 		}
 		uconn = uc
@@ -176,6 +179,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.stopCh = make(chan struct{})
 	c.mu.Unlock()
 
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "CONNECT", Summary: fmt.Sprintf("SNMP 客户端已连接到 %s (%s)", addr, strings.ToUpper(cfg.Transport))})
 	c.host.Emit("snmp:client_status", c.Status())
 	c.wg.Add(1)
 	go c.pollLoop()
@@ -208,6 +212,7 @@ func (c *Client) Stop() error {
 		_ = tr.Close()
 	}
 	c.wg.Wait()
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "SNMP 客户端已断开并停止"})
 	c.host.Emit("snmp:client_status", c.Status())
 	return nil
 }
