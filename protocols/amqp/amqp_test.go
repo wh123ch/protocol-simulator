@@ -38,4 +38,7 @@ func TestAMQPServerClientE2E(t *testing.T) {
 	if len(inbox) == 0 || inbox[0].Body != `{"temp":42.5}` {
 		t.Fatalf("expected delivered msg, got %+v", inbox)
 	}
+	if !matchTopic("plc.*.temp", "plc.line1.temp") || !matchTopic("plc.#", "plc.a.b.c") || matchTopic("plc.*", "plc.a.b") {
+		t.Fatal("topic wildcard matching failed")
+	}
 }

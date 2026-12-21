@@ -384,7 +384,7 @@ func (s *Server) routeMessage(ex, rk string, body []byte) {
 	} else {
 		et := s.exchanges[ex]
 		for _, b := range s.bindings {
-			if b.exchange == ex && (et == "fanout" || b.routing == rk || b.routing == "#" || b.routing == "") {
+			if b.exchange == ex && (et == "fanout" || (et == "topic" && matchTopic(b.routing, rk)) || b.routing == rk || b.routing == "#" || b.routing == "") {
 				targets = append(targets, b.queue)
 			}
 		}
@@ -401,7 +401,9 @@ func (s *Server) routeMessage(ex, rk string, body []byte) {
 		s.messages = s.messages[:100]
 	}
 	s.mu.Unlock()
-	s.log(core.DirRX, ex, "PUBLISH", fmt.Sprintf("ex=%s rk=%s body=%s", ex, rk, text))
+	if s.host != nil {
+		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirRX, Peer: ex, FC: "PUBLISH", Summary: fmt.Sprintf("ex=%s rk=%s body=%s", ex, rk, text), Fields: DescribeFields("Basic.Publish", ex, rk, text)})
+	}
 	if s.host != nil {
 		s.host.Emit("amqp:messages", s.Snapshot()["messages"])
 	}
