@@ -1233,10 +1233,11 @@ func (s *Server) handleAtomicReadFile(remote *net.UDPAddr, invokeID byte, body [
 	oid := DecodeObjectID(binary.BigEndian.Uint32(body[t0.HeaderLen : t0.HeaderLen+4]))
 	pos := t0.HeaderLen + 4
 	to, err := DecodeTag(body[pos:])
-	if err != nil || !to.Context || !to.Opening || to.Number != 0 {
+	if err != nil || !to.Context || !to.Opening || (to.Number != 0 && to.Number != 1) {
 		s.sendError(remote, invokeID, SvcAtomicReadFile, ErrClassServices, ErrCodeInvalidFileAccess)
 		return
 	}
+	isRecord := to.Number == 1
 	pos += to.HeaderLen
 	tStart, err := DecodeTag(body[pos:])
 	if err != nil {
@@ -1261,6 +1262,20 @@ func (s *Server) handleAtomicReadFile(remote *net.UDPAddr, invokeID byte, body [
 	s.mu.RUnlock()
 	if !ok || o.Type != ObjFile {
 		s.sendError(remote, invokeID, SvcAtomicReadFile, ErrClassObject, ErrCodeUnknownObject)
+		return
+	}
+	if isRecord {
+		eof, recs := HandleAtomicReadFileRecord(string(data), start, uint32(count))
+		var p []byte
+		p = AppendAppBool(p, eof)
+		p = AppendOpeningTag(p, 1)
+		p = AppendAppSigned(p, start)
+		p = AppendAppUnsigned(p, uint64(len(recs)))
+		for _, rec := range recs {
+			p = AppendAppOctetString(p, []byte(rec))
+		}
+		p = AppendClosingTag(p, 1)
+		s.sendRaw(remote, EncodeBVLC(BVLCOriginalUnicastNPDU, EncodeNPDU(false, EncodeComplexACK(invokeID, SvcAtomicReadFile, p))))
 		return
 	}
 	if start < 0 || int(start) > len(data) {
