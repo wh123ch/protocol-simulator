@@ -161,8 +161,10 @@ type Server struct {
 	bindings   []binding
 	consumers  map[string][]*consumer
 	messages   []MsgLog
+	unacked    map[uint64]unackedMsg
 	delivSeq   atomic.Uint64
 	ln         net.Listener
+	tlsLn      net.Listener
 	listenAddr string
 	stopCh     chan struct{}
 	wg         sync.WaitGroup
@@ -174,6 +176,7 @@ func NewServer(host core.Host) *Server {
 		exchanges: map[string]string{"": "direct"},
 		queues:    make(map[string][]string),
 		consumers: make(map[string][]*consumer),
+		unacked:   make(map[uint64]unackedMsg),
 	}
 }
 func (s *Server) ApplyConfig(cfg ServerConfig) {
@@ -215,19 +218,25 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.ln = ln
 	s.listenAddr = ln.Addr().String()
-	s.stopCh = make(chan struct{})
+	if s.stopCh == nil {
+		s.stopCh = make(chan struct{})
+	}
+	ch := s.stopCh
 	s.mu.Unlock()
 	s.log(core.DirSYS, "", "START", fmt.Sprintf("AMQP 0-9-1 Broker 已监听 TCP %s", s.listenAddr))
 	s.wg.Add(1)
-	go s.acceptLoop(ln, s.stopCh)
+	go s.acceptLoop(ln, ch)
 	return nil
 }
 
 func (s *Server) Stop() error {
 	s.mu.Lock()
 	ln := s.ln
+	tln := s.tlsLn
 	ch := s.stopCh
 	s.ln = nil
+	s.tlsLn = nil
+	s.stopCh = nil
 	s.listenAddr = ""
 	s.mu.Unlock()
 	if ch != nil {
@@ -235,6 +244,9 @@ func (s *Server) Stop() error {
 	}
 	if ln != nil {
 		_ = ln.Close()
+	}
+	if tln != nil {
+		_ = tln.Close()
 	}
 	s.wg.Wait()
 	s.log(core.DirSYS, "", "STOP", "AMQP Broker 已停止")
@@ -265,6 +277,10 @@ func (s *Server) serveConn(c net.Conn) {
 	if _, err := io.ReadFull(c, ph[:]); err != nil || string(ph[:4]) != "AMQP" {
 		return
 	}
+	if ph[5] == 1 && ph[6] == 0 && ph[7] == 0 {
+		s.serveAMQP10(c)
+		return
+	}
 	var startArgs []byte
 	startArgs = append(startArgs, 0, 9) // 0-9
 	startArgs = append(startArgs, 0, 0, 0, 0)
@@ -276,6 +292,8 @@ func (s *Server) serveConn(c net.Conn) {
 	var pubCh uint16
 	var pubNeedBody uint64
 	var pubBody []byte
+	var confirmMode bool
+	var confirmSeq uint64
 
 	for {
 		ft, ch, pl, err := readFrame(c)
@@ -355,19 +373,109 @@ func (s *Server) serveConn(c net.Conn) {
 				ex, p := getShortStr(args, 2)
 				rk, _ := getShortStr(args, p)
 				pubEx, pubRk, pubCh, pubBody = ex, rk, ch, nil
+			case cls == 60 && mth == 70: // Basic.Get
+				q, p := getShortStr(args, 2)
+				noAck := p < len(args) && args[p] != 0
+				s.mu.Lock()
+				msgs := s.queues[q]
+				if len(msgs) == 0 {
+					s.mu.Unlock()
+					_ = writeFrame(c, FrameMethod, ch, putMethod(60, 72, []byte{0})) // GetEmpty
+				} else {
+					head := msgs[0]
+					s.queues[q] = msgs[1:]
+					rem := uint32(len(s.queues[q]))
+					tag := s.delivSeq.Add(1)
+					if !noAck {
+						if s.unacked == nil {
+							s.unacked = make(map[uint64]unackedMsg)
+						}
+						s.unacked[tag] = unackedMsg{queue: q, body: head}
+					}
+					s.mu.Unlock()
+					var ga []byte
+					var dt [8]byte
+					binary.BigEndian.PutUint64(dt[:], tag)
+					ga = append(ga, dt[:]...)
+					ga = append(ga, 0) // redelivered
+					ga = putShortStr(ga, "")
+					ga = putShortStr(ga, q)
+					var mc [4]byte
+					binary.BigEndian.PutUint32(mc[:], rem)
+					ga = append(ga, mc[:]...)
+					_ = writeFrame(c, FrameMethod, ch, putMethod(60, 71, ga)) // GetOk
+					_ = buildContentFrames(c, ch, []byte(head))
+				}
+			case cls == 60 && mth == 80 && len(args) >= 8: // Basic.Ack
+				tag := binary.BigEndian.Uint64(args[0:8])
+				multiple := len(args) >= 9 && args[8] != 0
+				s.mu.Lock()
+				if multiple {
+					for k := range s.unacked {
+						if k <= tag {
+							delete(s.unacked, k)
+						}
+					}
+				} else {
+					delete(s.unacked, tag)
+				}
+				s.mu.Unlock()
+			case cls == 60 && mth == 90 && len(args) >= 8: // Basic.Reject
+				tag := binary.BigEndian.Uint64(args[0:8])
+				requeue := len(args) >= 9 && args[8] != 0
+				s.mu.Lock()
+				if m, ok := s.unacked[tag]; ok {
+					delete(s.unacked, tag)
+					if requeue && m.queue != "" {
+						s.queues[m.queue] = append([]string{m.body}, s.queues[m.queue]...)
+					}
+				}
+				s.mu.Unlock()
+			case cls == 60 && mth == 120 && len(args) >= 8: // Basic.Nack
+				tag := binary.BigEndian.Uint64(args[0:8])
+				flags := byte(0)
+				if len(args) >= 9 {
+					flags = args[8]
+				}
+				multiple := flags&0x01 != 0
+				requeue := flags&0x02 != 0
+				s.mu.Lock()
+				for k, m := range s.unacked {
+					if k == tag || (multiple && k <= tag) {
+						delete(s.unacked, k)
+						if requeue && m.queue != "" {
+							s.queues[m.queue] = append([]string{m.body}, s.queues[m.queue]...)
+						}
+					}
+				}
+				s.mu.Unlock()
+			case cls == 85 && mth == 10: // Confirm.Select
+				confirmMode = true
+				_ = writeFrame(c, FrameMethod, ch, putMethod(85, 11, nil))
 			}
 		case FrameHeader:
 			if len(pl) >= 12 {
 				pubNeedBody = binary.BigEndian.Uint64(pl[4:12])
 				if pubNeedBody == 0 {
 					s.routeMessage(pubEx, pubRk, pubBody)
-					_ = pubCh
+					if confirmMode {
+						confirmSeq++
+						var aa [9]byte
+						binary.BigEndian.PutUint64(aa[0:8], confirmSeq)
+						_ = writeFrame(c, FrameMethod, pubCh, putMethod(60, 80, aa[:]))
+					}
 				}
 			}
 		case FrameBody:
 			pubBody = append(pubBody, pl...)
 			if uint64(len(pubBody)) >= pubNeedBody {
 				s.routeMessage(pubEx, pubRk, pubBody)
+				if confirmMode {
+					confirmSeq++
+					var aa [9]byte
+					binary.BigEndian.PutUint64(aa[0:8], confirmSeq)
+					_ = writeFrame(c, FrameMethod, pubCh, putMethod(60, 80, aa[:]))
+				}
 				pubBody = nil
 				pubNeedBody = 0
 			}
@@ -409,6 +517,12 @@ func (s *Server) routeMessage(ex, rk string, body []byte) {
 	}
 	for _, cs := range deliver {
 		tag := s.delivSeq.Add(1)
+		s.mu.Lock()
+		if s.unacked == nil {
+			s.unacked = make(map[uint64]unackedMsg)
+		}
+		s.unacked[tag] = unackedMsg{queue: deliverQ, exchange: ex, routing: rk, body: text}
+		s.mu.Unlock()
 		var args []byte
 		args = putShortStr(args, cs.tag)
 		var dt [8]byte
