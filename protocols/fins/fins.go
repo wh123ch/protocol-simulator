@@ -137,8 +137,11 @@ type Server struct {
 	host       core.Host
 	mu         sync.RWMutex
 	cfg        ServerConfig
-	mem        map[byte][]uint16
-	nextNode   byte
+	mem         map[byte][]uint16
+	forced      map[string]bool
+	routes      map[byte]byte
+	clockOffset time.Duration
+	nextNode    byte
 	ln         net.Listener
 	uconn      *net.UDPConn
 	listenAddr string
@@ -347,8 +350,27 @@ func (s *Server) handleFINS(peer string, raw []byte) []byte {
 		return nil
 	}
 	mrc, src := raw[10], raw[11]
-	hdr := []byte{0xC0, 0x00, 0x02, raw[6], raw[7], raw[8], raw[3], raw[4], raw[5], raw[9], mrc, src}
+	gct := raw[2]
+	hdr := []byte{0xC0, 0x00, gct, raw[6], raw[7], raw[8], raw[3], raw[4], raw[5], raw[9], mrc, src}
 	s.log(core.DirRX, peer, fmt.Sprintf("%02X%02X", mrc, src), strings.ToUpper(hex.EncodeToString(raw)))
+
+	// Relay / routing table check: non-local DNA requires route entry and GCT > 0
+	if raw[3] != 0 {
+		if gct == 0 {
+			return append(hdr, 0x02, 0x05) // GCT exhausted
+		}
+		s.mu.RLock()
+		_, hasRoute := s.routes[raw[3]]
+		s.mu.RUnlock()
+		if !hasRoute {
+			return append(hdr, 0x02, 0x01) // No route to destination network
+		}
+		hdr[2] = gct - 1
+	}
+
+	if resp, ok := s.handleExtendedFINS(hdr, mrc, src, raw); ok {
+		return resp
+	}
 
 	switch {
 	case mrc == 0x01 && src == 0x01 && len(raw) >= 18: // Memory Area Read
