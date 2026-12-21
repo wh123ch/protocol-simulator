@@ -55,4 +55,8 @@ func TestSparkplugBServerClientE2E(t *testing.T) {
 	if srv.Stats()["rebirths"].(uint64) != 1 {
 		t.Fatalf("expected rebirth count=1, got %+v", srv.Stats())
 	}
+	pl := EncodePayload(Payload{Timestamp: 1700000000000, Seq: 7, Metrics: []Metric{{Name: "Temp", DataType: TypeFloat, Value: "25.5"}}})
+	if fds := DescribeFields("spBv1.0/FactoryA/DDATA/EdgeNode1/PLC_Line1", pl); len(fds) < 8 {
+		t.Fatalf("expected rich DescribeFields, got %+v", fds)
+	}
 }
