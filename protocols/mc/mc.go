@@ -90,6 +90,7 @@ type Server struct {
 	words      map[byte][]uint16
 	bits       map[byte][]bool
 	ln         net.Listener
+	uconn      *net.UDPConn
 	listenAddr string
 	stopCh     chan struct{}
 	wg         sync.WaitGroup
@@ -155,19 +156,25 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.ln = ln
 	s.listenAddr = ln.Addr().String()
-	s.stopCh = make(chan struct{})
+	if s.stopCh == nil {
+		s.stopCh = make(chan struct{})
+	}
+	ch := s.stopCh
 	s.mu.Unlock()
 	s.log(core.DirSYS, "", "START", fmt.Sprintf("三菱 MC/SLMP 服务端已监听 TCP %s (%s)", s.listenAddr, s.cfg.FrameType))
 	s.wg.Add(1)
-	go s.acceptLoop(ln, s.stopCh)
+	go s.acceptLoop(ln, ch)
 	return nil
 }
 
 func (s *Server) Stop() error {
 	s.mu.Lock()
 	ln := s.ln
+	uc := s.uconn
 	ch := s.stopCh
 	s.ln = nil
+	s.uconn = nil
+	s.stopCh = nil
 	s.listenAddr = ""
 	s.mu.Unlock()
 	if ch != nil {
@@ -175,6 +182,9 @@ func (s *Server) Stop() error {
 	}
 	if ln != nil {
 		_ = ln.Close()
+	}
+	if uc != nil {
+		_ = uc.Close()
 	}
 	s.wg.Wait()
 	s.log(core.DirSYS, "", "STOP", "三菱 MC 服务端已停止")
@@ -205,6 +215,10 @@ func (s *Server) serveConn(c net.Conn) {
 	for {
 		var sub [2]byte
 		if _, err := io.ReadFull(c, sub[:]); err != nil {
+			return
+		}
+		if (sub[0] == '5' && sub[1] == '0') || (sub[0] == '5' && sub[1] == '4') {
+			s.serveASCII(c, sub)
 			return
 		}
 		is4E := sub[0] == 0x54 && sub[1] == 0x00
@@ -348,6 +362,9 @@ func (s *Server) execCommand(peer string, req []byte) (uint16, []byte) {
 		s.mu.Unlock()
 		return 0, nil
 	default:
+		if ec, out, ok := s.execExtendedCommand(cmd, subcmd, req); ok {
+			return ec, out
+		}
 		return 0xC059, nil
 	}
 }
