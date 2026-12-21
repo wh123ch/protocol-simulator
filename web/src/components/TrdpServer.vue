@@ -12,7 +12,7 @@ const mdAddr = ref('')
 const comIds = ref([])
 const mdLog = ref([])
 const stats = reactive({ comIds: 0, pdPackets: 0, pdPublish: 0, mdPackets: 0, confirms: 0, sdtErrors: 0, fcsErrors: 0 })
-const config = reactive({ host: '0.0.0.0', pdPort: 17224, mdPort: 17225, etbTopoCnt: 1, opTrnTopoCnt: 1, strictTopoCheck: false, mdRequireConfirm: true, confirmTimeoutMs: 2000, sourceUri: 'svc.protosim.train', multicastGroups: [], cstUuidHex: '', comIds: [] })
+const config = reactive({ host: '0.0.0.0', transport: 'both', pdPort: 17224, mdPort: 17225, etbTopoCnt: 1, opTrnTopoCnt: 1, strictTopoCheck: false, mdRequireConfirm: true, confirmTimeoutMs: 2000, sourceUri: 'svc.protosim.train', multicastGroups: [], cstUuidHex: '', comIds: [] })
 
 function buildConfigPayload() {
   return {
@@ -87,6 +87,7 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
       <div class="section-card">
         <el-form size="small" :inline="true" label-width="105px">
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width: 120px" /></el-form-item>
+          <el-form-item label="传输层协议"><el-select v-model="config.transport" style="width: 132px"><el-option value="both" label="TCP + UDP" /><el-option value="udp" label="UDP" /><el-option value="tcp" label="TCP (仅MD)" /></el-select></el-form-item>
           <el-form-item label="PD UDP 端口"><el-input-number v-model="config.pdPort" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="MD UDP/TCP"><el-input-number v-model="config.mdPort" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="SourceURI"><el-input v-model="config.sourceUri" style="width: 170px" class="mono" /></el-form-item>

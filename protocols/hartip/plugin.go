@@ -119,6 +119,8 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 	switch method {
 	case "get_snapshot":
 		return map[string]any{"config": ci.cli.GetConfig(), "status": ci.cli.Status()}, nil
+	case "reconnect":
+		return map[string]any{"ok": true}, ci.cli.Reconnect()
 	case "keep_alive":
 		return map[string]any{"ok": true}, ci.cli.KeepAlive()
 	case "send_cmd":

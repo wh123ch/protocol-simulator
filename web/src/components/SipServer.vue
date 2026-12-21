@@ -12,7 +12,7 @@ const registrations = ref([])
 const dialogs = ref([])
 const messages = ref([])
 const stats = reactive({ registrations: 0, activeDialogs: 0, requests: 0, messages: 0, authChallenges: 0 })
-const config = reactive({ host: '0.0.0.0', port: 5060, enableTls: false, tlsPort: 5061, enableRtp: false, domain: 'protosim.local', realm: 'protosim.local', requireAuth: true, proxyAuth: false, answerMode: '200', ringingDelayMs: 80, sdpAudioPort: 40000, users: [] })
+const config = reactive({ host: '0.0.0.0', port: 5060, transport: 'both', enableTls: false, tlsPort: 5061, enableRtp: false, domain: 'protosim.local', realm: 'protosim.local', requireAuth: true, proxyAuth: false, answerMode: '200', ringingDelayMs: 80, sdpAudioPort: 40000, users: [] })
 
 function buildConfigPayload() {
   return { ...config, port: Number(config.port), ringingDelayMs: Number(config.ringingDelayMs), sdpAudioPort: Number(config.sdpAudioPort), users: config.users.map((u) => ({ ...u })) }
@@ -89,6 +89,7 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
       <div class="section-card">
         <el-form size="small" :inline="true" label-width="100px">
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width: 120px" /></el-form-item>
+          <el-form-item label="传输层协议"><el-select v-model="config.transport" style="width: 118px"><el-option value="both" label="TCP + UDP" /><el-option value="udp" label="UDP" /><el-option value="tcp" label="TCP" /></el-select></el-form-item>
           <el-form-item label="UDP/TCP端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="Domain"><el-input v-model="config.domain" style="width: 140px" class="mono" /></el-form-item>
           <el-form-item label="Realm"><el-input v-model="config.realm" style="width: 140px" class="mono" /></el-form-item>

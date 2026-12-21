@@ -262,45 +262,63 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.cfg = cfg
 	s.initDataLocked(cfg)
-	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		s.mu.Unlock()
-		return fmt.Errorf("监听 %s 失败: %w", addr, err)
+	s.listenAddr = ""
+	s.discAddr = ""
+	useTCP := cfg.Transport != "udp"
+	useUDP := cfg.Transport != "tcp"
+	actualPort := cfg.Port
+	var ln net.Listener
+	if useTCP {
+		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			s.mu.Unlock()
+			return fmt.Errorf("监听 %s 失败: %w", addr, err)
+		}
+		ln = l
+		s.ln = l
+		s.listenAddr = l.Addr().String()
+		actualPort = l.Addr().(*net.TCPAddr).Port
 	}
-	s.ln = ln
-	s.listenAddr = ln.Addr().String()
-	actualPort := ln.Addr().(*net.TCPAddr).Port
 	s.running = true
 	s.stopCh = make(chan struct{})
 	s.mu.Unlock()
 
-	// UDP 44818 discovery listener (ODVA Vol 2 §2-4: ListIdentity / ListServices / ListInterfaces).
-	if discAddr, derr := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(actualPort))); derr == nil {
-		if dc, lerr := net.ListenUDP("udp", discAddr); lerr == nil {
-			s.mu.Lock()
-			s.udpDiscConn = dc
-			s.discAddr = dc.LocalAddr().String()
-			s.mu.Unlock()
-			s.wg.Add(1)
-			go s.udpDiscLoop(dc)
+	if useUDP {
+		// UDP 44818 discovery listener (ODVA Vol 2 §2-4: ListIdentity / ListServices / ListInterfaces).
+		if discAddr, derr := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(actualPort))); derr == nil {
+			if dc, lerr := net.ListenUDP("udp", discAddr); lerr == nil {
+				s.mu.Lock()
+				s.udpDiscConn = dc
+				s.discAddr = dc.LocalAddr().String()
+				if s.listenAddr == "" {
+					s.listenAddr = s.discAddr
+				}
+				s.mu.Unlock()
+				s.wg.Add(1)
+				go s.udpDiscLoop(dc)
+			}
+		} else if !useTCP {
+			return derr
+		}
+
+		// Optional UDP 2222 implicit I/O socket (non-fatal if busy).
+		if udpAddr, uerr := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.IOPort))); uerr == nil {
+			if uc, lerr := net.ListenUDP("udp", udpAddr); lerr == nil {
+				s.mu.Lock()
+				s.udpConn = uc
+				s.mu.Unlock()
+				s.wg.Add(1)
+				go s.udpIOLoop(uc)
+			}
 		}
 	}
 
-	// Optional UDP 2222 implicit I/O socket (non-fatal if busy).
-	if udpAddr, uerr := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.IOPort))); uerr == nil {
-		if uc, lerr := net.ListenUDP("udp", udpAddr); lerr == nil {
-			s.mu.Lock()
-			s.udpConn = uc
-			s.mu.Unlock()
-			s.wg.Add(1)
-			go s.udpIOLoop(uc)
-		}
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("EtherNet/IP 服务端已启动 (%s): TCP %s | UDP发现 %s | UDP I/O %s (Product=%s)", strings.ToUpper(cfg.Transport), s.listenAddr, s.DiscListenAddr(), s.IOListenAddr(), cfg.ProductName)})
+	if ln != nil {
+		s.wg.Add(1)
+		go s.acceptLoop(ln)
 	}
-
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("EtherNet/IP 服务端已启动: TCP %s | UDP发现 %s | UDP I/O %s (Product=%s)", s.listenAddr, s.DiscListenAddr(), s.IOListenAddr(), cfg.ProductName)})
-	s.wg.Add(1)
-	go s.acceptLoop(ln)
 	return nil
 }
 

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Delete, Download, ArrowDown, ArrowUp } from '@element-plus/icons-vue'
 import { saveTextFile } from '../api'
@@ -11,7 +11,74 @@ const props = defineProps({
 })
 const emit = defineEmits(['clear'])
 
+const STORAGE_KEY = 'protosim_log_panel_height'
+const DEFAULT_LOG_HEIGHT = 240
+const MIN_LOG_HEIGHT = 120
+
+function clampLogHeight(h) {
+  const maxH = Math.max(MIN_LOG_HEIGHT, window.innerHeight - 190)
+  return Math.min(Math.max(Math.round(h), MIN_LOG_HEIGHT), maxH)
+}
+
+function loadSavedLogHeight() {
+  try {
+    const v = Number(localStorage.getItem(STORAGE_KEY))
+    if (Number.isFinite(v) && v >= MIN_LOG_HEIGHT) return clampLogHeight(v)
+  } catch {}
+  return DEFAULT_LOG_HEIGHT
+}
+
 const collapsed = ref(false)
+const logHeight = ref(loadSavedLogHeight())
+const dragging = ref(false)
+let dragStartY = 0
+let dragStartH = 0
+
+function onResizeMove(e) {
+  if (!dragging.value) return
+  const delta = dragStartY - e.clientY
+  logHeight.value = clampLogHeight(dragStartH + delta)
+}
+
+function onResizeEnd() {
+  if (!dragging.value) return
+  dragging.value = false
+  document.body.style.userSelect = ''
+  document.body.style.cursor = ''
+  window.removeEventListener('mousemove', onResizeMove)
+  window.removeEventListener('mouseup', onResizeEnd)
+  try { localStorage.setItem(STORAGE_KEY, String(logHeight.value)) } catch {}
+}
+
+function onResizeStart(e) {
+  if (collapsed.value) return
+  dragging.value = true
+  dragStartY = e.clientY
+  dragStartH = logHeight.value
+  document.body.style.userSelect = 'none'
+  document.body.style.cursor = 'ns-resize'
+  window.addEventListener('mousemove', onResizeMove)
+  window.addEventListener('mouseup', onResizeEnd)
+}
+
+function onResetHeight() {
+  logHeight.value = clampLogHeight(DEFAULT_LOG_HEIGHT)
+  try { localStorage.setItem(STORAGE_KEY, String(logHeight.value)) } catch {}
+}
+
+function onWindowResize() {
+  logHeight.value = clampLogHeight(logHeight.value)
+}
+
+onMounted(() => window.addEventListener('resize', onWindowResize))
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onWindowResize)
+  window.removeEventListener('mousemove', onResizeMove)
+  window.removeEventListener('mouseup', onResizeEnd)
+  document.body.style.userSelect = ''
+  document.body.style.cursor = ''
+})
+
 const dirFilter = ref('ALL')
 const onlyErrors = ref(false)
 const keyword = ref('')
@@ -73,7 +140,20 @@ function copyHex(text) {
 </script>
 
 <template>
-  <div class="log-pane" :class="{ collapsed }">
+  <div
+    class="log-pane"
+    :class="{ collapsed, dragging }"
+    :style="collapsed ? undefined : { height: `${logHeight}px` }"
+  >
+    <div
+      v-if="!collapsed"
+      class="log-resizer"
+      title="上下拖拽调整日志面板高度（双击恢复默认）"
+      @mousedown.prevent="onResizeStart"
+      @dblclick="onResetHeight"
+    >
+      <span class="log-resizer-grip"></span>
+    </div>
     <div class="log-header">
       <div class="toolbar-group">
         <strong style="font-size: 12px">报文与事件日志</strong>

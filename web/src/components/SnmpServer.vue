@@ -10,16 +10,17 @@ const configPath = ref('')
 const listenAddr = ref('')
 const oids = ref([])
 const stats = reactive({ oidCount: 0, requests: 0, getOps: 0, setOps: 0, trapsSent: 0, authErrors: 0 })
-const config = reactive({ host: '0.0.0.0', port: 161, engineIdHex: '', readCommunity: 'public', writeCommunity: 'private', trapTarget: '127.0.0.1:162', users: [], oids: [] })
+const config = reactive({ host: '0.0.0.0', port: 161, transport: 'both', enableTcp: true, engineIdHex: '', readCommunity: 'public', writeCommunity: 'private', trapTarget: '127.0.0.1:162', users: [], oids: [] })
 const trap = reactive({ target: '127.0.0.1:162', trapOid: '1.3.6.1.4.1.99999.0.1', oid: '1.3.6.1.4.1.99999.3.0', value: 'ALARM-TEST', inform: false })
 
 function buildConfigPayload() {
-  return { ...config, port: Number(config.port), users: config.users.map((u) => ({ ...u })), oids: config.oids.map((o) => ({ ...o })) }
+  return { ...config, enableTcp: config.transport !== 'udp', port: Number(config.port), users: config.users.map((u) => ({ ...u })), oids: config.oids.map((o) => ({ ...o })) }
 }
 defineExpose({ buildConfigPayload })
 function applyCfg(c) {
   if (!c) return
   Object.assign(config, c)
+  if (!config.transport) config.transport = c.enableTcp ? 'both' : 'udp'
   config.users = Array.isArray(c.users) ? c.users.map((u) => ({ ...u })) : []
   config.oids = Array.isArray(c.oids) ? c.oids.map((o) => ({ ...o })) : []
   trap.target = c.trapTarget || trap.target
@@ -91,7 +92,8 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
       <div class="section-card">
         <el-form size="small" :inline="true" label-width="100px">
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width: 120px" /></el-form-item>
-          <el-form-item label="UDP 端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
+          <el-form-item label="传输层协议"><el-select v-model="config.transport" style="width: 118px"><el-option value="both" label="TCP + UDP" /><el-option value="udp" label="UDP" /><el-option value="tcp" label="TCP" /></el-select></el-form-item>
+          <el-form-item label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="只读团体名"><el-input v-model="config.readCommunity" style="width: 110px" class="mono" /></el-form-item>
           <el-form-item label="读写团体名"><el-input v-model="config.writeCommunity" style="width: 110px" class="mono" /></el-form-item>
           <el-form-item label="EngineID"><el-input v-model="config.engineIdHex" style="width: 240px" class="mono" /></el-form-item>

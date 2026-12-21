@@ -175,6 +175,7 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
       <div class="section-card">
         <el-form size="small" :inline="true" label-width="95px">
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width:120px" /></el-form-item>
+          <el-form-item label="传输层协议"><el-select model-value="UDP" style="width:85px"><el-option value="UDP" label="UDP" /></el-select></el-form-item>
           <el-form-item label="UDP 端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="Device ID"><el-input-number v-model="config.deviceId" :min="0" :max="4194303" /></el-form-item>
           <el-form-item label="设备名称"><el-input v-model="config.deviceName" style="width:170px" /></el-form-item>

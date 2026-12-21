@@ -40,6 +40,7 @@ type ComIDEntry struct {
 // ServerConfig holds TRDP node settings persisted in trdp-server.json.
 type ServerConfig struct {
 	Host             string       `json:"host"`
+	Transport        string       `json:"transport"` // "both" | "udp" | "tcp"
 	PDPort           int          `json:"pdPort"`
 	MDPort           int          `json:"mdPort"`
 	EtbTopoCnt       uint32       `json:"etbTopoCnt"`
@@ -61,6 +62,7 @@ type ServerFileConfig struct {
 func DefaultServerConfig() ServerConfig {
 	return ServerConfig{
 		Host:             "0.0.0.0",
+		Transport:        "both",
 		PDPort:           DefaultPDPort,
 		MDPort:           DefaultMDPort,
 		EtbTopoCnt:       1,
@@ -99,6 +101,12 @@ func (c *ServerConfig) normalize() {
 	}
 	if c.MDPort < 0 || c.MDPort > 65535 {
 		c.MDPort = DefaultMDPort
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Transport)) {
+	case "tcp", "udp", "both":
+		c.Transport = strings.ToLower(strings.TrimSpace(c.Transport))
+	default:
+		c.Transport = "both"
 	}
 	if c.ConfirmTimeoutMs <= 0 {
 		c.ConfirmTimeoutMs = 2000

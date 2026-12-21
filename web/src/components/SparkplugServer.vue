@@ -59,6 +59,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
       <div class="section-card">
         <el-form size="small" :inline="true" label-width="95px">
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width:120px" /></el-form-item>
+          <el-form-item label="传输层协议"><el-select model-value="TCP" style="width:85px"><el-option value="TCP" label="TCP" /></el-select></el-form-item>
           <el-form-item label="MQTT 端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="GroupID"><el-input v-model="config.groupId" style="width:130px" /></el-form-item>
           <el-form-item label="EdgeNodeID"><el-input v-model="config.edgeNodeId" style="width:130px" /></el-form-item>

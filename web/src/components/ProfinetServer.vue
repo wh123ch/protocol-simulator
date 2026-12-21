@@ -129,6 +129,7 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
       <div class="section-card">
         <el-form size="small" :inline="true" label-width="105px">
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width: 120px" /></el-form-item>
+          <el-form-item label="传输层协议"><el-select model-value="UDP" style="width: 85px"><el-option value="UDP" label="UDP" /></el-select></el-form-item>
           <el-form-item label="DCE/RPC 端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="RT仿真 UDP"><el-input-number v-model="config.rtPort" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="站名"><el-input v-model="config.stationName" style="width: 165px" class="mono" /></el-form-item>

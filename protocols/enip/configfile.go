@@ -23,6 +23,7 @@ type TagConfig struct {
 type ServerConfig struct {
 	Host            string      `json:"host"`
 	Port            int         `json:"port"`
+	Transport       string      `json:"transport"` // "both" | "tcp" | "udp"
 	IOPort          int         `json:"ioPort"`
 	VendorID        uint16      `json:"vendorId"`
 	DeviceType      uint16      `json:"deviceType"`
@@ -46,6 +47,7 @@ func DefaultServerConfig() ServerConfig {
 	return ServerConfig{
 		Host:            "0.0.0.0",
 		Port:            DefaultPort,
+		Transport:       "both",
 		IOPort:          DefaultIOPort,
 		VendorID:        1,
 		DeviceType:      12, // Communications Adapter
@@ -79,6 +81,12 @@ func (c *ServerConfig) normalize() {
 	}
 	if c.Port < 0 || c.Port > 65535 {
 		c.Port = DefaultPort
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Transport)) {
+	case "tcp", "udp", "both":
+		c.Transport = strings.ToLower(strings.TrimSpace(c.Transport))
+	default:
+		c.Transport = "both"
 	}
 	if c.IOPort < 0 || c.IOPort > 65535 {
 		c.IOPort = DefaultIOPort

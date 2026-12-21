@@ -88,6 +88,7 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
       <div class="section-card">
         <el-form size="small" :inline="true" label-width="105px">
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width: 120px" /></el-form-item>
+          <el-form-item label="传输层协议"><el-select model-value="TCP" style="width: 85px"><el-option value="TCP" label="TCP" /></el-select></el-form-item>
           <el-form-item label="TCP 端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="SDU 大小"><el-input-number v-model="config.sduSize" :min="512" :max="65535" /></el-form-item>
           <el-form-item label="TCPS/TLS(2484)"><el-switch v-model="config.enableTls" /></el-form-item>

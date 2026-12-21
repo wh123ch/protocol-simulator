@@ -54,8 +54,8 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
       <div class="section-card">
         <el-form size="small" :inline="true" label-width="85px">
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width:120px" /></el-form-item>
+          <el-form-item label="传输层协议"><el-select v-model="config.transport" style="width:90px"><el-option value="tcp" label="TCP" /><el-option value="udp" label="UDP" /></el-select></el-form-item>
           <el-form-item label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
-          <el-form-item label="传输"><el-select v-model="config.transport" style="width:90px"><el-option value="tcp" label="TCP" /><el-option value="udp" label="UDP" /></el-select></el-form-item>
           <el-form-item label="本机 Node"><el-input-number v-model="config.serverNode" :min="1" :max="254" /></el-form-item>
           <el-form-item label="型号"><el-input v-model="config.model" style="width:150px" /></el-form-item>
         </el-form>

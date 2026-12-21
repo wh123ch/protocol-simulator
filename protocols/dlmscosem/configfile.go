@@ -56,24 +56,28 @@ func DefaultServerConfig() ServerConfig {
 }
 
 type ClientConfig struct {
-	Host        string `json:"host"`
-	Port        int    `json:"port"`
-	ClientWPort uint16 `json:"clientWPort"`
-	ServerWPort uint16 `json:"serverWPort"`
-	Password    string `json:"password"`
-	MaxPDUSize  uint16 `json:"maxPduSize"`
-	TimeoutMs   int    `json:"timeoutMs"`
+	Host                string `json:"host"`
+	Port                int    `json:"port"`
+	ClientWPort         uint16 `json:"clientWPort"`
+	ServerWPort         uint16 `json:"serverWPort"`
+	Password            string `json:"password"`
+	MaxPDUSize          uint16 `json:"maxPduSize"`
+	TimeoutMs           int    `json:"timeoutMs"`
+	AutoReconnect       bool   `json:"autoReconnect"`
+	ReconnectIntervalMs int    `json:"reconnectIntervalMs"`
 }
 
 func DefaultClientConfig() ClientConfig {
 	return ClientConfig{
-		Host:        "127.0.0.1",
-		Port:        DefaultPort,
-		ClientWPort: 16,
-		ServerWPort: 1,
-		Password:    "",
-		MaxPDUSize:  1024,
-		TimeoutMs:   3000,
+		Host:                "127.0.0.1",
+		Port:                DefaultPort,
+		ClientWPort:         16,
+		ServerWPort:         1,
+		Password:            "",
+		MaxPDUSize:          1024,
+		TimeoutMs:           3000,
+		AutoReconnect:       true,
+		ReconnectIntervalMs: 3000,
 	}
 }
 

@@ -62,6 +62,7 @@ func parseDeviceCode(s string) (byte, bool) {
 type ServerConfig struct {
 	Host      string `json:"host"`
 	Port      int    `json:"port"`
+	Transport string `json:"transport"` // "tcp" or "udp"
 	FrameType string `json:"frameType"` // "3E" or "4E"
 	Model     string `json:"model"`
 }
@@ -71,17 +72,20 @@ type ServerFileConfig struct {
 }
 
 func DefaultServerConfig() ServerConfig {
-	return ServerConfig{Host: "0.0.0.0", Port: DefaultPort, FrameType: "3E", Model: "Q06UDVCPU"}
+	return ServerConfig{Host: "0.0.0.0", Port: DefaultPort, Transport: "tcp", FrameType: "3E", Model: "Q06UDVCPU"}
 }
 
 type ClientConfig struct {
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
-	FrameType string `json:"frameType"` // "3E" or "4E"
+	Host                string `json:"host"`
+	Port                int    `json:"port"`
+	Transport           string `json:"transport"` // "tcp" or "udp"
+	FrameType           string `json:"frameType"` // "3E" or "4E"
+	AutoReconnect       bool   `json:"autoReconnect"`
+	ReconnectIntervalMs int    `json:"reconnectIntervalMs"`
 }
 
 func DefaultClientConfig() ClientConfig {
-	return ClientConfig{Host: "127.0.0.1", Port: DefaultPort, FrameType: "3E"}
+	return ClientConfig{Host: "127.0.0.1", Port: DefaultPort, Transport: "tcp", FrameType: "3E", AutoReconnect: true, ReconnectIntervalMs: 3000}
 }
 
 type Server struct {
@@ -122,6 +126,9 @@ func (s *Server) ApplyConfig(cfg ServerConfig) {
 	if cfg.Port <= 0 || cfg.Port > 65535 {
 		cfg.Port = DefaultPort
 	}
+	if cfg.Transport != "udp" {
+		cfg.Transport = "tcp"
+	}
 	if cfg.FrameType != "4E" {
 		cfg.FrameType = "3E"
 	}
@@ -148,11 +155,24 @@ func (s *Server) ReadWordSlice(dev byte, start, count int) []uint16 {
 func (s *Server) Start(cfg ServerConfig) error {
 	s.ApplyConfig(cfg)
 	s.mu.Lock()
-	if s.ln != nil {
+	if s.ln != nil || s.uconn != nil {
 		s.mu.Unlock()
 		return nil
 	}
-	ln, err := net.Listen("tcp", net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port)))
+	addr := net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port))
+	if s.cfg.Transport == "udp" {
+		s.mu.Unlock()
+		uc, err := s.ListenUDP(addr)
+		if err != nil {
+			return err
+		}
+		s.mu.Lock()
+		s.listenAddr = uc.LocalAddr().String()
+		s.mu.Unlock()
+		s.log(core.DirSYS, "", "START", fmt.Sprintf("三菱 MC/SLMP 服务端已监听 UDP %s (%s)", s.listenAddr, s.cfg.FrameType))
+		return nil
+	}
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		s.mu.Unlock()
 		return err
@@ -334,19 +354,41 @@ func (s *Server) execCommand(peer string, req []byte) (uint16, []byte) {
 			s.mu.RUnlock()
 			return 0, out
 		}
-		// Word
+		// Word read: supports word devices (D/W/R/ZR) and bit devices packed 16-bits/word (M/X/Y/B per SLMP)
 		s.mu.RLock()
 		ws, ok := s.words[dev]
-		if !ok || head+pts > len(ws) {
+		if ok {
+			if head+pts > len(ws) {
+				s.mu.RUnlock()
+				return 0xC056, nil
+			}
+			out := make([]byte, pts*2)
+			for i := 0; i < pts; i++ {
+				binary.LittleEndian.PutUint16(out[i*2:i*2+2], ws[head+i])
+			}
 			s.mu.RUnlock()
-			return 0xC056, nil
+			return 0, out
 		}
-		out := make([]byte, pts*2)
-		for i := 0; i < pts; i++ {
-			binary.LittleEndian.PutUint16(out[i*2:i*2+2], ws[head+i])
+		if bs, bok := s.bits[dev]; bok {
+			if head+pts*16 > len(bs) {
+				s.mu.RUnlock()
+				return 0xC056, nil
+			}
+			out := make([]byte, pts*2)
+			for i := 0; i < pts; i++ {
+				var w uint16
+				for b := 0; b < 16; b++ {
+					if bs[head+i*16+b] {
+						w |= 1 << uint(b)
+					}
+				}
+				binary.LittleEndian.PutUint16(out[i*2:i*2+2], w)
+			}
+			s.mu.RUnlock()
+			return 0, out
 		}
 		s.mu.RUnlock()
-		return 0, out
+		return 0xC056, nil
 	case 0x1401: // Batch Write
 		if len(req) < 10 {
 			return 0xC059, nil
@@ -405,22 +447,37 @@ func (s *Server) log(dir core.Direction, peer, fc, sum string) {
 // --- Client ---
 
 type Client struct {
-	host   core.Host
-	mu     sync.Mutex
-	cfg    ClientConfig
-	conn    net.Conn
-	running bool
-	stopCh  chan struct{}
-	wg      sync.WaitGroup
-	serial  atomic.Uint32
+	host        core.Host
+	mu          sync.Mutex
+	cfg         ClientConfig
+	conn        net.Conn
+	uconn       *net.UDPConn
+	uaddr       *net.UDPAddr
+	running     bool
+	state       string
+	lastError   string
+	reconnectCh chan struct{}
+	stopCh      chan struct{}
+	wg          sync.WaitGroup
+	serial      atomic.Uint32
 }
 
-func NewClient(host core.Host) *Client { return &Client{host: host, cfg: DefaultClientConfig()} }
+func NewClient(host core.Host) *Client {
+	return &Client{host: host, cfg: DefaultClientConfig(), state: "stopped"}
+}
 func (c *Client) GetConfig() ClientConfig { c.mu.Lock(); defer c.mu.Unlock(); return c.cfg }
 func (c *Client) Status() map[string]any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return map[string]any{"connected": c.conn != nil, "frameType": c.cfg.FrameType}
+	st := c.state
+	if st == "" {
+		if c.conn != nil || c.uconn != nil {
+			st = "connected"
+		} else {
+			st = "stopped"
+		}
+	}
+	return map[string]any{"connected": c.conn != nil || c.uconn != nil, "state": st, "lastError": c.lastError, "transport": c.cfg.Transport, "frameType": c.cfg.FrameType}
 }
 
 func (c *Client) Start(cfg ClientConfig) error {
@@ -430,12 +487,46 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.Port <= 0 || cfg.Port > 65535 {
 		cfg.Port = DefaultPort
 	}
+	if cfg.Transport != "udp" {
+		cfg.Transport = "tcp"
+	}
 	if cfg.FrameType != "4E" {
 		cfg.FrameType = "3E"
 	}
+	if cfg.ReconnectIntervalMs < 500 {
+		cfg.ReconnectIntervalMs = 3000
+	} else if cfg.ReconnectIntervalMs > 60000 {
+		cfg.ReconnectIntervalMs = 60000
+	}
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	if cfg.Transport == "udp" {
+		ua, err := net.ResolveUDPAddr("udp", addr)
+		if err != nil {
+			c.logErr("ERROR", fmt.Sprintf("解析 MC/SLMP UDP 地址 %s 失败: %v", addr, err))
+			return err
+		}
+		uc, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+		if err != nil {
+			c.logErr("ERROR", fmt.Sprintf("绑定 MC/SLMP UDP 端口失败: %v", err))
+			return err
+		}
+		c.mu.Lock()
+		c.cfg = cfg
+		c.uconn = uc
+		c.uaddr = ua
+		c.running = true
+		c.state = "connected"
+		c.lastError = ""
+		c.mu.Unlock()
+		c.log(core.DirSYS, addr, "START", fmt.Sprintf("MC/SLMP UDP 客户端已就绪 → %s (%s)", addr, cfg.FrameType))
+		return nil
+	}
 	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
 	if err != nil {
+		c.mu.Lock()
+		c.state = "disconnected"
+		c.lastError = err.Error()
+		c.mu.Unlock()
 		c.logErr("ERROR", fmt.Sprintf("连接 MC/SLMP 服务端 %s 失败: %v", addr, err))
 		return err
 	}
@@ -443,6 +534,9 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.cfg = cfg
 	c.conn = conn
 	c.running = true
+	c.state = "connected"
+	c.lastError = ""
+	c.reconnectCh = make(chan struct{}, 1)
 	c.stopCh = make(chan struct{})
 	stopCh := c.stopCh
 	c.mu.Unlock()
@@ -452,47 +546,95 @@ func (c *Client) Start(cfg ClientConfig) error {
 	return nil
 }
 
+func (c *Client) Reconnect() error {
+	c.mu.Lock()
+	if !c.running || c.stopCh == nil || c.cfg.Transport != "tcp" {
+		c.mu.Unlock()
+		return errors.New("当前非运行中的 TCP 会话")
+	}
+	if c.conn != nil {
+		_ = c.conn.Close()
+		c.conn = nil
+	}
+	c.state = "reconnecting"
+	rch := c.reconnectCh
+	c.mu.Unlock()
+	if rch != nil {
+		select {
+		case rch <- struct{}{}:
+		default:
+		}
+	}
+	return nil
+}
+
 func (c *Client) reconnectLoop(stopCh chan struct{}) {
 	defer c.wg.Done()
-	t := time.NewTicker(3 * time.Second)
+	c.mu.Lock()
+	interval := time.Duration(c.cfg.ReconnectIntervalMs) * time.Millisecond
+	rch := c.reconnectCh
+	c.mu.Unlock()
+	if interval < 500*time.Millisecond {
+		interval = 3 * time.Second
+	}
+	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
+		manual := false
 		select {
 		case <-stopCh:
 			return
+		case <-rch:
+			manual = true
 		case <-t.C:
-			c.mu.Lock()
-			need := c.running && c.conn == nil
-			cfg := c.cfg
-			c.mu.Unlock()
-			if !need {
-				continue
-			}
-			addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-			conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
-			if err != nil {
-				c.logErr("RECONNECT", fmt.Sprintf("重连 MC/SLMP %s 失败: %v", addr, err))
-				continue
-			}
-			c.mu.Lock()
-			if !c.running {
-				_ = conn.Close()
-				c.mu.Unlock()
-				return
-			}
-			c.conn = conn
-			c.mu.Unlock()
-			c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 MC/SLMP 成功: %s (%s)", addr, cfg.FrameType))
 		}
+		c.mu.Lock()
+		need := c.running && c.conn == nil && c.cfg.Transport == "tcp" && (manual || c.cfg.AutoReconnect)
+		cfg := c.cfg
+		c.mu.Unlock()
+		if !need {
+			continue
+		}
+		c.mu.Lock()
+		c.state = "reconnecting"
+		c.mu.Unlock()
+		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+		conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+		if err != nil {
+			c.mu.Lock()
+			c.lastError = err.Error()
+			if !cfg.AutoReconnect {
+				c.state = "disconnected"
+			}
+			c.mu.Unlock()
+			c.logErr("RECONNECT", fmt.Sprintf("重连 MC/SLMP %s 失败: %v", addr, err))
+			continue
+		}
+		c.mu.Lock()
+		if !c.running {
+			_ = conn.Close()
+			c.mu.Unlock()
+			return
+		}
+		c.conn = conn
+		c.state = "connected"
+		c.lastError = ""
+		c.mu.Unlock()
+		c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 MC/SLMP 成功: %s (%s)", addr, cfg.FrameType))
 	}
 }
 
 func (c *Client) Stop() error {
 	c.mu.Lock()
 	cn := c.conn
+	uc := c.uconn
 	stop := c.stopCh
 	c.running = false
+	c.state = "stopped"
+	c.lastError = ""
 	c.conn = nil
+	c.uconn = nil
+	c.uaddr = nil
 	c.stopCh = nil
 	c.mu.Unlock()
 	if stop != nil {
@@ -500,6 +642,9 @@ func (c *Client) Stop() error {
 	}
 	if cn != nil {
 		_ = cn.Close()
+	}
+	if uc != nil {
+		_ = uc.Close()
 	}
 	c.wg.Wait()
 	c.log(core.DirSYS, "", "STOP", "MC/SLMP 客户端已断开并停止")
@@ -509,7 +654,7 @@ func (c *Client) Stop() error {
 func (c *Client) exchange(cmd, subcmd uint16, payload []byte) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.conn == nil {
+	if c.conn == nil && c.uconn == nil {
 		return nil, errors.New("MC 客户端未连接")
 	}
 	is4E := c.cfg.FrameType == "4E"
@@ -528,40 +673,90 @@ func (c *Client) exchange(cmd, subcmd uint16, payload []byte) ([]byte, error) {
 
 	peer := net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))
 	reqSlice := frame[len(frame)-len(payload)-4:]
-	_ = c.conn.SetDeadline(time.Now().Add(2 * time.Second))
-	if _, err := c.conn.Write(frame); err != nil {
-		_ = c.conn.Close()
-		c.conn = nil
-		c.logErr("DISCONNECT", fmt.Sprintf("与 MC/SLMP 服务端 %s 的连接已断开: %v", peer, err))
-		return nil, err
-	}
-	c.logFrame(core.DirTX, peer, fmt.Sprintf("%04X/%04X", cmd, subcmd), fmt.Sprintf("cmd=0x%04X sub=0x%04X len=%d", cmd, subcmd, len(payload)), frame, DescribeCommandFields(reqSlice), false)
-	var sub [2]byte
-	if _, err := io.ReadFull(c.conn, sub[:]); err != nil {
-		_ = c.conn.Close()
-		c.conn = nil
-		c.logErr("DISCONNECT", fmt.Sprintf("与 MC/SLMP 服务端 %s 的连接已断开: %v", peer, err))
-		return nil, err
-	}
-	if sub[0] == 0xD4 {
-		var ser [4]byte
-		if _, err := io.ReadFull(c.conn, ser[:]); err != nil {
+	var rawResp []byte
+	var body []byte
+	if c.uconn != nil {
+		_ = c.uconn.SetDeadline(time.Now().Add(2 * time.Second))
+		if _, err := c.uconn.WriteToUDP(frame, c.uaddr); err != nil {
+			c.logErr("ERROR", fmt.Sprintf("MC/SLMP UDP 发送失败: %v", err))
 			return nil, err
 		}
-	}
-	var route [7]byte
-	if _, err := io.ReadFull(c.conn, route[:]); err != nil {
-		return nil, err
-	}
-	rl := int(binary.LittleEndian.Uint16(route[5:7]))
-	body := make([]byte, rl)
-	if _, err := io.ReadFull(c.conn, body); err != nil {
-		return nil, err
+		c.logFrame(core.DirTX, peer, fmt.Sprintf("%04X/%04X", cmd, subcmd), fmt.Sprintf("UDP cmd=0x%04X sub=0x%04X len=%d", cmd, subcmd, len(payload)), frame, DescribeCommandFields(reqSlice), false)
+		buf := make([]byte, 4096)
+		n, _, err := c.uconn.ReadFromUDP(buf)
+		if err != nil {
+			c.logErr("ERROR", fmt.Sprintf("MC/SLMP UDP 接收失败: %v", err))
+			return nil, err
+		}
+		rawResp = append([]byte(nil), buf[:n]...)
+		off := 2
+		if rawResp[0] == 0xD4 {
+			off = 6
+		}
+		if len(rawResp) < off+9 {
+			return nil, errors.New("MC UDP 应答过短")
+		}
+		body = rawResp[off+7:]
+	} else {
+		_ = c.conn.SetDeadline(time.Now().Add(2 * time.Second))
+		if _, err := c.conn.Write(frame); err != nil {
+			_ = c.conn.Close()
+			c.conn = nil
+			c.lastError = err.Error()
+			if c.cfg.AutoReconnect {
+				c.state = "reconnecting"
+			} else {
+				c.state = "disconnected"
+			}
+			c.logErr("DISCONNECT", fmt.Sprintf("与 MC/SLMP 服务端 %s 的连接已断开: %v", peer, err))
+			return nil, err
+		}
+		c.logFrame(core.DirTX, peer, fmt.Sprintf("%04X/%04X", cmd, subcmd), fmt.Sprintf("cmd=0x%04X sub=0x%04X len=%d", cmd, subcmd, len(payload)), frame, DescribeCommandFields(reqSlice), false)
+		var sub [2]byte
+		if _, err := io.ReadFull(c.conn, sub[:]); err != nil {
+			_ = c.conn.Close()
+			c.conn = nil
+			c.lastError = err.Error()
+			if c.cfg.AutoReconnect {
+				c.state = "reconnecting"
+			} else {
+				c.state = "disconnected"
+			}
+			c.logErr("DISCONNECT", fmt.Sprintf("与 MC/SLMP 服务端 %s 的连接已断开: %v", peer, err))
+			return nil, err
+		}
+		var ser []byte
+		if sub[0] == 0xD4 {
+			var sb [4]byte
+			if _, err := io.ReadFull(c.conn, sb[:]); err != nil {
+				return nil, err
+			}
+			ser = sb[:]
+		}
+		var route [7]byte
+		if _, err := io.ReadFull(c.conn, route[:]); err != nil {
+			return nil, err
+		}
+		rl := int(binary.LittleEndian.Uint16(route[5:7]))
+		body = make([]byte, rl)
+		if _, err := io.ReadFull(c.conn, body); err != nil {
+			return nil, err
+		}
+		rawResp = append(append(append(append([]byte(nil), sub[:]...), ser...), route[:]...), body...)
 	}
 	ec := binary.LittleEndian.Uint16(body[0:2])
-	c.logFrame(core.DirRX, peer, fmt.Sprintf("EC=%04X", ec), fmt.Sprintf("EndCode=0x%04X len=%d", ec, len(body)-2), append(append(sub[:], route[:]...), body...), DescribeCommandFields(reqSlice), ec != 0)
+	c.logFrame(core.DirRX, peer, fmt.Sprintf("EC=%04X", ec), fmt.Sprintf("EndCode=0x%04X len=%d", ec, len(body)-2), rawResp, DescribeCommandFields(reqSlice), ec != 0)
 	if ec != 0 {
-		return nil, fmt.Errorf("MC EndCode=0x%04X", ec)
+		switch ec {
+		case 0xC056:
+			return nil, fmt.Errorf("MC EndCode=0xC056（软元件类型不支持该子命令或地址越界；字软元件 D/W/R/ZR 请用读字，位软元件 M/X/Y/B 可用读位）")
+		case 0xC059:
+			return nil, fmt.Errorf("MC EndCode=0xC059（命令/子命令不支持或报文过短）")
+		case 0xC051:
+			return nil, fmt.Errorf("MC EndCode=0xC051（写入数据长度不足）")
+		default:
+			return nil, fmt.Errorf("MC EndCode=0x%04X", ec)
+		}
 	}
 	return body[2:], nil
 }
@@ -726,6 +921,8 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 	switch method {
 	case "get_snapshot":
 		return map[string]any{"config": ci.cli.GetConfig(), "status": ci.cli.Status()}, nil
+	case "reconnect":
+		return map[string]any{"ok": true}, ci.cli.Reconnect()
 	case "read_words":
 		var p struct {
 			Device string `json:"device"`

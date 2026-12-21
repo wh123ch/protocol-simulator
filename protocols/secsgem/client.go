@@ -23,26 +23,38 @@ type InboxMsg struct {
 type Client struct {
 	host core.Host
 
-	mu        sync.RWMutex
-	cfg       ClientConfig
-	conn      net.Conn
-	selected  bool
-	sysSeq    atomic.Uint32
-	pending   map[uint32]chan HSMSMessage
-	inbox     []InboxMsg
-	stopCh    chan struct{}
-	wg        sync.WaitGroup
+	mu          sync.RWMutex
+	cfg         ClientConfig
+	conn        net.Conn
+	selected    bool
+	running     bool
+	state       string
+	lastError   string
+	sysSeq      atomic.Uint32
+	pending     map[uint32]chan HSMSMessage
+	inbox       []InboxMsg
+	reconnectCh chan struct{}
+	stopCh      chan struct{}
+	wg          sync.WaitGroup
 }
 
 func NewClient(host core.Host) *Client {
-	return &Client{host: host, cfg: DefaultClientConfig(), pending: make(map[uint32]chan HSMSMessage)}
+	return &Client{host: host, cfg: DefaultClientConfig(), state: "stopped", pending: make(map[uint32]chan HSMSMessage)}
 }
 
 func (c *Client) GetConfig() ClientConfig { c.mu.RLock(); defer c.mu.RUnlock(); return c.cfg }
 func (c *Client) Status() map[string]any {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return map[string]any{"connected": c.conn != nil, "selected": c.selected, "target": net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))}
+	st := c.state
+	if st == "" {
+		if c.selected {
+			st = "connected"
+		} else {
+			st = "stopped"
+		}
+	}
+	return map[string]any{"connected": c.conn != nil, "selected": c.selected, "state": st, "lastError": c.lastError, "target": net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))}
 }
 func (c *Client) ListInbox() []InboxMsg {
 	c.mu.RLock()
@@ -62,9 +74,18 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.TimeoutMs < 300 {
 		cfg.TimeoutMs = 3000
 	}
+	if cfg.ReconnectIntervalMs < 500 {
+		cfg.ReconnectIntervalMs = 3000
+	} else if cfg.ReconnectIntervalMs > 60000 {
+		cfg.ReconnectIntervalMs = 60000
+	}
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.TimeoutMs)*time.Millisecond)
 	if err != nil {
+		c.mu.Lock()
+		c.state = "disconnected"
+		c.lastError = err.Error()
+		c.mu.Unlock()
 		c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf("连接 SECS/GEM 服务端 %s 失败: %v", addr, err), nil, true)
 		return err
 	}
@@ -72,6 +93,10 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.cfg = cfg
 	c.conn = conn
 	c.selected = false
+	c.running = true
+	c.state = "reconnecting"
+	c.lastError = ""
+	c.reconnectCh = make(chan struct{}, 1)
 	c.stopCh = make(chan struct{})
 	stopCh := c.stopCh
 	c.pending = make(map[uint32]chan HSMSMessage)
@@ -94,8 +119,31 @@ func (c *Client) Start(cfg ClientConfig) error {
 	}
 	c.mu.Lock()
 	c.selected = true
+	c.state = "connected"
+	c.lastError = ""
 	c.mu.Unlock()
 	c.logSys("SELECTED", fmt.Sprintf("HSMS 会话已建立 (SessionID=%d)", cfg.SessionID))
+	return nil
+}
+
+func (c *Client) Reconnect() error {
+	c.mu.Lock()
+	if !c.running || c.stopCh == nil {
+		c.mu.Unlock()
+		return errors.New("SECS/GEM 客户端未启动")
+	}
+	conn := c.conn
+	rch := c.reconnectCh
+	c.mu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if rch != nil {
+		select {
+		case rch <- struct{}{}:
+		default:
+		}
+	}
 	return nil
 }
 
@@ -120,19 +168,53 @@ func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
 			delete(c.pending, k)
 		}
 		cfg := c.cfg
+		rch := c.reconnectCh
+		if cfg.AutoReconnect {
+			c.state = "reconnecting"
+		} else {
+			c.state = "disconnected"
+		}
+		c.lastError = "连接已断开"
 		c.mu.Unlock()
 		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-		c.logFrame(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf("与 SECS/GEM 服务端 %s 连接已断开，准备重连", addr), nil, true)
+		if cfg.AutoReconnect {
+			c.logFrame(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf("与 SECS/GEM 服务端 %s 连接已断开，准备重连", addr), nil, true)
+		} else {
+			c.logFrame(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf("与 SECS/GEM 服务端 %s 连接已断开", addr), nil, true)
+		}
+		interval := time.Duration(cfg.ReconnectIntervalMs) * time.Millisecond
+		if interval < 500*time.Millisecond {
+			interval = 3 * time.Second
+		}
 		for {
-			t := time.NewTimer(3 * time.Second)
-			select {
-			case <-stopCh:
-				t.Stop()
-				return
-			case <-t.C:
+			if cfg.AutoReconnect {
+				t := time.NewTimer(interval)
+				select {
+				case <-stopCh:
+					t.Stop()
+					return
+				case <-rch:
+					t.Stop()
+				case <-t.C:
+				}
+			} else {
+				select {
+				case <-stopCh:
+					return
+				case <-rch:
+				}
 			}
+			c.mu.Lock()
+			c.state = "reconnecting"
+			c.mu.Unlock()
 			next, err := net.DialTimeout("tcp", addr, time.Duration(cfg.TimeoutMs)*time.Millisecond)
 			if err != nil {
+				c.mu.Lock()
+				c.lastError = err.Error()
+				if !cfg.AutoReconnect {
+					c.state = "disconnected"
+				}
+				c.mu.Unlock()
 				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 SECS/GEM %s 失败: %v", addr, err), nil, true)
 				continue
 			}
@@ -141,11 +223,12 @@ func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
 			c.conn = conn
 			c.selected = false
 			c.mu.Unlock()
-			// Re-run Select.req asynchronously after readLoop starts
 			go func() {
 				if rsp, err := c.sendControl(STypeSelectReq, cfg.SessionID); err == nil && rsp.SType == STypeSelectRsp && rsp.HeaderByte3 == 0 {
 					c.mu.Lock()
 					c.selected = true
+					c.state = "connected"
+					c.lastError = ""
 					c.mu.Unlock()
 					c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接并 Select 成功: %s", addr), nil, false)
 				}
@@ -159,8 +242,11 @@ func (c *Client) Stop() error {
 	c.mu.Lock()
 	conn := c.conn
 	stop := c.stopCh
+	c.running = false
 	c.conn = nil
 	c.selected = false
+	c.state = "stopped"
+	c.lastError = ""
 	for k, ch := range c.pending {
 		close(ch)
 		delete(c.pending, k)

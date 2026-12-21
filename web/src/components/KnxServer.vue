@@ -12,7 +12,7 @@ const points = ref([])
 const sessions = ref([])
 const stats = reactive({ activeTunnels: 0, searchCount: 0, tunnelReqs: 0, routingInds: 0, groupWrites: 0, groupReads: 0 })
 const config = reactive({
-  host: '0.0.0.0', port: 3671, deviceName: 'ProtoSim KNX/IP Router', physicalAddress: '1.1.0',
+  host: '0.0.0.0', port: 3671, transport: 'udp', deviceName: 'ProtoSim KNX/IP Router', physicalAddress: '1.1.0',
   tunnelBaseAddr: '1.1.240', maxTunnels: 8, enableMulticast: false, multicastGroup: '224.0.23.12', points: [],
 })
 
@@ -77,7 +77,8 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
       <div class="section-card">
         <el-form size="small" :inline="true" label-width="95px">
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width:120px" /></el-form-item>
-          <el-form-item label="UDP 端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
+          <el-form-item label="传输层协议"><el-select v-model="config.transport" style="width:118px"><el-option value="udp" label="UDP" /><el-option value="tcp" label="TCP" /><el-option value="both" label="TCP + UDP" /></el-select></el-form-item>
+          <el-form-item label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="物理地址"><el-input v-model="config.physicalAddress" style="width:95px" class="mono" /></el-form-item>
           <el-form-item label="隧道起始地址"><el-input v-model="config.tunnelBaseAddr" style="width:95px" class="mono" /></el-form-item>
           <el-form-item label="组播 Routing"><el-switch v-model="config.enableMulticast" /></el-form-item>

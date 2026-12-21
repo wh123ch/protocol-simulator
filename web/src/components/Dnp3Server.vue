@@ -471,6 +471,7 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
           <el-form label-width="145px" style="max-width: 820px">
             <el-row :gutter="16">
               <el-col :span="12"><el-form-item label="监听地址"><el-input v-model="config.host" :disabled="running" class="mono" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="传输层协议"><el-select model-value="TCP" :disabled="running" style="width: 110px"><el-option value="TCP" label="TCP" /></el-select></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="监听端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" /></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="从站链路地址"><el-input-number v-model="config.localAddr" :min="0" :max="65519" /></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="主站源址过滤(0=任意)"><el-input-number v-model="config.masterAddr" :min="0" :max="65519" /></el-form-item></el-col>

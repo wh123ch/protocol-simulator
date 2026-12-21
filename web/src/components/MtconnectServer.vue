@@ -58,6 +58,7 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
       <div class="section-card">
         <el-form size="small" :inline="true" label-width="85px">
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width:120px" /></el-form-item>
+          <el-form-item label="传输层协议"><el-select model-value="TCP" style="width:85px"><el-option value="TCP" label="TCP" /></el-select></el-form-item>
           <el-form-item label="HTTP 端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="设备 ID"><el-input v-model="config.deviceId" style="width:110px" /></el-form-item>
           <el-form-item label="设备名称"><el-input v-model="config.deviceName" style="width:160px" /></el-form-item>

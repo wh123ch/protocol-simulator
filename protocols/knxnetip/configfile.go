@@ -20,6 +20,7 @@ type GroupPoint struct {
 type ServerConfig struct {
 	Host            string       `json:"host"`
 	Port            int          `json:"port"`
+	Transport       string       `json:"transport"` // "udp" | "tcp" | "both"
 	DeviceName      string       `json:"deviceName"`
 	PhysicalAddress string       `json:"physicalAddress"`
 	TunnelBaseAddr  string       `json:"tunnelBaseAddr"`
@@ -38,6 +39,7 @@ func DefaultServerConfig() ServerConfig {
 	return ServerConfig{
 		Host:            "0.0.0.0",
 		Port:            DefaultPort,
+		Transport:       "udp",
 		DeviceName:      "ProtoSim KNX/IP Router",
 		PhysicalAddress: "1.1.0",
 		TunnelBaseAddr:  "1.1.240",

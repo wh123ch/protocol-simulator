@@ -280,6 +280,7 @@ onBeforeUnmount(() => {
       <div class="section-card">
         <el-form label-width="140px" size="small" :inline="true">
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width: 140px" /></el-form-item>
+          <el-form-item label="传输层协议"><el-select model-value="TCP" style="width: 90px"><el-option value="TCP" label="TCP" /></el-select></el-form-item>
           <el-form-item label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="允许 v3.1.1"><el-switch v-model="config.allowV311" /></el-form-item>
           <el-form-item label="允许 v5.0"><el-switch v-model="config.allowV5" /></el-form-item>

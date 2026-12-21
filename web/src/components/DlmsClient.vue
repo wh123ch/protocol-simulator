@@ -1,17 +1,32 @@
 <script setup>
-import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
+import { reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
 import { invoke, formatError } from '../api'
 
 defineProps({ running: Boolean })
-const config = reactive({ host: '127.0.0.1', port: 4059, clientWPort: 16, serverWPort: 1, password: '', maxPduSize: 1024, timeoutMs: 3000 })
-const status = reactive({ connected: false, associated: false })
+const config = reactive({ host: '127.0.0.1', port: 4059, clientWPort: 16, serverWPort: 1, password: '', maxPduSize: 1024, timeoutMs: 3000, autoReconnect: true, reconnectIntervalMs: 3000 })
+const status = reactive({ connected: false, associated: false, state: 'stopped', lastError: '' })
 const form = reactive({ classId: 3, obis: '1.0.1.8.0.255', attr: 2, type: 'uint32', val: '8000', method: 1, result: '' })
 
-function buildConfigPayload() { return { ...config, port: Number(config.port), clientWPort: Number(config.clientWPort), serverWPort: Number(config.serverWPort), maxPduSize: Number(config.maxPduSize), timeoutMs: Number(config.timeoutMs) } }
+const statusLabel = computed(() => {
+  if (status.associated) return '已建立关联 (AARE)'
+  switch (status.state) {
+    case 'reconnecting': return '重连中'
+    case 'disconnected': return '已断开'
+    default: return '未连接'
+  }
+})
+
+function buildConfigPayload() { return { ...config, port: Number(config.port), clientWPort: Number(config.clientWPort), serverWPort: Number(config.serverWPort), maxPduSize: Number(config.maxPduSize), timeoutMs: Number(config.timeoutMs), reconnectIntervalMs: Number(config.reconnectIntervalMs) } }
 defineExpose({ buildConfigPayload })
 
-async function loadSnapshot() { const s = await invoke('get_snapshot'); if (s?.status) Object.assign(status, s.status) }
+async function loadSnapshot(includeConfig = false) {
+  const s = await invoke('get_snapshot'); if (!s) return
+  if (includeConfig && s.config) Object.assign(config, s.config)
+  if (s.status) Object.assign(status, s.status)
+}
+async function onReconnect() { try { await invoke('reconnect'); ElMessage.success('已触发重新连接') } catch (e) { ElMessage.error(formatError(e)) } }
 async function onGet() {
   try { const r = await invoke('get', { classId: Number(form.classId), obis: form.obis, attr: Number(form.attr) }); form.result = `GET ${form.obis} attr${form.attr} => (${r.type}) ${r.val}` } catch (e) { ElMessage.error(formatError(e)) }
 }
@@ -23,7 +38,7 @@ async function onAction() {
 }
 
 let timer = null
-onMounted(async () => { await loadSnapshot(); timer = setInterval(loadSnapshot, 2000) })
+onMounted(async () => { await loadSnapshot(true); timer = setInterval(() => loadSnapshot(false), 1500) })
 onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 </script>
 
@@ -31,15 +46,23 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
   <div class="section-card" style="margin-bottom:8px">
     <el-form size="small" :inline="true" label-width="82px">
       <el-form-item label="目标 IP"><el-input v-model="config.host" style="width:125px" :disabled="running" /></el-form-item>
-      <el-form-item label="TCP 端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" /></el-form-item>
-      <el-form-item label="LLS 密码"><el-input v-model="config.password" style="width:115px" :disabled="running" placeholder="可选" /></el-form-item>
+      <el-form-item label="TCP 端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width:100px" controls-position="right" /></el-form-item>
+      <el-form-item label="LLS 密码"><el-input v-model="config.password" style="width:105px" :disabled="running" placeholder="可选" /></el-form-item>
       <el-form-item label="Client/Srv WP">
-        <el-input-number v-model="config.clientWPort" :min="1" style="width:70px" controls-position="right" :disabled="running" />
+        <el-input-number v-model="config.clientWPort" :min="1" style="width:65px" controls-position="right" :disabled="running" />
         <span style="margin:0 4px">/</span>
-        <el-input-number v-model="config.serverWPort" :min="1" style="width:70px" controls-position="right" :disabled="running" />
+        <el-input-number v-model="config.serverWPort" :min="1" style="width:65px" controls-position="right" :disabled="running" />
       </el-form-item>
-      <el-form-item><el-tag :type="status.associated ? 'success' : 'info'" size="small">{{ status.associated ? '已建立关联 (AARE)' : '未连接' }}</el-tag></el-form-item>
+      <el-form-item><el-checkbox v-model="config.autoReconnect" :disabled="running" label="自动重连" /></el-form-item>
+      <el-form-item label="重连(ms)"><el-input-number v-model="config.reconnectIntervalMs" :min="500" :max="60000" :step="500" :disabled="running || !config.autoReconnect" controls-position="right" style="width:95px" /></el-form-item>
     </el-form>
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-top:6px;border-top:1px dashed var(--border)">
+      <div class="toolbar-group">
+        <span class="status-pill" :class="{ running: status.associated, reconnecting: !status.associated && status.state === 'reconnecting', disconnected: !status.associated && status.state === 'disconnected' }"><span class="dot"></span>{{ statusLabel }}</span>
+        <span v-if="(status.state === 'disconnected' || status.state === 'reconnecting') && status.lastError" class="mono" style="font-size:11px;color:var(--err)">{{ status.lastError }}</span>
+      </div>
+      <el-button size="small" :icon="Refresh" :disabled="!running" @click="onReconnect">重连</el-button>
+    </div>
   </div>
   <div class="section-card">
     <div class="section-title">xDLMS GET (0xC0) / SET (0xC1) / ACTION (0xC3)</div>

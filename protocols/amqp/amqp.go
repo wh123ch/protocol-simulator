@@ -123,18 +123,20 @@ func DefaultServerConfig() ServerConfig {
 }
 
 type ClientConfig struct {
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	Username string `json:"username"`
-	Password string `json:"password"`
-	VHost    string `json:"vhost"`
-	Exchange string `json:"exchange"`
-	Queue    string `json:"queue"`
-	Routing  string `json:"routingKey"`
+	Host                string `json:"host"`
+	Port                int    `json:"port"`
+	Username            string `json:"username"`
+	Password            string `json:"password"`
+	VHost               string `json:"vhost"`
+	Exchange            string `json:"exchange"`
+	Queue               string `json:"queue"`
+	Routing             string `json:"routingKey"`
+	AutoReconnect       bool   `json:"autoReconnect"`
+	ReconnectIntervalMs int    `json:"reconnectIntervalMs"`
 }
 
 func DefaultClientConfig() ClientConfig {
-	return ClientConfig{Host: "127.0.0.1", Port: DefaultPort, Username: "guest", Password: "guest", VHost: "/", Exchange: "industrial", Queue: "telemetry", Routing: "plc.data"}
+	return ClientConfig{Host: "127.0.0.1", Port: DefaultPort, Username: "guest", Password: "guest", VHost: "/", Exchange: "industrial", Queue: "telemetry", Routing: "plc.data", AutoReconnect: true, ReconnectIntervalMs: 3000}
 }
 
 type MsgLog struct {
@@ -672,22 +674,36 @@ func (s *Server) log(dir core.Direction, peer, fc, sum string) {
 // --- Client ---
 
 type Client struct {
-	host      core.Host
-	mu        sync.Mutex
-	cfg       ClientConfig
-	conn      net.Conn
-	connected bool
-	inbox     []MsgLog
-	stopCh    chan struct{}
-	wg        sync.WaitGroup
+	host        core.Host
+	mu          sync.Mutex
+	cfg         ClientConfig
+	conn        net.Conn
+	connected   bool
+	running     bool
+	state       string
+	lastError   string
+	inbox       []MsgLog
+	reconnectCh chan struct{}
+	stopCh      chan struct{}
+	wg          sync.WaitGroup
 }
 
-func NewClient(host core.Host) *Client { return &Client{host: host, cfg: DefaultClientConfig()} }
+func NewClient(host core.Host) *Client {
+	return &Client{host: host, cfg: DefaultClientConfig(), state: "stopped"}
+}
 func (c *Client) GetConfig() ClientConfig { c.mu.Lock(); defer c.mu.Unlock(); return c.cfg }
 func (c *Client) Status() map[string]any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return map[string]any{"connected": c.connected, "target": net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))}
+	st := c.state
+	if st == "" {
+		if c.connected {
+			st = "connected"
+		} else {
+			st = "stopped"
+		}
+	}
+	return map[string]any{"connected": c.connected, "state": st, "lastError": c.lastError, "target": net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))}
 }
 func (c *Client) ListInbox() []MsgLog {
 	c.mu.Lock()
@@ -759,9 +775,18 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.VHost == "" {
 		cfg.VHost = "/"
 	}
+	if cfg.ReconnectIntervalMs < 500 {
+		cfg.ReconnectIntervalMs = 3000
+	} else if cfg.ReconnectIntervalMs > 60000 {
+		cfg.ReconnectIntervalMs = 60000
+	}
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	conn, err := c.dialAMQP(cfg)
 	if err != nil {
+		c.mu.Lock()
+		c.state = "disconnected"
+		c.lastError = err.Error()
+		c.mu.Unlock()
 		c.logErr("ERROR", fmt.Sprintf("连接 AMQP 服务端 %s 失败: %v", addr, err))
 		return err
 	}
@@ -769,12 +794,37 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.cfg = cfg
 	c.conn = conn
 	c.connected = true
+	c.running = true
+	c.state = "connected"
+	c.lastError = ""
+	c.reconnectCh = make(chan struct{}, 1)
 	c.stopCh = make(chan struct{})
 	stopCh := c.stopCh
 	c.mu.Unlock()
 	c.wg.Add(1)
 	go c.connLoop(conn, stopCh)
 	c.log(core.DirSYS, addr, "CONNECT", fmt.Sprintf("已连接到 AMQP 服务端 %s (vhost=%s)", addr, cfg.VHost))
+	return nil
+}
+
+func (c *Client) Reconnect() error {
+	c.mu.Lock()
+	if !c.running || c.stopCh == nil {
+		c.mu.Unlock()
+		return errors.New("AMQP 客户端未启动")
+	}
+	conn := c.conn
+	rch := c.reconnectCh
+	c.mu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if rch != nil {
+		select {
+		case rch <- struct{}{}:
+		default:
+		}
+	}
 	return nil
 }
 
@@ -793,19 +843,53 @@ func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
 		c.conn = nil
 		c.connected = false
 		cfg := c.cfg
+		rch := c.reconnectCh
+		if cfg.AutoReconnect {
+			c.state = "reconnecting"
+		} else {
+			c.state = "disconnected"
+		}
+		c.lastError = "连接已断开"
 		c.mu.Unlock()
 		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-		c.logErr("DISCONNECT", fmt.Sprintf("与 AMQP 服务端 %s 的连接已断开", addr))
+		if cfg.AutoReconnect {
+			c.logErr("DISCONNECT", fmt.Sprintf("与 AMQP 服务端 %s 的连接已断开，准备重连", addr))
+		} else {
+			c.logErr("DISCONNECT", fmt.Sprintf("与 AMQP 服务端 %s 的连接已断开", addr))
+		}
+		interval := time.Duration(cfg.ReconnectIntervalMs) * time.Millisecond
+		if interval < 500*time.Millisecond {
+			interval = 3 * time.Second
+		}
 		for {
-			t := time.NewTimer(3 * time.Second)
-			select {
-			case <-stopCh:
-				t.Stop()
-				return
-			case <-t.C:
+			if cfg.AutoReconnect {
+				t := time.NewTimer(interval)
+				select {
+				case <-stopCh:
+					t.Stop()
+					return
+				case <-rch:
+					t.Stop()
+				case <-t.C:
+				}
+			} else {
+				select {
+				case <-stopCh:
+					return
+				case <-rch:
+				}
 			}
+			c.mu.Lock()
+			c.state = "reconnecting"
+			c.mu.Unlock()
 			next, err := c.dialAMQP(cfg)
 			if err != nil {
+				c.mu.Lock()
+				c.lastError = err.Error()
+				if !cfg.AutoReconnect {
+					c.state = "disconnected"
+				}
+				c.mu.Unlock()
 				c.logErr("RECONNECT", fmt.Sprintf("重连 AMQP %s 失败: %v", addr, err))
 				continue
 			}
@@ -813,6 +897,8 @@ func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
 			c.mu.Lock()
 			c.conn = conn
 			c.connected = true
+			c.state = "connected"
+			c.lastError = ""
 			c.mu.Unlock()
 			c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 AMQP 服务端成功: %s", addr))
 			break
@@ -824,8 +910,12 @@ func (c *Client) Stop() error {
 	c.mu.Lock()
 	conn := c.conn
 	stop := c.stopCh
+	c.running = false
 	c.conn = nil
 	c.connected = false
+	c.state = "stopped"
+	c.lastError = ""
+	c.stopCh = nil
 	c.mu.Unlock()
 	if stop != nil {
 		close(stop)
@@ -1056,6 +1146,8 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 	switch method {
 	case "get_snapshot":
 		return map[string]any{"config": ci.cli.GetConfig(), "status": ci.cli.Status(), "inbox": ci.cli.ListInbox()}, nil
+	case "reconnect":
+		return map[string]any{"ok": true}, ci.cli.Reconnect()
 	case "setup_consume":
 		var p struct {
 			Exchange string `json:"exchange"`

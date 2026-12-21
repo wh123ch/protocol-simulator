@@ -22,6 +22,7 @@ type SIPUser struct {
 type ServerConfig struct {
 	Host           string    `json:"host"`
 	Port           int       `json:"port"`
+	Transport      string    `json:"transport"` // "both" | "udp" | "tcp"
 	EnableTLS      bool      `json:"enableTls"` // SIPS/TLS (5061)
 	TLSPort        int       `json:"tlsPort"`
 	Domain         string    `json:"domain"`
@@ -44,6 +45,7 @@ func DefaultServerConfig() ServerConfig {
 	return ServerConfig{
 		Host:           "0.0.0.0",
 		Port:           DefaultPort,
+		Transport:      "both",
 		EnableTLS:      false,
 		TLSPort:        DefaultTLSPort,
 		Domain:         "protosim.local",
@@ -67,6 +69,12 @@ func (c *ServerConfig) normalize() {
 	}
 	if c.Port < 0 || c.Port > 65535 {
 		c.Port = DefaultPort
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Transport)) {
+	case "tcp", "udp", "both":
+		c.Transport = strings.ToLower(strings.TrimSpace(c.Transport))
+	default:
+		c.Transport = "both"
 	}
 	if c.TLSPort < 0 || c.TLSPort > 65535 {
 		c.TLSPort = DefaultTLSPort

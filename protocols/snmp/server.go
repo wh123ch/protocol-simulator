@@ -180,23 +180,41 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.cfg = cfg
 	s.loadStateLocked(cfg)
 	s.startedAt = time.Now()
-	addr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))
-	if err != nil {
-		s.mu.Unlock()
-		return err
+	s.listenAddr = ""
+	s.tcpAddr = ""
+	useUDP := cfg.Transport != "tcp"
+	useTCP := cfg.Transport == "tcp" || cfg.Transport == "both" || cfg.EnableTCP
+	actualPort := cfg.Port
+	var conn *net.UDPConn
+	if useUDP {
+		addr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		uc, err := net.ListenUDP("udp", addr)
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		conn = uc
+		s.conn = uc
+		s.listenAddr = uc.LocalAddr().String()
+		actualPort = uc.LocalAddr().(*net.UDPAddr).Port
 	}
-	conn, err := net.ListenUDP("udp", addr)
-	if err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	s.conn = conn
-	s.listenAddr = conn.LocalAddr().String()
-	actualPort := conn.LocalAddr().(*net.UDPAddr).Port
-	if cfg.EnableTCP {
-		if tl, terr := net.Listen("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(actualPort))); terr == nil {
+	if useTCP {
+		tl, terr := net.Listen("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(actualPort)))
+		if terr != nil {
+			if !useUDP {
+				s.mu.Unlock()
+				return terr
+			}
+		} else {
 			s.tcpLn = tl
 			s.tcpAddr = tl.Addr().String()
+			if s.listenAddr == "" {
+				s.listenAddr = s.tcpAddr
+			}
 			s.wg.Add(1)
 			go s.serveTCP(tl)
 		}
@@ -204,9 +222,11 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.running = true
 	s.mu.Unlock()
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("SNMP Agent 已启动: UDP %s | TCP %s (EngineID=%s)", s.listenAddr, s.tcpAddr, strings.ToUpper(hex.EncodeToString(s.engineID)))})
-	s.wg.Add(1)
-	go s.serveUDP(conn)
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("SNMP Agent 已启动 (%s): UDP %s | TCP %s (EngineID=%s)", strings.ToUpper(cfg.Transport), s.listenAddr, s.tcpAddr, strings.ToUpper(hex.EncodeToString(s.engineID)))})
+	if conn != nil {
+		s.wg.Add(1)
+		go s.serveUDP(conn)
+	}
 	return nil
 }
 

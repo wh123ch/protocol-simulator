@@ -43,6 +43,8 @@ type Server struct {
 
 	conn       *net.UDPConn
 	mconn      *net.UDPConn
+	tcpLn      net.Listener
+	tcpConns   map[net.Conn]bool
 	listenAddr string
 	stopCh     chan struct{}
 	wg         sync.WaitGroup
@@ -53,6 +55,7 @@ func NewServer(host core.Host) *Server {
 		host:     host,
 		points:   make(map[uint16]*GroupPoint),
 		sessions: make(map[uint8]*tunnelSession),
+		tcpConns: make(map[net.Conn]bool),
 		nextCh:   1,
 	}
 	s.ApplyConfig(DefaultServerConfig())
@@ -67,6 +70,12 @@ func (s *Server) ApplyConfig(cfg ServerConfig) {
 	}
 	if cfg.Port <= 0 || cfg.Port > 65535 {
 		cfg.Port = DefaultPort
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.Transport)) {
+	case "tcp", "udp", "both":
+		cfg.Transport = strings.ToLower(strings.TrimSpace(cfg.Transport))
+	default:
+		cfg.Transport = "udp"
 	}
 	if cfg.MaxTunnels <= 0 {
 		cfg.MaxTunnels = 8
@@ -177,27 +186,53 @@ func (s *Server) UpdatePoint(addrStr, value string) error {
 func (s *Server) Start(cfg ServerConfig) error {
 	s.ApplyConfig(cfg)
 	s.mu.Lock()
-	if s.conn != nil {
+	if s.conn != nil || s.tcpLn != nil {
 		s.mu.Unlock()
 		return nil
 	}
-	addr, err := net.ResolveUDPAddr("udp", fmt.Sprintf("%s:%d", s.cfg.Host, s.cfg.Port))
-	if err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	conn, err := net.ListenUDP("udp", addr)
-	if err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	s.conn = conn
-	s.listenAddr = conn.LocalAddr().String()
 	s.stopCh = make(chan struct{})
 	s.sessions = make(map[uint8]*tunnelSession)
+	s.listenAddr = ""
+	useUDP := s.cfg.Transport != "tcp"
+	useTCP := s.cfg.Transport == "tcp" || s.cfg.Transport == "both"
+	hostPort := fmt.Sprintf("%s:%d", s.cfg.Host, s.cfg.Port)
+	var conn *net.UDPConn
+	if useUDP {
+		addr, err := net.ResolveUDPAddr("udp", hostPort)
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		uc, err := net.ListenUDP("udp", addr)
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		conn = uc
+		s.conn = uc
+		s.listenAddr = uc.LocalAddr().String()
+	}
+	var tln net.Listener
+	if useTCP {
+		tl, err := net.Listen("tcp", hostPort)
+		if err != nil {
+			if conn != nil {
+				_ = conn.Close()
+				s.conn = nil
+			}
+			s.mu.Unlock()
+			return err
+		}
+		tln = tl
+		s.tcpLn = tl
+		if s.listenAddr == "" {
+			s.listenAddr = tl.Addr().String()
+		}
+	}
+	ch := s.stopCh
 	s.mu.Unlock()
 
-	if s.cfg.EnableMulticast {
+	if useUDP && s.cfg.EnableMulticast {
 		maddr, merr := net.ResolveUDPAddr("udp4", fmt.Sprintf("%s:%d", s.cfg.MulticastGroup, s.cfg.Port))
 		if merr == nil {
 			if mc, jerr := net.ListenMulticastUDP("udp4", nil, maddr); jerr == nil {
@@ -205,27 +240,116 @@ func (s *Server) Start(cfg ServerConfig) error {
 				s.mconn = mc
 				s.mu.Unlock()
 				s.wg.Add(1)
-				go s.readLoop(mc, s.stopCh)
+				go s.readLoop(mc, ch)
 			}
 		}
 	}
 
-	s.logSys("START", fmt.Sprintf("KNXnet/IP 服务端已监听 UDP %s (%s)", s.listenAddr, s.cfg.PhysicalAddress))
-	s.wg.Add(2)
-	go s.readLoop(conn, s.stopCh)
-	go s.expireLoop(s.stopCh)
+	s.logSys("START", fmt.Sprintf("KNXnet/IP 服务端已启动 (%s): %s (%s)", strings.ToUpper(s.cfg.Transport), s.listenAddr, s.cfg.PhysicalAddress))
+	if conn != nil {
+		s.wg.Add(1)
+		go s.readLoop(conn, ch)
+	}
+	if tln != nil {
+		s.wg.Add(1)
+		go s.acceptTCP(tln, ch)
+	}
+	s.wg.Add(1)
+	go s.expireLoop(ch)
 	return nil
+}
+
+func (s *Server) acceptTCP(ln net.Listener, stopCh chan struct{}) {
+	defer s.wg.Done()
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+				continue
+			}
+		}
+		s.wg.Add(1)
+		go s.serveTCPConn(c)
+	}
+}
+
+func (s *Server) serveTCPConn(conn net.Conn) {
+	defer s.wg.Done()
+	peer := conn.RemoteAddr().String()
+	s.mu.Lock()
+	if s.tcpConns == nil {
+		s.tcpConns = make(map[net.Conn]bool)
+	}
+	s.tcpConns[conn] = true
+	s.mu.Unlock()
+	s.logSys("CONNECT", fmt.Sprintf("KNXnet/IP TCP 客户端已连接: %s", peer))
+	defer func() {
+		_ = conn.Close()
+		s.mu.Lock()
+		delete(s.tcpConns, conn)
+		s.mu.Unlock()
+		s.logSys("DISCONNECT", fmt.Sprintf("KNXnet/IP TCP 客户端已断开: %s", peer))
+	}()
+	for {
+		raw, rerr := ReadTCPFrame(conn)
+		if rerr != nil {
+			return
+		}
+		svc, body, derr := DecodeFrame(raw)
+		if derr != nil {
+			continue
+		}
+		s.logFrame(core.DirRX, peer, fmt.Sprintf("0x%04X", svc), "TCP KNXnet/IP", raw, false)
+		switch svc {
+		case SvcSearchReqExt, SvcSearchReq:
+			cfg := s.GetConfig()
+			phys, _ := ParseIndividualAddr(cfg.PhysicalAddress)
+			var resp []byte
+			resp = append(resp, EncodeHPAI(HPAI{Proto: 0x02, IP: net.IPv4(127, 0, 0, 1), Port: uint16(cfg.Port)})...)
+			resp = append(resp, BuildDIBDeviceInfo(phys, cfg.DeviceName)...)
+			resp = append(resp, BuildDIBSuppSvcFamilies()...)
+			rt := SvcSearchResExt
+			if svc == SvcSearchReq {
+				rt = SvcSearchRes
+			}
+			out := EncodeFrame(rt, resp)
+			_, _ = conn.Write(out)
+			s.logFrame(core.DirTX, peer, fmt.Sprintf("0x%04X", rt), "TCP Search.res", out, false)
+		case 0x0310:
+			if len(body) >= 4 {
+				ack := EncodeFrame(0x0311, []byte{0x04, body[1], body[2], ErrNoError})
+				_, _ = conn.Write(ack)
+				s.logFrame(core.DirTX, peer, "0x0311", "TCP DeviceConfig.ack", ack, false)
+				if cemi, ok := HandleDeviceMgmtPropRead(body[4:]); ok {
+					ind := EncodeFrame(0x0310, append([]byte{0x04, body[1], body[2], 0x00}, cemi...))
+					_, _ = conn.Write(ind)
+					s.logFrame(core.DirTX, peer, "0x0310", "TCP M_PropRead.con", ind, false)
+				}
+			}
+		}
+	}
 }
 
 func (s *Server) Stop() error {
 	s.mu.Lock()
 	conn := s.conn
 	mconn := s.mconn
+	tln := s.tcpLn
 	ch := s.stopCh
 	s.conn = nil
 	s.mconn = nil
+	s.tcpLn = nil
+	s.stopCh = nil
 	s.listenAddr = ""
 	s.sessions = make(map[uint8]*tunnelSession)
+	active := make([]net.Conn, 0, len(s.tcpConns))
+	for c := range s.tcpConns {
+		active = append(active, c)
+	}
+	s.tcpConns = make(map[net.Conn]bool)
 	s.mu.Unlock()
 	if ch != nil {
 		close(ch)
@@ -235,6 +359,12 @@ func (s *Server) Stop() error {
 	}
 	if mconn != nil {
 		_ = mconn.Close()
+	}
+	if tln != nil {
+		_ = tln.Close()
+	}
+	for _, c := range active {
+		_ = c.Close()
 	}
 	s.wg.Wait()
 	s.logSys("STOP", "KNXnet/IP 服务端已停止")

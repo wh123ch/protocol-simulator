@@ -119,6 +119,7 @@ type ResourceConfig struct {
 type ServerConfig struct {
 	Host             string           `json:"host"`
 	Port             int              `json:"port"`
+	Transport        string           `json:"transport"`        // "both" | "udp" | "tcp"
 	EnableTCP        bool             `json:"enableTcp"`        // RFC 8323 CoAP over TCP
 	EnableMulticast  bool             `json:"enableMulticast"`  // RFC 7252 §8 IPv4 224.0.1.187
 	DefaultBlockSz   int              `json:"defaultBlockSize"` // 16..1024
@@ -139,6 +140,7 @@ func DefaultServerConfig() ServerConfig {
 	return ServerConfig{
 		Host:             "0.0.0.0",
 		Port:             DefaultPort,
+		Transport:        "both",
 		EnableTCP:        true,
 		EnableMulticast:  false,
 		DefaultBlockSz:   64,
@@ -164,6 +166,23 @@ func (c *ServerConfig) normalize() {
 	}
 	if c.Port < 0 || c.Port > 65535 {
 		c.Port = DefaultPort
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Transport)) {
+	case "tcp":
+		c.Transport = "tcp"
+		c.EnableTCP = true
+	case "udp":
+		c.Transport = "udp"
+		c.EnableTCP = false
+	case "both":
+		c.Transport = "both"
+		c.EnableTCP = true
+	default:
+		if c.EnableTCP {
+			c.Transport = "both"
+		} else {
+			c.Transport = "udp"
+		}
 	}
 	if c.DefaultBlockSz < 16 || c.DefaultBlockSz > 1024 {
 		c.DefaultBlockSz = 64

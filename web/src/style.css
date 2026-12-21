@@ -205,13 +205,13 @@ body,
   display: flex;
   flex-direction: column;
   padding: 10px 12px 12px;
-  gap: 10px;
+  gap: 8px;
   overflow: hidden;
 }
 
 .main-pane {
   flex: 1;
-  min-height: 240px;
+  min-height: 120px;
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -222,7 +222,7 @@ body,
 
 .log-pane {
   height: 240px;
-  min-height: 140px;
+  min-height: 120px;
   flex-shrink: 0;
   background: var(--bg-card);
   border: 1px solid var(--border);
@@ -230,6 +230,39 @@ body,
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.log-pane.dragging {
+  border-color: var(--accent);
+}
+
+.log-resizer {
+  height: 8px;
+  flex-shrink: 0;
+  cursor: ns-resize;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.12s ease;
+}
+
+.log-resizer:hover,
+.log-pane.dragging .log-resizer {
+  background: #dbeafe;
+}
+
+.log-resizer-grip {
+  width: 44px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+
+.log-resizer:hover .log-resizer-grip,
+.log-pane.dragging .log-resizer-grip {
+  background: var(--accent);
 }
 
 .log-pane.collapsed {

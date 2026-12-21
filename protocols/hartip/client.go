@@ -22,20 +22,33 @@ type Client struct {
 	tcpConn   net.Conn
 	udpConn   *net.UDPConn
 	udpTarget *net.UDPAddr
-	seq       atomic.Uint32
-	connected bool
-	running   bool
-	stopCh    chan struct{}
-	wg        sync.WaitGroup
+	seq         atomic.Uint32
+	connected   bool
+	running     bool
+	state       string
+	lastError   string
+	reconnectCh chan struct{}
+	stopCh      chan struct{}
+	wg          sync.WaitGroup
 }
 
-func NewClient(host core.Host) *Client { return &Client{host: host, cfg: DefaultClientConfig()} }
+func NewClient(host core.Host) *Client {
+	return &Client{host: host, cfg: DefaultClientConfig(), state: "stopped"}
+}
 
 func (c *Client) GetConfig() ClientConfig { c.mu.Lock(); defer c.mu.Unlock(); return c.cfg }
 func (c *Client) Status() map[string]any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return map[string]any{"connected": c.connected, "transport": c.cfg.Transport, "target": fmt.Sprintf("%s:%d", c.cfg.Host, c.cfg.Port)}
+	st := c.state
+	if st == "" {
+		if c.connected {
+			st = "connected"
+		} else {
+			st = "stopped"
+		}
+	}
+	return map[string]any{"connected": c.connected, "state": st, "lastError": c.lastError, "transport": c.cfg.Transport, "target": net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))}
 }
 
 func (c *Client) Start(cfg ClientConfig) error {
@@ -50,6 +63,11 @@ func (c *Client) Start(cfg ClientConfig) error {
 	}
 	if cfg.TimeoutMs < 200 {
 		cfg.TimeoutMs = 2500
+	}
+	if cfg.ReconnectIntervalMs < 500 {
+		cfg.ReconnectIntervalMs = 3000
+	} else if cfg.ReconnectIntervalMs > 60000 {
+		cfg.ReconnectIntervalMs = 60000
 	}
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	c.mu.Lock()
@@ -70,6 +88,8 @@ func (c *Client) Start(cfg ClientConfig) error {
 	} else {
 		conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.TimeoutMs)*time.Millisecond)
 		if err != nil {
+			c.state = "disconnected"
+			c.lastError = err.Error()
 			c.mu.Unlock()
 			c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf("连接 HART-IP 服务端 %s 失败: %v", addr, err), nil, true)
 			return err
@@ -91,8 +111,11 @@ func (c *Client) Start(cfg ClientConfig) error {
 		return errMsg
 	}
 	c.mu.Lock()
+	c.state = "connected"
+	c.lastError = ""
 	if cfg.Transport == "tcp" {
 		c.running = true
+		c.reconnectCh = make(chan struct{}, 1)
 		c.stopCh = make(chan struct{})
 		stopCh := c.stopCh
 		c.mu.Unlock()
@@ -105,51 +128,101 @@ func (c *Client) Start(cfg ClientConfig) error {
 	return nil
 }
 
+func (c *Client) Reconnect() error {
+	c.mu.Lock()
+	if !c.running || c.stopCh == nil || c.cfg.Transport != "tcp" {
+		c.mu.Unlock()
+		return errors.New("当前非运行中的 TCP 会话")
+	}
+	if c.tcpConn != nil {
+		_ = c.tcpConn.Close()
+		c.tcpConn = nil
+	}
+	c.connected = false
+	c.state = "reconnecting"
+	rch := c.reconnectCh
+	c.mu.Unlock()
+	if rch != nil {
+		select {
+		case rch <- struct{}{}:
+		default:
+		}
+	}
+	return nil
+}
+
 func (c *Client) reconnectLoop(stopCh chan struct{}) {
 	defer c.wg.Done()
-	t := time.NewTicker(3 * time.Second)
+	c.mu.Lock()
+	interval := time.Duration(c.cfg.ReconnectIntervalMs) * time.Millisecond
+	rch := c.reconnectCh
+	c.mu.Unlock()
+	if interval < 500*time.Millisecond {
+		interval = 3 * time.Second
+	}
+	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
+		manual := false
 		select {
 		case <-stopCh:
 			return
+		case <-rch:
+			manual = true
 		case <-t.C:
-			c.mu.Lock()
-			need := c.running && !c.connected && c.cfg.Transport == "tcp"
-			cfg := c.cfg
-			c.mu.Unlock()
-			if !need {
-				continue
-			}
-			addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-			conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.TimeoutMs)*time.Millisecond)
-			if err != nil {
-				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 HART-IP %s 失败: %v", addr, err), nil, true)
-				continue
-			}
-			c.mu.Lock()
-			if !c.running {
-				_ = conn.Close()
-				c.mu.Unlock()
-				return
-			}
-			c.tcpConn = conn
-			c.connected = true
-			c.mu.Unlock()
-			resp, err := c.exchange(Frame{Version: Version1, MsgType: MsgTypeRequest, MsgID: MsgIDSessionInitiate, Payload: []byte{1, 0, 0, 0x75, 0x30}})
-			if err != nil || resp.Status != StatusOK {
-				c.mu.Lock()
-				c.connected = false
-				if c.tcpConn != nil {
-					_ = c.tcpConn.Close()
-					c.tcpConn = nil
-				}
-				c.mu.Unlock()
-				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 HART-IP %s 会话建立失败", addr), nil, true)
-				continue
-			}
-			c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 HART-IP 会话成功: %s", addr), nil, false)
 		}
+		c.mu.Lock()
+		need := c.running && !c.connected && c.cfg.Transport == "tcp" && (manual || c.cfg.AutoReconnect)
+		cfg := c.cfg
+		c.mu.Unlock()
+		if !need {
+			continue
+		}
+		c.mu.Lock()
+		c.state = "reconnecting"
+		c.mu.Unlock()
+		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+		conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.TimeoutMs)*time.Millisecond)
+		if err != nil {
+			c.mu.Lock()
+			c.lastError = err.Error()
+			if !cfg.AutoReconnect {
+				c.state = "disconnected"
+			}
+			c.mu.Unlock()
+			c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 HART-IP %s 失败: %v", addr, err), nil, true)
+			continue
+		}
+		c.mu.Lock()
+		if !c.running {
+			_ = conn.Close()
+			c.mu.Unlock()
+			return
+		}
+		c.tcpConn = conn
+		c.connected = true
+		c.mu.Unlock()
+		resp, err := c.exchange(Frame{Version: Version1, MsgType: MsgTypeRequest, MsgID: MsgIDSessionInitiate, Payload: []byte{1, 0, 0, 0x75, 0x30}})
+		if err != nil || resp.Status != StatusOK {
+			c.mu.Lock()
+			c.connected = false
+			if c.tcpConn != nil {
+				_ = c.tcpConn.Close()
+				c.tcpConn = nil
+			}
+			c.lastError = "SessionInitiate 失败"
+			if !cfg.AutoReconnect {
+				c.state = "disconnected"
+			}
+			c.mu.Unlock()
+			c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 HART-IP %s 会话建立失败", addr), nil, true)
+			continue
+		}
+		c.mu.Lock()
+		c.state = "connected"
+		c.lastError = ""
+		c.mu.Unlock()
+		c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 HART-IP 会话成功: %s", addr), nil, false)
 	}
 }
 
@@ -159,6 +232,8 @@ func (c *Client) Stop() error {
 	stop := c.stopCh
 	c.running = false
 	c.stopCh = nil
+	c.state = "stopped"
+	c.lastError = ""
 	c.mu.Unlock()
 	if stop != nil {
 		close(stop)
@@ -224,6 +299,12 @@ func (c *Client) exchange(f Frame) (Frame, error) {
 		c.connected = false
 		_ = c.tcpConn.Close()
 		c.tcpConn = nil
+		c.lastError = err.Error()
+		if c.cfg.AutoReconnect {
+			c.state = "reconnecting"
+		} else {
+			c.state = "disconnected"
+		}
 		c.logSys("DISCONNECT", fmt.Sprintf("与服务端连接已断开: %v", err))
 		return Frame{}, err
 	}
@@ -233,6 +314,12 @@ func (c *Client) exchange(f Frame) (Frame, error) {
 		c.connected = false
 		_ = c.tcpConn.Close()
 		c.tcpConn = nil
+		c.lastError = err.Error()
+		if c.cfg.AutoReconnect {
+			c.state = "reconnecting"
+		} else {
+			c.state = "disconnected"
+		}
 		c.logSys("DISCONNECT", fmt.Sprintf("与服务端连接已断开: %v", err))
 		return Frame{}, err
 	}

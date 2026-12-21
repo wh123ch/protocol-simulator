@@ -9,7 +9,7 @@ const tab = ref('d')
 const configPath = ref('')
 const listenAddr = ref('')
 const rows = ref([])
-const config = reactive({ host: '0.0.0.0', port: 5000, frameType: '3E', model: 'Q06UDVCPU' })
+const config = reactive({ host: '0.0.0.0', port: 5000, transport: 'tcp', frameType: '3E', model: 'Q06UDVCPU' })
 
 function buildConfigPayload() { return { ...config, port: Number(config.port) } }
 defineExpose({ buildConfigPayload })
@@ -31,7 +31,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 <template>
   <el-tabs v-model="tab" class="pane-tabs">
     <el-tab-pane label="D 寄存器 (D0~D119)" name="d">
-      <div class="toolbar"><span class="muted mono">TCP: {{ listenAddr || config.port }} | {{ config.frameType }} 二进制帧 | {{ config.model }}</span><el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button></div>
+      <div class="toolbar"><span class="muted mono">{{ (config.transport || 'tcp').toUpperCase() }}: {{ listenAddr || config.port }} | {{ config.frameType }} 二进制帧 | {{ config.model }}</span><el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button></div>
       <el-table :data="rows" border stripe size="small" max-height="310">
         <el-table-column prop="addr" label="软元件" width="85" class-name="mono" />
         <el-table-column prop="val" label="十进制" width="110" class-name="mono" />
@@ -43,7 +43,8 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
       <div class="section-card">
         <el-form size="small" :inline="true" label-width="85px">
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width:120px" /></el-form-item>
-          <el-form-item label="TCP 端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
+          <el-form-item label="传输层协议"><el-select v-model="config.transport" style="width:90px"><el-option value="tcp" label="TCP" /><el-option value="udp" label="UDP" /></el-select></el-form-item>
+          <el-form-item label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="帧类型"><el-select v-model="config.frameType" style="width:85px"><el-option value="3E" label="3E" /><el-option value="4E" label="4E" /></el-select></el-form-item>
           <el-form-item label="PLC 型号"><el-input v-model="config.model" style="width:150px" /></el-form-item>
         </el-form>

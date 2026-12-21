@@ -45,6 +45,7 @@ type MIBObject struct {
 type ServerConfig struct {
 	Host              string      `json:"host"`
 	Port              int         `json:"port"`
+	Transport         string      `json:"transport"` // "both" | "udp" | "tcp"
 	EnableTCP         bool        `json:"enableTcp"` // RFC 3430 SNMP over TCP
 	EngineIDHex       string      `json:"engineIdHex"`
 	EngineBoots       uint32      `json:"engineBoots"`
@@ -66,6 +67,7 @@ func DefaultServerConfig() ServerConfig {
 	return ServerConfig{
 		Host:              "0.0.0.0",
 		Port:              DefaultPort,
+		Transport:         "both",
 		EnableTCP:         true,
 		EngineIDHex:       "80001F888050524F544F53494D01",
 		EngineBoots:       1,
@@ -104,6 +106,23 @@ func (c *ServerConfig) normalize() {
 	}
 	if c.Port < 0 || c.Port > 65535 {
 		c.Port = DefaultPort
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Transport)) {
+	case "tcp":
+		c.Transport = "tcp"
+		c.EnableTCP = true
+	case "udp":
+		c.Transport = "udp"
+		c.EnableTCP = false
+	case "both":
+		c.Transport = "both"
+		c.EnableTCP = true
+	default:
+		if c.EnableTCP {
+			c.Transport = "both"
+		} else {
+			c.Transport = "udp"
+		}
 	}
 	if c.EngineBoots == 0 {
 		c.EngineBoots = 1

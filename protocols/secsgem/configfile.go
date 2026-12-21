@@ -61,20 +61,24 @@ func DefaultServerConfig() ServerConfig {
 }
 
 type ClientConfig struct {
-	Host        string `json:"host"`
-	Port        int    `json:"port"`
-	SessionID   uint16 `json:"sessionId"`
-	TimeoutMs   int    `json:"timeoutMs"`
-	LinktestSec int    `json:"linktestSec"`
+	Host                string `json:"host"`
+	Port                int    `json:"port"`
+	SessionID           uint16 `json:"sessionId"`
+	TimeoutMs           int    `json:"timeoutMs"`
+	LinktestSec         int    `json:"linktestSec"`
+	AutoReconnect       bool   `json:"autoReconnect"`
+	ReconnectIntervalMs int    `json:"reconnectIntervalMs"`
 }
 
 func DefaultClientConfig() ClientConfig {
 	return ClientConfig{
-		Host:        "127.0.0.1",
-		Port:        DefaultPort,
-		SessionID:   1,
-		TimeoutMs:   3000,
-		LinktestSec: 30,
+		Host:                "127.0.0.1",
+		Port:                DefaultPort,
+		SessionID:           1,
+		TimeoutMs:           3000,
+		LinktestSec:         30,
+		AutoReconnect:       true,
+		ReconnectIntervalMs: 3000,
 	}
 }
 

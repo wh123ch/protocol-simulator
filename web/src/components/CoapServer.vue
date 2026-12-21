@@ -12,7 +12,7 @@ const tcpAddr = ref('')
 const resources = ref([])
 const stats = reactive({ resources: 0, observers: 0, requests: 0, dedupHits: 0, notifications: 0, separateSent: 0, errors: 0 })
 const config = reactive({
-  host: '0.0.0.0', port: 5683, enableTcp: true, enableMulticast: false,
+  host: '0.0.0.0', port: 5683, transport: 'both', enableTcp: true, enableMulticast: false,
   defaultBlockSize: 64, maxPayloadSize: 65536, ackTimeoutMs: 2000, maxRetransmit: 4,
   dedupLifetimeSec: 247, notifyCon: false, resources: [],
 })
@@ -22,6 +22,7 @@ const notifyPayload = ref('{"temp":28.3,"unit":"C","ok":true}')
 function buildConfigPayload() {
   return {
     ...config,
+    enableTcp: config.transport !== 'udp',
     port: Number(config.port), defaultBlockSize: Number(config.defaultBlockSize),
     maxPayloadSize: Number(config.maxPayloadSize), ackTimeoutMs: Number(config.ackTimeoutMs),
     maxRetransmit: Number(config.maxRetransmit), dedupLifetimeSec: Number(config.dedupLifetimeSec),
@@ -29,7 +30,7 @@ function buildConfigPayload() {
   }
 }
 defineExpose({ buildConfigPayload })
-function applyCfg(c) { if (!c) return; Object.assign(config, c); config.resources = Array.isArray(c.resources) ? c.resources.map((r) => ({ ...r })) : [] }
+function applyCfg(c) { if (!c) return; Object.assign(config, c); if (!config.transport) config.transport = c.enableTcp ? 'both' : 'udp'; config.resources = Array.isArray(c.resources) ? c.resources.map((r) => ({ ...r })) : [] }
 
 async function loadSnapshot(includeConfig = false) {
   const s = await invoke('get_snapshot'); if (!s) return
@@ -90,11 +91,11 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
       <div class="section-card">
         <el-form size="small" :inline="true" label-width="105px">
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width: 115px" /></el-form-item>
+          <el-form-item label="传输层协议"><el-select v-model="config.transport" style="width: 118px"><el-option value="both" label="TCP + UDP" /><el-option value="udp" label="UDP" /><el-option value="tcp" label="TCP" /></el-select></el-form-item>
           <el-form-item label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="默认分块(B)"><el-input-number v-model="config.defaultBlockSize" :min="16" :max="1024" :step="16" /></el-form-item>
           <el-form-item label="最大载荷(B)"><el-input-number v-model="config.maxPayloadSize" :min="64" :max="1048576" /></el-form-item>
           <el-form-item label="ACK_TIMEOUT"><el-input-number v-model="config.ackTimeoutMs" :min="200" :max="10000" /></el-form-item>
-          <el-form-item label="TCP(RFC8323)"><el-switch v-model="config.enableTcp" /></el-form-item>
           <el-form-item label="组播224.0.1.187"><el-switch v-model="config.enableMulticast" /></el-form-item>
           <el-form-item label="CON Observe"><el-switch v-model="config.notifyCon" /></el-form-item>
         </el-form>

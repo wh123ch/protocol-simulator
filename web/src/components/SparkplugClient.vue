@@ -1,31 +1,43 @@
 <script setup>
-import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
 
 defineProps({ running: Boolean })
-const config = reactive({ host: '127.0.0.1', port: 1883, groupId: 'FactoryA', edgeNodeId: 'EdgeNode1', deviceId: 'PLC_Line1', hostAppId: 'ProtoSim-HostApp', clientId: 'protosim-spb-host' })
-const status = reactive({ connected: false })
+const config = reactive({ host: '127.0.0.1', port: 1883, groupId: 'FactoryA', edgeNodeId: 'EdgeNode1', deviceId: 'PLC_Line1', hostAppId: 'ProtoSim-HostApp', clientId: 'protosim-spb-host', autoReconnect: true, reconnectIntervalMs: 3000 })
+const status = reactive({ connected: false, state: 'stopped', lastError: '' })
 const messages = ref([])
 const dcmd = reactive({ name: 'Counter', dataType: 7, value: '200' })
 
-function buildConfigPayload() { return { ...config, port: Number(config.port) } }
+const statusLabel = computed(() => {
+  switch (status.state) {
+    case 'connected': return '已订阅'
+    case 'reconnecting': return '重连中'
+    case 'disconnected': return '已断开'
+    default: return '未连接'
+  }
+})
+
+function buildConfigPayload() { return { ...config, port: Number(config.port), reconnectIntervalMs: Number(config.reconnectIntervalMs) } }
 defineExpose({ buildConfigPayload })
 
-async function loadSnapshot() {
+async function loadSnapshot(includeConfig = false) {
   const s = await invoke('get_snapshot'); if (!s) return
+  if (includeConfig && s.config) Object.assign(config, s.config)
   if (s.status) Object.assign(status, s.status)
   messages.value = Array.isArray(s.messages) ? s.messages : []
 }
+async function onReconnect() { try { await invoke('reconnect'); ElMessage.success('已触发重新连接') } catch (e) { ElMessage.error(formatError(e)) } }
 async function onRebirth() { try { await invoke('rebirth'); ElMessage.success('已发送 NCMD Rebirth 请求') } catch (e) { ElMessage.error(formatError(e)) } }
 async function onSendDcmd() { try { await invoke('send_dcmd', { name: dcmd.name, dataType: Number(dcmd.dataType), value: dcmd.value }); ElMessage.success('已发送 DCMD') } catch (e) { ElMessage.error(formatError(e)) } }
 function fmtMetrics(arr) { return Array.isArray(arr) ? arr.map((m) => `${m.name}=${m.value}`).join(', ') : '' }
 
 const unsubs = []; let timer = null
 onMounted(async () => {
-  await loadSnapshot()
+  await loadSnapshot(true)
   unsubs.push(onEvent('spb:messages', (l) => { if (Array.isArray(l)) messages.value = l }))
-  timer = setInterval(loadSnapshot, 2000)
+  timer = setInterval(() => loadSnapshot(false), 1500)
 })
 onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(timer) })
 </script>
@@ -34,12 +46,20 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
   <div class="section-card" style="margin-bottom:8px">
     <el-form size="small" :inline="true" label-width="80px">
       <el-form-item label="Broker IP"><el-input v-model="config.host" style="width:120px" :disabled="running" /></el-form-item>
-      <el-form-item label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" /></el-form-item>
-      <el-form-item label="GroupID"><el-input v-model="config.groupId" style="width:105px" :disabled="running" /></el-form-item>
-      <el-form-item label="EdgeNode"><el-input v-model="config.edgeNodeId" style="width:105px" :disabled="running" /></el-form-item>
-      <el-form-item label="Device"><el-input v-model="config.deviceId" style="width:105px" :disabled="running" /></el-form-item>
-      <el-form-item><el-tag :type="status.connected ? 'success' : 'info'" size="small">{{ status.connected ? '已订阅' : '未连接' }}</el-tag></el-form-item>
+      <el-form-item label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width:100px" controls-position="right" /></el-form-item>
+      <el-form-item label="GroupID"><el-input v-model="config.groupId" style="width:100px" :disabled="running" /></el-form-item>
+      <el-form-item label="EdgeNode"><el-input v-model="config.edgeNodeId" style="width:100px" :disabled="running" /></el-form-item>
+      <el-form-item label="Device"><el-input v-model="config.deviceId" style="width:100px" :disabled="running" /></el-form-item>
+      <el-form-item><el-checkbox v-model="config.autoReconnect" :disabled="running" label="自动重连" /></el-form-item>
+      <el-form-item label="重连(ms)"><el-input-number v-model="config.reconnectIntervalMs" :min="500" :max="60000" :step="500" :disabled="running || !config.autoReconnect" controls-position="right" style="width:95px" /></el-form-item>
     </el-form>
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-top:6px;border-top:1px dashed var(--border)">
+      <div class="toolbar-group">
+        <span class="status-pill" :class="{ running: status.state === 'connected', reconnecting: status.state === 'reconnecting', disconnected: status.state === 'disconnected' }"><span class="dot"></span>{{ statusLabel }}</span>
+        <span v-if="(status.state === 'disconnected' || status.state === 'reconnecting') && status.lastError" class="mono" style="font-size:11px;color:var(--err)">{{ status.lastError }}</span>
+      </div>
+      <el-button size="small" :icon="Refresh" :disabled="!running" @click="onReconnect">重连</el-button>
+    </div>
   </div>
   <div class="section-card" style="margin-bottom:8px">
     <el-form size="small" :inline="true">

@@ -360,34 +360,50 @@ func (s *Server) log(dir core.Direction, peer, fc, sum string) {
 // --- Client (Environmental DTU / 数采仪) ---
 
 type ClientConfig struct {
-	Host string `json:"host"`
-	Port int    `json:"port"`
-	ST   string `json:"st"`
-	PW   string `json:"pw"`
-	MN   string `json:"mn"`
+	Host                string `json:"host"`
+	Port                int    `json:"port"`
+	ST                  string `json:"st"`
+	PW                  string `json:"pw"`
+	MN                  string `json:"mn"`
+	AutoReconnect       bool   `json:"autoReconnect"`
+	ReconnectIntervalMs int    `json:"reconnectIntervalMs"`
 }
 
 func DefaultClientConfig() ClientConfig {
-	return ClientConfig{Host: "127.0.0.1", Port: DefaultPort, ST: "31", PW: "123456", MN: "88888880000001"}
+	return ClientConfig{Host: "127.0.0.1", Port: DefaultPort, ST: "31", PW: "123456", MN: "88888880000001", AutoReconnect: true, ReconnectIntervalMs: 3000}
 }
 
 type Client struct {
-	host      core.Host
-	mu        sync.RWMutex
-	cfg       ClientConfig
-	conn      net.Conn
-	connected bool
-	acks      []Packet
-	stopCh    chan struct{}
-	wg        sync.WaitGroup
+	host        core.Host
+	mu          sync.RWMutex
+	cfg         ClientConfig
+	conn        net.Conn
+	connected   bool
+	running     bool
+	state       string
+	lastError   string
+	acks        []Packet
+	reconnectCh chan struct{}
+	stopCh      chan struct{}
+	wg          sync.WaitGroup
 }
 
-func NewClient(host core.Host) *Client { return &Client{host: host, cfg: DefaultClientConfig()} }
+func NewClient(host core.Host) *Client {
+	return &Client{host: host, cfg: DefaultClientConfig(), state: "stopped"}
+}
 func (c *Client) GetConfig() ClientConfig { c.mu.RLock(); defer c.mu.RUnlock(); return c.cfg }
 func (c *Client) Status() map[string]any {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return map[string]any{"connected": c.connected, "target": net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))}
+	st := c.state
+	if st == "" {
+		if c.connected {
+			st = "connected"
+		} else {
+			st = "stopped"
+		}
+	}
+	return map[string]any{"connected": c.connected, "state": st, "lastError": c.lastError, "target": net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))}
 }
 func (c *Client) ListAcks() []Packet {
 	c.mu.RLock()
@@ -404,9 +420,18 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.Port <= 0 || cfg.Port > 65535 {
 		cfg.Port = DefaultPort
 	}
+	if cfg.ReconnectIntervalMs < 500 {
+		cfg.ReconnectIntervalMs = 3000
+	} else if cfg.ReconnectIntervalMs > 60000 {
+		cfg.ReconnectIntervalMs = 60000
+	}
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
 	if err != nil {
+		c.mu.Lock()
+		c.state = "disconnected"
+		c.lastError = err.Error()
+		c.mu.Unlock()
 		if c.host != nil {
 			c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 HJ 212 服务端 %s 失败: %v", addr, err), IsError: true})
 		}
@@ -416,12 +441,37 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.cfg = cfg
 	c.conn = conn
 	c.connected = true
+	c.running = true
+	c.state = "connected"
+	c.lastError = ""
+	c.reconnectCh = make(chan struct{}, 1)
 	c.stopCh = make(chan struct{})
 	stopCh := c.stopCh
 	c.mu.Unlock()
 	c.wg.Add(1)
 	go c.connLoop(conn, stopCh)
 	c.log(core.DirSYS, addr, "CONNECT", fmt.Sprintf("HJ 212 数采仪已连接到 %s", addr))
+	return nil
+}
+
+func (c *Client) Reconnect() error {
+	c.mu.Lock()
+	if !c.running || c.stopCh == nil {
+		c.mu.Unlock()
+		return errors.New("HJ 212 客户端未启动")
+	}
+	conn := c.conn
+	rch := c.reconnectCh
+	c.mu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if rch != nil {
+		select {
+		case rch <- struct{}{}:
+		default:
+		}
+	}
 	return nil
 }
 
@@ -442,19 +492,53 @@ func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
 			c.connected = false
 		}
 		cfg := c.cfg
+		rch := c.reconnectCh
+		if cfg.AutoReconnect {
+			c.state = "reconnecting"
+		} else {
+			c.state = "disconnected"
+		}
+		c.lastError = "连接已断开"
 		c.mu.Unlock()
 		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-		c.log(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf("与 HJ 212 服务端 %s 连接已断开，准备重连", addr))
+		if cfg.AutoReconnect {
+			c.log(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf("与 HJ 212 服务端 %s 连接已断开，准备重连", addr))
+		} else {
+			c.log(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf("与 HJ 212 服务端 %s 连接已断开", addr))
+		}
+		interval := time.Duration(cfg.ReconnectIntervalMs) * time.Millisecond
+		if interval < 500*time.Millisecond {
+			interval = 3 * time.Second
+		}
 		for {
-			t := time.NewTimer(3 * time.Second)
-			select {
-			case <-stopCh:
-				t.Stop()
-				return
-			case <-t.C:
+			if cfg.AutoReconnect {
+				t := time.NewTimer(interval)
+				select {
+				case <-stopCh:
+					t.Stop()
+					return
+				case <-rch:
+					t.Stop()
+				case <-t.C:
+				}
+			} else {
+				select {
+				case <-stopCh:
+					return
+				case <-rch:
+				}
 			}
+			c.mu.Lock()
+			c.state = "reconnecting"
+			c.mu.Unlock()
 			next, err := net.DialTimeout("tcp", addr, 3*time.Second)
 			if err != nil {
+				c.mu.Lock()
+				c.lastError = err.Error()
+				if !cfg.AutoReconnect {
+					c.state = "disconnected"
+				}
+				c.mu.Unlock()
 				c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 HJ 212 %s 失败: %v", addr, err))
 				continue
 			}
@@ -462,6 +546,8 @@ func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
 			c.mu.Lock()
 			c.conn = conn
 			c.connected = true
+			c.state = "connected"
+			c.lastError = ""
 			c.mu.Unlock()
 			c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 HJ 212 服务端成功: %s", addr))
 			break
@@ -473,8 +559,12 @@ func (c *Client) Stop() error {
 	c.mu.Lock()
 	conn := c.conn
 	stop := c.stopCh
+	c.running = false
 	c.conn = nil
 	c.connected = false
+	c.state = "stopped"
+	c.lastError = ""
+	c.stopCh = nil
 	c.mu.Unlock()
 	if stop != nil {
 		close(stop)
@@ -643,6 +733,8 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 	switch method {
 	case "get_snapshot":
 		return map[string]any{"config": ci.cli.GetConfig(), "status": ci.cli.Status(), "acks": ci.cli.ListAcks()}, nil
+	case "reconnect":
+		return map[string]any{"ok": true}, ci.cli.Reconnect()
 	case "send":
 		var p struct {
 			CN      string `json:"cn"`

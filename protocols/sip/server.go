@@ -269,27 +269,44 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.cfg = cfg
 	s.loadUsersLocked(cfg)
-
-	uaddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))
-	if err != nil {
-		s.mu.Unlock()
-		return err
+	s.listenAddr = ""
+	useUDP := cfg.Transport != "tcp"
+	useTCP := cfg.Transport != "udp"
+	actualPort := cfg.Port
+	var uconn *net.UDPConn
+	if useUDP {
+		uaddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		uc, err := net.ListenUDP("udp", uaddr)
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		uconn = uc
+		s.udpConn = uc
+		s.listenAddr = uc.LocalAddr().String()
+		actualPort = uc.LocalAddr().(*net.UDPAddr).Port
 	}
-	uconn, err := net.ListenUDP("udp", uaddr)
-	if err != nil {
-		s.mu.Unlock()
-		return err
+	var tln net.Listener
+	if useTCP {
+		tl, err := net.Listen("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(actualPort)))
+		if err != nil {
+			if uconn != nil {
+				_ = uconn.Close()
+				s.udpConn = nil
+			}
+			s.mu.Unlock()
+			return err
+		}
+		tln = tl
+		s.tcpLn = tl
+		if s.listenAddr == "" {
+			s.listenAddr = tl.Addr().String()
+		}
 	}
-	actualPort := uconn.LocalAddr().(*net.UDPAddr).Port
-	tln, err := net.Listen("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(actualPort)))
-	if err != nil {
-		_ = uconn.Close()
-		s.mu.Unlock()
-		return err
-	}
-	s.udpConn = uconn
-	s.tcpLn = tln
-	s.listenAddr = uconn.LocalAddr().String()
 
 	if cfg.EnableTLS {
 		if cert, cerr := generateSelfSignedTLS(cfg.Domain); cerr == nil {
@@ -315,10 +332,15 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.running = true
 	s.mu.Unlock()
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("SIP 服务端已启动: UDP+TCP %s | TLS %s | RTP %s", s.listenAddr, s.tlsAddr, s.rtpAddr)})
-	s.wg.Add(2)
-	go s.serveUDP(uconn)
-	go s.serveTCP(tln, "TCP")
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("SIP 服务端已启动 (%s): %s | TLS %s | RTP %s", strings.ToUpper(cfg.Transport), s.listenAddr, s.tlsAddr, s.rtpAddr)})
+	if uconn != nil {
+		s.wg.Add(1)
+		go s.serveUDP(uconn)
+	}
+	if tln != nil {
+		s.wg.Add(1)
+		go s.serveTCP(tln, "TCP")
+	}
 	return nil
 }
 

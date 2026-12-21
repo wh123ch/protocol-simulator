@@ -270,29 +270,48 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.loadResourcesLocked(cfg)
 	s.dedup = make(map[string]dedupEntry)
 	s.block1Buf = make(map[string]*block1State)
-	addr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))
-	if err != nil {
-		s.mu.Unlock()
-		return err
+	s.listenAddr = ""
+	s.tcpAddr = ""
+	s.mcastAddr = ""
+	useUDP := cfg.Transport != "tcp"
+	useTCP := cfg.Transport == "tcp" || cfg.Transport == "both" || cfg.EnableTCP
+	actualPort := cfg.Port
+	var conn *net.UDPConn
+	if useUDP {
+		addr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		uc, err := net.ListenUDP("udp", addr)
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		conn = uc
+		s.conn = uc
+		s.listenAddr = uc.LocalAddr().String()
+		actualPort = uc.LocalAddr().(*net.UDPAddr).Port
 	}
-	conn, err := net.ListenUDP("udp", addr)
-	if err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	s.conn = conn
-	s.listenAddr = conn.LocalAddr().String()
-	actualPort := conn.LocalAddr().(*net.UDPAddr).Port
 
-	if cfg.EnableTCP {
-		if tln, terr := net.Listen("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(actualPort))); terr == nil {
+	if useTCP {
+		tln, terr := net.Listen("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(actualPort)))
+		if terr != nil {
+			if !useUDP {
+				s.mu.Unlock()
+				return terr
+			}
+		} else {
 			s.tcpLn = tln
 			s.tcpAddr = tln.Addr().String()
+			if s.listenAddr == "" {
+				s.listenAddr = s.tcpAddr
+			}
 			s.wg.Add(1)
 			go s.serveTCP(tln)
 		}
 	}
-	if cfg.EnableMulticast {
+	if useUDP && cfg.EnableMulticast {
 		if maddr, merr := net.ResolveUDPAddr("udp4", MulticastAddrV4); merr == nil {
 			if mc, lerr := net.ListenMulticastUDP("udp4", nil, maddr); lerr == nil {
 				s.mcastConn = mc
@@ -306,9 +325,11 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.running = true
 	s.mu.Unlock()
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("CoAP 服务端已启动: UDP %s | TCP %s | Multicast %s", s.listenAddr, s.tcpAddr, s.mcastAddr)})
-	s.wg.Add(1)
-	go s.serveUDP(conn, false)
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("CoAP 服务端已启动 (%s): UDP %s | TCP %s | Multicast %s", strings.ToUpper(cfg.Transport), s.listenAddr, s.tcpAddr, s.mcastAddr)})
+	if conn != nil {
+		s.wg.Add(1)
+		go s.serveUDP(conn, false)
+	}
 	return nil
 }
 

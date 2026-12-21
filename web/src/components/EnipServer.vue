@@ -17,7 +17,7 @@ const sessions = ref([])
 const tags = ref([])
 const stats = reactive({ activeSessions: 0, activeCipConns: 0, requests: 0, readCount: 0, writeCount: 0, udpDiscCount: 0, udpIoCount: 0, errors: 0 })
 const config = reactive({
-  host: '0.0.0.0', port: 44818, ioPort: 2222, vendorId: 1, deviceType: 12, productCode: 100,
+  host: '0.0.0.0', port: 44818, transport: 'both', ioPort: 2222, vendorId: 1, deviceType: 12, productCode: 100,
   majorRev: 1, minorRev: 2, serialNumber: 539365920, productName: 'ProtoSim-ENIP-Adapter',
   maxSessions: 32, assemblyInSize: 32, assemblyOutSize: 32, tags: [],
 })
@@ -141,6 +141,7 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
       <div class="section-card">
         <el-form size="small" :inline="true" label-width="100px">
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width: 130px" /></el-form-item>
+          <el-form-item label="传输层协议"><el-select v-model="config.transport" style="width: 118px"><el-option value="both" label="TCP + UDP" /><el-option value="tcp" label="TCP" /><el-option value="udp" label="UDP" /></el-select></el-form-item>
           <el-form-item label="TCP 端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="UDP I/O 端口"><el-input-number v-model="config.ioPort" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="产品名"><el-input v-model="config.productName" style="width: 180px" /></el-form-item>

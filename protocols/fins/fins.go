@@ -122,15 +122,17 @@ func DefaultServerConfig() ServerConfig {
 }
 
 type ClientConfig struct {
-	Host       string `json:"host"`
-	Port       int    `json:"port"`
-	Transport  string `json:"transport"`
-	ServerNode byte   `json:"serverNode"`
-	ClientNode byte   `json:"clientNode"`
+	Host                string `json:"host"`
+	Port                int    `json:"port"`
+	Transport           string `json:"transport"`
+	ServerNode          byte   `json:"serverNode"`
+	ClientNode          byte   `json:"clientNode"`
+	AutoReconnect       bool   `json:"autoReconnect"`
+	ReconnectIntervalMs int    `json:"reconnectIntervalMs"`
 }
 
 func DefaultClientConfig() ClientConfig {
-	return ClientConfig{Host: "127.0.0.1", Port: DefaultPort, Transport: "tcp", ServerNode: 10, ClientNode: 0}
+	return ClientConfig{Host: "127.0.0.1", Port: DefaultPort, Transport: "tcp", ServerNode: 10, ClientNode: 0, AutoReconnect: true, ReconnectIntervalMs: 3000}
 }
 
 type Server struct {
@@ -477,23 +479,36 @@ type Client struct {
 	host       core.Host
 	mu         sync.Mutex
 	cfg        ClientConfig
-	tcp        net.Conn
-	udp        *net.UDPConn
-	uaddr      *net.UDPAddr
-	clientNode byte
-	serverNode byte
-	running    bool
-	stopCh     chan struct{}
-	wg         sync.WaitGroup
-	sid        atomic.Uint32
+	tcp         net.Conn
+	udp         *net.UDPConn
+	uaddr       *net.UDPAddr
+	clientNode  byte
+	serverNode  byte
+	running     bool
+	state       string
+	lastError   string
+	reconnectCh chan struct{}
+	stopCh      chan struct{}
+	wg          sync.WaitGroup
+	sid         atomic.Uint32
 }
 
-func NewClient(host core.Host) *Client { return &Client{host: host, cfg: DefaultClientConfig()} }
+func NewClient(host core.Host) *Client {
+	return &Client{host: host, cfg: DefaultClientConfig(), state: "stopped"}
+}
 func (c *Client) GetConfig() ClientConfig { c.mu.Lock(); defer c.mu.Unlock(); return c.cfg }
 func (c *Client) Status() map[string]any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return map[string]any{"connected": c.tcp != nil || c.udp != nil, "clientNode": c.clientNode, "serverNode": c.serverNode}
+	st := c.state
+	if st == "" {
+		if c.tcp != nil || c.udp != nil {
+			st = "connected"
+		} else {
+			st = "stopped"
+		}
+	}
+	return map[string]any{"connected": c.tcp != nil || c.udp != nil, "state": st, "lastError": c.lastError, "clientNode": c.clientNode, "serverNode": c.serverNode}
 }
 
 func (c *Client) Start(cfg ClientConfig) error {
@@ -505,6 +520,11 @@ func (c *Client) Start(cfg ClientConfig) error {
 	}
 	if cfg.Transport != "udp" {
 		cfg.Transport = "tcp"
+	}
+	if cfg.ReconnectIntervalMs < 500 {
+		cfg.ReconnectIntervalMs = 3000
+	} else if cfg.ReconnectIntervalMs > 60000 {
+		cfg.ReconnectIntervalMs = 60000
 	}
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	c.mu.Lock()
@@ -524,6 +544,8 @@ func (c *Client) Start(cfg ClientConfig) error {
 		c.mu.Lock()
 		c.udp = uc
 		c.uaddr = ua
+		c.state = "connected"
+		c.lastError = ""
 		c.clientNode = 1
 		if cfg.ClientNode > 0 {
 			c.clientNode = cfg.ClientNode
@@ -535,6 +557,10 @@ func (c *Client) Start(cfg ClientConfig) error {
 	}
 	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
 	if err != nil {
+		c.mu.Lock()
+		c.state = "disconnected"
+		c.lastError = err.Error()
+		c.mu.Unlock()
 		c.logErr("ERROR", fmt.Sprintf("连接 FINS/TCP 服务端 %s 失败: %v", addr, err))
 		return err
 	}
@@ -542,6 +568,10 @@ func (c *Client) Start(cfg ClientConfig) error {
 	req[3] = cfg.ClientNode
 	if err := writeTCPFrame(conn, TCPCmdNodeReq, 0, req[:]); err != nil {
 		_ = conn.Close()
+		c.mu.Lock()
+		c.state = "disconnected"
+		c.lastError = err.Error()
+		c.mu.Unlock()
 		c.logErr("ERROR", fmt.Sprintf("发送 FINS 节点握手失败: %v", err))
 		return err
 	}
@@ -550,6 +580,10 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if err != nil || cmd != TCPCmdNodeRes || ec != 0 || len(body) < 8 {
 		_ = conn.Close()
 		errMsg := fmt.Errorf("FINS/TCP 节点握手失败: cmd=%d err=0x%X %v", cmd, ec, err)
+		c.mu.Lock()
+		c.state = "disconnected"
+		c.lastError = errMsg.Error()
+		c.mu.Unlock()
 		c.logErr("ERROR", errMsg.Error())
 		return errMsg
 	}
@@ -559,6 +593,9 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.clientNode = body[3]
 	c.serverNode = body[7]
 	c.running = true
+	c.state = "connected"
+	c.lastError = ""
+	c.reconnectCh = make(chan struct{}, 1)
 	c.stopCh = make(chan struct{})
 	stopCh := c.stopCh
 	c.mu.Unlock()
@@ -568,53 +605,108 @@ func (c *Client) Start(cfg ClientConfig) error {
 	return nil
 }
 
+func (c *Client) Reconnect() error {
+	c.mu.Lock()
+	if !c.running || c.stopCh == nil || c.cfg.Transport != "tcp" {
+		c.mu.Unlock()
+		return errors.New("当前非运行中的 TCP 会话")
+	}
+	if c.tcp != nil {
+		_ = c.tcp.Close()
+		c.tcp = nil
+	}
+	c.state = "reconnecting"
+	rch := c.reconnectCh
+	c.mu.Unlock()
+	if rch != nil {
+		select {
+		case rch <- struct{}{}:
+		default:
+		}
+	}
+	return nil
+}
+
 func (c *Client) reconnectLoop(stopCh chan struct{}) {
 	defer c.wg.Done()
-	t := time.NewTicker(3 * time.Second)
+	c.mu.Lock()
+	interval := time.Duration(c.cfg.ReconnectIntervalMs) * time.Millisecond
+	rch := c.reconnectCh
+	c.mu.Unlock()
+	if interval < 500*time.Millisecond {
+		interval = 3 * time.Second
+	}
+	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
+		manual := false
 		select {
 		case <-stopCh:
 			return
+		case <-rch:
+			manual = true
 		case <-t.C:
-			c.mu.Lock()
-			need := c.running && c.tcp == nil && c.cfg.Transport == "tcp"
-			cfg := c.cfg
-			c.mu.Unlock()
-			if !need {
-				continue
-			}
-			addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-			conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
-			if err != nil {
-				c.logErr("RECONNECT", fmt.Sprintf("重连 FINS/TCP %s 失败: %v", addr, err))
-				continue
-			}
-			var req [4]byte
-			req[3] = cfg.ClientNode
-			if err := writeTCPFrame(conn, TCPCmdNodeReq, 0, req[:]); err != nil {
-				_ = conn.Close()
-				c.logErr("RECONNECT", fmt.Sprintf("重连 FINS/TCP %s 握手失败: %v", addr, err))
-				continue
-			}
-			cmd, ec, body, err := readTCPFrame(conn)
-			if err != nil || cmd != TCPCmdNodeRes || ec != 0 || len(body) < 8 {
-				_ = conn.Close()
-				c.logErr("RECONNECT", fmt.Sprintf("重连 FINS/TCP %s 握手应答异常", addr))
-				continue
-			}
-			c.mu.Lock()
-			if !c.running {
-				_ = conn.Close()
-				c.mu.Unlock()
-				return
-			}
-			c.tcp = conn
-			c.clientNode = body[3]
-			c.serverNode = body[7]
-			c.mu.Unlock()
-			c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 FINS/TCP 成功: %s (ClientNode=%d ServerNode=%d)", addr, body[3], body[7]))
 		}
+		c.mu.Lock()
+		need := c.running && c.tcp == nil && c.cfg.Transport == "tcp" && (manual || c.cfg.AutoReconnect)
+		cfg := c.cfg
+		c.mu.Unlock()
+		if !need {
+			continue
+		}
+		c.mu.Lock()
+		c.state = "reconnecting"
+		c.mu.Unlock()
+		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+		conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+		if err != nil {
+			c.mu.Lock()
+			c.lastError = err.Error()
+			if !cfg.AutoReconnect {
+				c.state = "disconnected"
+			}
+			c.mu.Unlock()
+			c.logErr("RECONNECT", fmt.Sprintf("重连 FINS/TCP %s 失败: %v", addr, err))
+			continue
+		}
+		var req [4]byte
+		req[3] = cfg.ClientNode
+		if err := writeTCPFrame(conn, TCPCmdNodeReq, 0, req[:]); err != nil {
+			_ = conn.Close()
+			c.mu.Lock()
+			c.lastError = err.Error()
+			if !cfg.AutoReconnect {
+				c.state = "disconnected"
+			}
+			c.mu.Unlock()
+			c.logErr("RECONNECT", fmt.Sprintf("重连 FINS/TCP %s 握手失败: %v", addr, err))
+			continue
+		}
+		cmd, ec, body, err := readTCPFrame(conn)
+		if err != nil || cmd != TCPCmdNodeRes || ec != 0 || len(body) < 8 {
+			_ = conn.Close()
+			c.mu.Lock()
+			c.lastError = "节点握手应答异常"
+			if !cfg.AutoReconnect {
+				c.state = "disconnected"
+			}
+			c.mu.Unlock()
+			c.logErr("RECONNECT", fmt.Sprintf("重连 FINS/TCP %s 握手应答异常", addr))
+			continue
+		}
+		c.mu.Lock()
+		if !c.running {
+			_ = conn.Close()
+			c.mu.Unlock()
+			return
+		}
+		c.tcp = conn
+		c.clientNode = body[3]
+		c.serverNode = body[7]
+		c.state = "connected"
+		c.lastError = ""
+		c.mu.Unlock()
+		c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 FINS/TCP 成功: %s (ClientNode=%d ServerNode=%d)", addr, body[3], body[7]))
 	}
 }
 
@@ -623,6 +715,8 @@ func (c *Client) Stop() error {
 	t, u := c.tcp, c.udp
 	stop := c.stopCh
 	c.running = false
+	c.state = "stopped"
+	c.lastError = ""
 	c.tcp, c.udp, c.stopCh = nil, nil, nil
 	c.mu.Unlock()
 	if stop != nil {
@@ -668,6 +762,12 @@ func (c *Client) exchange(mrc, src byte, payload []byte) ([]byte, error) {
 		if err := writeTCPFrame(c.tcp, TCPCmdFrame, 0, fins); err != nil {
 			_ = c.tcp.Close()
 			c.tcp = nil
+			c.lastError = err.Error()
+			if c.cfg.AutoReconnect {
+				c.state = "reconnecting"
+			} else {
+				c.state = "disconnected"
+			}
 			c.logErr("DISCONNECT", fmt.Sprintf("与 FINS/TCP 服务端 %s 的连接已断开: %v", peer, err))
 			return nil, err
 		}
@@ -676,6 +776,12 @@ func (c *Client) exchange(mrc, src byte, payload []byte) ([]byte, error) {
 		if err != nil {
 			_ = c.tcp.Close()
 			c.tcp = nil
+			c.lastError = err.Error()
+			if c.cfg.AutoReconnect {
+				c.state = "reconnecting"
+			} else {
+				c.state = "disconnected"
+			}
 			c.logErr("DISCONNECT", fmt.Sprintf("与 FINS/TCP 服务端 %s 的连接已断开: %v", peer, err))
 			return nil, err
 		}
@@ -846,6 +952,8 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 	switch method {
 	case "get_snapshot":
 		return map[string]any{"config": ci.cli.GetConfig(), "status": ci.cli.Status()}, nil
+	case "reconnect":
+		return map[string]any{"ok": true}, ci.cli.Reconnect()
 	case "read":
 		var p struct {
 			Area  string `json:"area"`

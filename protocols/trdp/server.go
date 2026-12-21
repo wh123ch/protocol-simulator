@@ -190,65 +190,101 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.cfg = cfg
 	s.loadComIDsLocked(cfg)
+	s.pdAddr = ""
+	s.mdAddr = ""
+	useUDP := cfg.Transport != "tcp"
+	useTCP := cfg.Transport != "udp"
 
-	pdAddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.PDPort)))
-	if err != nil {
-		s.mu.Unlock()
-		return err
+	var pdConn *net.UDPConn
+	var mdUDP *net.UDPConn
+	var mdTCP net.Listener
+	actualPDPort := cfg.PDPort
+	actualMDPort := cfg.MDPort
+	if useUDP {
+		pdAddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.PDPort)))
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		pc, err := net.ListenUDP("udp", pdAddr)
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		pdConn = pc
+		actualPDPort = pc.LocalAddr().(*net.UDPAddr).Port
+		mdAddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.MDPort)))
+		if err != nil {
+			_ = pc.Close()
+			s.mu.Unlock()
+			return err
+		}
+		mu, err := net.ListenUDP("udp", mdAddr)
+		if err != nil {
+			_ = pc.Close()
+			s.mu.Unlock()
+			return err
+		}
+		mdUDP = mu
+		actualMDPort = mu.LocalAddr().(*net.UDPAddr).Port
+		s.pdConn = pdConn
+		s.mdUDP = mdUDP
+		s.pdAddr = pdConn.LocalAddr().String()
+		s.mdAddr = mdUDP.LocalAddr().String()
 	}
-	pdConn, err := net.ListenUDP("udp", pdAddr)
-	if err != nil {
-		s.mu.Unlock()
-		return err
+	if useTCP {
+		mt, err := net.Listen("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(actualMDPort)))
+		if err != nil {
+			if pdConn != nil {
+				_ = pdConn.Close()
+				s.pdConn = nil
+			}
+			if mdUDP != nil {
+				_ = mdUDP.Close()
+				s.mdUDP = nil
+			}
+			s.mu.Unlock()
+			return err
+		}
+		mdTCP = mt
+		s.mdTCP = mt
+		if s.mdAddr == "" {
+			s.mdAddr = mt.Addr().String()
+		}
 	}
-	mdAddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.MDPort)))
-	if err != nil {
-		_ = pdConn.Close()
-		s.mu.Unlock()
-		return err
-	}
-	mdUDP, err := net.ListenUDP("udp", mdAddr)
-	if err != nil {
-		_ = pdConn.Close()
-		s.mu.Unlock()
-		return err
-	}
-	actualMDPort := mdUDP.LocalAddr().(*net.UDPAddr).Port
-	mdTCP, err := net.Listen("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(actualMDPort)))
-	if err != nil {
-		_ = pdConn.Close()
-		_ = mdUDP.Close()
-		s.mu.Unlock()
-		return err
-	}
-	s.pdConn = pdConn
-	s.mdUDP = mdUDP
-	s.mdTCP = mdTCP
-	s.pdAddr = pdConn.LocalAddr().String()
-	s.mdAddr = mdUDP.LocalAddr().String()
 	s.stopCh = make(chan struct{})
 	s.mcConns = nil
-	actualPDPort := pdConn.LocalAddr().(*net.UDPAddr).Port
-	for _, grp := range cfg.MulticastGroups {
-		if strings.TrimSpace(grp) == "" {
-			continue
-		}
-		if ma, merr := net.ResolveUDPAddr("udp4", net.JoinHostPort(grp, strconv.Itoa(actualPDPort))); merr == nil {
-			if mc, lerr := net.ListenMulticastUDP("udp4", nil, ma); lerr == nil {
-				s.mcConns = append(s.mcConns, mc)
-				s.wg.Add(1)
-				go s.servePD(mc)
+	if useUDP {
+		for _, grp := range cfg.MulticastGroups {
+			if strings.TrimSpace(grp) == "" {
+				continue
+			}
+			if ma, merr := net.ResolveUDPAddr("udp4", net.JoinHostPort(grp, strconv.Itoa(actualPDPort))); merr == nil {
+				if mc, lerr := net.ListenMulticastUDP("udp4", nil, ma); lerr == nil {
+					s.mcConns = append(s.mcConns, mc)
+					s.wg.Add(1)
+					go s.servePD(mc)
+				}
 			}
 		}
 	}
 	s.running = true
 	s.mu.Unlock()
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("TRDP 服务端已启动: PD UDP %s | MD UDP+TCP %s", s.pdAddr, s.mdAddr)})
-	s.wg.Add(4)
-	go s.servePD(pdConn)
-	go s.serveMDUDP(mdUDP)
-	go s.serveMDTCP(mdTCP)
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("TRDP 服务端已启动 (%s): PD %s | MD %s", strings.ToUpper(cfg.Transport), s.pdAddr, s.mdAddr)})
+	if pdConn != nil {
+		s.wg.Add(1)
+		go s.servePD(pdConn)
+	}
+	if mdUDP != nil {
+		s.wg.Add(1)
+		go s.serveMDUDP(mdUDP)
+	}
+	if mdTCP != nil {
+		s.wg.Add(1)
+		go s.serveMDTCP(mdTCP)
+	}
+	s.wg.Add(1)
 	go s.autoPublishLoop()
 	return nil
 }

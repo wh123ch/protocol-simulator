@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"protosim/core"
 )
 
 // RandomDevice identifies a single word/dword device address for MC 0403 / 1402.
@@ -354,6 +356,9 @@ func (s *Server) udpLoop(uc *net.UDPConn, stopCh chan struct{}) {
 		resp = append(resp, ecb[:]...)
 		resp = append(resp, rdata...)
 		_, _ = uc.WriteToUDP(resp, remote)
+		if s.host != nil {
+			s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirTX, Peer: remote.String(), FC: fmt.Sprintf("EC=%04X", ec), Summary: fmt.Sprintf("UDP EndCode=0x%04X len=%d", ec, len(rdata)), RawHex: strings.ToUpper(hex.EncodeToString(resp)), Fields: DescribeCommandFields(raw[off+9:]), IsError: ec != 0})
+		}
 	}
 }
 

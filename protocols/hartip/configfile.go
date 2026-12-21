@@ -68,18 +68,22 @@ func DefaultServerConfig() ServerConfig {
 }
 
 type ClientConfig struct {
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
-	Transport string `json:"transport"` // "tcp" or "udp"
-	TimeoutMs int    `json:"timeoutMs"`
+	Host                string `json:"host"`
+	Port                int    `json:"port"`
+	Transport           string `json:"transport"` // "tcp" or "udp"
+	TimeoutMs           int    `json:"timeoutMs"`
+	AutoReconnect       bool   `json:"autoReconnect"`
+	ReconnectIntervalMs int    `json:"reconnectIntervalMs"`
 }
 
 func DefaultClientConfig() ClientConfig {
 	return ClientConfig{
-		Host:      "127.0.0.1",
-		Port:      DefaultPort,
-		Transport: "tcp",
-		TimeoutMs: 2500,
+		Host:                "127.0.0.1",
+		Port:                DefaultPort,
+		Transport:           "tcp",
+		TimeoutMs:           2500,
+		AutoReconnect:       true,
+		ReconnectIntervalMs: 3000,
 	}
 }
 

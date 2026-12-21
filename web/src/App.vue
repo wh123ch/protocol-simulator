@@ -94,6 +94,20 @@ const panelRef = ref(null)
 let startMs = 0
 let clockTimer = null
 
+const protoSearch = ref('')
+const filteredProtocols = computed(() => {
+  const kw = protoSearch.value.trim().toLowerCase()
+  const list = state.value.protocols || []
+  if (!kw) return list
+  return list.filter((p) => {
+    const hay = `${p.id || ''} ${p.name || ''} ${p.version || ''} ${p.description || ''}`.toLowerCase()
+    return hay.includes(kw)
+  })
+})
+function onProtoFilter(val) {
+  protoSearch.value = val || ''
+}
+
 const isServer = computed(() => state.value.role === 'server')
 const roleTitle = computed(() => (isServer.value ? '服务端' : '客户端'))
 
@@ -210,11 +224,16 @@ onBeforeUnmount(() => {
           <el-select
             :model-value="state.selected"
             :disabled="state.running"
-            style="width: 270px"
+            filterable
+            :filter-method="onProtoFilter"
+            placeholder="搜索或选择协议"
+            no-match-text="未找到匹配协议"
+            style="width: 280px"
+            @visible-change="(v) => { if (!v) protoSearch = '' }"
             @change="onProtocolChange"
           >
             <el-option
-              v-for="p in state.protocols"
+              v-for="p in filteredProtocols"
               :key="p.id"
               :value="p.id"
               :label="p.available ? `${p.name} (${p.version})` : `${p.name} — 待开发`"
