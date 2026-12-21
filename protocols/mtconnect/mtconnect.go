@@ -225,8 +225,14 @@ func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
 	cfg := s.cfg
 	inst := s.instanceID
 	s.mu.Unlock()
+	pickedItems := FilterItems(cfg.Items, r.URL.Query().Get("path"))
+	if wantsJSON(r) {
+		writeJSON(w, map[string]any{"instanceId": inst, "deviceId": cfg.DeviceID, "deviceName": cfg.DeviceName, "uuid": cfg.UUID, "dataItems": pickedItems})
+		s.log(core.DirRX, r.RemoteAddr, "PROBE", "GET "+r.URL.RequestURI())
+		return
+	}
 	var items strings.Builder
-	for _, it := range cfg.Items {
+	for _, it := range pickedItems {
 		u := ""
 		if it.Units != "" {
 			u = fmt.Sprintf(` units="%s"`, xmlEsc(it.Units))
@@ -259,16 +265,31 @@ func (s *Server) handleCurrent(w http.ResponseWriter, r *http.Request) {
 		first = s.history[0].Seq
 	}
 	s.mu.Unlock()
-	var samples, events strings.Builder
+	pickedItems := FilterItems(cfg.Items, r.URL.Query().Get("path"))
+	if wantsJSON(r) {
+		writeJSON(w, map[string]any{"instanceId": inst, "firstSequence": first, "lastSequence": last, "nextSequence": last + 1, "deviceId": cfg.DeviceID, "dataItems": pickedItems})
+		s.log(core.DirRX, r.RemoteAddr, "CURRENT", "GET "+r.URL.RequestURI())
+		return
+	}
+	var samples, events, conds strings.Builder
 	ts := time.Now().UTC().Format(time.RFC3339Nano)
-	for i, it := range cfg.Items {
-		line := fmt.Sprintf(`          <DataItem dataItemId="%s" name="%s" type="%s" sequence="%d" timestamp="%s">%s</DataItem>`+"\n",
-			xmlEsc(it.ID), xmlEsc(it.Name), xmlEsc(it.Type), i+1, ts, xmlEsc(it.Value))
-		if it.Category == "SAMPLE" {
-			samples.WriteString(line)
-		} else {
-			events.WriteString(line)
+	for i, it := range pickedItems {
+		switch strings.ToUpper(it.Category) {
+		case "SAMPLE":
+			fmt.Fprintf(&samples, `          <DataItem dataItemId="%s" name="%s" type="%s" sequence="%d" timestamp="%s">%s</DataItem>`+"\n",
+				xmlEsc(it.ID), xmlEsc(it.Name), xmlEsc(it.Type), i+1, ts, xmlEsc(it.Value))
+		case "CONDITION":
+			tag := conditionTag(it.Value)
+			fmt.Fprintf(&conds, `          <%s dataItemId="%s" name="%s" type="%s" sequence="%d" timestamp="%s">%s</%s>`+"\n",
+				tag, xmlEsc(it.ID), xmlEsc(it.Name), xmlEsc(it.Type), i+1, ts, xmlEsc(it.Value), tag)
+		default:
+			fmt.Fprintf(&events, `          <DataItem dataItemId="%s" name="%s" type="%s" sequence="%d" timestamp="%s">%s</DataItem>`+"\n",
+				xmlEsc(it.ID), xmlEsc(it.Name), xmlEsc(it.Type), i+1, ts, xmlEsc(it.Value))
 		}
+	}
+	condBlock := ""
+	if conds.Len() > 0 {
+		condBlock = fmt.Sprintf("        <Condition>\n%s        </Condition>\n", conds.String())
 	}
 	body := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <MTConnectStreams xmlns="urn:mtconnect.org:MTConnectStreams:1.4">
@@ -280,10 +301,10 @@ func (s *Server) handleCurrent(w http.ResponseWriter, r *http.Request) {
 %s        </Samples>
         <Events>
 %s        </Events>
-      </ComponentStream>
+%s      </ComponentStream>
     </DeviceStream>
   </Streams>
-</MTConnectStreams>`, time.Now().UTC().Format(time.RFC3339), inst, last+1, first, last, xmlEsc(cfg.DeviceName), xmlEsc(cfg.UUID), xmlEsc(cfg.DeviceName), xmlEsc(cfg.DeviceID), samples.String(), events.String())
+</MTConnectStreams>`, time.Now().UTC().Format(time.RFC3339), inst, last+1, first, last, xmlEsc(cfg.DeviceName), xmlEsc(cfg.UUID), xmlEsc(cfg.DeviceName), xmlEsc(cfg.DeviceID), samples.String(), events.String(), condBlock)
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	_, _ = w.Write([]byte(body))
 	s.log(core.DirRX, r.RemoteAddr, "CURRENT", "GET "+r.URL.RequestURI())
@@ -294,6 +315,15 @@ func (s *Server) handleSample(w http.ResponseWriter, r *http.Request) {
 	count, _ := strconv.Atoi(r.URL.Query().Get("count"))
 	if count <= 0 || count > 200 {
 		count = 100
+	}
+	pathExpr := r.URL.Query().Get("path")
+	if iv, err := strconv.Atoi(r.URL.Query().Get("interval")); err == nil && iv > 0 {
+		s.mu.Lock()
+		s.sampleHits++
+		s.mu.Unlock()
+		s.log(core.DirRX, r.RemoteAddr, "SAMPLE", "GET "+r.URL.RequestURI())
+		s.handleSampleStream(w, r, iv, from, count, pathExpr)
+		return
 	}
 	s.mu.Lock()
 	s.sampleHits++
@@ -314,23 +344,13 @@ func (s *Server) handleSample(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.mu.Unlock()
-	var buf strings.Builder
-	for _, h := range picked {
-		fmt.Fprintf(&buf, `          <DataItem dataItemId="%s" name="%s" type="%s" sequence="%d" timestamp="%s">%s</DataItem>`+"\n",
-			xmlEsc(h.ItemID), xmlEsc(h.Name), xmlEsc(h.Type), h.Seq, h.Timestamp, xmlEsc(h.Value))
+	picked = FilterHistory(picked, pathExpr)
+	if wantsJSON(r) {
+		writeJSON(w, map[string]any{"instanceId": inst, "firstSequence": first, "lastSequence": last, "nextSequence": last + 1, "samples": picked})
+		s.log(core.DirRX, r.RemoteAddr, "SAMPLE", "GET "+r.URL.RequestURI())
+		return
 	}
-	body := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<MTConnectStreams xmlns="urn:mtconnect.org:MTConnectStreams:1.4">
-  <Header creationTime="%s" sender="ProtoSim-Agent" instanceId="%d" version="1.4.0.0" bufferSize="500" nextSequence="%d" firstSequence="%d" lastSequence="%d"/>
-  <Streams>
-    <DeviceStream name="%s" uuid="%s">
-      <ComponentStream component="Device" name="%s" componentId="%s">
-        <Samples>
-%s        </Samples>
-      </ComponentStream>
-    </DeviceStream>
-  </Streams>
-</MTConnectStreams>`, time.Now().UTC().Format(time.RFC3339), inst, last+1, first, last, xmlEsc(cfg.DeviceName), xmlEsc(cfg.UUID), xmlEsc(cfg.DeviceName), xmlEsc(cfg.DeviceID), buf.String())
+	body := s.buildSampleXML(cfg, inst, first, last, picked)
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	_, _ = w.Write([]byte(body))
 	s.log(core.DirRX, r.RemoteAddr, "SAMPLE", "GET "+r.URL.RequestURI())
