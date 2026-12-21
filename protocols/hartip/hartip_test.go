@@ -53,6 +53,16 @@ func TestHARTIPServerClientE2E(t *testing.T) {
 			if err != nil || !strings.Contains(r12["decoded"].(string), "NEW MESSAGE OK") {
 				t.Fatalf("CMD12 failed: %+v err=%v", r12, err)
 			}
+			// DescribeFields & LRC failure check
+			raw := EncodeFrame(Frame{Version: Version1, MsgType: MsgTypeRequest, MsgID: MsgIDSessionInitiate, SeqNum: 1})
+			if fds := DescribeFields(raw); len(fds) < 6 {
+				t.Fatalf("expected 6+ DescribeFields, got %+v", fds)
+			}
+			badPDU := EncodeHARTPDU(HARTPDU{Delimiter: 0x02, Addr: []byte{0}, Command: 0})
+			badPDU[len(badPDU)-1] ^= 0xFF
+			if _, err := DecodeHARTPDU(badPDU); err == nil {
+				t.Fatal("expected LRC error")
+			}
 		})
 	}
 }

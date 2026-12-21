@@ -248,5 +248,5 @@ func (c *Client) logFrame(dir core.Direction, peer, fc, summary string, raw []by
 	if len(raw) > 0 {
 		hx = strings.ToUpper(hex.EncodeToString(raw))
 	}
-	c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: summary, RawHex: hx, IsError: isErr})
+	c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: summary, RawHex: hx, Fields: DescribeFields(raw), IsError: isErr})
 }
