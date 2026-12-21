@@ -1,15 +1,25 @@
 package mtconnect
 
 import (
+	"net"
 	"strconv"
 	"strings"
 	"testing"
 )
 
+func freePort(t *testing.T) int {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
 func TestMTConnectServerClientE2E(t *testing.T) {
 	srv := NewServer(nil)
 	cfg := DefaultServerConfig()
-	cfg.Host, cfg.Port = "127.0.0.1", 0
+	cfg.Host, cfg.Port = "127.0.0.1", freePort(t)
 	if err := srv.Start(cfg); err != nil {
 		t.Fatalf("start server: %v", err)
 	}

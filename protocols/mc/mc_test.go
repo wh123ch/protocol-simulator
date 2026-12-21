@@ -1,17 +1,27 @@
 package mc
 
 import (
+	"net"
 	"strconv"
 	"strings"
 	"testing"
 )
+
+func freePort(t *testing.T) int {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
 
 func TestMCServerClientE2E(t *testing.T) {
 	for _, ft := range []string{"3E", "4E"} {
 		t.Run(ft, func(t *testing.T) {
 			srv := NewServer(nil)
 			cfg := DefaultServerConfig()
-			cfg.Host, cfg.Port, cfg.FrameType = "127.0.0.1", 0, ft
+			cfg.Host, cfg.Port, cfg.FrameType = "127.0.0.1", freePort(t), ft
 			if err := srv.Start(cfg); err != nil {
 				t.Fatalf("start server: %v", err)
 			}
