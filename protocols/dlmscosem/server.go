@@ -254,6 +254,9 @@ func (s *Server) serveConn(conn net.Conn) {
 }
 
 func (s *Server) handleGet(p []byte) []byte {
+	if len(p) >= 4 && p[1] == 0x03 {
+		return s.HandleGetWithList(p)
+	}
 	if len(p) < 13 || p[1] != 0x01 {
 		return []byte{TagGetResponse, 0x01, 0, 0x01, ResObjectIncompat}
 	}

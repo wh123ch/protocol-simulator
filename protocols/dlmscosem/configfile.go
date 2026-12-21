@@ -50,6 +50,7 @@ func DefaultServerConfig() ServerConfig {
 			{ClassID: 3, OBIS: "1.0.1.7.0.255", Name: "ActivePower", Description: "总有功功率", Value: COSEMValue{Type: "float32", Val: "1157.6"}, Unit: "W", Scaler: 0},
 			{ClassID: 70, OBIS: "0.0.96.3.10.255", Name: "DisconnectControl", Description: "负荷开关控制 (ACTION m1=断开 m2=合闸)", Value: COSEMValue{Type: "bool", Val: "true"}, Writable: true},
 			{ClassID: 1, OBIS: "0.0.94.91.10.255", Name: "Threshold_W", Description: "需量阈值", Value: COSEMValue{Type: "uint32", Val: "5000"}, Unit: "W", Writable: true},
+			{ClassID: 7, OBIS: "1.0.99.1.0.255", Name: "LoadProfile_1", Description: "负荷曲线 Profile Generic (示例缓冲区)", Value: COSEMValue{Type: "string", Val: "2026-12-21T21:00,123456,220.5;2026-12-21T21:15,123480,220.8"}},
 		},
 	}
 }
