@@ -463,6 +463,12 @@ func (s *Server) handlePacket(remote *net.UDPAddr, raw []byte) {
 			return
 		}
 		s.processCEMI(0, c)
+
+	case 0x0310: // DEVICE_CONFIGURATION_REQUEST (KNX 03_08_03)
+		if len(body) >= 4 && body[0] == 0x04 {
+			ch, seq := body[1], body[2]
+			s.sendRaw(remote, EncodeFrame(0x0311, []byte{0x04, ch, seq, ErrNoError}))
+		}
 	}
 }
 
@@ -584,6 +590,7 @@ func (s *Server) logFrame(dir core.Direction, peer, fc, summary string, raw []by
 		FC:        fc,
 		Summary:   summary,
 		RawHex:    hx,
+		Fields:    DescribeFields(raw),
 		IsError:   isErr,
 	})
 }

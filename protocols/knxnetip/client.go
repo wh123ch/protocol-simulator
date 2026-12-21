@@ -471,6 +471,7 @@ func (c *Client) logFrame(dir core.Direction, peer, fc, summary string, raw []by
 		FC:        fc,
 		Summary:   summary,
 		RawHex:    hx,
+		Fields:    DescribeFields(raw),
 		IsError:   isErr,
 	})
 }

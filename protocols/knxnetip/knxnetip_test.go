@@ -68,4 +68,15 @@ func TestKNXnetIPServerClientE2E(t *testing.T) {
 	if err != nil || r["value"] != "0" {
 		t.Fatalf("Expected 0, got %+v err=%v", r, err)
 	}
+	// DescribeFields & negative checks
+	reqPkt := EncodeFrame(SvcSearchReq, EncodeHPAI(HPAI{Proto: 1, Port: 3671}))
+	if fds := DescribeFields(reqPkt); len(fds) < 4 {
+		t.Fatalf("Expected DescribeFields rows, got %+v", fds)
+	}
+	if _, _, err := DecodeFrame([]byte{0x06, 0x99, 0x02, 0x01, 0x00, 0x06}); err == nil {
+		t.Fatal("Expected invalid KNX version error")
+	}
+	if _, err := ParseGroupAddr("99/9/9"); err == nil {
+		t.Fatal("Expected invalid GA error")
+	}
 }
