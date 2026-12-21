@@ -56,6 +56,16 @@ func TestDLMSServerClientE2E(t *testing.T) {
 	if v.Val != "false" {
 		t.Fatalf("expected relay false, got %+v", v)
 	}
+	// Negative: unknown OBIS & DescribeFields
+	if _, err := cli.Get(3, "1.0.99.99.99.255", 2); err == nil {
+		t.Fatal("expected unknown OBIS error")
+	}
+	if _, err := ParseOBIS("1.2.3"); err == nil {
+		t.Fatal("expected invalid OBIS error")
+	}
+	if fds := DescribeFields([]byte{TagGetRequest, 0x01, 0x01, 0x00, 0x03, 1, 0, 1, 8, 0, 255, 2, 0}); len(fds) < 6 {
+		t.Fatalf("expected rich DescribeFields, got %+v", fds)
+	}
 }
 
 func parseHostPort(addr string) (string, int) {
