@@ -150,4 +150,16 @@ func TestBACnetServerClientE2E(t *testing.T) {
 	if _, err := cli.ReadProperty(ObjAnalogInput, 0, PropPresentValue, nil); err != nil {
 		t.Fatalf("Expected read ok after reinit: %v", err)
 	}
+
+	// Negative / edge: unknown object & describe fields
+	if _, err := cli.ReadProperty(ObjAnalogInput, 9999, PropPresentValue, nil); err == nil {
+		t.Fatal("Expected unknown object error")
+	}
+	whoIsPkt := EncodeBVLC(BVLCOriginalUnicastNPDU, EncodeNPDU(false, EncodeUnconfirmedRequest(USvcWhoIs, nil)))
+	if fds := DescribeFields(whoIsPkt); len(fds) < 5 {
+		t.Fatalf("Expected rich DescribeFields for Who-Is, got %+v", fds)
+	}
+	if _, err := DecodeBVLC([]byte{0x82, 0x0A, 0x00, 0x04}); err == nil {
+		t.Fatal("Expected invalid BVLC type error")
+	}
 }
