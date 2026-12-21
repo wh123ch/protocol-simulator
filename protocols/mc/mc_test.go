@@ -44,6 +44,9 @@ func TestMCServerClientE2E(t *testing.T) {
 			if err != nil || m != "Q06UDVCPU" {
 				t.Fatalf("ReadModel failed: %q err=%v", m, err)
 			}
+			if fds := DescribeCommandFields([]byte{0x01, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, DevD, 0x02, 0x00}); len(fds) < 5 {
+				t.Fatalf("expected 5 DescribeCommandFields, got %+v", fds)
+			}
 		})
 	}
 }

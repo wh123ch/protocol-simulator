@@ -254,7 +254,9 @@ func (s *Server) execCommand(peer string, req []byte) (uint16, []byte) {
 	}
 	cmd := binary.LittleEndian.Uint16(req[0:2])
 	subcmd := binary.LittleEndian.Uint16(req[2:4])
-	s.log(core.DirRX, peer, fmt.Sprintf("%04X/%04X", cmd, subcmd), fmt.Sprintf("cmd=0x%04X sub=0x%04X len=%d", cmd, subcmd, len(req)))
+	if s.host != nil {
+		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirRX, Peer: peer, FC: fmt.Sprintf("%04X/%04X", cmd, subcmd), Summary: fmt.Sprintf("cmd=0x%04X sub=0x%04X len=%d", cmd, subcmd, len(req)), Fields: DescribeCommandFields(req)})
+	}
 
 	switch cmd {
 	case 0x0101: // Read Type Name
