@@ -468,7 +468,18 @@ func (s *Server) handlePacket(remote *net.UDPAddr, raw []byte) {
 		if len(body) >= 4 && body[0] == 0x04 {
 			ch, seq := body[1], body[2]
 			s.sendRaw(remote, EncodeFrame(0x0311, []byte{0x04, ch, seq, ErrNoError}))
+			if cemi, ok := HandleDeviceMgmtPropRead(body[4:]); ok {
+				s.sendRaw(remote, EncodeFrame(0x0310, append([]byte{0x04, ch, seq, 0x00}, cemi...)))
+			}
 		}
+
+	case SvcSearchReqExt:
+		phys, _ := ParseIndividualAddr(s.cfg.PhysicalAddress)
+		var resp []byte
+		resp = append(resp, EncodeHPAI(s.serverHPAI())...)
+		resp = append(resp, BuildDIBDeviceInfo(phys, s.cfg.DeviceName)...)
+		resp = append(resp, BuildDIBSuppSvcFamilies()...)
+		s.sendRaw(remote, EncodeFrame(SvcSearchResExt, resp))
 	}
 }
 
