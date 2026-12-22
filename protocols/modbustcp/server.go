@@ -412,6 +412,11 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 		now := time.Now()
 		var evicted *clientConn
 		s.mu.Lock()
+		if !s.running {
+			s.mu.Unlock()
+			_ = conn.Close()
+			return
+		}
 		// Per TCP §4.2.1.1: close oldest unused connection when limit exceeded.
 		if len(s.conns) >= maxConns {
 			for _, existing := range s.conns {

@@ -18,37 +18,41 @@ import (
 type Client struct {
 	host core.Host
 
-	mu          sync.RWMutex
-	cfg         ClientConfig
-	conn        net.Conn
-	associated  bool
-	running     bool
-	state       string
-	lastError   string
-	reconnectCh chan struct{}
-	stopCh      chan struct{}
-	wg          sync.WaitGroup
-	invokeSeq   atomic.Uint32
+	mu        sync.RWMutex
+	cfg       ClientConfig
+	tcpCli    *core.TCPReqRespClient
+	state     string
+	lastError string
+	invokeSeq atomic.Uint32
 }
 
 func NewClient(host core.Host) *Client {
-	return &Client{host: host, cfg: DefaultClientConfig(), state: "stopped"}
+	return &Client{host: host, cfg: DefaultClientConfig(), state: core.ConnStateStopped}
 }
 
 func (c *Client) GetConfig() ClientConfig { c.mu.RLock(); defer c.mu.RUnlock(); return c.cfg }
 
 func (c *Client) Status() map[string]any {
 	c.mu.RLock()
-	defer c.mu.RUnlock()
+	cli := c.tcpCli
 	st := c.state
-	if st == "" {
-		if c.associated {
-			st = "connected"
-		} else {
-			st = "stopped"
-		}
+	lastErr := c.lastError
+	cfg := c.cfg
+	c.mu.RUnlock()
+	connected := false
+	if cli != nil {
+		st, lastErr, connected, _ = cli.State()
 	}
-	return map[string]any{"connected": c.conn != nil, "associated": c.associated, "state": st, "lastError": c.lastError, "target": net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))}
+	if st == "" {
+		st = core.ConnStateStopped
+	}
+	return map[string]any{
+		"connected":  connected,
+		"associated": connected,
+		"state":      st,
+		"lastError":  lastErr,
+		"target":     net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
+	}
 }
 
 func (c *Client) Start(cfg ClientConfig) error {
@@ -70,219 +74,128 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.TimeoutMs < 300 {
 		cfg.TimeoutMs = 3000
 	}
-	if cfg.ReconnectIntervalMs < 500 {
-		cfg.ReconnectIntervalMs = 3000
-	} else if cfg.ReconnectIntervalMs > 60000 {
-		cfg.ReconnectIntervalMs = 60000
-	}
+	cfg.ReconnectIntervalMs = core.NormalizeReconnectIntervalMs(cfg.ReconnectIntervalMs)
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-	conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.TimeoutMs)*time.Millisecond)
-	if err != nil {
-		c.mu.Lock()
-		c.state = "disconnected"
-		c.lastError = err.Error()
-		c.mu.Unlock()
-		c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf("连接 DLMS/COSEM 服务端 %s 失败: %v", addr, err), nil, true)
-		return err
-	}
+	timeout := time.Duration(cfg.TimeoutMs) * time.Millisecond
+
 	c.mu.Lock()
 	c.cfg = cfg
-	c.conn = conn
-	c.associated = false
 	c.mu.Unlock()
-	c.logSys("CONNECT", fmt.Sprintf("TCP 已连接到 DLMS/COSEM 服务端 %s", addr))
 
-	resp, err := c.exchange(BuildAARQ(cfg.Password, cfg.MaxPDUSize))
-	if err != nil {
-		_ = c.Stop()
-		c.logFrame(core.DirSYS, "", "ERROR", fmt.Sprintf("DLMS AARQ 握手失败: %v", err), nil, true)
+	cli := core.NewTCPReqRespClient(core.TCPReqRespOptions{
+		AutoReconnect:     cfg.AutoReconnect,
+		ReconnectInterval: time.Duration(cfg.ReconnectIntervalMs) * time.Millisecond,
+		RequestTimeout:    timeout,
+		DialAndHandshake: func() (net.Conn, error) {
+			conn, err := net.DialTimeout("tcp", addr, timeout)
+			if err != nil {
+				return nil, err
+			}
+			_ = conn.SetDeadline(time.Now().Add(timeout))
+			apdu := BuildAARQ(cfg.Password, cfg.MaxPDUSize)
+			out := EncodeWrapper(cfg.ClientWPort, cfg.ServerWPort, apdu)
+			if _, err := conn.Write(out); err != nil {
+				_ = conn.Close()
+				return nil, err
+			}
+			fc, sum := DescribeAPDU(apdu)
+			c.logFrame(core.DirTX, conn.RemoteAddr().String(), fc, sum, apdu, false)
+			wf, err := ReadWrapper(conn)
+			if err != nil {
+				_ = conn.Close()
+				return nil, err
+			}
+			rfc, rsum := DescribeAPDU(wf.Payload)
+			c.logFrame(core.DirRX, addr, rfc, rsum, wf.Payload, rfc == "EXC")
+			if !ParseAAREAccepted(wf.Payload) {
+				_ = conn.Close()
+				return nil, errors.New("DLMS AARE 拒绝建立应用关联（请检查 LLS 密码）")
+			}
+			_ = conn.SetDeadline(time.Time{})
+			return conn, nil
+		},
+		ReadFrame: func(conn net.Conn) ([]byte, error) {
+			wf, err := ReadWrapper(conn)
+			if err != nil {
+				return nil, err
+			}
+			return wf.Payload, nil
+		},
+		OnDisconnected: func(peer string, err error, _ bool) {
+			c.logSys("DISCONNECT", fmt.Sprintf("与 DLMS/COSEM 服务端 %s 连接已断开: %v", peer, err))
+		},
+		OnReconnectResult: func(peer string, err error) {
+			if err != nil {
+				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 DLMS/COSEM %s 失败: %v", addr, err), nil, true)
+			} else {
+				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接并建立 DLMS/COSEM 关联成功: %s", addr), nil, false)
+			}
+		},
+		OnStateChange: func(state, lastErr string) {
+			c.mu.Lock()
+			c.state = state
+			c.lastError = lastErr
+			c.mu.Unlock()
+		},
+	})
+
+	if _, err := cli.Start(); err != nil {
+		c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf("连接/握手 DLMS/COSEM 服务端 %s 失败: %v", addr, err), nil, true)
 		return err
 	}
-	if !ParseAAREAccepted(resp) {
-		_ = c.Stop()
-		c.logFrame(core.DirSYS, "", "ERROR", "DLMS AARE 拒绝建立应用关联（请检查 LLS 密码）", nil, true)
-		return errors.New("DLMS AARE 拒绝建立应用关联（请检查 LLS 密码）")
-	}
 	c.mu.Lock()
-	c.associated = true
-	c.running = true
-	c.state = "connected"
-	c.lastError = ""
-	c.reconnectCh = make(chan struct{}, 1)
-	c.stopCh = make(chan struct{})
-	stopCh := c.stopCh
+	c.tcpCli = cli
 	c.mu.Unlock()
-	c.wg.Add(1)
-	go c.reconnectLoop(stopCh)
-	c.logSys("ASSOC", fmt.Sprintf("已建立 DLMS/COSEM 关联 %s (WPort %d→%d)", addr, cfg.ClientWPort, cfg.ServerWPort))
+	c.logSys("CONNECT", fmt.Sprintf("已建立 DLMS/COSEM 关联 %s (WPort %d→%d)", addr, cfg.ClientWPort, cfg.ServerWPort))
 	return nil
 }
 
 func (c *Client) Reconnect() error {
-	c.mu.Lock()
-	if !c.running || c.stopCh == nil {
-		c.mu.Unlock()
+	c.mu.RLock()
+	cli := c.tcpCli
+	c.mu.RUnlock()
+	if cli == nil {
 		return errors.New("DLMS/COSEM 客户端未启动")
 	}
-	if c.conn != nil {
-		_ = c.conn.Close()
-		c.conn = nil
-		c.associated = false
-	}
-	c.state = "reconnecting"
-	rch := c.reconnectCh
-	c.mu.Unlock()
-	if rch != nil {
-		select {
-		case rch <- struct{}{}:
-		default:
-		}
-	}
-	return nil
-}
-
-func (c *Client) reconnectLoop(stopCh chan struct{}) {
-	defer c.wg.Done()
-	c.mu.RLock()
-	interval := time.Duration(c.cfg.ReconnectIntervalMs) * time.Millisecond
-	rch := c.reconnectCh
-	c.mu.RUnlock()
-	if interval < 500*time.Millisecond {
-		interval = 3 * time.Second
-	}
-	t := time.NewTicker(interval)
-	defer t.Stop()
-	for {
-		manual := false
-		select {
-		case <-stopCh:
-			return
-		case <-rch:
-			manual = true
-		case <-t.C:
-		}
-		c.mu.RLock()
-		need := c.running && c.conn == nil && (manual || c.cfg.AutoReconnect)
-		cfg := c.cfg
-		c.mu.RUnlock()
-		if !need {
-			continue
-		}
-		c.mu.Lock()
-		c.state = "reconnecting"
-		c.mu.Unlock()
-		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-		conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.TimeoutMs)*time.Millisecond)
-		if err != nil {
-			c.mu.Lock()
-			c.lastError = err.Error()
-			if !cfg.AutoReconnect {
-				c.state = "disconnected"
-			}
-			c.mu.Unlock()
-			c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 DLMS/COSEM %s 失败: %v", addr, err), nil, true)
-			continue
-		}
-		c.mu.Lock()
-		if !c.running {
-			_ = conn.Close()
-			c.mu.Unlock()
-			return
-		}
-		c.conn = conn
-		c.associated = false
-		c.mu.Unlock()
-		resp, err := c.exchange(BuildAARQ(cfg.Password, cfg.MaxPDUSize))
-		if err != nil || !ParseAAREAccepted(resp) {
-			c.mu.Lock()
-			if c.conn != nil {
-				_ = c.conn.Close()
-				c.conn = nil
-			}
-			c.lastError = "AARQ 握手失败"
-			if !cfg.AutoReconnect {
-				c.state = "disconnected"
-			}
-			c.mu.Unlock()
-			c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 DLMS/COSEM %s AARQ 握手失败", addr), nil, true)
-			continue
-		}
-		c.mu.Lock()
-		c.associated = true
-		c.state = "connected"
-		c.lastError = ""
-		c.mu.Unlock()
-		c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接并建立 DLMS/COSEM 关联成功: %s", addr), nil, false)
-	}
+	return cli.Reconnect()
 }
 
 func (c *Client) Stop() error {
 	c.mu.Lock()
-	conn := c.conn
-	assoc := c.associated
-	stop := c.stopCh
-	c.running = false
-	c.associated = false
-	c.conn = nil
-	c.state = "stopped"
+	cli := c.tcpCli
+	cfg := c.cfg
+	c.tcpCli = nil
+	c.state = core.ConnStateStopped
 	c.lastError = ""
-	c.stopCh = nil
 	c.mu.Unlock()
-	if stop != nil {
-		close(stop)
+	if cli != nil {
+		cli.Stop(func(conn net.Conn) {
+			_, _ = conn.Write(EncodeWrapper(cfg.ClientWPort, cfg.ServerWPort, berTLV(TagRLRQ, berTLV(0x80, []byte{0x00}))))
+		})
 	}
-	if conn != nil {
-		if assoc {
-			_, _ = conn.Write(EncodeWrapper(c.cfg.ClientWPort, c.cfg.ServerWPort, berTLV(TagRLRQ, berTLV(0x80, []byte{0x00}))))
-		}
-		_ = conn.Close()
-	}
-	c.wg.Wait()
 	c.logSys("STOP", "DLMS/COSEM 客户端已断开")
 	return nil
 }
 
 func (c *Client) exchange(apdu []byte) ([]byte, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.conn == nil {
+	c.mu.RLock()
+	cli := c.tcpCli
+	cfg := c.cfg
+	c.mu.RUnlock()
+	if cli == nil {
 		return nil, errors.New("DLMS/COSEM 客户端未连接")
 	}
-	_ = c.conn.SetDeadline(time.Now().Add(time.Duration(c.cfg.TimeoutMs) * time.Millisecond))
-	out := EncodeWrapper(c.cfg.ClientWPort, c.cfg.ServerWPort, apdu)
-	if _, err := c.conn.Write(out); err != nil {
-		_ = c.conn.Close()
-		c.conn = nil
-		c.associated = false
-		c.lastError = err.Error()
-		if c.cfg.AutoReconnect {
-			c.state = "reconnecting"
-		} else {
-			c.state = "disconnected"
-		}
-		c.logSys("DISCONNECT", fmt.Sprintf("与服务端连接已断开: %v", err))
-		return nil, err
-	}
+	out := EncodeWrapper(cfg.ClientWPort, cfg.ServerWPort, apdu)
 	fc, sum := DescribeAPDU(apdu)
-	c.logFrame(core.DirTX, c.conn.RemoteAddr().String(), fc, sum, apdu, false)
-
-	wf, err := ReadWrapper(c.conn)
+	resp, err := cli.RoundTrip(out, time.Duration(cfg.TimeoutMs)*time.Millisecond, func(peer string) {
+		c.logFrame(core.DirTX, peer, fc, sum, apdu, false)
+	})
 	if err != nil {
-		_ = c.conn.Close()
-		c.conn = nil
-		c.associated = false
-		c.lastError = err.Error()
-		if c.cfg.AutoReconnect {
-			c.state = "reconnecting"
-		} else {
-			c.state = "disconnected"
-		}
-		c.logSys("DISCONNECT", fmt.Sprintf("与服务端连接已断开: %v", err))
 		return nil, err
 	}
-	rfc, rsum := DescribeAPDU(wf.Payload)
-	c.logFrame(core.DirRX, fmt.Sprintf("%s:%d", c.cfg.Host, c.cfg.Port), rfc, rsum, wf.Payload, rfc == "EXC")
-	return wf.Payload, nil
+	rfc, rsum := DescribeAPDU(resp)
+	c.logFrame(core.DirRX, fmt.Sprintf("%s:%d", cfg.Host, cfg.Port), rfc, rsum, resp, rfc == "EXC")
+	return resp, nil
 }
 
 func (c *Client) Get(classID uint16, obisStr string, attr byte) (COSEMValue, error) {
