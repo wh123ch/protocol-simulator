@@ -352,6 +352,8 @@ func (s *Server) log(dir core.Direction, peer, fc, sum string) {
 		if len(sum) > 2 && sum[:2] == "##" {
 			fds = DescribeFields(sum)
 			hx = strings.ToUpper(hex.EncodeToString([]byte(sum)))
+		} else if dir == core.DirRX || dir == core.DirTX {
+			fds = []core.FieldDetail{{Name: fc, Raw: sum, Value: sum}}
 		}
 		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, RawHex: hx, Fields: fds})
 	}

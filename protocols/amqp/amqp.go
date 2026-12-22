@@ -314,7 +314,10 @@ func (s *Server) serveConn(c net.Conn) {
 	if _, err := io.ReadFull(c, ph[:]); err != nil || string(ph[:4]) != "AMQP" {
 		return
 	}
-	s.logRaw(core.DirRX, peer, "PROTO_HDR", fmt.Sprintf("AMQP 协议头 %d.%d.%d", ph[5], ph[6], ph[7]), ph[:], nil)
+	s.logRaw(core.DirRX, peer, "PROTO_HDR", fmt.Sprintf("AMQP 协议头 %d.%d.%d", ph[5], ph[6], ph[7]), ph[:], []core.FieldDetail{
+		{Name: "Protocol", Raw: string(ph[:4]), Value: fmt.Sprintf("AMQP (ID=%d)", ph[4])},
+		{Name: "Version", Raw: fmt.Sprintf("%d.%d.%d", ph[5], ph[6], ph[7]), Value: fmt.Sprintf("major=%d minor=%d rev=%d", ph[5], ph[6], ph[7])},
+	})
 	if ph[5] == 1 && ph[6] == 0 && ph[7] == 0 {
 		s.serveAMQP10(c)
 		return
@@ -340,9 +343,15 @@ func (s *Server) serveConn(c net.Conn) {
 		}
 		switch ft {
 		case FrameHeartbeat:
-			s.logRaw(core.DirRX, peer, "HEARTBEAT", "Heartbeat", pl, nil)
+			s.logRaw(core.DirRX, peer, "HEARTBEAT", "Heartbeat", pl, []core.FieldDetail{
+				{Name: "FrameType", Raw: fmt.Sprintf("0x%02X", FrameHeartbeat), Value: "Heartbeat (心跳帧)"},
+				{Name: "Channel", Raw: "0", Value: "连接级控制通道"},
+			})
 			_ = writeFrame(c, FrameHeartbeat, 0, nil)
-			s.logRaw(core.DirTX, peer, "HEARTBEAT", "Heartbeat", nil, nil)
+			s.logRaw(core.DirTX, peer, "HEARTBEAT", "Heartbeat", nil, []core.FieldDetail{
+				{Name: "FrameType", Raw: fmt.Sprintf("0x%02X", FrameHeartbeat), Value: "Heartbeat (心跳应答)"},
+				{Name: "Channel", Raw: "0", Value: "连接级控制通道"},
+			})
 		case FrameMethod:
 			if len(pl) < 4 {
 				continue
@@ -723,7 +732,10 @@ func (c *Client) dialAMQP(cfg ClientConfig) (net.Conn, error) {
 		_ = conn.Close()
 		return nil, err
 	}
-	c.logRaw(core.DirTX, addr, "PROTO_HDR", "AMQP 0-9-1 协议头", ProtoHeader, nil)
+	c.logRaw(core.DirTX, addr, "PROTO_HDR", "AMQP 0-9-1 协议头", ProtoHeader, []core.FieldDetail{
+		{Name: "Protocol", Raw: string(ProtoHeader[:4]), Value: fmt.Sprintf("AMQP (ID=%d)", ProtoHeader[4])},
+		{Name: "Version", Raw: fmt.Sprintf("%d.%d.%d", ProtoHeader[5], ProtoHeader[6], ProtoHeader[7]), Value: "AMQP 0-9-1"},
+	})
 	if _, _, pl, err := readFrame(conn); err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -982,7 +994,10 @@ func (c *Client) readLoopOnce(conn net.Conn, stopCh chan struct{}) {
 			return
 		}
 		if ft == FrameHeartbeat {
-			c.logRaw(core.DirRX, peer, "HEARTBEAT", "Heartbeat", pl, nil)
+			c.logRaw(core.DirRX, peer, "HEARTBEAT", "Heartbeat", pl, []core.FieldDetail{
+				{Name: "FrameType", Raw: fmt.Sprintf("0x%02X", FrameHeartbeat), Value: "Heartbeat (心跳帧)"},
+				{Name: "Channel", Raw: "0", Value: "连接级控制通道"},
+			})
 		} else if ft == FrameMethod && len(pl) >= 4 {
 			cls := binary.BigEndian.Uint16(pl[0:2])
 			mth := binary.BigEndian.Uint16(pl[2:4])

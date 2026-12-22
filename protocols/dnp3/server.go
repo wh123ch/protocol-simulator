@@ -513,10 +513,7 @@ func (s *Server) handleUserData(sess *serverSession, masterAddr uint16, seg []by
 		FC:        AppFuncName(req.FC),
 		Summary:   fmt.Sprintf("APDU %s (SEQ=%d, %dB)", AppFuncName(req.FC), req.SEQ, len(apduBytes)),
 		RawHex:    FormatHex(apduBytes),
-		Fields: []core.FieldDetail{
-			{Name: "AppSeq", Raw: strconv.Itoa(int(req.SEQ)), Value: AppFuncName(req.FC)},
-			{Name: "ObjectsHex", Raw: FormatHex(req.Objects), Value: fmt.Sprintf("%d 字节", len(req.Objects))},
-		},
+		Fields:    DescribeAPDUFields(apduBytes, false),
 	})
 
 	if cfg.ResponseDelayMs > 0 {
@@ -611,6 +608,7 @@ func (s *Server) handleUserData(sess *serverSession, masterAddr uint16, seg []by
 		FC:        "RESPONSE",
 		Summary:   fmt.Sprintf("RESPONSE (SEQ=%d, IIN=%s, %dB)", req.SEQ, DescribeIIN(iin1, iin2), len(rspObjs)),
 		RawHex:    FormatHex(rsp),
+		Fields:    DescribeAPDUFields(rsp, true),
 		IsError:   iin2&(IIN2NoFuncCode|IIN2ObjectUnknown|IIN2ParamError) != 0,
 	})
 	_ = s.sendAPDU(sess, masterAddr, cfg.LocalAddr, rsp)
@@ -1087,6 +1085,7 @@ func (s *Server) unsolLoop(stopCh chan struct{}) {
 					FC:        "UNSOLICITED",
 					Summary:   fmt.Sprintf("UNSOLICITED_RESPONSE (SEQ=%d, %d 条事件)", sq, len(items)),
 					RawHex:    FormatHex(pdu),
+					Fields:    DescribeAPDUFields(pdu, true),
 				})
 				_ = s.sendAPDU(sess, master, cfg.LocalAddr, pdu)
 			}
@@ -1196,6 +1195,7 @@ func (s *Server) logLink(dir core.Direction, peer string, f LinkFrame, raw []byt
 		FC:        fmt.Sprintf("L:%02X", f.FC),
 		Summary:   fmt.Sprintf("Link %s (%d→%d, %dB)", LinkFuncName(f.PRM, f.FC), f.Src, f.Dst, len(f.Data)),
 		RawHex:    FormatHex(raw),
+		Fields:    DescribeLinkFields(f, raw),
 		IsError:   isErr,
 	})
 }

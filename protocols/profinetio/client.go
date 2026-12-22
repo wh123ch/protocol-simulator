@@ -240,6 +240,7 @@ func (c *Client) callRPC(op uint16, pnioReq []byte) (uint32, []byte, error) {
 		FC:        opName(op),
 		Summary:   fmt.Sprintf("DCE/RPC %s seq=%d (%d B)", opName(op), seq, len(pnioReq)),
 		RawHex:    formatHex(raw),
+		Fields:    DescribeDCERPCFields(raw, 0, false),
 	})
 	buf := make([]byte, 8192)
 	n, err := conn.Read(buf)
@@ -261,6 +262,7 @@ func (c *Client) callRPC(op uint16, pnioReq []byte) (uint32, []byte, error) {
 		FC:        opName(op),
 		Summary:   fmt.Sprintf("DCE/RPC %s 应答 %s", opName(op), statusText(st)),
 		RawHex:    formatHex(buf[:n]),
+		Fields:    DescribeDCERPCFields(buf[:n], st, true),
 		IsError:   st != StatusOK,
 	})
 	if err != nil {

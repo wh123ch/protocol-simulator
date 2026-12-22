@@ -336,6 +336,7 @@ func (c *Client) dialAndHandshake() error {
 		FC:        "COTP CR",
 		Summary:   fmt.Sprintf("发送 COTP 连接请求 (Rack=%d, Slot=%d, DstTSAP=%s)", cfg.Rack, cfg.Slot, FormatHex(dstTSAP)),
 		RawHex:    FormatHex(cr),
+		Fields:    DescribeTPKTFields(cr),
 	})
 
 	ccFrame, ccRaw, err := ReadTPKT(conn)
@@ -357,6 +358,7 @@ func (c *Client) dialAndHandshake() error {
 		FC:        "COTP CC",
 		Summary:   fmt.Sprintf("收到 COTP 连接确认 (TPDU=0x%02X)", cc.TPDUSize),
 		RawHex:    FormatHex(ccFrame),
+		Fields:    DescribeTPKTFields(ccFrame),
 	})
 
 	// Step 2: S7 Setup Communication (0xF0)
@@ -379,6 +381,7 @@ func (c *Client) dialAndHandshake() error {
 		FC:        "0xF0",
 		Summary:   fmt.Sprintf("SetupComm 请求 (AmQ=%d/%d, PDU=%d)", cfg.MaxAmQCaller, cfg.MaxAmQCallee, cfg.PDULength),
 		RawHex:    FormatHex(setupFrame),
+		Fields:    DescribeTPKTFields(setupFrame),
 	})
 
 	respFrame, respCOTP, err := ReadTPKT(conn)
@@ -415,6 +418,7 @@ func (c *Client) dialAndHandshake() error {
 		FC:        "0xF0",
 		Summary:   fmt.Sprintf("SetupComm 协商完成 (AmQ=%d/%d, PDU=%d)", neg.MaxAmQCaller, neg.MaxAmQCallee, neg.PDULength),
 		RawHex:    FormatHex(respFrame),
+		Fields:    DescribeTPKTFields(respFrame),
 	})
 
 	c.mu.Lock()
@@ -458,6 +462,7 @@ func (c *Client) readLoop(conn net.Conn, peer string) {
 				FC:        "COTP DR",
 				Summary:   discErr.Error(),
 				RawHex:    FormatHex(frame),
+				Fields:    DescribeTPKTFields(frame),
 			})
 			break
 		}
@@ -481,6 +486,7 @@ func (c *Client) readLoop(conn net.Conn, peer string) {
 				Summary:   fmt.Sprintf("解析响应 S7 PDU 失败: %v", err),
 				RawHex:    FormatHex(frame),
 				IsError:   true,
+				Fields:    DescribeTPKTFields(frame),
 			})
 			continue
 		}
@@ -499,6 +505,7 @@ func (c *Client) readLoop(conn net.Conn, peer string) {
 			Summary:   c.describePDUSummary(pdu),
 			RawHex:    FormatHex(frame),
 			IsError:   isErr,
+			Fields:    DescribeS7PDUFields(pdu),
 		})
 
 		c.pendMu.Lock()
@@ -654,6 +661,7 @@ func (c *Client) sendRequest(rosctr byte, fc, summary string, params, data []byt
 		FC:        fc,
 		Summary:   summary,
 		RawHex:    FormatHex(frame),
+		Fields:    DescribeTPKTFields(frame),
 	})
 
 	timer := time.NewTimer(reqTimeout)
@@ -966,6 +974,7 @@ func (c *Client) SendRawTPKT(hexStr string) (map[string]any, error) {
 		FC:        "RAW",
 		Summary:   fmt.Sprintf("发送原始 TPKT 报文 (%d B)", len(raw)),
 		RawHex:    FormatHex(raw),
+		Fields:    DescribeTPKTFields(raw),
 	})
 	return map[string]any{"ok": true, "sentBytes": len(raw)}, nil
 }

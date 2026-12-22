@@ -407,10 +407,10 @@ func (s *Server) udpDiscLoop(dc *net.UDPConn) {
 			continue
 		}
 		s.udpDiscCount.Add(1)
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: "udp:" + remote.String(), FC: CmdName(pkt.Command), Summary: fmt.Sprintf("UDP %s 发现请求 (%d B)", CmdName(pkt.Command), n), RawHex: FormatHex(buf[:n])})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: "udp:" + remote.String(), FC: CmdName(pkt.Command), Summary: fmt.Sprintf("UDP %s 发现请求 (%d B)", CmdName(pkt.Command), n), RawHex: FormatHex(buf[:n]), Fields: DescribeEncapFields(buf[:n])})
 		wire := BuildEncap(pkt.Command, 0, EncapOK, pkt.Context, replyData)
 		_, _ = dc.WriteToUDP(wire, remote)
-		s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + remote.String(), FC: CmdName(pkt.Command), Summary: fmt.Sprintf("UDP %s 应答 (%d B)", CmdName(pkt.Command), len(wire)), RawHex: FormatHex(wire)})
+		s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + remote.String(), FC: CmdName(pkt.Command), Summary: fmt.Sprintf("UDP %s 应答 (%d B)", CmdName(pkt.Command), len(wire)), RawHex: FormatHex(wire), Fields: DescribeEncapFields(wire)})
 	}
 }
 
@@ -455,8 +455,8 @@ func (s *Server) udpIOLoop(uc *net.UDPConn) {
 				{TypeID: CPFConnData, Data: toData},
 			})
 			_, _ = uc.WriteToUDP(reply, remote)
-			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 隐式 I/O O->T conn=0x%08X %dB", connID, len(inData)), RawHex: FormatHex(buf[:n])})
-			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 隐式 I/O T->O conn=0x%08X %dB", connID, len(toBuf)), RawHex: FormatHex(reply)})
+			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 隐式 I/O O->T conn=0x%08X %dB", connID, len(inData)), RawHex: FormatHex(buf[:n]), Fields: DescribeIOUDPFields(buf[:n], connID, "O->T")})
+			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 隐式 I/O T->O conn=0x%08X %dB", connID, len(toBuf)), RawHex: FormatHex(reply), Fields: DescribeIOUDPFields(reply, connID, "T->O")})
 		}
 	}
 }
@@ -516,7 +516,7 @@ func (s *Server) handleConn(conn net.Conn) {
 			return
 		}
 		s.requests.Add(1)
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote, FC: CmdName(pkt.Command), Summary: fmt.Sprintf("%s sess=0x%08X len=%d", CmdName(pkt.Command), pkt.Session, len(pkt.Data)), RawHex: FormatHex(pkt.Raw)})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote, FC: CmdName(pkt.Command), Summary: fmt.Sprintf("%s sess=0x%08X len=%d", CmdName(pkt.Command), pkt.Session, len(pkt.Data)), RawHex: FormatHex(pkt.Raw), Fields: DescribeEncapFields(pkt.Raw)})
 
 		switch pkt.Command {
 		case CmdListServices:
@@ -599,7 +599,7 @@ func (s *Server) writeReply(conn net.Conn, peer string, cmd uint16, sess, status
 	wire := BuildEncap(cmd, sess, status, ctx, data)
 	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	_, _ = conn.Write(wire)
-	s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: CmdName(cmd), Summary: fmt.Sprintf("%s 应答 status=0x%04X len=%d", CmdName(cmd), status, len(data)), RawHex: FormatHex(wire), IsError: status != EncapOK})
+	s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: CmdName(cmd), Summary: fmt.Sprintf("%s 应答 status=0x%04X len=%d", CmdName(cmd), status, len(data)), RawHex: FormatHex(wire), Fields: DescribeEncapFields(wire), IsError: status != EncapOK})
 }
 
 func (s *Server) encodeIdentityCPF() []byte {

@@ -250,7 +250,7 @@ func (c *Client) trapLoop(conn *net.UDPConn) {
 			c.traps = c.traps[:100]
 		}
 		c.mu.Unlock()
-		c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: pduName(m.PDU.Type), Summary: rec.VarBinds, RawHex: formatHex(buf[:n])})
+		c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: pduName(m.PDU.Type), Summary: rec.VarBinds, RawHex: formatHex(buf[:n]), Fields: DescribeMessageFields(m, buf[:n])})
 		c.host.Emit("snmp:traps", c.ListTraps())
 		c.host.Emit("snmp:client_status", c.Status())
 
@@ -361,14 +361,20 @@ func (c *Client) sendPDUAttempt(pdu PDU, retry int) (Message, error) {
 		return Message{}, err
 	}
 	c.reqCount.Add(1)
-	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: cfg.Host, FC: pduName(pdu.Type), Summary: fmt.Sprintf("%s %s reqId=%d", cfg.Version, pduName(pdu.Type), pdu.RequestID), RawHex: formatHex(raw)})
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: cfg.Host, FC: pduName(pdu.Type), Summary: fmt.Sprintf("%s %s reqId=%d", cfg.Version, pduName(pdu.Type), pdu.RequestID), RawHex: formatHex(raw), Fields: DescribeMessageFields(msg, raw)})
 	respRaw, err := c.exchangeRaw(raw, timeout)
 	if err != nil {
 		return Message{}, err
 	}
 	lookup := func(name string) *USMUser { return user }
 	resp, usmErr, err := decodeMessage(respRaw, lookup)
-	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: cfg.Host, FC: pduName(resp.PDU.Type), Summary: fmt.Sprintf("%s %s err=%s vbs=%d", cfg.Version, pduName(resp.PDU.Type), errorStatusName(resp.PDU.ErrorStatus), len(resp.PDU.VarBinds)), RawHex: formatHex(respRaw), IsError: err != nil || resp.PDU.ErrorStatus != ErrNoError || resp.PDU.Type == PduReport})
+	var rfields []core.FieldDetail
+	if err != nil {
+		rfields = DescribeRawFields(respRaw, err)
+	} else {
+		rfields = DescribeMessageFields(resp, respRaw)
+	}
+	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: cfg.Host, FC: pduName(resp.PDU.Type), Summary: fmt.Sprintf("%s %s err=%s vbs=%d", cfg.Version, pduName(resp.PDU.Type), errorStatusName(resp.PDU.ErrorStatus), len(resp.PDU.VarBinds)), RawHex: formatHex(respRaw), Fields: rfields, IsError: err != nil || resp.PDU.ErrorStatus != ErrNoError || resp.PDU.Type == PduReport})
 	if err != nil {
 		if usmErr != "" {
 			return resp, fmt.Errorf("%v (%s)", err, usmErr)

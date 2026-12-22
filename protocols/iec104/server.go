@@ -765,6 +765,11 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 		now := time.Now()
 		var evicted *srvConn
 		s.mu.Lock()
+		if !s.running {
+			s.mu.Unlock()
+			_ = conn.Close()
+			return
+		}
 		if len(s.conns) >= cfg.MaxConnections {
 			for _, ex := range s.conns {
 				ex.mu.Lock()

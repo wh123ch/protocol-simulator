@@ -582,6 +582,7 @@ func (c *Client) handleIncomingAPDU(pdu AppPDU) {
 		FC:        srcLabel,
 		Summary:   fmt.Sprintf("%s (SEQ=%d, IIN=%s, %dB)", srcLabel, pdu.SEQ, iinStr, len(pdu.Objects)),
 		RawHex:    FormatHex(pdu.RawBytes),
+		Fields:    DescribeAPDUFields(pdu.RawBytes, true),
 		IsError:   pdu.IIN2&(IIN2NoFuncCode|IIN2ObjectUnknown|IIN2ParamError) != 0,
 	})
 
@@ -775,6 +776,7 @@ func (c *Client) sendRequest(fc byte, objects []byte, expectResp bool) (map[stri
 		FC:        AppFuncName(fc),
 		Summary:   fmt.Sprintf("APDU %s (SEQ=%d, %dB)", AppFuncName(fc), seq, len(apdu)),
 		RawHex:    FormatHex(apdu),
+		Fields:    DescribeAPDUFields(apdu, false),
 	})
 	if err := c.sendAPDU(apdu); err != nil {
 		return nil, err
@@ -1108,6 +1110,7 @@ func (c *Client) logLink(dir core.Direction, peer string, f LinkFrame, raw []byt
 		FC:        fmt.Sprintf("L:%02X", f.FC),
 		Summary:   fmt.Sprintf("Link %s (%d→%d, %dB)", LinkFuncName(f.PRM, f.FC), f.Src, f.Dst, len(f.Data)),
 		RawHex:    FormatHex(raw),
+		Fields:    DescribeLinkFields(f, raw),
 		IsError:   isErr,
 	})
 }

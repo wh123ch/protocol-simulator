@@ -240,7 +240,7 @@ func (c *Client) sendRaw(m Message) error {
 		return errors.New("SIP 客户端未启动")
 	}
 	if err == nil {
-		c.host.Log(core.FrameLog{Direction: core.DirTX, FC: m.Method, Summary: formatSummary(m)})
+		c.host.Log(core.FrameLog{Direction: core.DirTX, FC: m.Method, Summary: formatSummary(m), RawHex: formatHexBytes(raw), Fields: DescribeSIPFields(m)})
 	}
 	return err
 }
@@ -253,7 +253,7 @@ func (c *Client) readOne(timeout time.Duration) (Message, error) {
 		_ = tc.SetReadDeadline(time.Now().Add(timeout))
 		m, _, err := readTCPMessage(tr)
 		if err == nil {
-			c.host.Log(core.FrameLog{Direction: core.DirRX, FC: fmt.Sprintf("%d", m.StatusCode), Summary: formatSummary(m), IsError: m.StatusCode >= 400})
+			c.host.Log(core.FrameLog{Direction: core.DirRX, FC: fmt.Sprintf("%d", m.StatusCode), Summary: formatSummary(m), RawHex: formatHexBytes(m.Encode()), Fields: DescribeSIPFields(m), IsError: m.StatusCode >= 400})
 		}
 		return m, err
 	}
@@ -266,7 +266,7 @@ func (c *Client) readOne(timeout time.Duration) (Message, error) {
 		}
 		m, err := parseMessage(buf[:n])
 		if err == nil {
-			c.host.Log(core.FrameLog{Direction: core.DirRX, FC: fmt.Sprintf("%d", m.StatusCode), Summary: formatSummary(m), IsError: m.StatusCode >= 400})
+			c.host.Log(core.FrameLog{Direction: core.DirRX, FC: fmt.Sprintf("%d", m.StatusCode), Summary: formatSummary(m), RawHex: formatHexBytes(buf[:n]), Fields: DescribeSIPFields(m), IsError: m.StatusCode >= 400})
 		}
 		return m, err
 	}

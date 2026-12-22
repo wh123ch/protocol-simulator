@@ -11,8 +11,39 @@ import (
 // DescribeFields decodes a raw FINS frame into structured FieldDetail rows.
 func DescribeFields(rawHex string) []core.FieldDetail {
 	raw, err := hex.DecodeString(rawHex)
-	if err != nil || len(raw) < 12 {
-		return nil
+	if err != nil {
+		if rawHex == "" {
+			return nil
+		}
+		return []core.FieldDetail{{Name: "FINS.Raw", Raw: rawHex, Value: "原始报文"}}
+	}
+	if len(raw) == 4 {
+		node := binary.BigEndian.Uint32(raw[0:4])
+		desc := fmt.Sprintf("请求节点号 %d", node)
+		if node == 0 {
+			desc = "请求服务端自动分配节点号"
+		}
+		return []core.FieldDetail{
+			{Name: "FINS/TCP.Type", Raw: "NODE_REQ", Value: "节点地址协商请求 (4B)"},
+			{Name: "ClientNode", Raw: fmt.Sprintf("0x%08X", node), Value: desc},
+		}
+	}
+	if len(raw) == 8 {
+		cNode := binary.BigEndian.Uint32(raw[0:4])
+		sNode := binary.BigEndian.Uint32(raw[4:8])
+		return []core.FieldDetail{
+			{Name: "FINS/TCP.Type", Raw: "NODE_RES", Value: "节点地址协商应答 (8B)"},
+			{Name: "ClientNode", Raw: fmt.Sprintf("0x%08X", cNode), Value: fmt.Sprintf("%d", cNode)},
+			{Name: "ServerNode", Raw: fmt.Sprintf("0x%08X", sNode), Value: fmt.Sprintf("%d", sNode)},
+		}
+	}
+	if len(raw) < 12 {
+		if len(raw) == 0 {
+			return nil
+		}
+		return []core.FieldDetail{
+			{Name: "FINS.Raw", Raw: rawHex, Value: fmt.Sprintf("短报文 (%d B)", len(raw))},
+		}
 	}
 	fields := []core.FieldDetail{
 		{Name: "FINS.ICF", Raw: fmt.Sprintf("0x%02X", raw[0]), Value: "信息控制域"},

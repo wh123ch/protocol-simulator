@@ -81,7 +81,7 @@ func (c *Client) SetPolls(tasks []PollTask) []PollTask {
 
 func (c *Client) logRaw(dir core.Direction, peer, fc, sum string, raw []byte, isErr bool) {
 	if c.host != nil {
-		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, RawHex: formatHex(raw), IsError: isErr})
+		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: dir, Peer: peer, FC: fc, Summary: sum, RawHex: formatHex(raw), Fields: DescribeTNSFields(raw), IsError: isErr})
 	}
 }
 

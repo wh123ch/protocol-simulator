@@ -585,6 +585,7 @@ func (s *Server) handleConn(sess *s7Session) {
 				Summary:   fmt.Sprintf("非法 COTP 报文: %v", err),
 				RawHex:    FormatHex(frame),
 				IsError:   true,
+				Fields:    DescribeTPKTFields(frame),
 			})
 			return
 		}
@@ -605,6 +606,7 @@ func (s *Server) handleConn(sess *s7Session) {
 				FC:        "COTP DR",
 				Summary:   fmt.Sprintf("收到 COTP 断开请求 (reason=0x%02X)", cotp.Reason),
 				RawHex:    FormatHex(frame),
+				Fields:    DescribeTPKTFields(frame),
 			})
 			dc := BuildTPKT(EncodeCOTPDC(cotp.SrcRef, sess.dstRef))
 			_ = s.sendFrame(sess, "COTP DC", "发送 COTP 断开确认", dc, nil)
@@ -619,6 +621,7 @@ func (s *Server) handleConn(sess *s7Session) {
 					Summary:   "协议错误: 未完成 COTP CR/CC 握手即发送 DT 数据",
 					RawHex:    FormatHex(frame),
 					IsError:   true,
+					Fields:    DescribeTPKTFields(frame),
 				})
 				dr := BuildTPKT(EncodeCOTPDR(sess.srcRef, sess.dstRef, COTPDiscRejected))
 				_ = s.sendFrame(sess, "COTP DR", "拒绝未握手的数据帧", dr, nil)
@@ -644,6 +647,7 @@ func (s *Server) handleConn(sess *s7Session) {
 				Summary:   fmt.Sprintf("不支持的 COTP 类型: 0x%02X", cotp.Type),
 				RawHex:    FormatHex(frame),
 				IsError:   true,
+				Fields:    DescribeTPKTFields(frame),
 			})
 		}
 	}
@@ -703,6 +707,7 @@ func (s *Server) handleS7Data(sess *s7Session, fullFrame, s7Raw []byte) {
 			Summary:   fmt.Sprintf("解析 S7 PDU 失败: %v", err),
 			RawHex:    FormatHex(fullFrame),
 			IsError:   true,
+			Fields:    DescribeTPKTFields(fullFrame),
 		})
 		return
 	}
@@ -730,6 +735,7 @@ func (s *Server) handleS7Data(sess *s7Session, fullFrame, s7Raw []byte) {
 				Summary:   "协议错误: 未完成 Setup Communication (0xF0) 协商",
 				RawHex:    FormatHex(fullFrame),
 				IsError:   true,
+				Fields:    DescribeS7PDUFields(pdu),
 			})
 			s.sendS7(sess, ref, "ERR", "未协商 Setup Communication (0x8404)", EncodeS7ErrorAck(ref, ErrCodeInvalidState, fn), true)
 			return
@@ -755,6 +761,7 @@ func (s *Server) handleS7Data(sess *s7Session, fullFrame, s7Raw []byte) {
 				Summary:   fmt.Sprintf("不支持的 S7 功能码: 0x%02X", fn),
 				RawHex:    FormatHex(fullFrame),
 				IsError:   true,
+				Fields:    DescribeS7PDUFields(pdu),
 			})
 			s.sendS7(sess, ref, "ERR", fmt.Sprintf("服务不支持 0x%02X (0x8104)", fn), EncodeS7ErrorAck(ref, ErrCodeNotSupported, fn), true)
 		}
@@ -813,6 +820,7 @@ func (s *Server) handleSetupComm(sess *s7Session, frame []byte, pdu S7PDU) {
 		FC:        "0xF0",
 		Summary:   fmt.Sprintf("SetupComm 请求 (AmQ=%d/%d, PDU=%d)", req.MaxAmQCaller, req.MaxAmQCallee, req.PDULength),
 		RawHex:    FormatHex(frame),
+		Fields:    DescribeS7PDUFields(pdu),
 	})
 
 	respParams := EncodeSetupComm(SetupCommParams{
@@ -838,6 +846,7 @@ func (s *Server) handleReadVar(sess *s7Session, frame []byte, pdu S7PDU) {
 			Summary:   fmt.Sprintf("Read Var 解析失败: %v", err),
 			RawHex:    FormatHex(frame),
 			IsError:   true,
+			Fields:    DescribeS7PDUFields(pdu),
 		})
 		s.sendS7(sess, ref, "0x04", err.Error(), EncodeS7ErrorAck(ref, ErrCodeInvalidParam, FuncReadVar), true)
 		return
@@ -854,6 +863,7 @@ func (s *Server) handleReadVar(sess *s7Session, frame []byte, pdu S7PDU) {
 		FC:        "0x04",
 		Summary:   fmt.Sprintf("Read Var (%d 项): %s", len(items), strings.Join(parts, ", ")),
 		RawHex:    FormatHex(frame),
+		Fields:    DescribeS7PDUFields(pdu),
 	})
 
 	dataItems := make([]DataItem, 0, len(items))
@@ -908,6 +918,7 @@ func (s *Server) handleWriteVar(sess *s7Session, frame []byte, pdu S7PDU) {
 		FC:        "0x05",
 		Summary:   fmt.Sprintf("Write Var (%d 项): %s", len(items), strings.Join(parts, ", ")),
 		RawHex:    FormatHex(frame),
+		Fields:    DescribeS7PDUFields(pdu),
 	})
 
 	retCodes := make([]byte, len(items))
@@ -1093,6 +1104,7 @@ func (s *Server) handlePLCStop(sess *s7Session, frame []byte, pdu S7PDU) {
 		FC:        "0x29",
 		Summary:   "PLC Stop 控制请求 (P_PROGRAM)",
 		RawHex:    FormatHex(frame),
+		Fields:    DescribeS7PDUFields(pdu),
 	})
 	s.mu.Lock()
 	allow := s.cfg.AllowPLCControl
@@ -1123,6 +1135,7 @@ func (s *Server) handlePIService(sess *s7Session, frame []byte, pdu S7PDU) {
 		FC:        "0x28",
 		Summary:   fmt.Sprintf("PI-Service 请求 (%s)", svcName),
 		RawHex:    FormatHex(frame),
+		Fields:    DescribeS7PDUFields(pdu),
 	})
 	if svcName != "P_PROGRAM" {
 		s.errorCount.Add(1)
@@ -1179,6 +1192,7 @@ func (s *Server) handleUserdata(sess *s7Session, frame []byte, pdu S7PDU) {
 		Summary:   fmt.Sprintf("不支持的 Userdata group=0x%02X subfunc=0x%02X", uh.Group, uh.Subfunc),
 		RawHex:    FormatHex(frame),
 		IsError:   true,
+		Fields:    DescribeS7PDUFields(pdu),
 	})
 	rp := EncodeUserdataParamRes(uh.Group, uh.Subfunc, uh.SeqNum, ErrCodeNotSupported)
 	rd := []byte{RetObjectNotExist, DataTSizeOctet, 0x00, 0x00}
@@ -1204,6 +1218,7 @@ func (s *Server) handleReadSZL(sess *s7Session, frame []byte, pdu S7PDU, uh User
 		FC:        "SZL",
 		Summary:   fmt.Sprintf("读取 SZL 请求 ID=0x%04X Index=0x%04X", szlID, szlIdx),
 		RawHex:    FormatHex(frame),
+		Fields:    DescribeS7PDUFields(pdu),
 	})
 
 	s.mu.RLock()
@@ -1306,6 +1321,7 @@ func (s *Server) handleReadClock(sess *s7Session, frame []byte, pdu S7PDU, uh Us
 		FC:        "TIME RD",
 		Summary:   "读取 PLC 时钟请求",
 		RawHex:    FormatHex(frame),
+		Fields:    DescribeS7PDUFields(pdu),
 	})
 	rp := EncodeUserdataParamRes(UDGroupTime, UDSubReadClock, uh.SeqNum, ErrCodeOK)
 	rd := EncodeDataItem(RetOK, DataTSizeOctet, EncodeBCDTime10(clk), false)
@@ -1346,6 +1362,7 @@ func (s *Server) handleSetClock(sess *s7Session, frame []byte, pdu S7PDU, uh Use
 		FC:        "TIME WR",
 		Summary:   fmt.Sprintf("设置 PLC 时钟: %s", t.Format(time.RFC3339)),
 		RawHex:    FormatHex(frame),
+		Fields:    DescribeS7PDUFields(pdu),
 	})
 	rp := EncodeUserdataParamRes(UDGroupTime, UDSubSetClock, uh.SeqNum, ErrCodeOK)
 	rd := []byte{RetOK, DataTSizeNull, 0x00, 0x00}
@@ -1372,6 +1389,7 @@ func (s *Server) sendFrameWithMeta(sess *s7Session, pduRef *uint16, fc, summary 
 		Summary:   summary,
 		RawHex:    FormatHex(frame),
 		IsError:   isErr,
+		Fields:    DescribeTPKTFields(frame),
 	})
 	return err
 }

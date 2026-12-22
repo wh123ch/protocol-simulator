@@ -473,7 +473,7 @@ func (s *Server) handleConn(sc *secureChannel) {
 			sc.endpointURL = hel.EndpointURL
 			sc.recvBufSize = minUint32(maxUint32(hel.SendBufferSize, 8192), 65536)
 			sc.sendBufSize = minUint32(maxUint32(hel.ReceiveBufferSize, 8192), 65536)
-			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: sc.remoteAddr, FC: "HEL", Summary: fmt.Sprintf("UACP HEL url=%s recv=%d send=%d", hel.EndpointURL, hel.ReceiveBufferSize, hel.SendBufferSize), RawHex: FormatHex(frame.Raw)})
+			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: sc.remoteAddr, FC: "HEL", Summary: fmt.Sprintf("UACP HEL url=%s recv=%d send=%d", hel.EndpointURL, hel.ReceiveBufferSize, hel.SendBufferSize), RawHex: FormatHex(frame.Raw), Fields: DescribeUACPFields(frame.Raw, "Hello")})
 			ack := BuildACK(AckMessage{
 				ProtocolVersion:   0,
 				ReceiveBufferSize: sc.recvBufSize,
@@ -492,7 +492,7 @@ func (s *Server) handleConn(sc *secureChannel) {
 			}
 
 		case "CLO":
-			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: sc.remoteAddr, FC: "CLO", Summary: fmt.Sprintf("CloseSecureChannel ch=%d", sc.channelID), RawHex: FormatHex(frame.Raw)})
+			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: sc.remoteAddr, FC: "CLO", Summary: fmt.Sprintf("CloseSecureChannel ch=%d", sc.channelID), RawHex: FormatHex(frame.Raw), Fields: DescribeUACPFields(frame.Raw, "CloseSecureChannel")})
 			return
 
 		case "MSG":
@@ -503,7 +503,7 @@ func (s *Server) handleConn(sc *secureChannel) {
 			sym, err := ParseSymChunk(frame.Raw, sc.mode, sc.clientKeys)
 			if err != nil {
 				s.faults.Add(1)
-				s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: sc.remoteAddr, FC: "MSG ERR", Summary: fmt.Sprintf("对称解密/验签失败: %v", err), RawHex: FormatHex(frame.Raw), IsError: true})
+				s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: sc.remoteAddr, FC: "MSG ERR", Summary: fmt.Sprintf("对称解密/验签失败: %v", err), RawHex: FormatHex(frame.Raw), Fields: DescribeUACPFields(frame.Raw, "MSG Decrypt Error"), IsError: true})
 				_ = sc.writeRaw(BuildERR(StatusBadSecurityChecksFailed, err.Error()), "ERR", err.Error(), true)
 				return
 			}
@@ -558,6 +558,7 @@ func (s *Server) sendSym(sc *secureChannel, reqID uint32, serviceID uint32, body
 		FC:        ServiceName(serviceID),
 		Summary:   fmt.Sprintf("%s 响应 (reqId=%d, %d B)", ServiceName(serviceID), reqID, len(body)),
 		RawHex:    FormatHex(chunk),
+		Fields:    DescribeUACPFields(chunk, ServiceName(serviceID)),
 		IsError:   isErr,
 	})
 }
@@ -574,7 +575,7 @@ func (s *Server) handleOPN(sc *secureChannel, frame UACPFrame) bool {
 	opn, err := ParseOPNChunk(frame.Raw, s.cert)
 	if err != nil {
 		s.faults.Add(1)
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: sc.remoteAddr, FC: "OPN ERR", Summary: err.Error(), RawHex: FormatHex(frame.Raw), IsError: true})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: sc.remoteAddr, FC: "OPN ERR", Summary: err.Error(), RawHex: FormatHex(frame.Raw), Fields: DescribeUACPFields(frame.Raw, "OPN Error"), IsError: true})
 		_ = sc.writeRaw(BuildERR(StatusBadSecurityChecksFailed, err.Error()), "ERR", err.Error(), true)
 		return false
 	}
@@ -652,6 +653,7 @@ func (s *Server) handleOPN(sc *secureChannel, frame UACPFrame) bool {
 		FC:        "OPN",
 		Summary:   fmt.Sprintf("OpenSecureChannel reqType=%d mode=%d policy=%s ch=%d tok=%d", reqType, secMode, shortPolicy(opn.PolicyURI), sc.channelID, sc.tokenID),
 		RawHex:    FormatHex(frame.Raw),
+		Fields:    DescribeUACPFields(frame.Raw, "OpenSecureChannel"),
 	})
 
 	e := NewEncoder()
@@ -680,6 +682,7 @@ func (s *Server) handleOPN(sc *secureChannel, frame UACPFrame) bool {
 		FC:        "OPN",
 		Summary:   fmt.Sprintf("OpenSecureChannel 应答 ch=%d tok=%d lifetime=%dms", sc.channelID, sc.tokenID, lifetime),
 		RawHex:    FormatHex(respChunk),
+		Fields:    DescribeUACPFields(respChunk, "OpenSecureChannelResponse"),
 	})
 	return true
 }

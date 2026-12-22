@@ -216,7 +216,7 @@ func (c *Client) PublishPD(comID uint32, dataHex string) (map[string]any, error)
 	if _, err := conn.Write(raw); err != nil {
 		return nil, err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirTX, FC: MsgPd, Summary: fmt.Sprintf("PD Pd ComID=%d len=%d", comID, len(ds)), RawHex: formatHex(raw)})
+	c.host.Log(core.FrameLog{Direction: core.DirTX, FC: MsgPd, Summary: fmt.Sprintf("PD Pd ComID=%d len=%d", comID, len(ds)), RawHex: formatHex(raw), Fields: DescribePDFields(raw)})
 	return map[string]any{"ok": true, "bytes": len(ds)}, nil
 }
 
@@ -235,7 +235,7 @@ func (c *Client) RequestPD(comID, replyComID uint32) (map[string]any, error) {
 	if _, err := conn.Write(raw); err != nil {
 		return nil, err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirTX, FC: MsgPr, Summary: fmt.Sprintf("PD Pr ComID=%d replyComId=%d", comID, replyComID), RawHex: formatHex(raw)})
+	c.host.Log(core.FrameLog{Direction: core.DirTX, FC: MsgPr, Summary: fmt.Sprintf("PD Pr ComID=%d replyComId=%d", comID, replyComID), RawHex: formatHex(raw), Fields: DescribePDFields(raw)})
 	buf := make([]byte, 4096)
 	n, err := conn.Read(buf)
 	if err != nil {
@@ -245,7 +245,7 @@ func (c *Client) RequestPD(comID, replyComID uint32) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirRX, FC: resp.MsgType, Summary: fmt.Sprintf("PD %s ComID=%d len=%d", resp.MsgType, resp.ComID, len(resp.Dataset)), RawHex: formatHex(buf[:n]), IsError: resp.MsgType == MsgPe})
+	c.host.Log(core.FrameLog{Direction: core.DirRX, FC: resp.MsgType, Summary: fmt.Sprintf("PD %s ComID=%d len=%d", resp.MsgType, resp.ComID, len(resp.Dataset)), RawHex: formatHex(buf[:n]), Fields: DescribePDFields(buf[:n]), IsError: resp.MsgType == MsgPe})
 	return map[string]any{"msgType": resp.MsgType, "comId": resp.ComID, "seq": resp.SeqCounter, "dataHex": formatHex(resp.Dataset), "text": string(resp.Dataset)}, nil
 }
 
@@ -256,10 +256,11 @@ func (c *Client) SendMDNotify(comID uint32, destURI, text string) (map[string]an
 	if uc == nil && tc == nil {
 		return nil, errors.New("TRDP 客户端未启动")
 	}
-	raw := encodeMD(MDPacket{
+	mdMsg := MDPacket{
 		SeqCounter: c.seqMD.Add(1), MsgType: MsgMn, ComID: comID, EtbTopoCnt: cfg.EtbTopoCnt, OpTrnTopoCnt: cfg.OpTrnTopoCnt,
 		SessionID: newSessionID(), SourceURI: cfg.SourceURI, DestURI: destURI, Dataset: []byte(text),
-	})
+	}
+	raw := encodeMD(mdMsg)
 	var err error
 	if tc != nil {
 		_, err = tc.Write(raw)
@@ -269,7 +270,7 @@ func (c *Client) SendMDNotify(comID uint32, destURI, text string) (map[string]an
 	if err != nil {
 		return nil, err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirTX, FC: MsgMn, Summary: fmt.Sprintf("MD Mn ComID=%d dst=%s", comID, destURI)})
+	c.host.Log(core.FrameLog{Direction: core.DirTX, FC: MsgMn, Summary: fmt.Sprintf("MD Mn ComID=%d dst=%s", comID, destURI), RawHex: formatHex(raw), Fields: DescribeMDFields(mdMsg)})
 	return map[string]any{"ok": true}, nil
 }
 
@@ -315,19 +316,20 @@ func (c *Client) RequestMD(comID uint32, destURI, text string) (map[string]any, 
 	confirmed := false
 	// IEC 61375-2-3: receiving Mq MUST be answered with Mc confirm.
 	if resp.MsgType == MsgMq {
-		mc := encodeMD(MDPacket{
+		mcMsg := MDPacket{
 			SeqCounter: c.seqMD.Add(1), MsgType: MsgMc, ComID: resp.ComID, EtbTopoCnt: cfg.EtbTopoCnt, OpTrnTopoCnt: cfg.OpTrnTopoCnt,
 			SessionID: resp.SessionID, SourceURI: cfg.SourceURI, DestURI: resp.SourceURI,
-		})
+		}
+		mc := encodeMD(mcMsg)
 		if tc != nil {
 			_, _ = tc.Write(mc)
 		} else {
 			_, _ = uc.Write(mc)
 		}
 		confirmed = true
-		c.host.Log(core.FrameLog{Direction: core.DirTX, FC: MsgMc, Summary: fmt.Sprintf("MD Mc 确认 ComID=%d sid=%s", resp.ComID, strings.ToUpper(hex.EncodeToString(resp.SessionID[:4])))})
+		c.host.Log(core.FrameLog{Direction: core.DirTX, FC: MsgMc, Summary: fmt.Sprintf("MD Mc 确认 ComID=%d sid=%s", resp.ComID, strings.ToUpper(hex.EncodeToString(resp.SessionID[:4]))), RawHex: formatHex(mc), Fields: DescribeMDFields(mcMsg)})
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirRX, FC: resp.MsgType, Summary: fmt.Sprintf("MD %s ComID=%d len=%d", resp.MsgType, resp.ComID, len(resp.Dataset))})
+	c.host.Log(core.FrameLog{Direction: core.DirRX, FC: resp.MsgType, Summary: fmt.Sprintf("MD %s ComID=%d len=%d", resp.MsgType, resp.ComID, len(resp.Dataset)), RawHex: formatHex(encodeMD(resp)), Fields: DescribeMDFields(resp)})
 	return map[string]any{
 		"msgType":   resp.MsgType,
 		"comId":     resp.ComID,

@@ -411,7 +411,7 @@ func (s *Server) serveUDP(conn *net.UDPConn) {
 		sendFn := func(resp Message) {
 			out := resp.Encode()
 			_, _ = conn.WriteToUDP(out, remote)
-			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + remote.String(), FC: fmt.Sprintf("%d", resp.StatusCode), Summary: formatSummary(resp), IsError: resp.StatusCode >= 400})
+			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + remote.String(), FC: fmt.Sprintf("%d", resp.StatusCode), Summary: formatSummary(resp), RawHex: formatHexBytes(out), Fields: DescribeSIPFields(resp), IsError: resp.StatusCode >= 400})
 		}
 		s.handleRequest("UDP", remote.String(), msg, sendFn)
 	}
@@ -448,7 +448,7 @@ func (s *Server) serveTCP(ln net.Listener, label string) {
 				wmu.Lock()
 				_, _ = conn.Write(out)
 				wmu.Unlock()
-				s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: strings.ToLower(label) + ":" + conn.RemoteAddr().String(), FC: fmt.Sprintf("%d", resp.StatusCode), Summary: formatSummary(resp), IsError: resp.StatusCode >= 400})
+				s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: strings.ToLower(label) + ":" + conn.RemoteAddr().String(), FC: fmt.Sprintf("%d", resp.StatusCode), Summary: formatSummary(resp), RawHex: formatHexBytes(out), Fields: DescribeSIPFields(resp), IsError: resp.StatusCode >= 400})
 			}
 			r := bufio.NewReader(conn)
 			for {
@@ -484,7 +484,7 @@ func makeResponse(req Message, code int, reason string, toTag string) Message {
 
 func (s *Server) handleRequest(transport, remote string, req Message, send func(Message)) {
 	s.requests.Add(1)
-	s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: strings.ToLower(transport) + ":" + remote, FC: req.Method, Summary: formatSummary(req)})
+	s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: strings.ToLower(transport) + ":" + remote, FC: req.Method, Summary: formatSummary(req), RawHex: formatHexBytes(req.Encode()), Fields: DescribeSIPFields(req)})
 
 	// RFC 3261 §16.3 Max-Forwards check
 	if mf := req.Get("Max-Forwards"); mf != "" {

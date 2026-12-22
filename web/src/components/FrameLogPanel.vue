@@ -233,10 +233,10 @@ function copyHex(text) {
             <el-table-column prop="raw" label="HEX" width="66" show-overflow-tooltip class-name="mono" />
             <el-table-column prop="value" label="含义" min-width="100" show-overflow-tooltip />
           </el-table>
-          <div v-else class="muted">系统事件（无报文字段）</div>
+          <div v-else class="muted">{{ selected.direction === 'SYS' ? '系统事件（无报文字段）' : '暂无逐字段解析' }}</div>
         </template>
         <div v-else class="placeholder-panel" style="height: 100%">
-          <span class="muted">点击左侧任意报文行查看 MBAP + PDU 逐字段解析</span>
+          <span class="muted">点击左侧任意报文行查看逐字段解析</span>
         </div>
       </div>
     </div>

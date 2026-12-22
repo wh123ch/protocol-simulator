@@ -463,6 +463,7 @@ func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
 					FC:        CmdName(ev.Cmd),
 					Summary:   fmt.Sprintf("IAC %s", CmdName(ev.Cmd)),
 					RawHex:    FormatHex(ev.RawBytes),
+					Fields:    DescribeCmdFields(ev.Cmd, ev.RawBytes),
 				})
 			case EventData:
 				c.handleData(ev.Data)
@@ -479,6 +480,7 @@ func (c *Client) handleNeg(cmd, opt byte, raw []byte) {
 		FC:        CmdName(cmd),
 		Summary:   fmt.Sprintf("IAC %s %s", CmdName(cmd), OptName(opt)),
 		RawHex:    FormatHex(raw),
+		Fields:    DescribeNegFields(cmd, opt, raw),
 	})
 
 	c.mu.Lock()
@@ -550,6 +552,7 @@ func (c *Client) handleSubneg(opt byte, payload, raw []byte) {
 				FC:        "TTYPE",
 				Summary:   "IAC SB TTYPE SEND IAC SE",
 				RawHex:    FormatHex(raw),
+				Fields:    DescribeSubnegFields(opt, payload, raw),
 			})
 			cfg := c.GetConfig()
 			_ = c.sendRaw(EncodeTTYPEIs(cfg.TermType), fmt.Sprintf("IAC SB TTYPE IS %s IAC SE", cfg.TermType), false)
@@ -562,6 +565,7 @@ func (c *Client) handleSubneg(opt byte, payload, raw []byte) {
 		FC:        "SB",
 		Summary:   fmt.Sprintf("IAC SB %s (%dB) IAC SE", OptName(opt), len(payload)),
 		RawHex:    FormatHex(raw),
+		Fields:    DescribeSubnegFields(opt, payload, raw),
 	})
 }
 
@@ -573,6 +577,7 @@ func (c *Client) handleData(data []byte) {
 		FC:        "DATA",
 		Summary:   SanitizePrintable(data),
 		RawHex:    FormatHex(data),
+		Fields:    DescribeDataFields(data, false),
 	})
 
 	c.mu.Lock()
@@ -691,6 +696,7 @@ func (c *Client) sendRaw(raw []byte, summary string, hideHex bool) error {
 		FC:        "TX",
 		Summary:   summary,
 		RawHex:    rawHex,
+		Fields:    DescribeWireFields(raw, hideHex),
 	})
 	return nil
 }

@@ -472,6 +472,7 @@ func (s *Server) handleNeg(sess *session, cmd, opt byte, raw []byte) {
 		FC:        CmdName(cmd),
 		Summary:   fmt.Sprintf("IAC %s %s", CmdName(cmd), OptName(opt)),
 		RawHex:    FormatHex(raw),
+		Fields:    DescribeNegFields(cmd, opt, raw),
 	})
 	sess.mu.Lock()
 	var reply []byte
@@ -544,6 +545,7 @@ func (s *Server) handleSubneg(sess *session, opt byte, payload, raw []byte) {
 				FC:        "NAWS",
 				Summary:   fmt.Sprintf("IAC SB NAWS %dx%d IAC SE", cols, rows),
 				RawHex:    FormatHex(raw),
+				Fields:    DescribeSubnegFields(opt, payload, raw),
 			})
 			s.connDirty.Store(true)
 		}
@@ -558,6 +560,7 @@ func (s *Server) handleSubneg(sess *session, opt byte, payload, raw []byte) {
 				FC:        "TTYPE",
 				Summary:   fmt.Sprintf("IAC SB TTYPE IS %s IAC SE", name),
 				RawHex:    FormatHex(raw),
+				Fields:    DescribeSubnegFields(opt, payload, raw),
 			})
 			s.connDirty.Store(true)
 		}
@@ -568,6 +571,7 @@ func (s *Server) handleSubneg(sess *session, opt byte, payload, raw []byte) {
 			FC:        "SB",
 			Summary:   fmt.Sprintf("IAC SB %s (%dB) IAC SE", OptName(opt), len(payload)),
 			RawHex:    FormatHex(raw),
+			Fields:    DescribeSubnegFields(opt, payload, raw),
 		})
 	}
 }
@@ -579,6 +583,7 @@ func (s *Server) handleCmd(sess *session, cmd byte, raw []byte) bool {
 		FC:        CmdName(cmd),
 		Summary:   fmt.Sprintf("IAC %s", CmdName(cmd)),
 		RawHex:    FormatHex(raw),
+		Fields:    DescribeCmdFields(cmd, raw),
 	})
 	switch cmd {
 	case CmdAYT:
@@ -616,6 +621,7 @@ func (s *Server) handleData(sess *session, data []byte, cfg ServerConfig) bool {
 			Peer:      sess.remoteAddr,
 			FC:        "DATA",
 			Summary:   "****** (密码输入已脱敏)",
+			Fields:    DescribeDataFields(nil, true),
 		})
 	} else {
 		s.host.Log(core.FrameLog{
@@ -624,6 +630,7 @@ func (s *Server) handleData(sess *session, data []byte, cfg ServerConfig) bool {
 			FC:        "DATA",
 			Summary:   SanitizePrintable(data),
 			RawHex:    FormatHex(data),
+			Fields:    DescribeDataFields(data, false),
 		})
 	}
 
@@ -917,6 +924,7 @@ func (s *Server) sendRaw(sess *session, raw []byte, summary string) error {
 			FC:        "TX",
 			Summary:   summary,
 			RawHex:    FormatHex(raw),
+			Fields:    DescribeWireFields(raw, false),
 		})
 	}
 	return err

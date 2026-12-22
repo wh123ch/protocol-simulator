@@ -211,7 +211,7 @@ func (s *Server) UpdateResourceAndNotify(path, payload string) {
 		if !notifyCON {
 			_, _ = conn.WriteToUDP(raw, o.addr)
 			s.notifs.Add(1)
-			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: o.addr.String(), FC: "NOTIFY", Summary: fmt.Sprintf("NON Observe %s seq=%d (%d B)", path, o.seq, len(payload)), RawHex: FormatHex(raw)})
+			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: o.addr.String(), FC: "NOTIFY", Summary: fmt.Sprintf("NON Observe %s seq=%d (%d B)", path, o.seq, len(payload)), RawHex: FormatHex(raw), Fields: DescribeMessageFields(m, raw, false)})
 			continue
 		}
 		s.notifs.Add(1)
@@ -396,14 +396,14 @@ func (s *Server) serveTCP(ln net.Listener) {
 					return
 				}
 				s.requests.Add(1)
-				s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: "tcp:" + conn.RemoteAddr().String(), FC: CodeString(req.Code), Summary: fmt.Sprintf("TCP %s %s (%d B)", CodeString(req.Code), req.GetPath(), len(req.Payload)), RawHex: FormatHex(raw)})
+				s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: "tcp:" + conn.RemoteAddr().String(), FC: CodeString(req.Code), Summary: fmt.Sprintf("TCP %s %s (%d B)", CodeString(req.Code), req.GetPath(), len(req.Payload)), RawHex: FormatHex(raw), Fields: DescribeMessageFields(req, raw, true)})
 				resp, _ := s.handleRequest(conn.RemoteAddr().String(), nil, conn, req, false)
 				out, err := EncodeTCPMessage(resp)
 				if err != nil {
 					continue
 				}
 				_, _ = conn.Write(out)
-				s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "tcp:" + conn.RemoteAddr().String(), FC: CodeString(resp.Code), Summary: fmt.Sprintf("TCP %s (%d B)", CodeString(resp.Code), len(resp.Payload)), RawHex: FormatHex(out), IsError: resp.Code >= (4 << 5)})
+				s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "tcp:" + conn.RemoteAddr().String(), FC: CodeString(resp.Code), Summary: fmt.Sprintf("TCP %s (%d B)", CodeString(resp.Code), len(resp.Payload)), RawHex: FormatHex(out), Fields: DescribeMessageFields(resp, out, true), IsError: resp.Code >= (4 << 5)})
 			}
 		}(c)
 	}
@@ -458,7 +458,7 @@ func (s *Server) serveUDP(conn *net.UDPConn, isMulticast bool) {
 				s.mu.Unlock()
 				s.dedupHits.Add(1)
 				_, _ = conn.WriteToUDP(cached, remote)
-				s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: "DEDUP", Summary: fmt.Sprintf("重复 MsgID=%d 命中去重缓存，重发应答", req.MsgID)})
+				s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: "DEDUP", Summary: fmt.Sprintf("重复 MsgID=%d 命中去重缓存，重发应答", req.MsgID), RawHex: FormatHex(cached), Fields: DescribeRawFields(cached)})
 				continue
 			}
 			s.mu.Unlock()
@@ -466,7 +466,7 @@ func (s *Server) serveUDP(conn *net.UDPConn, isMulticast bool) {
 
 		s.requests.Add(1)
 		path := req.GetPath()
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: CodeString(req.Code), Summary: fmt.Sprintf("%s %s %s mid=%d (%d B)", TypeString(req.Type), CodeString(req.Code), path, req.MsgID, len(req.Payload)), RawHex: FormatHex(raw)})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: CodeString(req.Code), Summary: fmt.Sprintf("%s %s %s mid=%d (%d B)", TypeString(req.Type), CodeString(req.Code), path, req.MsgID, len(req.Payload)), RawHex: FormatHex(raw), Fields: DescribeMessageFields(req, raw, false)})
 
 		// RFC 7252 §8.2: multicast requests must not receive RST.
 		if isMulticast && req.Code == CodeEmpty {
@@ -479,7 +479,7 @@ func (s *Server) serveUDP(conn *net.UDPConn, isMulticast bool) {
 			emptyAck, _ := EncodeMessage(Message{Type: TypeACK, Code: CodeEmpty, MsgID: req.MsgID})
 			_, _ = conn.WriteToUDP(emptyAck, remote)
 			s.cacheDedup(dedupKey, emptyAck)
-			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: "ACK", Summary: fmt.Sprintf("空 ACK mid=%d (Separate 延迟 %dms)", req.MsgID, sepDelay.Milliseconds())})
+			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: "ACK", Summary: fmt.Sprintf("空 ACK mid=%d (Separate 延迟 %dms)", req.MsgID, sepDelay.Milliseconds()), RawHex: FormatHex(emptyAck), Fields: DescribeRawFields(emptyAck)})
 			s.sepSent.Add(1)
 			s.wg.Add(1)
 			go func() {
@@ -495,7 +495,7 @@ func (s *Server) serveUDP(conn *net.UDPConn, isMulticast bool) {
 				at := time.Duration(s.cfg.AckTimeoutMs) * time.Millisecond
 				mr := s.cfg.MaxRetransmit
 				s.mu.RUnlock()
-				s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: CodeString(resp.Code), Summary: fmt.Sprintf("Separate CON %s mid=%d tok=%s (%d B)", CodeString(resp.Code), resp.MsgID, hex.EncodeToString(resp.Token), len(resp.Payload)), RawHex: FormatHex(out)})
+				s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: CodeString(resp.Code), Summary: fmt.Sprintf("Separate CON %s mid=%d tok=%s (%d B)", CodeString(resp.Code), resp.MsgID, hex.EncodeToString(resp.Token), len(resp.Payload)), RawHex: FormatHex(out), Fields: DescribeMessageFields(resp, out, false)})
 				s.sendCONWithRetry(conn, remote, resp.MsgID, out, at, mr, "", false)
 			}()
 			continue
@@ -509,7 +509,7 @@ func (s *Server) serveUDP(conn *net.UDPConn, isMulticast bool) {
 			s.cacheDedup(dedupKey, out)
 		}
 		_, _ = conn.WriteToUDP(out, remote)
-		s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: CodeString(resp.Code), Summary: fmt.Sprintf("%s %s mid=%d (%d B)", TypeString(resp.Type), CodeString(resp.Code), resp.MsgID, len(resp.Payload)), RawHex: FormatHex(out), IsError: resp.Code >= (4 << 5)})
+		s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: CodeString(resp.Code), Summary: fmt.Sprintf("%s %s mid=%d (%d B)", TypeString(resp.Type), CodeString(resp.Code), resp.MsgID, len(resp.Payload)), RawHex: FormatHex(out), Fields: DescribeMessageFields(resp, out, false), IsError: resp.Code >= (4 << 5)})
 	}
 }
 
@@ -1060,7 +1060,7 @@ func (c *Client) Stop() error {
 }
 
 func (c *Client) dispatchIncoming(m Message, raw []byte, peer string, ackFn func(Message)) {
-	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: CodeString(m.Code), Summary: fmt.Sprintf("%s %s mid=%d tok=%s (%d B)", TypeString(m.Type), CodeString(m.Code), m.MsgID, hex.EncodeToString(m.Token), len(m.Payload)), RawHex: FormatHex(raw), IsError: m.Code >= (4 << 5)})
+	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: CodeString(m.Code), Summary: fmt.Sprintf("%s %s mid=%d tok=%s (%d B)", TypeString(m.Type), CodeString(m.Code), m.MsgID, hex.EncodeToString(m.Token), len(m.Payload)), RawHex: FormatHex(raw), Fields: DescribeMessageFields(m, raw, strings.HasPrefix(peer, "tcp:")), IsError: m.Code >= (4 << 5)})
 
 	// Empty ACK for a Separate Response (RFC 7252 §5.2.2) — keep waiting on Token!
 	if m.Type == TypeACK && m.Code == CodeEmpty {
@@ -1187,7 +1187,7 @@ func (c *Client) sendOnce(m Message) (Message, error) {
 			return Message{}, err
 		}
 		c.reqCount.Add(1)
-		c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "tcp:" + remote, FC: CodeString(m.Code), Summary: fmt.Sprintf("TCP %s %s (%d B)", CodeString(m.Code), m.GetPath(), len(m.Payload)), RawHex: FormatHex(raw)})
+		c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "tcp:" + remote, FC: CodeString(m.Code), Summary: fmt.Sprintf("TCP %s %s (%d B)", CodeString(m.Code), m.GetPath(), len(m.Payload)), RawHex: FormatHex(raw), Fields: DescribeMessageFields(m, raw, true)})
 		t := time.NewTimer(ackTimeout * 2)
 		defer t.Stop()
 		select {
@@ -1213,7 +1213,7 @@ func (c *Client) sendOnce(m Message) (Message, error) {
 			return Message{}, err
 		}
 		c.reqCount.Add(1)
-		c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote, FC: CodeString(m.Code), Summary: fmt.Sprintf("%s %s %s mid=%d try=%d (%d B)", TypeString(m.Type), CodeString(m.Code), m.GetPath(), m.MsgID, attempt+1, len(m.Payload)), RawHex: FormatHex(raw)})
+		c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote, FC: CodeString(m.Code), Summary: fmt.Sprintf("%s %s %s mid=%d try=%d (%d B)", TypeString(m.Type), CodeString(m.Code), m.GetPath(), m.MsgID, attempt+1, len(m.Payload)), RawHex: FormatHex(raw), Fields: DescribeMessageFields(m, raw, false)})
 		t := time.NewTimer(wait)
 		select {
 		case resp := <-ch:

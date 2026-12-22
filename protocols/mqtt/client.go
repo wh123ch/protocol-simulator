@@ -402,6 +402,7 @@ func (c *Client) writeRaw(conn net.Conn, raw []byte, pktType byte, pktID *uint16
 		FC:        PacketTypeName(pktType),
 		Summary:   summary,
 		RawHex:    hexStr,
+		Fields:    DescribePacketFields(raw, pktType, pktID, summary),
 		IsError:   err != nil,
 	})
 	return err
@@ -478,6 +479,7 @@ func (c *Client) dialAndConnect() error {
 		FC:        "CONNACK",
 		Summary:   fmt.Sprintf("CONNACK %s (SessionPresent=%v)", ReasonCodeName(ack.ReasonCode, v5), ack.SessionPresent),
 		RawHex:    FormatHex(respPkt.RawFrame),
+		Fields:    DescribePacketFields(respPkt.RawFrame, PktCONNACK, nil, fmt.Sprintf("Reason=%s SessionPresent=%v", ReasonCodeName(ack.ReasonCode, v5), ack.SessionPresent)),
 		IsError:   ack.ReasonCode != 0,
 	})
 	if ack.ReasonCode != 0 {
@@ -521,12 +523,12 @@ func (c *Client) readLoop(conn net.Conn, peer string, v5 bool) {
 		}
 		switch pkt.Type {
 		case PktPINGRESP:
-			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "PINGRESP", Summary: "心跳应答", RawHex: FormatHex(pkt.RawFrame)})
+			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "PINGRESP", Summary: "心跳应答", RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktPINGRESP, nil, "心跳应答")})
 
 		case PktDISCONNECT:
 			rc, _, _ := ParseDisconnect(v5, pkt.Body)
 			discErr = fmt.Errorf("Broker 断开: %s", ReasonCodeName(rc, v5))
-			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "DISCONNECT", Summary: discErr.Error(), RawHex: FormatHex(pkt.RawFrame), IsError: rc != 0})
+			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "DISCONNECT", Summary: discErr.Error(), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktDISCONNECT, nil, discErr.Error()), IsError: rc != 0})
 			goto DONE
 
 		case PktPUBACK:
@@ -534,7 +536,7 @@ func (c *Client) readLoop(conn net.Conn, peer string, v5 bool) {
 			if err != nil {
 				continue
 			}
-			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, TxID: &id, FC: "PUBACK", Summary: fmt.Sprintf("PUBACK pktID=%d (%s)", id, ReasonCodeName(rc, v5)), RawHex: FormatHex(pkt.RawFrame), IsError: rc >= 0x80})
+			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, TxID: &id, FC: "PUBACK", Summary: fmt.Sprintf("PUBACK pktID=%d (%s)", id, ReasonCodeName(rc, v5)), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktPUBACK, &id, ReasonCodeName(rc, v5)), IsError: rc >= 0x80})
 			c.pendMu.Lock()
 			inf := c.inflight[id]
 			delete(c.inflight, id)
@@ -549,7 +551,7 @@ func (c *Client) readLoop(conn net.Conn, peer string, v5 bool) {
 			if err != nil {
 				continue
 			}
-			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, TxID: &id, FC: "PUBREC", Summary: fmt.Sprintf("PUBREC pktID=%d (%s)", id, ReasonCodeName(rc, v5)), RawHex: FormatHex(pkt.RawFrame), IsError: rc >= 0x80})
+			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, TxID: &id, FC: "PUBREC", Summary: fmt.Sprintf("PUBREC pktID=%d (%s)", id, ReasonCodeName(rc, v5)), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktPUBREC, &id, ReasonCodeName(rc, v5)), IsError: rc >= 0x80})
 			if rc >= 0x80 {
 				c.pendMu.Lock()
 				inf := c.inflight[id]
@@ -573,7 +575,7 @@ func (c *Client) readLoop(conn net.Conn, peer string, v5 bool) {
 			if err != nil {
 				continue
 			}
-			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, TxID: &id, FC: "PUBREL", Summary: fmt.Sprintf("PUBREL pktID=%d", id), RawHex: FormatHex(pkt.RawFrame)})
+			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, TxID: &id, FC: "PUBREL", Summary: fmt.Sprintf("PUBREL pktID=%d", id), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktPUBREL, &id, fmt.Sprintf("PUBREL pktID=%d", id))})
 			c.pendMu.Lock()
 			delete(c.pendingInQoS2, id)
 			c.pendMu.Unlock()
@@ -584,7 +586,7 @@ func (c *Client) readLoop(conn net.Conn, peer string, v5 bool) {
 			if err != nil {
 				continue
 			}
-			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, TxID: &id, FC: "PUBCOMP", Summary: fmt.Sprintf("PUBCOMP pktID=%d (%s)", id, ReasonCodeName(rc, v5)), RawHex: FormatHex(pkt.RawFrame), IsError: rc >= 0x80})
+			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, TxID: &id, FC: "PUBCOMP", Summary: fmt.Sprintf("PUBCOMP pktID=%d (%s)", id, ReasonCodeName(rc, v5)), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktPUBCOMP, &id, ReasonCodeName(rc, v5)), IsError: rc >= 0x80})
 			c.pendMu.Lock()
 			inf := c.inflight[id]
 			delete(c.inflight, id)
@@ -599,7 +601,7 @@ func (c *Client) readLoop(conn net.Conn, peer string, v5 bool) {
 			if err != nil {
 				continue
 			}
-			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, TxID: &id, FC: "SUBACK", Summary: fmt.Sprintf("SUBACK pktID=%d codes=%s", id, FormatHex(codes)), RawHex: FormatHex(pkt.RawFrame)})
+			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, TxID: &id, FC: "SUBACK", Summary: fmt.Sprintf("SUBACK pktID=%d codes=%s", id, FormatHex(codes)), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktSUBACK, &id, "codes="+FormatHex(codes))})
 			c.pendMu.Lock()
 			ch := c.subAcks[id]
 			delete(c.subAcks, id)
@@ -614,7 +616,7 @@ func (c *Client) readLoop(conn net.Conn, peer string, v5 bool) {
 			if err != nil {
 				continue
 			}
-			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, TxID: &id, FC: "UNSUBACK", Summary: fmt.Sprintf("UNSUBACK pktID=%d", id), RawHex: FormatHex(pkt.RawFrame)})
+			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, TxID: &id, FC: "UNSUBACK", Summary: fmt.Sprintf("UNSUBACK pktID=%d", id), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktUNSUBACK, &id, fmt.Sprintf("UNSUBACK pktID=%d", id))})
 			c.pendMu.Lock()
 			ch := c.unsubAcks[id]
 			delete(c.unsubAcks, id)
@@ -641,6 +643,7 @@ func (c *Client) readLoop(conn net.Conn, peer string, v5 bool) {
 				FC:        "PUBLISH",
 				Summary:   fmt.Sprintf("topic=%s qos=%d retain=%v len=%d", pub.Topic, pub.QoS, pub.Retain, len(pub.Payload)),
 				RawHex:    FormatHex(pkt.RawFrame),
+				Fields:    DescribePacketFields(pkt.RawFrame, PktPUBLISH, idPtr, fmt.Sprintf("topic=%s qos=%d retain=%v len=%d", pub.Topic, pub.QoS, pub.Retain, len(pub.Payload))),
 			})
 			deliver := true
 			if pub.QoS == 1 {

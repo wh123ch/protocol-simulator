@@ -302,7 +302,7 @@ func (c *Client) dialAndRegister() error {
 		_ = conn.Close()
 		return err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: addr, FC: "RegisterSession", Summary: "请求注册 ENIP 会话", RawHex: FormatHex(wire)})
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: addr, FC: "RegisterSession", Summary: "请求注册 ENIP 会话", RawHex: FormatHex(wire), Fields: DescribeEncapFields(wire)})
 	resp, err := ReadEncap(conn)
 	if err != nil {
 		_ = conn.Close()
@@ -313,7 +313,7 @@ func (c *Client) dialAndRegister() error {
 		_ = conn.Close()
 		return fmt.Errorf("RegisterSession 被拒绝: status=0x%04X", resp.Status)
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: addr, FC: "RegisterSession", Summary: fmt.Sprintf("会话已建立 0x%08X", resp.Session), RawHex: FormatHex(resp.Raw)})
+	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: addr, FC: "RegisterSession", Summary: fmt.Sprintf("会话已建立 0x%08X", resp.Session), RawHex: FormatHex(resp.Raw), Fields: DescribeEncapFields(resp.Raw)})
 
 	c.mu.Lock()
 	c.conn = conn
@@ -339,7 +339,7 @@ func (c *Client) readLoop(conn net.Conn, peer string) {
 			discErr = err
 			break
 		}
-		c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: CmdName(pkt.Command), Summary: fmt.Sprintf("%s status=0x%04X len=%d", CmdName(pkt.Command), pkt.Status, len(pkt.Data)), RawHex: FormatHex(pkt.Raw), IsError: pkt.Status != EncapOK})
+		c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: CmdName(pkt.Command), Summary: fmt.Sprintf("%s status=0x%04X len=%d", CmdName(pkt.Command), pkt.Status, len(pkt.Data)), RawHex: FormatHex(pkt.Raw), Fields: DescribeEncapFields(pkt.Raw), IsError: pkt.Status != EncapOK})
 		c.pendMu.Lock()
 		ch := c.pending[pkt.Context]
 		delete(c.pending, pkt.Context)
@@ -457,7 +457,7 @@ func (c *Client) sendCmd(cmd uint16, data []byte, summary string) (EncapPacket, 
 		return EncapPacket{}, err
 	}
 	c.requests.Add(1)
-	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: CmdName(cmd), Summary: summary, RawHex: FormatHex(wire)})
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: CmdName(cmd), Summary: summary, RawHex: FormatHex(wire), Fields: DescribeEncapFields(wire)})
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
@@ -693,7 +693,7 @@ func (c *Client) UDPDiscover(cmdName, targetHost string, port, timeoutMs int) ([
 	if _, err := conn.WriteToUDP(wire, raddr); err != nil {
 		return nil, err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + raddr.String(), FC: CmdName(cmd), Summary: fmt.Sprintf("UDP 发现 %s -> %s", CmdName(cmd), raddr.String()), RawHex: FormatHex(wire)})
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + raddr.String(), FC: CmdName(cmd), Summary: fmt.Sprintf("UDP 发现 %s -> %s", CmdName(cmd), raddr.String()), RawHex: FormatHex(wire), Fields: DescribeEncapFields(wire)})
 
 	deadline := time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)
 	buf := make([]byte, 4096)
@@ -714,7 +714,7 @@ func (c *Client) UDPDiscover(cmdName, targetHost string, port, timeoutMs int) ([
 			continue
 		}
 		seen[key] = true
-		c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: "udp:" + peer.String(), FC: CmdName(pkt.Command), Summary: fmt.Sprintf("UDP %s 发现应答 (%d B)", CmdName(pkt.Command), n), RawHex: FormatHex(buf[:n])})
+		c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: "udp:" + peer.String(), FC: CmdName(pkt.Command), Summary: fmt.Sprintf("UDP %s 发现应答 (%d B)", CmdName(pkt.Command), n), RawHex: FormatHex(buf[:n]), Fields: DescribeEncapFields(buf[:n])})
 		entry := map[string]any{"peer": peer.String(), "command": CmdName(pkt.Command)}
 		items, _ := DecodeCPF(pkt.Data)
 		switch pkt.Command {
@@ -825,7 +825,7 @@ func (c *Client) sendAndRecvIOFrame(uc *net.UDPConn, connID uint32, otBytes []by
 	if _, err := uc.Write(frame); err != nil {
 		return nil, seq, err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + uc.RemoteAddr().String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 O->T conn=0x%08X seq=%d (%d B)", connID, seq, len(otBytes)), RawHex: FormatHex(frame)})
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + uc.RemoteAddr().String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 O->T conn=0x%08X seq=%d (%d B)", connID, seq, len(otBytes)), RawHex: FormatHex(frame), Fields: DescribeIOUDPFields(frame, connID, "O->T")})
 	buf := make([]byte, 2048)
 	n, err := uc.Read(buf)
 	if err != nil {
@@ -839,7 +839,7 @@ func (c *Client) sendAndRecvIOFrame(uc *net.UDPConn, connID uint32, otBytes []by
 	if len(toBytes) >= 2 {
 		toBytes = toBytes[2:]
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: "udp:" + uc.RemoteAddr().String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 T->O conn=0x%08X (%d B)", connID, len(toBytes)), RawHex: FormatHex(buf[:n])})
+	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: "udp:" + uc.RemoteAddr().String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 T->O conn=0x%08X (%d B)", connID, len(toBytes)), RawHex: FormatHex(buf[:n]), Fields: DescribeIOUDPFields(buf[:n], connID, "T->O")})
 	return toBytes, seq, nil
 }
 

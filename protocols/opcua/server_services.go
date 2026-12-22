@@ -24,6 +24,7 @@ func (s *Server) dispatchService(sc *secureChannel, reqID uint32, body []byte) {
 			FC:        ServiceName(typeID.Num),
 			Summary:   fmt.Sprintf("%s 请求 (reqId=%d, %d B)", ServiceName(typeID.Num), reqID, len(body)),
 			RawHex:    FormatHex(body),
+			Fields:    DescribeServiceBodyFields(body, typeID.Num, reqID),
 		})
 	}
 

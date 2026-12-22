@@ -306,6 +306,7 @@ func (s *Server) handleConn(hc *httpConn) {
 				FC:        "100",
 				Summary:   "发送 HTTP/1.1 100 Continue (Expect)",
 				RawHex:    FormatHex(interim),
+				Fields:    DescribeHTTPWireFields(interim),
 			})
 			return werr
 		})
@@ -322,6 +323,7 @@ func (s *Server) handleConn(hc *httpConn) {
 					FC:        "ERR",
 					Summary:   he.Error(),
 					RawHex:    FormatHex(req.RawWire),
+					Fields:    DescribeHTTPWireFields(req.RawWire),
 					IsError:   true,
 				})
 				body := []byte(he.Error() + "\r\n")
@@ -341,6 +343,7 @@ func (s *Server) handleConn(hc *httpConn) {
 					FC:        strconv.Itoa(he.Code),
 					Summary:   fmt.Sprintf("HTTP/1.1 %d %s (%d B)", he.Code, ReasonPhrase(he.Code), len(body)),
 					RawHex:    FormatHex(wire),
+					Fields:    DescribeHTTPWireFields(wire),
 					IsError:   true,
 				})
 				if he.Close {
@@ -366,6 +369,7 @@ func (s *Server) handleConn(hc *httpConn) {
 			FC:        req.Method,
 			Summary:   fmt.Sprintf("%s %s %s (body=%d B%s)", req.Method, req.Target, req.Version, len(req.Body), map[bool]string{true: ", chunked", false: ""}[req.Chunked]),
 			RawHex:    FormatHex(req.RawWire),
+			Fields:    DescribeHTTPWireFields(req.RawWire),
 		})
 
 		keepAlive := ShouldKeepAlive(req.Version, req.Headers, cfg.KeepAliveEnabled)
@@ -396,6 +400,7 @@ func (s *Server) handleConn(hc *httpConn) {
 			FC:        strconv.Itoa(status),
 			Summary:   fmt.Sprintf("%s %d %s (body=%d B%s, %s)", req.Version, status, ReasonPhrase(status), len(body), map[bool]string{true: ", chunked", false: ""}[chunked], map[bool]string{true: "keep-alive", false: "close"}[keepAlive]),
 			RawHex:    FormatHex(wire),
+			Fields:    DescribeHTTPWireFields(wire),
 			IsError:   status >= 400,
 		})
 

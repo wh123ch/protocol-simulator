@@ -262,7 +262,7 @@ func (s *Server) broadcast(topic string, payload []byte, retain bool) {
 		_, _ = c.conn.Write(pkt)
 		c.mu.Unlock()
 	}
-	s.log(core.DirTX, topic, "PUBLISH", fmt.Sprintf("%s (%d B)", topic, len(payload)))
+	s.logRaw(core.DirTX, topic, "PUBLISH", fmt.Sprintf("%s (%d B)", topic, len(payload)), payload)
 }
 
 func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {

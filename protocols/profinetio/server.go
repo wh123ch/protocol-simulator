@@ -280,6 +280,7 @@ func (s *Server) serveDCERPC(conn *net.UDPConn) {
 			FC:        opName(req.OpNum),
 			Summary:   fmt.Sprintf("DCE/RPC %s seq=%d stub=%dB", opName(req.OpNum), req.SeqNum, len(req.Stub)),
 			RawHex:    formatHex(raw),
+			Fields:    DescribeDCERPCFields(raw, 0, false),
 		})
 		resStub, status := s.dispatch(remote, req)
 		resp := DCERPCPacket{
@@ -305,6 +306,7 @@ func (s *Server) serveDCERPC(conn *net.UDPConn) {
 			FC:        opName(req.OpNum),
 			Summary:   fmt.Sprintf("DCE/RPC %s 应答 %s", opName(req.OpNum), statusText(status)),
 			RawHex:    formatHex(out),
+			Fields:    DescribeDCERPCFields(out, status, true),
 			IsError:   status != StatusOK,
 		})
 	}
@@ -638,6 +640,7 @@ func (s *Server) serveRT(conn *net.UDPConn) {
 			FC:        "RT-IO",
 			Summary:   fmt.Sprintf("Slot %d/%d Cycle=%d IOPS=0x%02X IOCS=0x%02X In=%s", f.Slot, f.Subslot, resp.CycleCounter, iops, iocs, formatHex(inBytes)),
 			RawHex:    formatHex(out),
+			Fields:    DescribeRTFields(resp),
 		})
 	}
 }

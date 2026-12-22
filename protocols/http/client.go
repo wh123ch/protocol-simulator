@@ -563,7 +563,7 @@ func (c *Client) sendSingle(cfg ClientConfig, method, target string, headers []H
 				}
 			}
 			got100 = true
-			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "100", Summary: "收到 HTTP/1.1 100 Continue，继续发送正文"})
+			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "100", Summary: "收到 HTTP/1.1 100 Continue，继续发送正文", RawHex: FormatHex([]byte("HTTP/1.1 100 Continue\r\n\r\n")), Fields: DescribeHTTPWireFields([]byte("HTTP/1.1 100 Continue\r\n\r\n"))})
 		} else if perr == nil && strings.HasPrefix(string(peek), "HTTP/1.") {
 			// Server sent final error (e.g. 413 / 417) without wanting body.
 			resp, rerr := ReadResponse(c.br, method)
@@ -596,6 +596,7 @@ func (c *Client) sendSingle(cfg ClientConfig, method, target string, headers []H
 		FC:        method,
 		Summary:   fmt.Sprintf("%s %s %s (body=%d B%s)", method, target, cfg.HttpVersion, len(body), map[bool]string{true: ", chunked", false: ""}[sendChunked]),
 		RawHex:    FormatHex(rawReq),
+		Fields:    DescribeHTTPWireFields(rawReq),
 	})
 
 	resp, err := ReadResponse(c.br, method)
@@ -618,6 +619,7 @@ func (c *Client) sendSingle(cfg ClientConfig, method, target string, headers []H
 		FC:        strconv.Itoa(resp.StatusCode),
 		Summary:   fmt.Sprintf("%s %d %s (body=%d B%s)", resp.Version, resp.StatusCode, resp.Reason, len(resp.Body), map[bool]string{true: ", chunked", false: ""}[resp.Chunked]),
 		RawHex:    FormatHex(resp.RawWire),
+		Fields:    DescribeHTTPWireFields(resp.RawWire),
 		IsError:   resp.StatusCode >= 400,
 	})
 
@@ -649,13 +651,13 @@ func (c *Client) SendRawText(text string) (map[string]any, error) {
 	if _, err := conn.Write([]byte(wire)); err != nil {
 		return nil, err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: addr, FC: "RAW", Summary: fmt.Sprintf("发送原始 HTTP 报文 (%d B)", len(wire)), RawHex: FormatHex([]byte(wire))})
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: addr, FC: "RAW", Summary: fmt.Sprintf("发送原始 HTTP 报文 (%d B)", len(wire)), RawHex: FormatHex([]byte(wire)), Fields: DescribeHTTPWireFields([]byte(wire))})
 	br := bufio.NewReader(conn)
 	resp, err := ReadResponse(br, "GET")
 	if err != nil {
 		return nil, err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: addr, FC: strconv.Itoa(resp.StatusCode), Summary: fmt.Sprintf("RAW 响应 %d %s", resp.StatusCode, resp.Reason), RawHex: FormatHex(resp.RawWire), IsError: resp.StatusCode >= 400})
+	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: addr, FC: strconv.Itoa(resp.StatusCode), Summary: fmt.Sprintf("RAW 响应 %d %s", resp.StatusCode, resp.Reason), RawHex: FormatHex(resp.RawWire), Fields: DescribeHTTPWireFields(resp.RawWire), IsError: resp.StatusCode >= 400})
 	return map[string]any{
 		"statusCode": resp.StatusCode,
 		"reason":     resp.Reason,

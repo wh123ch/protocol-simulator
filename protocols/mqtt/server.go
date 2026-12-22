@@ -149,6 +149,7 @@ func (bc *brokerConn) sendRaw(raw []byte, pktType byte, pktID *uint16, summary s
 			FC:        PacketTypeName(pktType),
 			Summary:   summary,
 			RawHex:    FormatHex(raw),
+			Fields:    DescribePacketFields(raw, pktType, pktID, summary),
 			IsError:   isErr || err != nil,
 		})
 	}
@@ -499,13 +500,13 @@ func (s *Server) handleConn(conn net.Conn, maxPkt int) {
 	}
 	if rawPkt.Type != PktCONNECT {
 		s.errorCount.Add(1)
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote, FC: PacketTypeName(rawPkt.Type), Summary: "协议错误: 首包必须为 CONNECT", RawHex: FormatHex(rawPkt.RawFrame), IsError: true})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote, FC: PacketTypeName(rawPkt.Type), Summary: "协议错误: 首包必须为 CONNECT", RawHex: FormatHex(rawPkt.RawFrame), Fields: DescribePacketFields(rawPkt.RawFrame, rawPkt.Type, nil, "首包必须为 CONNECT"), IsError: true})
 		return
 	}
 	cp, err := ParseConnect(rawPkt.Body)
 	if err != nil {
 		s.errorCount.Add(1)
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote, FC: "CONNECT", Summary: fmt.Sprintf("畸形 CONNECT: %v", err), RawHex: FormatHex(rawPkt.RawFrame), IsError: true})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote, FC: "CONNECT", Summary: fmt.Sprintf("畸形 CONNECT: %v", err), RawHex: FormatHex(rawPkt.RawFrame), Fields: DescribePacketFields(rawPkt.RawFrame, PktCONNECT, nil, err.Error()), IsError: true})
 		return
 	}
 
@@ -550,7 +551,7 @@ func (s *Server) handleConn(conn net.Conn, maxPkt int) {
 			code = RCNotAuthorized
 		}
 		s.errorCount.Add(1)
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote, FC: "CONNECT", Summary: fmt.Sprintf("认证失败 (ClientID=%s, User=%s)", cid, cp.Username), RawHex: FormatHex(rawPkt.RawFrame), IsError: true})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote, FC: "CONNECT", Summary: fmt.Sprintf("认证失败 (ClientID=%s, User=%s)", cid, cp.Username), RawHex: FormatHex(rawPkt.RawFrame), Fields: DescribePacketFields(rawPkt.RawFrame, PktCONNECT, nil, fmt.Sprintf("认证失败 ClientID=%s User=%s", cid, cp.Username)), IsError: true})
 		_ = bc.sendRaw(EncodeConnAck(v5, false, code, Properties{ReasonString: "Not authorized"}), PktCONNACK, nil, "认证失败并断开", true)
 		return
 	}
@@ -585,6 +586,7 @@ func (s *Server) handleConn(conn net.Conn, maxPkt int) {
 		FC:        "CONNECT",
 		Summary:   fmt.Sprintf("CONNECT ClientID=%s (%s, Clean=%v, KA=%ds, Will=%v)", cid, map[bool]string{true: "v5.0", false: "v3.1.1"}[v5], cp.CleanSession, cp.KeepAlive, cp.WillFlag),
 		RawHex:    FormatHex(rawPkt.RawFrame),
+		Fields:    DescribePacketFields(rawPkt.RawFrame, PktCONNECT, nil, fmt.Sprintf("ClientID=%s Ver=%s Clean=%v KA=%ds Will=%v", cid, map[bool]string{true: "v5.0", false: "v3.1.1"}[v5], cp.CleanSession, cp.KeepAlive, cp.WillFlag)),
 	})
 
 	// Takeover existing client with same ClientID (old connection MUST NOT send Will).
@@ -730,7 +732,7 @@ func (s *Server) handlePacket(bc *brokerConn, pkt RawPacket) bool {
 		return false
 
 	case PktPINGREQ:
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, FC: "PINGREQ", Summary: fmt.Sprintf("心跳请求 (%s)", bc.clientID), RawHex: FormatHex(pkt.RawFrame)})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, FC: "PINGREQ", Summary: fmt.Sprintf("心跳请求 (%s)", bc.clientID), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktPINGREQ, nil, "ClientID="+bc.clientID)})
 		return bc.sendRaw(EncodePingResp(), PktPINGRESP, nil, "心跳应答", false) == nil
 
 	case PktDISCONNECT:
@@ -744,7 +746,7 @@ func (s *Server) handlePacket(bc *brokerConn, pkt RawPacket) bool {
 		} else {
 			bc.normalDisc = true
 		}
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, FC: "DISCONNECT", Summary: fmt.Sprintf("DISCONNECT (%s): %s", bc.clientID, ReasonCodeName(rc, bc.v5)), RawHex: FormatHex(pkt.RawFrame)})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, FC: "DISCONNECT", Summary: fmt.Sprintf("DISCONNECT (%s): %s", bc.clientID, ReasonCodeName(rc, bc.v5)), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktDISCONNECT, nil, ReasonCodeName(rc, bc.v5))})
 		return false
 
 	case PktPUBLISH:
@@ -763,7 +765,7 @@ func (s *Server) handlePacket(bc *brokerConn, pkt RawPacket) bool {
 		if err != nil {
 			return false
 		}
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, TxID: &id, FC: "PUBACK", Summary: fmt.Sprintf("PUBACK pktID=%d", id), RawHex: FormatHex(pkt.RawFrame)})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, TxID: &id, FC: "PUBACK", Summary: fmt.Sprintf("PUBACK pktID=%d", id), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktPUBACK, &id, "PUBACK")})
 		s.mu.Lock()
 		delete(bc.inflight, id)
 		s.mu.Unlock()
@@ -774,7 +776,7 @@ func (s *Server) handlePacket(bc *brokerConn, pkt RawPacket) bool {
 		if err != nil {
 			return false
 		}
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, TxID: &id, FC: "PUBREC", Summary: fmt.Sprintf("PUBREC pktID=%d", id), RawHex: FormatHex(pkt.RawFrame)})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, TxID: &id, FC: "PUBREC", Summary: fmt.Sprintf("PUBREC pktID=%d", id), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktPUBREC, &id, "PUBREC")})
 		s.mu.Lock()
 		if inf, ok := bc.inflight[id]; ok {
 			inf.state = "pubcomp"
@@ -787,7 +789,7 @@ func (s *Server) handlePacket(bc *brokerConn, pkt RawPacket) bool {
 		if err != nil {
 			return false
 		}
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, TxID: &id, FC: "PUBREL", Summary: fmt.Sprintf("PUBREL pktID=%d", id), RawHex: FormatHex(pkt.RawFrame)})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, TxID: &id, FC: "PUBREL", Summary: fmt.Sprintf("PUBREL pktID=%d", id), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktPUBREL, &id, "PUBREL")})
 		s.mu.Lock()
 		pending := false
 		if bc.session != nil && bc.session.pendingInQoS2[id] {
@@ -806,7 +808,7 @@ func (s *Server) handlePacket(bc *brokerConn, pkt RawPacket) bool {
 		if err != nil {
 			return false
 		}
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, TxID: &id, FC: "PUBCOMP", Summary: fmt.Sprintf("PUBCOMP pktID=%d", id), RawHex: FormatHex(pkt.RawFrame)})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, TxID: &id, FC: "PUBCOMP", Summary: fmt.Sprintf("PUBCOMP pktID=%d", id), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktPUBCOMP, &id, "PUBCOMP")})
 		s.mu.Lock()
 		delete(bc.inflight, id)
 		s.mu.Unlock()
@@ -829,7 +831,7 @@ func (s *Server) handlePacket(bc *brokerConn, pkt RawPacket) bool {
 			s.errorCount.Add(1)
 			return false
 		}
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, TxID: &id, FC: "UNSUBSCRIBE", Summary: strings.Join(filters, ", "), RawHex: FormatHex(pkt.RawFrame)})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, TxID: &id, FC: "UNSUBSCRIBE", Summary: strings.Join(filters, ", "), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktUNSUBSCRIBE, &id, strings.Join(filters, ", "))})
 		codes := make([]byte, len(filters))
 		s.mu.Lock()
 		for i, f := range filters {
@@ -911,6 +913,7 @@ func (s *Server) handlePublish(bc *brokerConn, pub PublishPacket, raw []byte) bo
 		FC:        "PUBLISH",
 		Summary:   fmt.Sprintf("topic=%s qos=%d retain=%v len=%d", pub.Topic, pub.QoS, pub.Retain, len(pub.Payload)),
 		RawHex:    FormatHex(raw),
+		Fields:    DescribePacketFields(raw, PktPUBLISH, idPtr, fmt.Sprintf("topic=%s qos=%d retain=%v len=%d", pub.Topic, pub.QoS, pub.Retain, len(pub.Payload))),
 	})
 
 	s.publishedIn.Add(1)
@@ -1010,7 +1013,7 @@ func (s *Server) handleSubscribe(bc *brokerConn, sub SubscribePacket, raw []byte
 	s.mu.Unlock()
 
 	id := sub.PacketID
-	s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, TxID: &id, FC: "SUBSCRIBE", Summary: strings.Join(filters, ", "), RawHex: FormatHex(raw)})
+	s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, TxID: &id, FC: "SUBSCRIBE", Summary: strings.Join(filters, ", "), RawHex: FormatHex(raw), Fields: DescribePacketFields(raw, PktSUBSCRIBE, &id, strings.Join(filters, ", "))})
 	if err := bc.sendRaw(EncodeSubAck(bc.v5, id, codes), PktSUBACK, &id, fmt.Sprintf("SUBACK (%d 项)", len(codes)), false); err != nil {
 		return false
 	}

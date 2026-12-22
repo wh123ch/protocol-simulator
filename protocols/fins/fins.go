@@ -382,7 +382,7 @@ func (s *Server) handleFINS(peer string, raw []byte) []byte {
 	mrc, src := raw[10], raw[11]
 	gct := raw[2]
 	hdr := []byte{0xC0, 0x00, gct, raw[6], raw[7], raw[8], raw[3], raw[4], raw[5], raw[9], mrc, src}
-	s.log(core.DirRX, peer, fmt.Sprintf("%02X%02X", mrc, src), strings.ToUpper(hex.EncodeToString(raw)))
+	s.logRaw(core.DirRX, peer, fmt.Sprintf("%02X%02X", mrc, src), fmt.Sprintf("FINS %02X%02X (%d B)", mrc, src, len(raw)), raw)
 
 	// Relay / routing table check: non-local DNA requires route entry and GCT > 0
 	if raw[3] != 0 {

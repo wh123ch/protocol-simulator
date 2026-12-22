@@ -378,11 +378,11 @@ func (s *Server) servePD(conn *net.UDPConn) {
 		p, err := decodePD(raw)
 		if err != nil {
 			s.fcsErrors.Add(1)
-			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "PD-ERR", Summary: err.Error(), RawHex: formatHex(raw), IsError: true})
+			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "PD-ERR", Summary: err.Error(), RawHex: formatHex(raw), Fields: DescribePDFields(raw), IsError: true})
 			continue
 		}
 		s.pdPackets.Add(1)
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: p.MsgType, Summary: fmt.Sprintf("PD %s ComID=%d seq=%d len=%d", p.MsgType, p.ComID, p.SeqCounter, len(p.Dataset)), RawHex: formatHex(raw)})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: p.MsgType, Summary: fmt.Sprintf("PD %s ComID=%d seq=%d len=%d", p.MsgType, p.ComID, p.SeqCounter, len(p.Dataset)), RawHex: formatHex(raw), Fields: DescribePDFields(raw)})
 
 		// Optional strict topology check (IEC 61375-2-3).
 		s.mu.RLock()
@@ -412,7 +412,7 @@ func (s *Server) servePD(conn *net.UDPConn) {
 				if !vok {
 					s.sdtErrors.Add(1)
 					s.mu.Unlock()
-					s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "SDT-ERR", Summary: fmt.Sprintf("PD ComID=%d SDTv2 SC-32 校验失败", p.ComID), IsError: true})
+					s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "SDT-ERR", Summary: fmt.Sprintf("PD ComID=%d SDTv2 SC-32 校验失败", p.ComID), RawHex: formatHex(raw), Fields: DescribePDFields(raw), IsError: true})
 					continue
 				}
 				s.sscMap[p.ComID] = ssc
@@ -455,7 +455,7 @@ func (s *Server) servePD(conn *net.UDPConn) {
 				Dataset:      ds,
 			})
 			_, _ = conn.WriteToUDP(resp, remote)
-			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: mt, Summary: fmt.Sprintf("PD %s ComID=%d len=%d", mt, targetID, len(ds)), RawHex: formatHex(resp), IsError: mt == MsgPe})
+			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: mt, Summary: fmt.Sprintf("PD %s ComID=%d len=%d", mt, targetID, len(ds)), RawHex: formatHex(resp), Fields: DescribePDFields(resp), IsError: mt == MsgPe})
 		}
 	}
 }
@@ -477,7 +477,7 @@ func (s *Server) serveMDUDP(conn *net.UDPConn) {
 		s.handleMD("UDP", remote.String(), m, func(resp MDPacket) {
 			out := encodeMD(resp)
 			_, _ = conn.WriteToUDP(out, remote)
-			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + remote.String(), FC: resp.MsgType, Summary: fmt.Sprintf("MD %s ComID=%d status=%d", resp.MsgType, resp.ComID, resp.ReplyStatus), RawHex: formatHex(out), IsError: resp.MsgType == MsgMe})
+			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + remote.String(), FC: resp.MsgType, Summary: fmt.Sprintf("MD %s ComID=%d status=%d", resp.MsgType, resp.ComID, resp.ReplyStatus), RawHex: formatHex(out), Fields: DescribeMDFields(resp), IsError: resp.MsgType == MsgMe})
 		})
 	}
 }
@@ -515,7 +515,7 @@ func (s *Server) serveMDTCP(ln net.Listener) {
 				s.handleMD("TCP", conn.RemoteAddr().String(), m, func(resp MDPacket) {
 					out := encodeMD(resp)
 					_, _ = conn.Write(out)
-					s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "tcp:" + conn.RemoteAddr().String(), FC: resp.MsgType, Summary: fmt.Sprintf("MD %s ComID=%d status=%d", resp.MsgType, resp.ComID, resp.ReplyStatus), RawHex: formatHex(out), IsError: resp.MsgType == MsgMe})
+					s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "tcp:" + conn.RemoteAddr().String(), FC: resp.MsgType, Summary: fmt.Sprintf("MD %s ComID=%d status=%d", resp.MsgType, resp.ComID, resp.ReplyStatus), RawHex: formatHex(out), Fields: DescribeMDFields(resp), IsError: resp.MsgType == MsgMe})
 				})
 			}
 		}(c)
@@ -525,7 +525,7 @@ func (s *Server) serveMDTCP(ln net.Listener) {
 func (s *Server) handleMD(transport, remote string, m MDPacket, send func(MDPacket)) {
 	s.mdPackets.Add(1)
 	sidHex := strings.ToUpper(hex.EncodeToString(m.SessionID[:4]))
-	s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: strings.ToLower(transport) + ":" + remote, FC: m.MsgType, Summary: fmt.Sprintf("MD %s ComID=%d sid=%s len=%d", m.MsgType, m.ComID, sidHex, len(m.Dataset))})
+	s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: strings.ToLower(transport) + ":" + remote, FC: m.MsgType, Summary: fmt.Sprintf("MD %s ComID=%d sid=%s len=%d", m.MsgType, m.ComID, sidHex, len(m.Dataset)), RawHex: formatHex(encodeMD(m)), Fields: DescribeMDFields(m)})
 
 	if m.MsgType == MsgMc {
 		s.confirms.Add(1)

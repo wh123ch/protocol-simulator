@@ -240,7 +240,7 @@ func (s *Server) logSys(fc, sum string) {
 func (s *Server) writePkt(conn net.Conn, raw []byte, fc, sum string, isErr bool) {
 	_, _ = conn.Write(raw)
 	if s.host != nil {
-		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: fc, Summary: sum, RawHex: formatHex(raw), IsError: isErr})
+		s.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: fc, Summary: sum, RawHex: formatHex(raw), Fields: DescribeTNSFields(raw), IsError: isErr})
 	}
 }
 
@@ -267,7 +267,7 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 		if err != nil {
 			return
 		}
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: conn.RemoteAddr().String(), FC: tnsTypeName(pkt.Type), Summary: fmt.Sprintf("TNS %s (%d B)", tnsTypeName(pkt.Type), len(raw)), RawHex: formatHex(raw)})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: conn.RemoteAddr().String(), FC: tnsTypeName(pkt.Type), Summary: fmt.Sprintf("TNS %s (%d B)", tnsTypeName(pkt.Type), len(raw)), RawHex: formatHex(raw), Fields: DescribeTNSFields(raw)})
 
 		switch pkt.Type {
 		case TNSTypeConnect:

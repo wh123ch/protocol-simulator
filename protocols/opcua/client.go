@@ -466,7 +466,7 @@ func (c *Client) connectAll() error {
 		_ = conn.Close()
 		return err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: addr, FC: "HEL", Summary: "UACP HEL " + cfg.endpointURL(), RawHex: FormatHex(hel)})
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: addr, FC: "HEL", Summary: "UACP HEL " + cfg.endpointURL(), RawHex: FormatHex(hel), Fields: DescribeUACPFields(hel, "Hello")})
 	af, err := ReadUACPFrame(conn, 16*1024*1024)
 	if err != nil {
 		_ = conn.Close()
@@ -477,7 +477,7 @@ func (c *Client) connectAll() error {
 		_ = conn.Close()
 		return fmt.Errorf("UACP ERR: %s (%s)", StatusCodeName(code), reason)
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: addr, FC: "ACK", Summary: "UACP ACK", RawHex: FormatHex(af.Raw)})
+	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: addr, FC: "ACK", Summary: "UACP ACK", RawHex: FormatHex(af.Raw), Fields: DescribeUACPFields(af.Raw, "Acknowledge")})
 
 	// Step 2: OpenSecureChannel (OPN)
 	var clientNonce []byte
@@ -502,7 +502,7 @@ func (c *Client) connectAll() error {
 		_ = conn.Close()
 		return err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: addr, FC: "OPN", Summary: fmt.Sprintf("OpenSecureChannel %s/%s", cfg.SecurityPolicy, cfg.SecurityMode), RawHex: FormatHex(opnChunk)})
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: addr, FC: "OPN", Summary: fmt.Sprintf("OpenSecureChannel %s/%s", cfg.SecurityPolicy, cfg.SecurityMode), RawHex: FormatHex(opnChunk), Fields: DescribeUACPFields(opnChunk, "OpenSecureChannel")})
 
 	rf, err := ReadUACPFrame(conn, 16*1024*1024)
 	if err != nil {
@@ -717,7 +717,7 @@ func (c *Client) readLoop(conn net.Conn, peer string, mode uint32, serverKeys *C
 		d := NewDecoder(body)
 		tid := d.NodeID()
 		if tid.Num != IDPublishRes {
-			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: ServiceName(tid.Num), Summary: fmt.Sprintf("%s 响应 (reqId=%d, %d B)", ServiceName(tid.Num), sym.ReqID, len(body)), RawHex: FormatHex(body), IsError: tid.Num == IDServiceFault})
+			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: ServiceName(tid.Num), Summary: fmt.Sprintf("%s 响应 (reqId=%d, %d B)", ServiceName(tid.Num), sym.ReqID, len(body)), RawHex: FormatHex(body), Fields: DescribeServiceBodyFields(body, tid.Num, sym.ReqID), IsError: tid.Num == IDServiceFault})
 		}
 		c.pendMu.Lock()
 		ch := c.pending[sym.ReqID]
@@ -846,7 +846,7 @@ func (c *Client) callService(reqTypeID uint32, body []byte) ([]byte, error) {
 	}
 	c.requests.Add(1)
 	if reqTypeID != IDPublishReq {
-		c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: ServiceName(reqTypeID), Summary: fmt.Sprintf("%s 请求 (reqId=%d, %d B)", ServiceName(reqTypeID), reqID, len(body)), RawHex: FormatHex(chunk)})
+		c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: ServiceName(reqTypeID), Summary: fmt.Sprintf("%s 请求 (reqId=%d, %d B)", ServiceName(reqTypeID), reqID, len(body)), RawHex: FormatHex(chunk), Fields: DescribeUACPFields(chunk, ServiceName(reqTypeID))})
 	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()

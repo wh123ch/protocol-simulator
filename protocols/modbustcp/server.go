@@ -488,6 +488,7 @@ func (s *Server) serveConn(cc *clientConn, stopCh chan struct{}) {
 					TxID:      &tx,
 					Summary:   "非 Modbus 协议 (ProtocolID≠0)，按规范丢弃且不应答",
 					RawHex:    FormatHex(raw),
+					Fields:    DescribeMBAPFields(raw),
 					IsError:   true,
 				})
 				continue
@@ -499,6 +500,7 @@ func (s *Server) serveConn(cc *clientConn, stopCh chan struct{}) {
 					Peer:      cc.remoteAddr,
 					Summary:   err.Error() + "，关闭连接",
 					RawHex:    FormatHex(raw),
+					Fields:    DescribeMBAPFields(raw),
 					IsError:   true,
 				})
 				return

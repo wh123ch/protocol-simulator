@@ -478,6 +478,7 @@ func (c *Client) deliverOrDiscard(adu ADU, raw []byte, readErr error, remote str
 			FC:        fc,
 			Summary:   "无匹配的待决事务(TID)，按规范丢弃",
 			RawHex:    FormatHex(raw),
+			Fields:    DescribeMBAPFields(raw),
 			IsError:   true,
 		})
 		return
@@ -492,6 +493,7 @@ func (c *Client) deliverOrDiscard(adu ADU, raw []byte, readErr error, remote str
 			FC:        fc,
 			Summary:   readErr.Error(),
 			RawHex:    FormatHex(raw),
+			Fields:    DescribeMBAPFields(raw),
 			IsError:   true,
 		})
 		ch <- pendingReply{adu: adu, raw: raw, err: readErr}

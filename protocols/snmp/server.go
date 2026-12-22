@@ -328,7 +328,7 @@ func (s *Server) processPacket(peer string, raw []byte) []byte {
 	msg, usmErrOID, err := decodeMessage(raw, s.lookupUser)
 	if err != nil {
 		s.authErrors.Add(1)
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "ERR", Summary: fmt.Sprintf("SNMP 解码/鉴权失败: %v", err), RawHex: formatHex(raw), IsError: true})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "ERR", Summary: fmt.Sprintf("SNMP 解码/鉴权失败: %v", err), RawHex: formatHex(raw), Fields: DescribeRawFields(raw, err), IsError: true})
 		if usmErrOID != "" {
 			return s.buildUSMReport(msg, usmErrOID)
 		}
@@ -338,6 +338,7 @@ func (s *Server) processPacket(peer string, raw []byte) []byte {
 		Direction: core.DirRX, Peer: peer, FC: pduName(msg.PDU.Type),
 		Summary: fmt.Sprintf("v%s %s reqId=%d vbs=%d", versionLabel(msg.Version), pduName(msg.PDU.Type), msg.PDU.RequestID, len(msg.PDU.VarBinds)),
 		RawHex:  formatHex(raw),
+		Fields:  DescribeMessageFields(msg, raw),
 	})
 	resp, user := s.handleMessage(msg)
 	if resp == nil {
@@ -351,7 +352,9 @@ func (s *Server) processPacket(peer string, raw []byte) []byte {
 	s.host.Log(core.FrameLog{
 		Direction: core.DirTX, Peer: peer, FC: pduName(resp.PDU.Type),
 		Summary: fmt.Sprintf("v%s %s reqId=%d err=%s vbs=%d", versionLabel(resp.Version), pduName(resp.PDU.Type), resp.PDU.RequestID, errorStatusName(resp.PDU.ErrorStatus), len(resp.PDU.VarBinds)),
-		RawHex:  formatHex(out), IsError: resp.PDU.ErrorStatus != ErrNoError || resp.PDU.Type == PduReport,
+		RawHex:  formatHex(out),
+		Fields:  DescribeMessageFields(*resp, out),
+		IsError: resp.PDU.ErrorStatus != ErrNoError || resp.PDU.Type == PduReport,
 	})
 	return out
 }
@@ -705,7 +708,17 @@ func (s *Server) SendTrapV1(target, enterprise string, genericTrap, specificTrap
 	_, err = conn.Write(raw)
 	if err == nil {
 		s.trapsSent.Add(1)
-		s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: target, FC: "TrapV1", Summary: fmt.Sprintf("v1 Trap enterprise=%s generic=%d specific=%d", enterprise, genericTrap, specificTrap), RawHex: formatHex(raw)})
+		s.host.Log(core.FrameLog{
+			Direction: core.DirTX, Peer: target, FC: "TrapV1",
+			Summary: fmt.Sprintf("v1 Trap enterprise=%s generic=%d specific=%d", enterprise, genericTrap, specificTrap),
+			RawHex:  formatHex(raw),
+			Fields: []core.FieldDetail{
+				{Name: "Version", Raw: "0", Value: "SNMPv1 Trap"},
+				{Name: "Enterprise", Raw: enterprise, Value: "Enterprise OID"},
+				{Name: "GenericTrap", Raw: fmt.Sprintf("%d", genericTrap), Value: "通用 Trap 码"},
+				{Name: "SpecificTrap", Raw: fmt.Sprintf("%d", specificTrap), Value: "私有 Trap 码"},
+			},
+		})
 	}
 	return err
 }
@@ -790,7 +803,17 @@ func (s *Server) SendTrapOrInformV3(target, trapOID, oid, value string, inform b
 		return false, err
 	}
 	s.trapsSent.Add(1)
-	s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: target, FC: pduName(pduType), Summary: fmt.Sprintf("发送 %s trapOID=%s v3=%s", pduName(pduType), trapOID, v3User), RawHex: formatHex(raw)})
+	s.host.Log(core.FrameLog{
+		Direction: core.DirTX, Peer: target, FC: pduName(pduType),
+		Summary: fmt.Sprintf("发送 %s trapOID=%s v3=%s", pduName(pduType), trapOID, v3User),
+		RawHex:  formatHex(raw),
+		Fields: []core.FieldDetail{
+			{Name: "PDUType", Raw: fmt.Sprintf("0x%02X", pduType), Value: pduName(pduType)},
+			{Name: "TrapOID", Raw: trapOID, Value: "snmpTrapOID.0"},
+			{Name: "Object", Raw: oid, Value: value},
+			{Name: "USM.User", Raw: v3User, Value: fmt.Sprintf("总长 %d 字节", len(raw))},
+		},
+	})
 	if !inform {
 		return false, nil
 	}
