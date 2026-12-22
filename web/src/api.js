@@ -66,6 +66,12 @@ export async function clearLogs() {
   return be.ClearLogs()
 }
 
+export async function listSerialPorts() {
+  const be = getBackend()
+  if (!be?.ListSerialPorts) return []
+  return (await be.ListSerialPorts()) || []
+}
+
 export async function saveTextFile(defaultName, content) {
   const be = getBackend()
   if (!be) return ''

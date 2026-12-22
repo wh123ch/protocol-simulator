@@ -16,6 +16,8 @@ import {
 } from './api'
 import ModbusServer from './components/ModbusServer.vue'
 import ModbusClient from './components/ModbusClient.vue'
+import ModbusRtuServer from './components/ModbusRtuServer.vue'
+import ModbusRtuClient from './components/ModbusRtuClient.vue'
 import MmsServer from './components/MmsServer.vue'
 import MmsClient from './components/MmsClient.vue'
 import Iec104Server from './components/Iec104Server.vue'
@@ -277,6 +279,16 @@ onBeforeUnmount(() => {
         />
         <ModbusClient
           v-else-if="state.selected === 'modbus-tcp' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <ModbusRtuServer
+          v-else-if="state.selected === 'modbus-rtu' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <ModbusRtuClient
+          v-else-if="state.selected === 'modbus-rtu' && !isServer"
           ref="panelRef"
           :running="state.running"
         />

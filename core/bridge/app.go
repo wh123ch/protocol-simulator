@@ -51,6 +51,11 @@ func (a *App) ListProtocols() []core.Info {
 	return a.engine.ListProtocols()
 }
 
+// ListSerialPorts enumerates serial ports currently exposed by the operating system.
+func (a *App) ListSerialPorts() ([]core.SerialPortInfo, error) {
+	return core.ListSerialPorts()
+}
+
 // GetState returns the engine state snapshot.
 func (a *App) GetState() core.State {
 	return a.engine.GetState()

@@ -18,6 +18,7 @@ import (
 	_ "protosim/protocols/knxnetip"
 	_ "protosim/protocols/mc"
 	_ "protosim/protocols/mms"
+	_ "protosim/protocols/modbusrtu"
 	_ "protosim/protocols/modbustcp"
 	_ "protosim/protocols/mqtt"
 	_ "protosim/protocols/mtconnect"
@@ -36,7 +37,7 @@ import (
 
 func init() {
 	core.SetOrder(
-		"modbus-tcp", "mms", "iec104", "ftp", "dnp3", "telnet", "s7", "mqtt", "http", "opcua",
+		"modbus-tcp", "modbus-rtu", "mms", "iec104", "ftp", "dnp3", "telnet", "s7", "mqtt", "http", "opcua",
 		"enip", "coap", "profinet-io", "snmp", "sip", "trdp", "oracle",
 		"bacnet-ip", "knxnet-ip", "dlms-cosem", "hart-ip", "secs-gem", "sparkplug-b",
 		"mtconnect", "hj212", "ocpp", "amqp", "fins", "mc",
