@@ -6,18 +6,24 @@ import { invoke, onEvent, formatError } from '../api'
 
 defineProps({ running: Boolean })
 const tab = ref('ua')
-const config = reactive({ host: '127.0.0.1', port: 5060, transport: 'udp', domain: 'protosim.local', userName: '1001', password: 'sip1001', requestTimeoutMs: 5000, autoReconnect: true })
+const config = reactive({ host: '127.0.0.1', port: 5060, transport: 'udp', domain: 'protosim.local', userName: '1001', password: 'sip1001', requestTimeoutMs: 5000, autoReconnect: true, reconnectIntervalMs: 3000 })
 const status = reactive({ state: 'stopped', remoteAddr: '', transport: 'UDP', registered: false, callState: 'idle', callId: '', lastError: '' })
 const target = ref('sip:1002@protosim.local')
 const msgBody = ref('Hello from ProtoSim SIP!')
 const resp = ref(null)
 const polls = ref([])
 
+const statusClass = computed(() => ({ running: status.state === 'connected', reconnecting: status.state === 'reconnecting', disconnected: status.state === 'disconnected' }))
 const statusLabel = computed(() => {
+  if (status.state === 'reconnecting') return '断开重连中...'
+  if (status.state === 'disconnected') return '连接已断开'
   if (status.state !== 'connected') return '未连接'
   return `${status.registered ? '已注册' : '未注册'} / ${status.callState}`
 })
-function buildConfigPayload() { return { ...config, port: Number(config.port) } }
+function buildConfigPayload() { return { ...config, port: Number(config.port), reconnectIntervalMs: Number(config.reconnectIntervalMs) || 3000 } }
+async function onReconnect() {
+  try { await invoke('reconnect') } catch (e) { ElMessage.error(formatError(e)) }
+}
 defineExpose({ buildConfigPayload })
 
 async function loadSnapshot() {
@@ -53,9 +59,13 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         <el-select v-model="config.transport" :disabled="running" size="small" style="width: 75px"><el-option value="udp" label="UDP" /><el-option value="tcp" label="TCP" /><el-option value="tls" label="TLS" /></el-select>
         <el-input v-model="config.userName" :disabled="running" size="small" style="width: 80px" placeholder="分机" />
         <el-input v-model="config.password" :disabled="running" size="small" style="width: 90px" placeholder="密码" type="password" show-password />
+        <el-checkbox v-if="config.transport !== 'udp'" v-model="config.autoReconnect" :disabled="running" size="small">自动重连</el-checkbox>
+        <el-input-number v-if="config.transport !== 'udp' && config.autoReconnect" v-model="config.reconnectIntervalMs" :disabled="running" :min="500" :max="60000" :step="500" size="small" style="width: 96px" controls-position="right" title="重连间隔(ms)" />
+        <el-button v-if="running && config.transport !== 'udp' && status.state !== 'connected'" size="small" @click="onReconnect">重连</el-button>
       </div>
-      <span class="status-pill" :class="{ running: status.state === 'connected' }"><span class="dot"></span>{{ statusLabel }}</span>
+      <span class="status-pill" :class="statusClass"><span class="dot"></span>{{ statusLabel }}</span>
     </div>
+    <div v-if="status.lastError && running && config.transport !== 'udp'" style="padding: 0 12px 4px; color: var(--err); font-size: 12px">{{ status.lastError }}</div>
     <el-tabs v-model="tab" class="pane-tabs" style="flex: 1; min-height: 0">
       <el-tab-pane label="信令控制与呼叫" name="ua">
         <div class="section-card">

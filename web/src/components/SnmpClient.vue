@@ -9,7 +9,7 @@ const tab = ref('op')
 const config = reactive({
   host: '127.0.0.1', port: 161, trapPort: 162, transport: 'udp', version: 'v2c', community: 'public',
   userName: 'simuser', authProto: 'SHA256', authPass: 'AuthPass1234', privProto: 'AES128', privPass: 'PrivPass1234',
-  requestTimeoutMs: 4000, autoReconnect: true,
+  requestTimeoutMs: 4000, autoReconnect: true, reconnectIntervalMs: 3000,
 })
 const status = reactive({ state: 'stopped', remoteAddr: '', trapAddr: '', engineId: '', lastError: '', requests: 0, traps: 0 })
 const req = reactive({ op: 'get', oid: '1.3.6.1.2.1.1.1.0', type: 'STRING', value: 'Updated-By-Sim', maxRep: 6 })
@@ -50,8 +50,17 @@ const securityLevel = computed(() => {
   return 'authPriv'
 })
 
-const statusLabel = computed(() => status.state === 'connected' ? '已就绪' : '未连接')
-function buildConfigPayload() { return { ...config, port: Number(config.port), trapPort: Number(config.trapPort) } }
+const statusClass = computed(() => ({ running: status.state === 'connected', reconnecting: status.state === 'reconnecting', disconnected: status.state === 'disconnected' }))
+const statusLabel = computed(() => {
+  if (status.state === 'connected') return '已就绪'
+  if (status.state === 'reconnecting') return '断开重连中...'
+  if (status.state === 'disconnected') return '连接已断开'
+  return '未连接'
+})
+function buildConfigPayload() { return { ...config, port: Number(config.port), trapPort: Number(config.trapPort), reconnectIntervalMs: Number(config.reconnectIntervalMs) || 3000 } }
+async function onReconnect() {
+  try { await invoke('reconnect') } catch (e) { ElMessage.error(formatError(e)) }
+}
 defineExpose({ buildConfigPayload })
 
 async function loadSnapshot() {
@@ -90,7 +99,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         <div class="toolbar-group">
           <el-tag v-if="config.version==='v3'" size="small" type="info" class="mono">安全级别: {{ securityLevel }}</el-tag>
           <span v-if="config.version==='v3' && status.engineId" class="muted mono" style="font-size: 12px">EngineID: {{ status.engineId }}</span>
-          <span class="status-pill" :class="{ running: status.state === 'connected' }"><span class="dot"></span>{{ statusLabel }}</span>
+          <span class="status-pill" :class="statusClass"><span class="dot"></span>{{ statusLabel }}</span>
         </div>
       </div>
 
@@ -107,6 +116,15 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
               <el-option value="udp" label="UDP" />
               <el-option value="tcp" label="TCP (3430)" />
             </el-select>
+          </el-form-item>
+          <el-form-item v-if="config.transport === 'tcp'" label="自动重连" style="flex: 0 0 70px">
+            <el-checkbox v-model="config.autoReconnect" :disabled="running" />
+          </el-form-item>
+          <el-form-item v-if="config.transport === 'tcp' && config.autoReconnect" label="重连间隔(ms)" style="flex: 0 0 105px">
+            <el-input-number v-model="config.reconnectIntervalMs" :disabled="running" :min="500" :max="60000" :step="500" controls-position="right" style="width: 100%" />
+          </el-form-item>
+          <el-form-item v-if="running && config.transport === 'tcp' && status.state !== 'connected'" label=" " style="flex: 0 0 60px">
+            <el-button size="small" @click="onReconnect">重连</el-button>
           </el-form-item>
           <el-form-item label="Trap 接收端口" style="flex: 0 0 100px">
             <el-input-number v-model="config.trapPort" :disabled="running" :min="-1" :max="65535" controls-position="right" style="width: 100%" />
@@ -145,6 +163,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
           </el-form-item>
         </div>
       </el-form>
+      <div v-if="status.lastError && running && config.transport === 'tcp'" style="margin-top: 4px; color: var(--err); font-size: 12px">{{ status.lastError }}</div>
     </div>
 
     <el-tabs v-model="tab" class="pane-tabs" style="flex: 1; min-height: 0">

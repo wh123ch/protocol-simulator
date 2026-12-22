@@ -6,15 +6,24 @@ import { invoke, onEvent, formatError } from '../api'
 
 defineProps({ running: Boolean })
 const tab = ref('req')
-const config = reactive({ host: '127.0.0.1', port: 5683, transport: 'udp', requestTimeoutMs: 1500, maxRetransmit: 3, autoReconnect: true })
+const config = reactive({ host: '127.0.0.1', port: 5683, transport: 'udp', requestTimeoutMs: 1500, maxRetransmit: 3, autoReconnect: true, reconnectIntervalMs: 3000 })
 const status = reactive({ state: 'stopped', remoteAddr: '', transport: 'UDP', lastError: '', requests: 0, notifs: 0 })
 const req = reactive({ method: 'GET', path: '/sensors/temp', payload: '{"temp":26.1}', msgType: 'CON', observe: false, cancelObserve: false, blockSize: 64, etagHex: '', ifMatchHex: '', ifNoneMatch: false })
 const resp = ref(null)
 const notifs = ref([])
 const polls = ref([])
 
-const statusLabel = computed(() => status.state === 'connected' ? `已就绪 (${status.transport})` : '未连接')
-function buildConfigPayload() { return { ...config, port: Number(config.port), requestTimeoutMs: Number(config.requestTimeoutMs), maxRetransmit: Number(config.maxRetransmit) } }
+const statusClass = computed(() => ({ running: status.state === 'connected', reconnecting: status.state === 'reconnecting', disconnected: status.state === 'disconnected' }))
+const statusLabel = computed(() => {
+  if (status.state === 'connected') return `已就绪 (${status.transport})`
+  if (status.state === 'reconnecting') return '断开重连中...'
+  if (status.state === 'disconnected') return '连接已断开'
+  return '未连接'
+})
+function buildConfigPayload() { return { ...config, port: Number(config.port), requestTimeoutMs: Number(config.requestTimeoutMs), maxRetransmit: Number(config.maxRetransmit), reconnectIntervalMs: Number(config.reconnectIntervalMs) || 3000 } }
+async function onReconnect() {
+  try { await invoke('reconnect') } catch (e) { ElMessage.error(formatError(e)) }
+}
 defineExpose({ buildConfigPayload })
 
 async function loadSnapshot() {
@@ -51,9 +60,13 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         <el-input v-model="config.host" :disabled="running" size="small" style="width: 120px" />
         <el-input-number v-model="config.port" :disabled="running" :min="1" :max="65535" size="small" style="width: 85px" controls-position="right" />
         <el-select v-model="config.transport" :disabled="running" size="small" style="width: 100px"><el-option value="udp" label="UDP 7252" /><el-option value="tcp" label="TCP 8323" /></el-select>
+        <el-checkbox v-if="config.transport === 'tcp'" v-model="config.autoReconnect" :disabled="running" size="small">自动重连</el-checkbox>
+        <el-input-number v-if="config.transport === 'tcp' && config.autoReconnect" v-model="config.reconnectIntervalMs" :disabled="running" :min="500" :max="60000" :step="500" size="small" style="width: 96px" controls-position="right" title="重连间隔(ms)" />
+        <el-button v-if="running && config.transport === 'tcp' && status.state !== 'connected'" size="small" @click="onReconnect">重连</el-button>
       </div>
-      <span class="status-pill" :class="{ running: status.state === 'connected' }"><span class="dot"></span>{{ statusLabel }}</span>
+      <span class="status-pill" :class="statusClass"><span class="dot"></span>{{ statusLabel }}</span>
     </div>
+    <div v-if="status.lastError && running && config.transport === 'tcp'" style="padding: 0 12px 4px; color: var(--err); font-size: 12px">{{ status.lastError }}</div>
     <el-tabs v-model="tab" class="pane-tabs" style="flex: 1; min-height: 0">
       <el-tab-pane label="CoAP 请求与 Observe" name="req">
         <div class="section-card">

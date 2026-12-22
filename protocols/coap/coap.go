@@ -869,22 +869,24 @@ func applyJSONMergePatch(orig, patch []byte) ([]byte, error) {
 // --- Client ---
 
 type ClientConfig struct {
-	Host             string `json:"host"`
-	Port             int    `json:"port"`
-	Transport        string `json:"transport"` // "udp" | "tcp" (RFC 8323)
-	RequestTimeoutMs int    `json:"requestTimeoutMs"`
-	MaxRetransmit    int    `json:"maxRetransmit"`
-	AutoReconnect    bool   `json:"autoReconnect"`
+	Host                string `json:"host"`
+	Port                int    `json:"port"`
+	Transport           string `json:"transport"` // "udp" | "tcp" (RFC 8323)
+	RequestTimeoutMs    int    `json:"requestTimeoutMs"`
+	MaxRetransmit       int    `json:"maxRetransmit"`
+	AutoReconnect       bool   `json:"autoReconnect"`
+	ReconnectIntervalMs int    `json:"reconnectIntervalMs"`
 }
 
 func DefaultClientConfig() ClientConfig {
 	return ClientConfig{
-		Host:             "127.0.0.1",
-		Port:             DefaultPort,
-		Transport:        "udp",
-		RequestTimeoutMs: 1500,
-		MaxRetransmit:    3,
-		AutoReconnect:    true,
+		Host:                "127.0.0.1",
+		Port:                DefaultPort,
+		Transport:           "udp",
+		RequestTimeoutMs:    1500,
+		MaxRetransmit:       3,
+		AutoReconnect:       true,
+		ReconnectIntervalMs: core.DefaultReconnectIntervalMs,
 	}
 }
 
@@ -938,12 +940,13 @@ type Client struct {
 	nextMsgID  atomic.Uint32
 	nextTok    atomic.Uint32
 
-	notifs  []map[string]any
-	pollsMu sync.RWMutex
-	polls   []PollTask
-	tcpMu   sync.Mutex
-	stopCh  chan struct{}
-	wg      sync.WaitGroup
+	notifs      []map[string]any
+	pollsMu     sync.RWMutex
+	polls       []PollTask
+	tcpMu       sync.Mutex
+	reconnectCh chan bool
+	stopCh      chan struct{}
+	wg          sync.WaitGroup
 
 	reqCount   atomic.Uint64
 	notifCount atomic.Uint64
@@ -990,6 +993,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.MaxRetransmit <= 0 {
 		cfg.MaxRetransmit = 3
 	}
+	cfg.ReconnectIntervalMs = core.NormalizeReconnectIntervalMs(cfg.ReconnectIntervalMs)
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	var uconn *net.UDPConn
 	var tconn net.Conn
@@ -1013,26 +1017,170 @@ func (c *Client) Start(cfg ClientConfig) error {
 		}
 		uconn = uc
 	}
+	stopCh := make(chan struct{})
+	var rch chan bool
+	if tconn != nil {
+		rch = make(chan bool, 1)
+	}
 	c.mu.Lock()
 	c.cfg = cfg
 	c.conn = uconn
 	c.tcpConn = tconn
 	c.remote = addr
 	c.running = true
-	c.state = "connected"
+	c.state = core.ConnStateConnected
 	c.lastError = ""
-	c.stopCh = make(chan struct{})
+	c.stopCh = stopCh
+	c.reconnectCh = rch
 	c.mu.Unlock()
 	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "CONNECT", Summary: fmt.Sprintf("CoAP 客户端已连接到 %s (%s)", addr, strings.ToUpper(cfg.Transport))})
 	c.host.Emit("coap:client_status", c.Status())
-	c.wg.Add(2)
 	if tconn != nil {
-		go c.readTCPLoop(tconn)
+		c.wg.Add(3)
+		go c.readTCPLoop(tconn, stopCh)
+		go c.reconnectTCPLoop(stopCh, rch)
 	} else {
+		c.wg.Add(2)
 		go c.readUDPLoop(uconn)
 	}
 	go c.pollLoop()
 	return nil
+}
+
+func (c *Client) Reconnect() error {
+	c.mu.Lock()
+	if !c.running || c.cfg.Transport != "tcp" || c.stopCh == nil {
+		c.mu.Unlock()
+		return errors.New("当前非运行中的 CoAP/TCP 会话")
+	}
+	tc := c.tcpConn
+	c.tcpConn = nil
+	c.state = core.ConnStateReconnecting
+	rch := c.reconnectCh
+	c.mu.Unlock()
+	if tc != nil {
+		_ = tc.Close()
+	}
+	c.host.Emit("coap:client_status", c.Status())
+	select {
+	case rch <- true:
+	default:
+	}
+	return nil
+}
+
+func (c *Client) markTCPDisconnected(conn net.Conn, err error) {
+	c.mu.Lock()
+	if !c.running || c.tcpConn != conn || c.tcpConn == nil {
+		c.mu.Unlock()
+		return
+	}
+	old := c.tcpConn
+	peer := c.remote
+	c.tcpConn = nil
+	c.lastError = err.Error()
+	autoRec := c.cfg.AutoReconnect
+	if autoRec {
+		c.state = core.ConnStateReconnecting
+	} else {
+		c.state = core.ConnStateDisconnected
+	}
+	rch := c.reconnectCh
+	c.mu.Unlock()
+	_ = old.Close()
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISCONNECT", Summary: fmt.Sprintf("与 CoAP/TCP 服务端 %s 的连接已断开: %v", peer, err), IsError: true})
+	c.host.Emit("coap:client_status", c.Status())
+	if autoRec && rch != nil {
+		select {
+		case rch <- false:
+		default:
+		}
+	}
+}
+
+func (c *Client) reconnectTCPLoop(stopCh chan struct{}, rch chan bool) {
+	defer c.wg.Done()
+	for {
+		var manual bool
+		select {
+		case <-stopCh:
+			return
+		case manual = <-rch:
+		}
+		first := true
+		for {
+			c.mu.RLock()
+			running, connected, cfg := c.running, c.tcpConn != nil, c.cfg
+			c.mu.RUnlock()
+			if !running || connected {
+				break
+			}
+			if !(manual && first) {
+				interval := time.Duration(core.NormalizeReconnectIntervalMs(cfg.ReconnectIntervalMs)) * time.Millisecond
+				timer := time.NewTimer(interval)
+				select {
+				case <-stopCh:
+					timer.Stop()
+					return
+				case manual = <-rch:
+					timer.Stop()
+				case <-timer.C:
+				}
+			}
+			first = false
+			c.mu.RLock()
+			running, connected, cfg = c.running, c.tcpConn != nil, c.cfg
+			c.mu.RUnlock()
+			if !running || connected {
+				break
+			}
+			if !cfg.AutoReconnect && !manual {
+				c.mu.Lock()
+				c.state = core.ConnStateDisconnected
+				c.mu.Unlock()
+				c.host.Emit("coap:client_status", c.Status())
+				break
+			}
+			manual = false
+			addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+			tc, err := net.DialTimeout("tcp", addr, time.Duration(cfg.RequestTimeoutMs)*time.Millisecond)
+			if err != nil {
+				c.mu.Lock()
+				if !c.running {
+					c.mu.Unlock()
+					return
+				}
+				c.lastError = err.Error()
+				if cfg.AutoReconnect {
+					c.state = core.ConnStateReconnecting
+				} else {
+					c.state = core.ConnStateDisconnected
+				}
+				c.mu.Unlock()
+				c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf("重连 CoAP/TCP %s 失败: %v", addr, err), IsError: true})
+				c.host.Emit("coap:client_status", c.Status())
+				if !cfg.AutoReconnect {
+					break
+				}
+				continue
+			}
+			c.mu.Lock()
+			if !c.running {
+				c.mu.Unlock()
+				_ = tc.Close()
+				return
+			}
+			c.tcpConn = tc
+			c.state = core.ConnStateConnected
+			c.lastError = ""
+			c.wg.Add(1)
+			go c.readTCPLoop(tc, stopCh)
+			c.mu.Unlock()
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf("重新连接 CoAP/TCP 成功: %s", addr)})
+			c.host.Emit("coap:client_status", c.Status())
+			break
+		}
+	}
 }
 
 func (c *Client) Stop() error {
@@ -1131,11 +1279,17 @@ func (c *Client) readUDPLoop(conn *net.UDPConn) {
 	}
 }
 
-func (c *Client) readTCPLoop(conn net.Conn) {
+func (c *Client) readTCPLoop(conn net.Conn, stopCh chan struct{}) {
 	defer c.wg.Done()
 	for {
 		m, raw, err := ReadTCPMessage(conn)
 		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+			}
+			c.markTCPDisconnected(conn, err)
 			return
 		}
 		c.dispatchIncoming(m, raw, "tcp:"+conn.RemoteAddr().String(), nil)
@@ -1184,6 +1338,7 @@ func (c *Client) sendOnce(m Message) (Message, error) {
 		_, err = tc.Write(raw)
 		c.tcpMu.Unlock()
 		if err != nil {
+			c.markTCPDisconnected(tc, err)
 			return Message{}, err
 		}
 		c.reqCount.Add(1)
@@ -1547,6 +1702,8 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 			return nil, err
 		}
 		return ci.cli.SetPolls(tasks), nil
+	case "reconnect":
+		return map[string]any{"ok": ci.cli.Reconnect() == nil}, nil
 	default:
 		return nil, fmt.Errorf("未知 CoAP 客户端指令: %s", method)
 	}

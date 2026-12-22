@@ -44,7 +44,7 @@ func TestAllTCPClientsIdleDisconnectAndReconnect(t *testing.T) {
 	ids := []string{
 		"modbus-tcp", "mms", "iec104", "ftp", "dnp3", "telnet", "s7", "mqtt", "http", "opcua",
 		"enip", "oracle", "dlms-cosem", "hart-ip", "secs-gem", "sparkplug-b", "hj212", "ocpp",
-		"amqp", "fins", "mc",
+		"amqp", "fins", "mc", "coap", "sip", "snmp", "trdp",
 	}
 
 	for _, id := range ids {
@@ -68,6 +68,15 @@ func TestAllTCPClientsIdleDisconnectAndReconnect(t *testing.T) {
 				scfg["allowAnonymous"] = true
 				ccfg["username"] = "anonymous"
 				ccfg["password"] = "a@b"
+			case "snmp":
+				ccfg["trapPort"] = -1
+			case "trdp":
+				pdPort := freeUDPPort(t)
+				scfg["pdPort"] = pdPort
+				scfg["mdPort"] = port
+				ccfg["pdPort"] = pdPort
+				ccfg["mdPort"] = port
+				ccfg["mdTransport"] = "tcp"
 			}
 			sraw, _ := json.Marshal(scfg)
 			craw, _ := json.Marshal(ccfg)

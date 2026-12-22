@@ -6,15 +6,24 @@ import { invoke, onEvent, formatError } from '../api'
 
 defineProps({ running: Boolean })
 const tab = ref('pdmd')
-const config = reactive({ host: '127.0.0.1', pdPort: 17224, mdPort: 17225, mdTransport: 'udp', sourceUri: 'cli.protosim.train', requestTimeoutMs: 4000, autoReconnect: true })
+const config = reactive({ host: '127.0.0.1', pdPort: 17224, mdPort: 17225, mdTransport: 'udp', sourceUri: 'cli.protosim.train', requestTimeoutMs: 4000, autoReconnect: true, reconnectIntervalMs: 3000 })
 const status = reactive({ state: 'stopped', pdAddr: '', mdAddr: '', mdTransport: 'UDP', lastError: '' })
 const pd = reactive({ comId: 1000, replyComId: 1000, dataHex: '00 64 01 02 03 04 05 06' })
 const md = reactive({ comId: 2000, destUri: 'svc.protosim.train', text: '{"cmd":"status"}' })
 const resp = ref(null)
 const polls = ref([])
 
-const statusLabel = computed(() => status.state === 'connected' ? `已就绪 (MD:${status.mdTransport})` : '未连接')
-function buildConfigPayload() { return { ...config, pdPort: Number(config.pdPort), mdPort: Number(config.mdPort) } }
+const statusClass = computed(() => ({ running: status.state === 'connected', reconnecting: status.state === 'reconnecting', disconnected: status.state === 'disconnected' }))
+const statusLabel = computed(() => {
+  if (status.state === 'connected') return `已就绪 (MD:${status.mdTransport})`
+  if (status.state === 'reconnecting') return '断开重连中...'
+  if (status.state === 'disconnected') return '连接已断开'
+  return '未连接'
+})
+function buildConfigPayload() { return { ...config, pdPort: Number(config.pdPort), mdPort: Number(config.mdPort), reconnectIntervalMs: Number(config.reconnectIntervalMs) || 3000 } }
+async function onReconnect() {
+  try { await invoke('reconnect') } catch (e) { ElMessage.error(formatError(e)) }
+}
 defineExpose({ buildConfigPayload })
 
 async function loadSnapshot() {
@@ -47,9 +56,13 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         <span class="muted">PD:</span><el-input-number v-model="config.pdPort" :disabled="running" :min="1" :max="65535" size="small" style="width: 90px" controls-position="right" />
         <span class="muted">MD:</span><el-input-number v-model="config.mdPort" :disabled="running" :min="1" :max="65535" size="small" style="width: 90px" controls-position="right" />
         <el-select v-model="config.mdTransport" :disabled="running" size="small" style="width: 75px"><el-option value="udp" label="UDP" /><el-option value="tcp" label="TCP" /></el-select>
+        <el-checkbox v-if="config.mdTransport === 'tcp'" v-model="config.autoReconnect" :disabled="running" size="small">自动重连</el-checkbox>
+        <el-input-number v-if="config.mdTransport === 'tcp' && config.autoReconnect" v-model="config.reconnectIntervalMs" :disabled="running" :min="500" :max="60000" :step="500" size="small" style="width: 96px" controls-position="right" title="重连间隔(ms)" />
+        <el-button v-if="running && config.mdTransport === 'tcp' && status.state !== 'connected'" size="small" @click="onReconnect">重连</el-button>
       </div>
-      <span class="status-pill" :class="{ running: status.state === 'connected' }"><span class="dot"></span>{{ statusLabel }}</span>
+      <span class="status-pill" :class="statusClass"><span class="dot"></span>{{ statusLabel }}</span>
     </div>
+    <div v-if="status.lastError && running && config.mdTransport === 'tcp'" style="padding: 0 12px 4px; color: var(--err); font-size: 12px">{{ status.lastError }}</div>
     <el-tabs v-model="tab" class="pane-tabs" style="flex: 1; min-height: 0">
       <el-tab-pane label="PD 与 MD 报文交互" name="pdmd">
         <div class="section-card">

@@ -22,19 +22,21 @@ type ClientConfig struct {
 	SourceURI        string `json:"sourceUri"`
 	EtbTopoCnt       uint32 `json:"etbTopoCnt"`
 	OpTrnTopoCnt     uint32 `json:"opTrnTopoCnt"`
-	RequestTimeoutMs int    `json:"requestTimeoutMs"`
-	AutoReconnect    bool   `json:"autoReconnect"`
+	RequestTimeoutMs    int    `json:"requestTimeoutMs"`
+	AutoReconnect       bool   `json:"autoReconnect"`
+	ReconnectIntervalMs int    `json:"reconnectIntervalMs"`
 }
 
 func DefaultClientConfig() ClientConfig {
 	return ClientConfig{
-		Host:             "127.0.0.1",
-		PDPort:           DefaultPDPort,
-		MDPort:           DefaultMDPort,
-		MDTransport:      "udp",
-		SourceURI:        "cli.protosim.train",
-		RequestTimeoutMs: 4000,
-		AutoReconnect:    true,
+		Host:                "127.0.0.1",
+		PDPort:              DefaultPDPort,
+		MDPort:              DefaultMDPort,
+		MDTransport:         "udp",
+		SourceURI:           "cli.protosim.train",
+		RequestTimeoutMs:    4000,
+		AutoReconnect:       true,
+		ReconnectIntervalMs: core.DefaultReconnectIntervalMs,
 	}
 }
 
@@ -57,6 +59,11 @@ type PollTask struct {
 	UpdatedAt  string `json:"updatedAt"`
 }
 
+type trdpMDResp struct {
+	pkt MDPacket
+	err error
+}
+
 type Client struct {
 	host core.Host
 
@@ -69,14 +76,17 @@ type Client struct {
 	state     string
 	lastError string
 
-	seqPD   atomic.Uint32
-	seqMD   atomic.Uint32
-	pdMu    sync.Mutex
-	mdMu    sync.Mutex
-	pollsMu sync.RWMutex
-	polls   []PollTask
-	stopCh  chan struct{}
-	wg      sync.WaitGroup
+	seqPD       atomic.Uint32
+	seqMD       atomic.Uint32
+	pdMu        sync.Mutex
+	mdMu        sync.Mutex
+	mdWriteMu   sync.Mutex
+	mdRespCh    chan trdpMDResp
+	reconnectCh chan bool
+	pollsMu     sync.RWMutex
+	polls       []PollTask
+	stopCh      chan struct{}
+	wg          sync.WaitGroup
 }
 
 func NewClient(host core.Host) *Client {
@@ -123,6 +133,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.RequestTimeoutMs <= 0 {
 		cfg.RequestTimeoutMs = 4000
 	}
+	cfg.ReconnectIntervalMs = core.NormalizeReconnectIntervalMs(cfg.ReconnectIntervalMs)
 	pda, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.PDPort)))
 	if err != nil {
 		return err
@@ -157,21 +168,201 @@ func (c *Client) Start(cfg ClientConfig) error {
 		}
 		mdUDP = uc
 	}
+	stopCh := make(chan struct{})
+	var mdRespCh chan trdpMDResp
+	var rch chan bool
+	if mdTCP != nil {
+		mdRespCh = make(chan trdpMDResp, 8)
+		rch = make(chan bool, 1)
+	}
 	c.mu.Lock()
 	c.cfg = cfg
 	c.pdConn = pdConn
 	c.mdUDP = mdUDP
 	c.mdTCP = mdTCP
 	c.running = true
-	c.state = "connected"
+	c.state = core.ConnStateConnected
 	c.lastError = ""
-	c.stopCh = make(chan struct{})
+	c.stopCh = stopCh
+	c.mdRespCh = mdRespCh
+	c.reconnectCh = rch
 	c.mu.Unlock()
 	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "START", Summary: fmt.Sprintf("TRDP 客户端已启动 (PD %s:%d | MD %s %s)", cfg.Host, cfg.PDPort, strings.ToUpper(cfg.MDTransport), mdAddr)})
 	c.host.Emit("trdp:client_status", c.Status())
-	c.wg.Add(1)
+	if mdTCP != nil {
+		c.wg.Add(3)
+		go c.readMDTCPLoop(mdTCP, stopCh, mdRespCh)
+		go c.reconnectMDLoop(stopCh, rch)
+	} else {
+		c.wg.Add(1)
+	}
 	go c.pollLoop()
 	return nil
+}
+
+func (c *Client) Reconnect() error {
+	c.mu.Lock()
+	if !c.running || c.cfg.MDTransport != "tcp" || c.stopCh == nil {
+		c.mu.Unlock()
+		return errors.New("当前非运行中的 TRDP MD/TCP 会话")
+	}
+	tc := c.mdTCP
+	c.mdTCP = nil
+	c.state = core.ConnStateReconnecting
+	rch := c.reconnectCh
+	c.mu.Unlock()
+	if tc != nil {
+		_ = tc.Close()
+	}
+	c.host.Emit("trdp:client_status", c.Status())
+	select {
+	case rch <- true:
+	default:
+	}
+	return nil
+}
+
+func (c *Client) markMDDisconnected(conn net.Conn, err error) {
+	c.mu.Lock()
+	if !c.running || c.mdTCP != conn || c.mdTCP == nil {
+		c.mu.Unlock()
+		return
+	}
+	old := c.mdTCP
+	peer := net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.MDPort))
+	c.mdTCP = nil
+	c.lastError = err.Error()
+	autoRec := c.cfg.AutoReconnect
+	if autoRec {
+		c.state = core.ConnStateReconnecting
+	} else {
+		c.state = core.ConnStateDisconnected
+	}
+	respCh := c.mdRespCh
+	rch := c.reconnectCh
+	c.mu.Unlock()
+	_ = old.Close()
+	if respCh != nil {
+		select {
+		case respCh <- trdpMDResp{err: err}:
+		default:
+		}
+	}
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISCONNECT", Summary: fmt.Sprintf("与 TRDP MD/TCP 服务端 %s 的连接已断开: %v", peer, err), IsError: true})
+	c.host.Emit("trdp:client_status", c.Status())
+	if autoRec && rch != nil {
+		select {
+		case rch <- false:
+		default:
+		}
+	}
+}
+
+func (c *Client) readMDTCPLoop(conn net.Conn, stopCh chan struct{}, respCh chan trdpMDResp) {
+	defer c.wg.Done()
+	for {
+		pkt, _, err := readTCPMD(conn)
+		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+			}
+			c.markMDDisconnected(conn, err)
+			return
+		}
+		select {
+		case respCh <- trdpMDResp{pkt: pkt}:
+		default:
+		}
+	}
+}
+
+func (c *Client) reconnectMDLoop(stopCh chan struct{}, rch chan bool) {
+	defer c.wg.Done()
+	for {
+		var manual bool
+		select {
+		case <-stopCh:
+			return
+		case manual = <-rch:
+		}
+		first := true
+		for {
+			c.mu.RLock()
+			running, connected, cfg := c.running, c.mdTCP != nil, c.cfg
+			c.mu.RUnlock()
+			if !running || connected {
+				break
+			}
+			if !(manual && first) {
+				interval := time.Duration(core.NormalizeReconnectIntervalMs(cfg.ReconnectIntervalMs)) * time.Millisecond
+				timer := time.NewTimer(interval)
+				select {
+				case <-stopCh:
+					timer.Stop()
+					return
+				case manual = <-rch:
+					timer.Stop()
+				case <-timer.C:
+				}
+			}
+			first = false
+			c.mu.RLock()
+			running, connected, cfg = c.running, c.mdTCP != nil, c.cfg
+			c.mu.RUnlock()
+			if !running || connected {
+				break
+			}
+			if !cfg.AutoReconnect && !manual {
+				c.mu.Lock()
+				c.state = core.ConnStateDisconnected
+				c.mu.Unlock()
+				c.host.Emit("trdp:client_status", c.Status())
+				break
+			}
+			manual = false
+			mdAddr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.MDPort))
+			tc, err := net.DialTimeout("tcp", mdAddr, time.Duration(cfg.RequestTimeoutMs)*time.Millisecond)
+			if err != nil {
+				c.mu.Lock()
+				if !c.running {
+					c.mu.Unlock()
+					return
+				}
+				c.lastError = err.Error()
+				if cfg.AutoReconnect {
+					c.state = core.ConnStateReconnecting
+				} else {
+					c.state = core.ConnStateDisconnected
+				}
+				c.mu.Unlock()
+				c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "RECONNECT", Summary: fmt.Sprintf("重连 TRDP MD/TCP %s 失败: %v", mdAddr, err), IsError: true})
+				c.host.Emit("trdp:client_status", c.Status())
+				if !cfg.AutoReconnect {
+					break
+				}
+				continue
+			}
+			respCh := make(chan trdpMDResp, 8)
+			c.mu.Lock()
+			if !c.running {
+				c.mu.Unlock()
+				_ = tc.Close()
+				return
+			}
+			c.mdTCP = tc
+			c.mdRespCh = respCh
+			c.state = core.ConnStateConnected
+			c.lastError = ""
+			c.wg.Add(1)
+			go c.readMDTCPLoop(tc, stopCh, respCh)
+			c.mu.Unlock()
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "RECONNECT", Summary: fmt.Sprintf("重新连接 TRDP MD/TCP 成功: %s", mdAddr)})
+			c.host.Emit("trdp:client_status", c.Status())
+			break
+		}
+	}
 }
 
 func (c *Client) Stop() error {
@@ -263,7 +454,15 @@ func (c *Client) SendMDNotify(comID uint32, destURI, text string) (map[string]an
 	raw := encodeMD(mdMsg)
 	var err error
 	if tc != nil {
+		c.mdWriteMu.Lock()
+		_ = tc.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		_, err = tc.Write(raw)
+		_ = tc.SetWriteDeadline(time.Time{})
+		c.mdWriteMu.Unlock()
+		if err != nil {
+			c.markMDDisconnected(tc, err)
+			return nil, err
+		}
 	} else {
 		_, err = uc.Write(raw)
 	}
@@ -293,11 +492,28 @@ func (c *Client) RequestMD(comID uint32, destURI, text string) (map[string]any, 
 	var err error
 	var resp MDPacket
 	if tc != nil {
-		_ = tc.SetDeadline(time.Now().Add(timeout))
-		if _, err = tc.Write(raw); err != nil {
+		c.mu.RLock()
+		respCh, stopCh := c.mdRespCh, c.stopCh
+		c.mu.RUnlock()
+		c.mdWriteMu.Lock()
+		_ = tc.SetWriteDeadline(time.Now().Add(timeout))
+		_, err = tc.Write(raw)
+		_ = tc.SetWriteDeadline(time.Time{})
+		c.mdWriteMu.Unlock()
+		if err != nil {
+			c.markMDDisconnected(tc, err)
 			return nil, err
 		}
-		resp, _, err = readTCPMD(tc)
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case ev := <-respCh:
+			resp, err = ev.pkt, ev.err
+		case <-timer.C:
+			return nil, errors.New("TRDP MD/TCP 等待应答超时")
+		case <-stopCh:
+			return nil, errors.New("客户端已停止")
+		}
 	} else {
 		_ = uc.SetDeadline(time.Now().Add(timeout))
 		if _, err = uc.Write(raw); err != nil {
@@ -322,7 +538,9 @@ func (c *Client) RequestMD(comID uint32, destURI, text string) (map[string]any, 
 		}
 		mc := encodeMD(mcMsg)
 		if tc != nil {
+			c.mdWriteMu.Lock()
 			_, _ = tc.Write(mc)
+			c.mdWriteMu.Unlock()
 		} else {
 			_, _ = uc.Write(mc)
 		}

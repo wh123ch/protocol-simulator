@@ -26,8 +26,9 @@ type ClientConfig struct {
 	AuthPass         string `json:"authPass"`
 	PrivProto        string `json:"privProto"` // "none"|"DES"|"AES128"|"AES192"|"AES256"
 	PrivPass         string `json:"privPass"`
-	RequestTimeoutMs int    `json:"requestTimeoutMs"`
-	AutoReconnect    bool   `json:"autoReconnect"`
+	RequestTimeoutMs    int    `json:"requestTimeoutMs"`
+	AutoReconnect       bool   `json:"autoReconnect"`
+	ReconnectIntervalMs int    `json:"reconnectIntervalMs"`
 }
 
 func DefaultClientConfig() ClientConfig {
@@ -35,7 +36,7 @@ func DefaultClientConfig() ClientConfig {
 		Host: "127.0.0.1", Port: DefaultPort, TrapPort: DefaultTrapPort, Transport: "udp",
 		Version: "v2c", Community: "public", UserName: "simuser",
 		AuthProto: "SHA256", AuthPass: "AuthPass1234", PrivProto: "AES128", PrivPass: "PrivPass1234",
-		RequestTimeoutMs: 4000, AutoReconnect: true,
+		RequestTimeoutMs: 4000, AutoReconnect: true, ReconnectIntervalMs: core.DefaultReconnectIntervalMs,
 	}
 }
 
@@ -74,7 +75,7 @@ type Client struct {
 	cfg       ClientConfig
 	running   bool
 	conn      *net.UDPConn
-	tcpConn   net.Conn
+	tcpCli    *core.TCPReqRespClient
 	trapConn  *net.UDPConn
 	trapAddr  string
 	remote    string
@@ -131,16 +132,49 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.RequestTimeoutMs <= 0 {
 		cfg.RequestTimeoutMs = 4000
 	}
+	cfg.ReconnectIntervalMs = core.NormalizeReconnectIntervalMs(cfg.ReconnectIntervalMs)
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	var uconn *net.UDPConn
-	var tconn net.Conn
+	var tcpCli *core.TCPReqRespClient
 	if cfg.Transport == "tcp" {
-		tc, err := net.DialTimeout("tcp", addr, time.Duration(cfg.RequestTimeoutMs)*time.Millisecond)
-		if err != nil {
+		tcpCli = core.NewTCPReqRespClient(core.TCPReqRespOptions{
+			AutoReconnect:     cfg.AutoReconnect,
+			ReconnectInterval: time.Duration(cfg.ReconnectIntervalMs) * time.Millisecond,
+			RequestTimeout:    time.Duration(cfg.RequestTimeoutMs) * time.Millisecond,
+			DialAndHandshake: func() (net.Conn, error) {
+				return net.DialTimeout("tcp", addr, time.Duration(cfg.RequestTimeoutMs)*time.Millisecond)
+			},
+			ReadFrame: func(conn net.Conn) ([]byte, error) { return readBERPacket(conn) },
+			OnDisconnected: func(peer string, err error, _ bool) {
+				c.mu.Lock()
+				c.engineID = nil
+				c.mu.Unlock()
+				c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISCONNECT", Summary: fmt.Sprintf("与 SNMP/TCP 服务端 %s 的连接已断开: %v", peer, err), IsError: true})
+				c.host.Emit("snmp:client_status", c.Status())
+			},
+			OnReconnectResult: func(peer string, err error) {
+				if err != nil {
+					c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf("重连 SNMP/TCP %s 失败: %v", addr, err), IsError: true})
+				} else {
+					c.mu.Lock()
+					c.engineID = nil
+					c.mu.Unlock()
+					c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf("重新连接 SNMP/TCP 成功: %s", addr)})
+				}
+				c.host.Emit("snmp:client_status", c.Status())
+			},
+			OnStateChange: func(state, lastErr string) {
+				c.mu.Lock()
+				c.state = state
+				c.lastError = lastErr
+				c.mu.Unlock()
+				c.host.Emit("snmp:client_status", c.Status())
+			},
+		})
+		if _, err := tcpCli.Start(); err != nil {
 			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 SNMP/TCP 服务端 %s 失败: %v", addr, err), IsError: true})
 			return err
 		}
-		tconn = tc
 	} else {
 		ra, err := net.ResolveUDPAddr("udp", addr)
 		if err != nil {
@@ -168,13 +202,13 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	c.cfg = cfg
 	c.conn = uconn
-	c.tcpConn = tconn
+	c.tcpCli = tcpCli
 	c.trapConn = trapConn
 	c.trapAddr = trapAddrStr
 	c.remote = addr
 	c.engineID = nil
 	c.running = true
-	c.state = "connected"
+	c.state = core.ConnStateConnected
 	c.lastError = ""
 	c.stopCh = make(chan struct{})
 	c.mu.Unlock()
@@ -190,6 +224,16 @@ func (c *Client) Start(cfg ClientConfig) error {
 	return nil
 }
 
+func (c *Client) Reconnect() error {
+	c.mu.RLock()
+	cli := c.tcpCli
+	c.mu.RUnlock()
+	if cli == nil {
+		return errors.New("当前非运行中的 SNMP/TCP 会话")
+	}
+	return cli.Reconnect()
+}
+
 func (c *Client) Stop() error {
 	c.mu.Lock()
 	if !c.running {
@@ -198,15 +242,16 @@ func (c *Client) Stop() error {
 	}
 	c.running = false
 	close(c.stopCh)
-	conn, tc, tr := c.conn, c.tcpConn, c.trapConn
-	c.conn, c.tcpConn, c.trapConn = nil, nil, nil
-	c.state = "stopped"
+	conn, tc, tr := c.conn, c.tcpCli, c.trapConn
+	c.conn, c.tcpCli, c.trapConn = nil, nil, nil
+	c.state = core.ConnStateStopped
+	c.lastError = ""
 	c.mu.Unlock()
+	if tc != nil {
+		tc.Stop(nil)
+	}
 	if conn != nil {
 		_ = conn.Close()
-	}
-	if tc != nil {
-		_ = tc.Close()
 	}
 	if tr != nil {
 		_ = tr.Close()
@@ -265,14 +310,10 @@ func (c *Client) trapLoop(conn *net.UDPConn) {
 
 func (c *Client) exchangeRaw(raw []byte, timeout time.Duration) ([]byte, error) {
 	c.mu.RLock()
-	uc, tc := c.conn, c.tcpConn
+	uc, tc := c.conn, c.tcpCli
 	c.mu.RUnlock()
 	if tc != nil {
-		_ = tc.SetDeadline(time.Now().Add(timeout))
-		if _, err := tc.Write(raw); err != nil {
-			return nil, err
-		}
-		return readBERPacket(tc)
+		return tc.RoundTrip(raw, timeout, nil)
 	}
 	if uc == nil {
 		return nil, errors.New("SNMP 客户端未启动")

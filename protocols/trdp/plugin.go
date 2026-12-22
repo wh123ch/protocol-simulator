@@ -196,6 +196,8 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 			return nil, err
 		}
 		return ci.cli.SetPolls(tasks), nil
+	case "reconnect":
+		return map[string]any{"ok": ci.cli.Reconnect() == nil}, nil
 	default:
 		return nil, fmt.Errorf("未知 TRDP 客户端指令: %s", method)
 	}
