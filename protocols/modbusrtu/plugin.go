@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
+	"sync"
 
 	"protosim/core"
 	"protosim/protocols/modbustcp"
@@ -40,24 +42,36 @@ func (f *factory) DefaultConfigJSON(role core.Role) ([]byte, error) {
 	if role != core.RoleServer {
 		return []byte("{}"), nil
 	}
-	fc := DefaultServerFileConfig()
-	fc.normalize()
-	return json.MarshalIndent(fc, "", "  ")
+	return marshalServerFileConfig(DefaultServerFileConfig())
 }
 
 func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 	if role == core.RoleServer {
 		store := modbustcp.NewDataStore()
 		srv := NewServer(host, store)
-		si := &serverInstance{host: host, server: srv, store: store}
+		si := &serverInstance{
+			host:   host,
+			server: srv,
+			store:  store,
+			rowCnt: DefaultRowCount,
+		}
 		if dir := host.ConfigDir(); dir != "" {
-			p := dir + string(os.PathSeparator) + ServerConfigFileName
-			si.cfgPath = p
-			if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
-				_ = saveServerFileConfig(p, si.buildFileConfig())
+			defaultPath := filepath.Join(dir, ServerConfigFileName)
+			si.defaultConfigPath = defaultPath
+			si.configPath = defaultPath
+			if _, err := os.Stat(defaultPath); errors.Is(err, os.ErrNotExist) {
+				if werr := si.persist(); werr != nil {
+					si.server.logSys("ERROR", fmt.Sprintf("写入默认配置文件失败 (%s): %v", defaultPath, werr), true)
+				} else {
+					si.server.logSys("CONFIG", fmt.Sprintf("已生成默认配置文件: %s", defaultPath), false)
+				}
 			} else if err == nil {
-				if fc, lerr := loadServerFileConfig(p); lerr == nil {
+				fc, lerr := loadServerFileConfig(defaultPath)
+				if lerr != nil {
+					si.server.logSys("ERROR", fmt.Sprintf("加载配置文件失败，已保留默认配置 (%s): %v", defaultPath, lerr), true)
+				} else {
 					si.applyFileConfig(fc)
+					si.server.logSys("CONFIG", fmt.Sprintf("已加载配置文件: %s", defaultPath), false)
 				}
 			}
 		}
@@ -66,28 +80,39 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 	return &clientInstance{client: NewClient(host)}, nil
 }
 
+func uint8sToInts(src []uint8) []int {
+	out := make([]int, len(src))
+	for i, v := range src {
+		out[i] = int(v)
+	}
+	return out
+}
+
 type serverInstance struct {
-	host    core.Host
-	server  *Server
-	store   *modbustcp.DataStore
-	cfgPath string
-	rowCnt  int
+	host              core.Host
+	server            *Server
+	store             *modbustcp.DataStore
+	cfgMu             sync.RWMutex
+	defaultConfigPath string
+	configPath        string
+	rowCnt            int
 }
 
 func (si *serverInstance) buildFileConfig() ServerFileConfig {
 	slaves := si.store.ListIDs()
-	sInts := make([]int, 0, len(slaves))
+	sInts := uint8sToInts(slaves)
 	ranges := make(map[string]map[modbustcp.TableType]modbustcp.AddressRange, len(slaves))
 	devIDs := make(map[string]modbustcp.DeviceIDConfig, len(slaves))
 	for _, id := range slaves {
-		sInts = append(sInts, int(id))
 		key := strconv.Itoa(int(id))
 		if sd, ok := si.store.Get(id); ok && sd != nil {
 			ranges[key] = sd.GetRanges()
 			devIDs[key] = sd.GetDeviceID()
 		}
 	}
+	si.cfgMu.RLock()
 	rc := si.rowCnt
+	si.cfgMu.RUnlock()
 	if rc <= 0 {
 		rc = DefaultRowCount
 	}
@@ -104,7 +129,9 @@ func (si *serverInstance) buildFileConfig() ServerFileConfig {
 func (si *serverInstance) applyFileConfig(fc ServerFileConfig) {
 	fc.normalize()
 	si.server.ApplyConfig(fc.Server)
+	si.cfgMu.Lock()
 	si.rowCnt = fc.DefaultRowCount
+	si.cfgMu.Unlock()
 	for _, id := range fc.Slaves {
 		sd := si.store.GetOrCreate(uint8(id))
 		key := strconv.Itoa(id)
@@ -119,10 +146,14 @@ func (si *serverInstance) applyFileConfig(fc ServerFileConfig) {
 	}
 }
 
-func (si *serverInstance) persist() {
-	if si.cfgPath != "" {
-		_ = saveServerFileConfig(si.cfgPath, si.buildFileConfig())
+func (si *serverInstance) persist() error {
+	si.cfgMu.RLock()
+	p := si.configPath
+	si.cfgMu.RUnlock()
+	if p == "" {
+		return nil
 	}
+	return saveServerFileConfig(p, si.buildFileConfig())
 }
 
 func (si *serverInstance) Start(raw json.RawMessage) error {
@@ -135,7 +166,9 @@ func (si *serverInstance) Start(raw json.RawMessage) error {
 	if err := si.server.Start(cfg); err != nil {
 		return err
 	}
-	si.persist()
+	if err := si.persist(); err != nil {
+		si.server.logSys("ERROR", fmt.Sprintf("保存配置文件失败: %v", err), true)
+	}
 	return nil
 }
 
@@ -147,49 +180,143 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 	switch method {
 	case "get_snapshot":
 		slaves := si.store.ListIDs()
-		sInts := make([]int, 0, len(slaves))
+		ranges := make(map[uint8]map[modbustcp.TableType]modbustcp.AddressRange, len(slaves))
 		for _, id := range slaves {
-			sInts = append(sInts, int(id))
+			if sd, ok := si.store.Get(id); ok && sd != nil {
+				ranges[id] = sd.GetRanges()
+			}
 		}
+		si.cfgMu.RLock()
+		cfgPath := si.configPath
+		defPath := si.defaultConfigPath
 		rc := si.rowCnt
+		si.cfgMu.RUnlock()
 		if rc <= 0 {
 			rc = DefaultRowCount
 		}
+		cfg := si.server.GetConfig()
 		return map[string]any{
-			"config":          si.server.GetConfig(),
-			"configPath":      si.cfgPath,
-			"stats":           si.server.Stats(),
-			"slaves":          sInts,
-			"defaultRowCount": rc,
-			"minRowCount":     MinRowCount,
-			"maxRowCount":     MaxRowCount,
-			"specFrameGapMs":  float64(SpecFrameGap(si.server.GetConfig().SerialConfig).Microseconds()) / 1000.0,
+			"config":            cfg,
+			"configPath":        cfgPath,
+			"defaultConfigPath": defPath,
+			"defaultRowCount":   rc,
+			"minRowCount":       MinRowCount,
+			"maxRowCount":       MaxRowCount,
+			"stats":             si.server.Stats(),
+			"slaves":            uint8sToInts(slaves),
+			"ranges":            ranges,
+			"specFrameGapMs":    float64(SpecFrameGap(cfg.SerialConfig).Microseconds()) / 1000.0,
 		}, nil
+
 	case "update_config":
 		var cfg ServerConfig
 		if err := json.Unmarshal(params, &cfg); err != nil {
 			return nil, err
 		}
 		si.server.ApplyConfig(cfg)
-		si.persist()
+		if err := si.persist(); err != nil {
+			return nil, err
+		}
 		return si.server.GetConfig(), nil
-	case "save_config_file":
-		si.persist()
-		return map[string]any{"path": si.cfgPath}, nil
-	case "reset_config":
-		si.applyFileConfig(DefaultServerFileConfig())
-		si.persist()
-		return si.server.GetConfig(), nil
+
 	case "set_default_row_count":
 		var p struct {
-			Count int `json:"count"`
+			RowCount int `json:"rowCount"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
-		si.rowCnt = clampRowCount(p.Count)
-		si.persist()
-		return map[string]any{"defaultRowCount": si.rowCnt}, nil
+		if p.RowCount < MinRowCount || p.RowCount > MaxRowCount {
+			return nil, fmt.Errorf("行数超出允许范围 (%d..%d): %d", MinRowCount, MaxRowCount, p.RowCount)
+		}
+		si.cfgMu.Lock()
+		si.rowCnt = p.RowCount
+		si.cfgMu.Unlock()
+		if err := si.persist(); err != nil {
+			return nil, err
+		}
+		return map[string]any{"rowCount": p.RowCount}, nil
+
+	case "save_config_file":
+		var p struct {
+			Path   string        `json:"path"`
+			Config *ServerConfig `json:"config,omitempty"`
+		}
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
+		if p.Config != nil {
+			si.server.ApplyConfig(*p.Config)
+		}
+		si.cfgMu.RLock()
+		target := si.configPath
+		si.cfgMu.RUnlock()
+		if p.Path != "" {
+			target = p.Path
+		}
+		if err := saveServerFileConfig(target, si.buildFileConfig()); err != nil {
+			return nil, err
+		}
+		si.cfgMu.Lock()
+		si.configPath = target
+		si.cfgMu.Unlock()
+		si.server.logSys("CONFIG", fmt.Sprintf("已保存配置文件: %s", target), false)
+		return map[string]any{"configPath": target}, nil
+
+	case "load_config_file":
+		var p struct {
+			Path string `json:"path"`
+		}
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
+		si.cfgMu.RLock()
+		target := si.configPath
+		si.cfgMu.RUnlock()
+		if p.Path != "" {
+			target = p.Path
+		}
+		fc, err := loadServerFileConfig(target)
+		if err != nil {
+			return nil, err
+		}
+		si.applyFileConfig(fc)
+		si.cfgMu.Lock()
+		si.configPath = target
+		si.cfgMu.Unlock()
+		si.server.logSys("CONFIG", fmt.Sprintf("已加载配置文件: %s", target), false)
+		return si.Invoke("get_snapshot", nil)
+
+	case "reset_config_path":
+		si.cfgMu.RLock()
+		defPath := si.defaultConfigPath
+		si.cfgMu.RUnlock()
+		if defPath == "" {
+			return nil, errors.New("当前环境未设置默认配置文件路径")
+		}
+		if _, err := os.Stat(defPath); errors.Is(err, os.ErrNotExist) {
+			if err := saveServerFileConfig(defPath, DefaultServerFileConfig()); err != nil {
+				return nil, err
+			}
+		}
+		fc, err := loadServerFileConfig(defPath)
+		if err != nil {
+			return nil, err
+		}
+		si.applyFileConfig(fc)
+		si.cfgMu.Lock()
+		si.configPath = defPath
+		si.cfgMu.Unlock()
+		si.server.logSys("CONFIG", fmt.Sprintf("已恢复默认配置文件: %s", defPath), false)
+		return si.Invoke("get_snapshot", nil)
+
+	case "list_slaves":
+		return uint8sToInts(si.store.ListIDs()), nil
+
 	case "add_slave":
 		var p struct {
 			UnitID uint8 `json:"unitId"`
@@ -201,8 +328,9 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			return nil, errors.New("Modbus-RTU 从站地址必须在 1–247 之间")
 		}
 		si.store.Add(p.UnitID)
-		si.persist()
-		return si.store.ListIDs(), nil
+		_ = si.persist()
+		return uint8sToInts(si.store.ListIDs()), nil
+
 	case "remove_slave":
 		var p struct {
 			UnitID uint8 `json:"unitId"`
@@ -213,8 +341,35 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		if err := si.store.Remove(p.UnitID); err != nil {
 			return nil, err
 		}
-		si.persist()
-		return si.store.ListIDs(), nil
+		_ = si.persist()
+		return uint8sToInts(si.store.ListIDs()), nil
+
+	case "set_range":
+		var p struct {
+			UnitID uint8               `json:"unitId"`
+			Table  modbustcp.TableType `json:"table"`
+			Start  uint16              `json:"start"`
+			End    uint16              `json:"end"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		s := si.store.GetOrCreate(p.UnitID)
+		if err := s.SetRange(p.Table, p.Start, p.End); err != nil {
+			return nil, err
+		}
+		_ = si.persist()
+		return s.GetRanges(), nil
+
+	case "get_ranges":
+		var p struct {
+			UnitID uint8 `json:"unitId"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return si.store.GetOrCreate(p.UnitID).GetRanges(), nil
+
 	case "read_table":
 		var p struct {
 			UnitID uint8               `json:"unitId"`
@@ -226,37 +381,132 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			return nil, err
 		}
 		if p.Count <= 0 {
-			p.Count = DefaultRowCount
+			si.cfgMu.RLock()
+			p.Count = si.rowCnt
+			si.cfgMu.RUnlock()
+			if p.Count <= 0 {
+				p.Count = DefaultRowCount
+			}
 		}
 		p.Count = clampRowCount(p.Count)
-		sd, ok := si.store.Get(p.UnitID)
-		if !ok || sd == nil {
-			return nil, fmt.Errorf("从站 %d 不存在", p.UnitID)
-		}
-		return sd.ReadRowsDirect(p.Table, p.Start, p.Count), nil
-	case "write_cell":
+		sd := si.store.GetOrCreate(p.UnitID)
+		return map[string]any{
+			"rows":  sd.ReadRowsDirect(p.Table, p.Start, p.Count),
+			"range": sd.GetRanges()[p.Table],
+		}, nil
+
+	case "write_cells":
 		var p struct {
 			UnitID uint8               `json:"unitId"`
 			Table  modbustcp.TableType `json:"table"`
-			Addr   uint16              `json:"addr"`
-			Value  uint16              `json:"value"`
-			Label  string              `json:"label"`
+			Cells  []struct {
+				Address uint16  `json:"address"`
+				Value   *uint16 `json:"value,omitempty"`
+				Label   *string `json:"label,omitempty"`
+			} `json:"cells"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
-		sd, ok := si.store.Get(p.UnitID)
-		if !ok || sd == nil {
-			return nil, fmt.Errorf("从站 %d 不存在", p.UnitID)
-		}
-		sd.SetCellDirect(p.Table, p.Addr, p.Value)
-		if p.Label != "" {
-			sd.SetLabel(p.Table, p.Addr, p.Label)
+		sd := si.store.GetOrCreate(p.UnitID)
+		for _, c := range p.Cells {
+			if c.Value != nil {
+				sd.SetCellDirect(p.Table, c.Address, *c.Value)
+			}
+			if c.Label != nil {
+				sd.SetLabel(p.Table, c.Address, *c.Label)
+			}
 		}
 		return map[string]any{"ok": true}, nil
+
+	case "get_device_id":
+		var p struct {
+			UnitID uint8 `json:"unitId"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return si.store.GetOrCreate(p.UnitID).GetDeviceID(), nil
+
+	case "set_device_id":
+		var p struct {
+			UnitID   uint8                    `json:"unitId"`
+			DeviceID modbustcp.DeviceIDConfig `json:"deviceId"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		si.store.GetOrCreate(p.UnitID).SetDeviceID(p.DeviceID)
+		_ = si.persist()
+		return si.store.GetOrCreate(p.UnitID).GetDeviceID(), nil
+
+	case "load_demo":
+		var p struct {
+			UnitID uint8 `json:"unitId"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		modbustcp.SeedDemoSlave(si.store.GetOrCreate(p.UnitID))
+		si.server.emitData()
+		return map[string]any{"ok": true}, nil
+
+	case "clear_slave":
+		var p struct {
+			UnitID uint8 `json:"unitId"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		sd := si.store.GetOrCreate(p.UnitID)
+		sd.ImportSnapshot(modbustcp.SlaveSnapshot{UnitID: p.UnitID, Ranges: sd.GetRanges(), DeviceID: sd.GetDeviceID()})
+		si.server.emitData()
+		return map[string]any{"ok": true}, nil
+
+	case "export_data":
+		return si.store.ExportAll(), nil
+
+	case "import_data":
+		var snaps []modbustcp.SlaveSnapshot
+		if err := json.Unmarshal(params, &snaps); err != nil {
+			return nil, err
+		}
+		if err := si.store.ImportAll(snaps); err != nil {
+			return nil, err
+		}
+		si.server.emitData()
+		return uint8sToInts(si.store.ListIDs()), nil
+
+	case "set_fault_rules":
+		var rules []modbustcp.FaultRule
+		if err := json.Unmarshal(params, &rules); err != nil {
+			return nil, err
+		}
+		cfg := si.server.GetConfig()
+		cfg.FaultRules = rules
+		si.server.ApplyConfig(cfg)
+		if err := si.persist(); err != nil {
+			return nil, err
+		}
+		return cfg.FaultRules, nil
+
+	case "set_sim_rules":
+		var rules []modbustcp.SimRule
+		if err := json.Unmarshal(params, &rules); err != nil {
+			return nil, err
+		}
+		cfg := si.server.GetConfig()
+		cfg.SimRules = rules
+		si.server.ApplyConfig(cfg)
+		if err := si.persist(); err != nil {
+			return nil, err
+		}
+		return cfg.SimRules, nil
+
 	case "clear_stats":
 		si.server.ClearCounters()
 		return si.server.Stats(), nil
+
 	default:
 		return nil, fmt.Errorf("未知 Modbus-RTU 服务端指令: %s", method)
 	}
@@ -302,12 +552,21 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 			return nil, err
 		}
 		return ci.client.SendRaw(p.SlaveAddr, p.Hex, p.AppendCRC)
-	case "set_polls":
+	case "set_poll_tasks", "set_polls":
 		var tasks []PollTask
 		if err := json.Unmarshal(params, &tasks); err != nil {
 			return nil, err
 		}
 		return ci.client.SetPolls(tasks), nil
+	case "toggle_poll_task":
+		var p struct {
+			ID      string `json:"id"`
+			Enabled bool   `json:"enabled"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": ci.client.TogglePollTask(p.ID, p.Enabled)}, nil
 	case "clear_stats":
 		ci.client.ClearStats()
 		return map[string]any{"ok": true}, nil

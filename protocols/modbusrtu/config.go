@@ -2,6 +2,7 @@ package modbusrtu
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,12 +23,14 @@ const (
 // Default line format per Modbus over Serial Line V1.02 §2.5.1 is 9600 8E1.
 type ServerConfig struct {
 	core.SerialConfig
-	Transport        string `json:"transport"` // always "serial"
-	AnySlaveID       bool   `json:"anySlaveId"`
-	BroadcastEnabled bool   `json:"broadcastEnabled"`
-	ResponseDelayMs  int    `json:"responseDelayMs"`
-	ExceptionStatus  uint8  `json:"exceptionStatus"`
-	DisabledFCs      []int  `json:"disabledFcs"`
+	Transport        string                `json:"transport"` // always "serial"
+	AnySlaveID       bool                  `json:"anySlaveId"`
+	BroadcastEnabled bool                  `json:"broadcastEnabled"`
+	ResponseDelayMs  int                   `json:"responseDelayMs"`
+	ExceptionStatus  uint8                 `json:"exceptionStatus"`
+	DisabledFCs      []int                 `json:"disabledFcs"`
+	FaultRules       []modbustcp.FaultRule `json:"faultRules"`
+	SimRules         []modbustcp.SimRule   `json:"simRules"`
 }
 
 func DefaultServerConfig() ServerConfig {
@@ -39,6 +42,8 @@ func DefaultServerConfig() ServerConfig {
 		ResponseDelayMs:  0,
 		ExceptionStatus:  0x00,
 		DisabledFCs:      []int{},
+		FaultRules:       []modbustcp.FaultRule{},
+		SimRules:         []modbustcp.SimRule{},
 	}
 }
 
@@ -47,22 +52,28 @@ func (c *ServerConfig) normalize() {
 	c.Transport = "serial"
 	if c.ResponseDelayMs < 0 {
 		c.ResponseDelayMs = 0
-	} else if c.ResponseDelayMs > 5000 {
-		c.ResponseDelayMs = 5000
+	} else if c.ResponseDelayMs > 30000 {
+		c.ResponseDelayMs = 30000
 	}
 	if c.DisabledFCs == nil {
 		c.DisabledFCs = []int{}
+	}
+	if c.FaultRules == nil {
+		c.FaultRules = []modbustcp.FaultRule{}
+	}
+	if c.SimRules == nil {
+		c.SimRules = []modbustcp.SimRule{}
 	}
 }
 
 // ServerFileConfig is persisted as modbus-rtu-server.json alongside the server exe.
 type ServerFileConfig struct {
-	Version         int                                              `json:"version"`
-	Server          ServerConfig                                     `json:"server"`
-	DefaultRowCount int                                              `json:"defaultRowCount"`
-	Slaves          []int                                            `json:"slaves"`
+	Version         int                                                     `json:"version"`
+	Server          ServerConfig                                            `json:"server"`
+	DefaultRowCount int                                                     `json:"defaultRowCount"`
+	Slaves          []int                                                   `json:"slaves"`
 	Ranges          map[string]map[modbustcp.TableType]modbustcp.AddressRange `json:"ranges"`
-	DeviceIDs       map[string]modbustcp.DeviceIDConfig              `json:"deviceIds"`
+	DeviceIDs       map[string]modbustcp.DeviceIDConfig                     `json:"deviceIds"`
 }
 
 func DefaultServerFileConfig() ServerFileConfig {
@@ -118,29 +129,63 @@ func (fc *ServerFileConfig) normalize() {
 	}
 }
 
+func marshalServerFileConfig(fc ServerFileConfig) ([]byte, error) {
+	fc.normalize()
+	data, err := json.MarshalIndent(fc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+
 func loadServerFileConfig(path string) (ServerFileConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return ServerFileConfig{}, err
 	}
-	var fc ServerFileConfig
+	fc := DefaultServerFileConfig()
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return ServerFileConfig{}, fmt.Errorf("解析配置文件失败: %w", err)
+	}
+	if _, ok := probe["slaves"]; ok {
+		fc.Slaves = nil
+	}
+	if _, ok := probe["ranges"]; ok {
+		fc.Ranges = make(map[string]map[modbustcp.TableType]modbustcp.AddressRange)
+	}
+	if _, ok := probe["deviceIds"]; ok {
+		fc.DeviceIDs = make(map[string]modbustcp.DeviceIDConfig)
+	}
 	if err := json.Unmarshal(data, &fc); err != nil {
-		return ServerFileConfig{}, err
+		return ServerFileConfig{}, fmt.Errorf("解析配置文件失败: %w", err)
 	}
 	fc.normalize()
 	return fc, nil
 }
 
 func saveServerFileConfig(path string, fc ServerFileConfig) error {
-	fc.normalize()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+	if path == "" {
+		return fmt.Errorf("配置文件路径不能为空")
 	}
-	data, err := json.MarshalIndent(fc, "", "  ")
+	data, err := marshalServerFileConfig(fc)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(data, '\n'), 0o644)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("创建配置目录失败: %w", err)
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return fmt.Errorf("写入配置文件失败: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		if werr := os.WriteFile(path, data, 0o644); werr != nil {
+			return fmt.Errorf("保存配置文件失败: %w", werr)
+		}
+	}
+	return nil
 }
 
 // ClientConfig holds Modbus-RTU master serial line settings.
@@ -168,7 +213,7 @@ func (c *ClientConfig) normalize() {
 	}
 	if c.Retries < 0 {
 		c.Retries = 0
-	} else if c.Retries > 5 {
-		c.Retries = 5
+	} else if c.Retries > 10 {
+		c.Retries = 10
 	}
 }

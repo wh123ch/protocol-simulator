@@ -13,6 +13,35 @@ export const FC_OPTIONS = [
   { code: 0x2b, label: '0x2B/0x0E 读设备标识 (Read Device ID)', group: 'dev_id' },
 ]
 
+export const RTU_FC_OPTIONS = [
+  { code: 0x01, label: '0x01 读线圈 (Read Coils)', group: 'read_bit' },
+  { code: 0x02, label: '0x02 读离散输入 (Read Discrete Inputs)', group: 'read_bit' },
+  { code: 0x03, label: '0x03 读保持寄存器 (Read Holding Regs)', group: 'read_reg' },
+  { code: 0x04, label: '0x04 读输入寄存器 (Read Input Regs)', group: 'read_reg' },
+  { code: 0x05, label: '0x05 写单个线圈 (Write Single Coil)', group: 'write_single_bit' },
+  { code: 0x06, label: '0x06 写单个寄存器 (Write Single Reg)', group: 'write_single_reg' },
+  { code: 0x07, label: '0x07 读异常状态 (串口专属)', group: 'serial_none' },
+  { code: 0x08, label: '0x08 串口诊断 (串口专属)', group: 'diag' },
+  { code: 0x0b, label: '0x0B 获取通信事件计数 (串口专属)', group: 'serial_none' },
+  { code: 0x0f, label: '0x0F 写多个线圈 (Write Multiple Coils)', group: 'write_multi_bit' },
+  { code: 0x10, label: '0x10 写多个寄存器 (Write Multiple Regs)', group: 'write_multi_reg' },
+  { code: 0x11, label: '0x11 报告从站ID (串口专属)', group: 'serial_none' },
+  { code: 0x16, label: '0x16 掩码写寄存器 (Mask Write Reg)', group: 'mask_write' },
+  { code: 0x17, label: '0x17 读写多个寄存器 (Read/Write Multi)', group: 'rw_multi_reg' },
+  { code: 0x18, label: '0x18 读 FIFO 队列 (Read FIFO Queue)', group: 'fifo' },
+  { code: 0x2b, label: '0x2B/0x0E 读设备标识 (Read Device ID)', group: 'dev_id' },
+]
+
+export const DIAG_SUB_OPTIONS = [
+  { value: 0x0000, label: '0x0000 回环查询数据' },
+  { value: 0x000a, label: '0x000A 清除计数器' },
+  { value: 0x000b, label: '0x000B 总线消息计数' },
+  { value: 0x000c, label: '0x000C 通信错误计数' },
+  { value: 0x000d, label: '0x000D 异常响应计数' },
+  { value: 0x000e, label: '0x000E 从站消息计数' },
+  { value: 0x000f, label: '0x000F 无应答计数' },
+]
+
 export const EXCEPTION_OPTIONS = [
   { code: 0x01, label: '0x01 非法功能码 (ILLEGAL FUNCTION)' },
   { code: 0x02, label: '0x02 非法数据地址 (ILLEGAL DATA ADDRESS)' },

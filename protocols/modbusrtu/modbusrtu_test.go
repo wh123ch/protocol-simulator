@@ -37,8 +37,9 @@ func newVirtualSerialPair() (io.ReadWriteCloser, io.ReadWriteCloser) {
 }
 
 type capHost struct {
-	mu   sync.Mutex
-	logs []core.FrameLog
+	mu     sync.Mutex
+	logs   []core.FrameLog
+	events []string
 }
 
 func (h *capHost) Log(l core.FrameLog) {
@@ -46,7 +47,22 @@ func (h *capHost) Log(l core.FrameLog) {
 	h.logs = append(h.logs, l)
 	h.mu.Unlock()
 }
-func (h *capHost) Emit(string, any)     {}
+func (h *capHost) Emit(name string, _ any) {
+	h.mu.Lock()
+	h.events = append(h.events, name)
+	h.mu.Unlock()
+}
+func (h *capHost) eventCount(name string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, ev := range h.events {
+		if ev == name {
+			n++
+		}
+	}
+	return n
+}
 func (h *capHost) NotifyStopped(string) {}
 func (h *capHost) ConfigDir() string    { return "" }
 func (h *capHost) snapshot() []core.FrameLog {
@@ -171,9 +187,76 @@ func TestModbusRTUE2EOverVirtualSerial(t *testing.T) {
 		t.Fatalf("expected BusCommErrors >= 1, stats=%+v", srv.Stats())
 	}
 
-	// Exception response check (illegal address / unsupported FC)
-	if _, err := cli.SendRequest(RequestParams{SlaveAddr: 1, FC: 0x18, Address: 0}); err == nil {
-		t.Log("FIFO read returned ok (valid if FIFO pointer exists)")
+	// Exception response check: per spec & Modbus-TCP alignment, returns structured isException=true (no transport error)
+	excRes, err := cli.SendRequest(RequestParams{SlaveAddr: 1, FC: 0x18, Address: 0})
+	if err != nil {
+		t.Fatalf("FC18 exception should be positive confirmation, got err=%v", err)
+	}
+	if rspObj, ok := excRes["response"].(map[string]any); ok {
+		if isExc, _ := rspObj["isException"].(bool); isExc {
+			t.Logf("FC18 returned structured exception as expected: %v", rspObj["exceptionName"])
+		}
+	}
+
+	// Unicast write FC 0x06 must emit modbusrtu:data so server UI refreshes in real time.
+	beforeData := sh.eventCount("modbusrtu:data")
+	beforeStats := sh.eventCount("modbusrtu:stats")
+	if _, err := cli.SendRequest(RequestParams{SlaveAddr: 1, FC: 0x06, Address: 5, RegValues: []uint16{8888}}); err != nil {
+		t.Fatalf("unicast FC06 failed: %v", err)
+	}
+	if got := s1.GetCellDirect(modbustcp.TableHoldingRegs, 5); got != 8888 {
+		t.Fatalf("unicast FC06 did not update slave 1 reg 5: got %d", got)
+	}
+	deadline := time.Now().Add(600 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if sh.eventCount("modbusrtu:data") > beforeData && sh.eventCount("modbusrtu:stats") > beforeStats {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if sh.eventCount("modbusrtu:data") <= beforeData {
+		t.Fatalf("expected server to emit modbusrtu:data after client write")
+	}
+	if sh.eventCount("modbusrtu:stats") <= beforeStats {
+		t.Fatalf("expected server to emit modbusrtu:stats after client write")
+	}
+
+	// Fault injection: exception rule on FC 0x03 -> structured exception 0x06
+	fcfg := srv.GetConfig()
+	fcfg.FaultRules = []modbustcp.FaultRule{
+		{ID: "f1", Enabled: true, UnitID: 1, FC: 0x03, Mode: "exception", ExceptionCode: 0x06},
+	}
+	srv.ApplyConfig(fcfg)
+	fres, err := cli.SendRequest(RequestParams{SlaveAddr: 1, FC: 0x03, Address: 0, Quantity: 1})
+	if err != nil {
+		t.Fatalf("fault-injected FC03 failed: %v", err)
+	}
+	frsp, _ := fres["response"].(map[string]any)
+	if isExc, _ := frsp["isException"].(bool); !isExc || frsp["exceptionCode"] != byte(0x06) {
+		t.Fatalf("expected injected exception 0x06, got %+v", frsp)
+	}
+	fcfg.FaultRules = nil
+	srv.ApplyConfig(fcfg)
+
+	// SimRule: ramp rule must mutate data store and emit modbusrtu:data
+	simBefore := sh.eventCount("modbusrtu:data")
+	sc := srv.GetConfig()
+	sc.SimRules = []modbustcp.SimRule{
+		{ID: "sim1", Enabled: true, UnitID: 1, Table: modbustcp.TableInputRegs, Address: 20, Mode: "ramp", Min: 10, Max: 20, Step: 2, IntervalMs: 100},
+	}
+	srv.ApplyConfig(sc)
+	simDeadline := time.Now().Add(900 * time.Millisecond)
+	for time.Now().Before(simDeadline) {
+		if s1.GetCellDirect(modbustcp.TableInputRegs, 20) != 0 && sh.eventCount("modbusrtu:data") > simBefore {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if s1.GetCellDirect(modbustcp.TableInputRegs, 20) == 0 {
+		t.Fatalf("expected SimRule to update input register 20")
+	}
+	if sh.eventCount("modbusrtu:data") <= simBefore {
+		t.Fatalf("expected SimRule to emit modbusrtu:data")
 	}
 
 	// Ensure EVERY TX/RX frame on both server and client carries non-empty Fields.

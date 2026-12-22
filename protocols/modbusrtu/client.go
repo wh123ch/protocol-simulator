@@ -14,34 +14,53 @@ import (
 )
 
 // RequestParams describes one structured Modbus-RTU master request.
+// Supports both legacy singleBit/multiBits/singleReg/multiRegs fields and Modbus-TCP-aligned boolValues/regValues.
 type RequestParams struct {
 	SlaveAddr    uint8    `json:"slaveAddr"`
 	FC           uint8    `json:"fc"`
 	Address      uint16   `json:"address"`
 	Quantity     uint16   `json:"quantity"`
-	SingleBit    bool     `json:"singleBit"`
-	SingleReg    uint16   `json:"singleReg"`
-	MultiBits    []bool   `json:"multiBits"`
-	MultiRegs    []uint16 `json:"multiRegs"`
-	AndMask      uint16   `json:"andMask"`
-	OrMask       uint16   `json:"orMask"`
-	WriteAddress uint16   `json:"writeAddress"`
-	SubFunc      uint16   `json:"subFunc"`
-	DiagData     uint16   `json:"diagData"`
-	ReadDevID    uint8    `json:"readDevIdCode"`
-	ObjectID     uint8    `json:"objectId"`
+	BoolValues   []bool   `json:"boolValues,omitempty"`
+	RegValues    []uint16 `json:"regValues,omitempty"`
+	SingleBit    bool     `json:"singleBit,omitempty"`
+	SingleReg    uint16   `json:"singleReg,omitempty"`
+	MultiBits    []bool   `json:"multiBits,omitempty"`
+	MultiRegs    []uint16 `json:"multiRegs,omitempty"`
+	AndMask      uint16   `json:"andMask,omitempty"`
+	OrMask       uint16   `json:"orMask,omitempty"`
+	WriteAddress uint16   `json:"writeAddress,omitempty"`
+	SubFunc      uint16   `json:"subFunc,omitempty"`
+	DiagData     uint16   `json:"diagData,omitempty"`
+	ReadDevID    uint8    `json:"readDevIdCode,omitempty"`
+	ObjectID     uint8    `json:"objectId,omitempty"`
 }
 
 // PollTask defines a periodic master query over serial line.
 type PollTask struct {
-	ID         string        `json:"id"`
-	Enabled    bool          `json:"enabled"`
-	Name       string        `json:"name"`
-	IntervalMs int           `json:"intervalMs"`
-	Request    RequestParams `json:"request"`
-	LastValue  string        `json:"lastValue"`
-	LastError  string        `json:"lastError"`
-	UpdatedAt  string        `json:"updatedAt"`
+	ID         string         `json:"id"`
+	Enabled    bool           `json:"enabled"`
+	Name       string         `json:"name"`
+	SlaveAddr  uint8          `json:"slaveAddr"`
+	FC         uint8          `json:"fc"`
+	Address    uint16         `json:"address"`
+	Quantity   uint16         `json:"quantity"`
+	IntervalMs int            `json:"intervalMs"`
+	Request    *RequestParams `json:"request,omitempty"` // optional legacy wrapper
+}
+
+// PollTaskState pairs configuration with live statistics.
+type PollTaskState struct {
+	PollTask
+	OKCount       uint64   `json:"okCount"`
+	ExcCount      uint64   `json:"excCount"`
+	ErrCount      uint64   `json:"errCount"`
+	LastLatencyMs float64  `json:"lastLatencyMs"`
+	LastTime      string   `json:"lastTime,omitempty"`
+	UpdatedAt     string   `json:"updatedAt,omitempty"`
+	LastError     string   `json:"lastError,omitempty"`
+	LastValue     string   `json:"lastValue,omitempty"`
+	LastBits      []bool   `json:"lastBits,omitempty"`
+	LastRegs      []uint16 `json:"lastRegs,omitempty"`
 }
 
 // ClientStatus exposes real-time master stats.
@@ -72,7 +91,7 @@ type Client struct {
 
 	ioMu    sync.Mutex
 	pollsMu sync.RWMutex
-	polls   []PollTask
+	polls   []*PollTaskState
 
 	sentCnt atomic.Uint64
 	okCnt   atomic.Uint64
@@ -117,17 +136,88 @@ func (c *Client) ClearStats() {
 	c.emitStatus()
 }
 
-func (c *Client) ListPolls() []PollTask {
+func (c *Client) ListPolls() []PollTaskState {
 	c.pollsMu.RLock()
 	defer c.pollsMu.RUnlock()
-	return append([]PollTask(nil), c.polls...)
+	out := make([]PollTaskState, len(c.polls))
+	for i, ps := range c.polls {
+		cp := *ps
+		if len(ps.LastBits) > 0 {
+			cp.LastBits = append([]bool(nil), ps.LastBits...)
+		}
+		if len(ps.LastRegs) > 0 {
+			cp.LastRegs = append([]uint16(nil), ps.LastRegs...)
+		}
+		out[i] = cp
+	}
+	return out
 }
 
-func (c *Client) SetPolls(tasks []PollTask) []PollTask {
+func normalizePollTask(t PollTask) PollTask {
+	if t.Request != nil && t.FC == 0 {
+		t.SlaveAddr = t.Request.SlaveAddr
+		t.FC = t.Request.FC
+		t.Address = t.Request.Address
+		t.Quantity = t.Request.Quantity
+	}
+	if t.SlaveAddr == 0 || t.SlaveAddr > 247 {
+		t.SlaveAddr = 1
+	}
+	if t.FC == 0 {
+		t.FC = modbustcp.FCReadHoldingRegisters
+	}
+	if t.Quantity == 0 && (t.FC >= 1 && t.FC <= 4) {
+		t.Quantity = 1
+	}
+	if t.IntervalMs < 100 {
+		t.IntervalMs = 1000
+	}
+	return t
+}
+
+func (c *Client) SetPolls(tasks []PollTask) []PollTaskState {
 	c.pollsMu.Lock()
-	c.polls = append([]PollTask(nil), tasks...)
+	existing := make(map[string]*PollTaskState, len(c.polls))
+	for _, ps := range c.polls {
+		existing[ps.ID] = ps
+	}
+	next := make([]*PollTaskState, 0, len(tasks))
+	for i, raw := range tasks {
+		t := normalizePollTask(raw)
+		if t.ID == "" {
+			t.ID = fmt.Sprintf("rtu-poll-%d-%d", time.Now().UnixNano(), i)
+		}
+		if prev, ok := existing[t.ID]; ok {
+			prev.PollTask = t
+			next = append(next, prev)
+		} else {
+			next = append(next, &PollTaskState{PollTask: t})
+		}
+	}
+	c.polls = next
 	c.pollsMu.Unlock()
-	return c.ListPolls()
+	list := c.ListPolls()
+	if c.host != nil {
+		c.host.Emit("modbusrtu:polls", list)
+	}
+	return list
+}
+
+func (c *Client) TogglePollTask(id string, enabled bool) bool {
+	c.pollsMu.Lock()
+	found := false
+	for _, ps := range c.polls {
+		if ps.ID == id {
+			ps.Enabled = enabled
+			found = true
+			break
+		}
+	}
+	c.pollsMu.Unlock()
+	if found && c.host != nil {
+		c.host.Emit("modbusrtu:polls", c.ListPolls())
+	}
+	return found
 }
 
 func (c *Client) Start(cfg ClientConfig) error {
@@ -203,17 +293,37 @@ func buildPDU(p RequestParams) ([]byte, error) {
 	case modbustcp.FCReadHoldingRegisters, modbustcp.FCReadInputRegisters:
 		return modbustcp.BuildReadRegsReq(p.FC, p.Address, p.Quantity)
 	case modbustcp.FCWriteSingleCoil:
-		return modbustcp.BuildWriteSingleCoilReq(p.Address, p.SingleBit), nil
+		bit := p.SingleBit
+		if len(p.BoolValues) > 0 {
+			bit = p.BoolValues[0]
+		}
+		return modbustcp.BuildWriteSingleCoilReq(p.Address, bit), nil
 	case modbustcp.FCWriteSingleRegister:
-		return modbustcp.BuildWriteSingleRegReq(p.Address, p.SingleReg), nil
+		reg := p.SingleReg
+		if len(p.RegValues) > 0 {
+			reg = p.RegValues[0]
+		}
+		return modbustcp.BuildWriteSingleRegReq(p.Address, reg), nil
 	case modbustcp.FCWriteMultipleCoils:
-		return modbustcp.BuildWriteMultiCoilsReq(p.Address, p.MultiBits)
+		bits := p.BoolValues
+		if len(bits) == 0 {
+			bits = p.MultiBits
+		}
+		return modbustcp.BuildWriteMultiCoilsReq(p.Address, bits)
 	case modbustcp.FCWriteMultipleRegisters:
-		return modbustcp.BuildWriteMultiRegsReq(p.Address, p.MultiRegs)
+		regs := p.RegValues
+		if len(regs) == 0 {
+			regs = p.MultiRegs
+		}
+		return modbustcp.BuildWriteMultiRegsReq(p.Address, regs)
 	case modbustcp.FCMaskWriteRegister:
 		return modbustcp.BuildMaskWriteRegReq(p.Address, p.AndMask, p.OrMask), nil
 	case modbustcp.FCReadWriteMultipleRegisters:
-		return modbustcp.BuildReadWriteMultiRegsReq(p.Address, p.Quantity, p.WriteAddress, p.MultiRegs)
+		regs := p.RegValues
+		if len(regs) == 0 {
+			regs = p.MultiRegs
+		}
+		return modbustcp.BuildReadWriteMultiRegsReq(p.Address, p.Quantity, p.WriteAddress, regs)
 	case modbustcp.FCReadFIFOQueue:
 		return modbustcp.BuildReadFIFOQueueReq(p.Address), nil
 	case modbustcp.FCEncapsulatedInterface:
@@ -235,75 +345,152 @@ func buildPDU(p RequestParams) ([]byte, error) {
 	}
 }
 
-func (c *Client) SendRequest(p RequestParams) (map[string]any, error) {
-	pdu, err := buildPDU(p)
-	if err != nil {
-		return nil, err
-	}
-	rspFrame, err := c.exchange(p.SlaveAddr, pdu)
-	if err != nil {
-		return nil, err
-	}
-	if p.SlaveAddr == 0 {
-		return map[string]any{
-			"broadcast": true,
-			"summary":   "广播写请求已发送（按规范从站不应答）",
-		}, nil
+type exchangeMeta struct {
+	reqHex    string
+	rspHex    string
+	latencyMs float64
+	attempts  int
+}
+
+func decodeResponsePayload(reqPDU []byte, rspFrame RTUFrame) (map[string]any, map[string]any) {
+	top := map[string]any{}
+	rsp := map[string]any{
+		"rawPduHex": modbustcp.FormatHex(rspFrame.PDU),
 	}
 	if len(rspFrame.PDU) == 0 {
-		return nil, errors.New("空应答 PDU")
+		rsp["isException"] = false
+		return top, rsp
 	}
-	if rspFrame.PDU[0]&0x80 != 0 {
+	fc := rspFrame.PDU[0]
+	rsp["fc"] = fc
+	if fc&0x80 != 0 {
 		var code byte
 		if len(rspFrame.PDU) >= 2 {
 			code = rspFrame.PDU[1]
 		}
-		return nil, &modbustcp.ModbusError{FC: rspFrame.PDU[0] & 0x7F, Code: code}
+		rsp["isException"] = true
+		rsp["exceptionCode"] = code
+		rsp["exceptionName"] = modbustcp.ExceptionCodeName(code)
+		top["summary"] = fmt.Sprintf("异常应答 0x%02X: %s", code, modbustcp.ExceptionCodeName(code))
+		return top, rsp
 	}
-	res := map[string]any{
-		"slaveAddr": rspFrame.SlaveAddr,
-		"fc":        rspFrame.PDU[0],
-		"rawHex":    modbustcp.FormatHex(rspFrame.Raw),
-		"crcHex":    fmt.Sprintf("%04X", rspFrame.CRC),
-	}
-	switch rspFrame.PDU[0] {
+	rsp["isException"] = false
+	switch fc {
 	case FCReadExceptionStatus:
 		if len(rspFrame.PDU) >= 2 {
-			res["exceptionStatus"] = rspFrame.PDU[1]
-			res["summary"] = fmt.Sprintf("异常状态=0x%02X (0b%08b)", rspFrame.PDU[1], rspFrame.PDU[1])
+			v := rspFrame.PDU[1]
+			s := fmt.Sprintf("异常状态 = 0x%02X (0b%08b)", v, v)
+			rsp["exceptionStatus"] = v
+			rsp["summary"] = s
+			top["exceptionStatus"] = v
+			top["summary"] = s
 		}
 	case FCDiagnostics:
 		if len(rspFrame.PDU) >= 5 {
 			sub := binary.BigEndian.Uint16(rspFrame.PDU[1:3])
 			val := binary.BigEndian.Uint16(rspFrame.PDU[3:5])
-			res["subFunc"] = sub
-			res["data"] = val
-			res["summary"] = fmt.Sprintf("%s = %d (0x%04X)", diagSubName(sub), val, val)
+			s := fmt.Sprintf("%s = %d (0x%04X)", diagSubName(sub), val, val)
+			rsp["subFunc"] = sub
+			rsp["subFuncName"] = diagSubName(sub)
+			rsp["data"] = val
+			rsp["summary"] = s
+			top["subFunc"] = sub
+			top["data"] = val
+			top["summary"] = s
 		}
 	case FCGetCommEventCounter:
 		if len(rspFrame.PDU) >= 5 {
 			st := binary.BigEndian.Uint16(rspFrame.PDU[1:3])
 			cnt := binary.BigEndian.Uint16(rspFrame.PDU[3:5])
-			res["status"] = st
-			res["eventCount"] = cnt
-			res["summary"] = fmt.Sprintf("事件计数=%d (status=0x%04X)", cnt, st)
+			s := fmt.Sprintf("事件计数 = %d (status=0x%04X)", cnt, st)
+			rsp["status"] = st
+			rsp["eventCount"] = cnt
+			rsp["summary"] = s
+			top["status"] = st
+			top["eventCount"] = cnt
+			top["summary"] = s
 		}
 	case FCReportServerID:
 		if len(rspFrame.PDU) >= 4 {
-			res["serverId"] = rspFrame.PDU[2]
-			res["run"] = rspFrame.PDU[3] == 0xFF
-			if len(rspFrame.PDU) > 4 {
-				res["info"] = string(rspFrame.PDU[4:])
-			}
-			res["summary"] = fmt.Sprintf("ServerID=%d Run=%v %s", rspFrame.PDU[2], rspFrame.PDU[3] == 0xFF, string(rspFrame.PDU[4:]))
+			info := string(rspFrame.PDU[4:])
+			run := rspFrame.PDU[3] == 0xFF
+			s := fmt.Sprintf("ServerID=%d Run=%v %s", rspFrame.PDU[2], run, info)
+			rsp["serverId"] = rspFrame.PDU[2]
+			rsp["run"] = run
+			rsp["info"] = info
+			rsp["summary"] = s
+			top["serverId"] = rspFrame.PDU[2]
+			top["run"] = run
+			top["info"] = info
+			top["summary"] = s
 		}
 	default:
-		if parsed, perr := modbustcp.ParseResponse(pdu, rspFrame.PDU); perr == nil && parsed != nil {
-			res["parsed"] = parsed
-			res["bits"] = parsed.Bits
-			res["registers"] = parsed.Registers
-			res["deviceObjects"] = parsed.DeviceObjects
+		if parsed, perr := modbustcp.ParseResponse(reqPDU, rspFrame.PDU); perr == nil && parsed != nil {
+			rsp["startAddress"] = parsed.StartAddress
+			rsp["quantity"] = parsed.Quantity
+			rsp["bits"] = parsed.Bits
+			rsp["registers"] = parsed.Registers
+			rsp["writeValue"] = parsed.WriteValue
+			rsp["andMask"] = parsed.AndMask
+			rsp["orMask"] = parsed.OrMask
+			rsp["conformityLevel"] = parsed.ConformityLevel
+			rsp["moreFollows"] = parsed.MoreFollows
+			rsp["nextObjectId"] = parsed.NextObjectID
+			rsp["deviceObjects"] = parsed.DeviceObjects
+			top["parsed"] = parsed
+			top["bits"] = parsed.Bits
+			top["registers"] = parsed.Registers
+			top["deviceObjects"] = parsed.DeviceObjects
 		}
+	}
+	return top, rsp
+}
+
+func (c *Client) SendRequest(p RequestParams) (map[string]any, error) {
+	pdu, err := buildPDU(p)
+	if err != nil {
+		return nil, err
+	}
+	rspFrame, meta, err := c.exchange(p.SlaveAddr, pdu)
+	if err != nil {
+		return nil, err
+	}
+	if p.SlaveAddr == 0 {
+		s := "广播写请求已发送（按规范从站不应答）"
+		return map[string]any{
+			"slaveAddr": 0,
+			"fc":        p.FC,
+			"broadcast": true,
+			"latencyMs": meta.latencyMs,
+			"attempts":  meta.attempts,
+			"reqHex":    meta.reqHex,
+			"rspHex":    "",
+			"summary":   s,
+			"response": map[string]any{
+				"fc":          p.FC,
+				"isException": false,
+				"broadcast":   true,
+				"summary":     s,
+			},
+		}, nil
+	}
+	if len(rspFrame.PDU) == 0 {
+		return nil, errors.New("空应答 PDU")
+	}
+	top, rsp := decodeResponsePayload(pdu, rspFrame)
+	res := map[string]any{
+		"slaveAddr": rspFrame.SlaveAddr,
+		"fc":        rspFrame.PDU[0],
+		"latencyMs": meta.latencyMs,
+		"attempts":  meta.attempts,
+		"reqHex":    meta.reqHex,
+		"rspHex":    meta.rspHex,
+		"rawHex":    meta.rspHex,
+		"crcHex":    fmt.Sprintf("%04X", rspFrame.CRC),
+		"response":  rsp,
+	}
+	for k, v := range top {
+		res[k] = v
 	}
 	return res, nil
 }
@@ -317,15 +504,41 @@ func (c *Client) SendRaw(slaveAddr uint8, hexStr string, appendCRC bool) (map[st
 		return nil, errors.New("HEX 内容不能为空")
 	}
 	if appendCRC {
-		rsp, err := c.exchange(slaveAddr, raw)
+		rsp, meta, err := c.exchange(slaveAddr, raw)
 		if err != nil {
 			return nil, err
 		}
 		if slaveAddr == 0 {
-			return map[string]any{"broadcast": true}, nil
+			s := "广播原始帧已发送（按规范从站不应答）"
+			return map[string]any{
+				"slaveAddr": 0,
+				"broadcast": true,
+				"latencyMs": meta.latencyMs,
+				"attempts":  meta.attempts,
+				"reqHex":    meta.reqHex,
+				"rspHex":    "",
+				"summary":   s,
+				"response":  map[string]any{"isException": false, "broadcast": true, "summary": s},
+			}, nil
 		}
-		return map[string]any{"rawHex": modbustcp.FormatHex(rsp.Raw), "crcHex": fmt.Sprintf("%04X", rsp.CRC)}, nil
+		top, rspObj := decodeResponsePayload(raw, rsp)
+		res := map[string]any{
+			"slaveAddr": rsp.SlaveAddr,
+			"fc":        rsp.PDU[0],
+			"latencyMs": meta.latencyMs,
+			"attempts":  meta.attempts,
+			"reqHex":    meta.reqHex,
+			"rspHex":    meta.rspHex,
+			"rawHex":    meta.rspHex,
+			"crcHex":    fmt.Sprintf("%04X", rsp.CRC),
+			"response":  rspObj,
+		}
+		for k, v := range top {
+			res[k] = v
+		}
+		return res, nil
 	}
+
 	// Send exact user-supplied raw frame (e.g. bad-CRC negative testing).
 	c.ioMu.Lock()
 	defer c.ioMu.Unlock()
@@ -335,26 +548,60 @@ func (c *Client) SendRaw(slaveAddr uint8, hexStr string, appendCRC bool) (map[st
 	if port == nil || reader == nil {
 		return nil, errors.New("请先打开串口连接")
 	}
+	start := time.Now()
 	sum, fields, isErr := DescribeRTUFrame(raw, true)
 	if _, err := port.Write(raw); err != nil {
 		c.errCnt.Add(1)
+		c.emitStatus()
 		return nil, err
 	}
 	c.sentCnt.Add(1)
 	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: cfg.PortName, FC: "RAW", Summary: sum, RawHex: modbustcp.FormatHex(raw), Fields: fields, IsError: isErr})
+	c.emitStatus()
 	rx, rerr := reader.readFrame(stopCh, time.Duration(cfg.TimeoutMs)*time.Millisecond)
+	lat := float64(time.Since(start).Microseconds()) / 1000.0
 	if rerr != nil {
-		return map[string]any{"sentHex": modbustcp.FormatHex(raw), "note": fmt.Sprintf("无应答: %v", rerr)}, nil
+		note := fmt.Sprintf("无应答: %v", rerr)
+		return map[string]any{
+			"slaveAddr": slaveAddr,
+			"latencyMs": lat,
+			"attempts":  1,
+			"reqHex":    modbustcp.FormatHex(raw),
+			"sentHex":   modbustcp.FormatHex(raw),
+			"rspHex":    "",
+			"note":      note,
+			"summary":   note,
+			"response":  map[string]any{"isException": false, "summary": note},
+		}, nil
 	}
 	rsum, rfields, risErr := DescribeRTUFrame(rx, false)
 	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: cfg.PortName, FC: "RAW", Summary: rsum, RawHex: modbustcp.FormatHex(rx), Fields: rfields, IsError: risErr})
-	return map[string]any{"sentHex": modbustcp.FormatHex(raw), "rawHex": modbustcp.FormatHex(rx)}, nil
+	res := map[string]any{
+		"slaveAddr": slaveAddr,
+		"latencyMs": lat,
+		"attempts":  1,
+		"reqHex":    modbustcp.FormatHex(raw),
+		"sentHex":   modbustcp.FormatHex(raw),
+		"rspHex":    modbustcp.FormatHex(rx),
+		"rawHex":    modbustcp.FormatHex(rx),
+		"summary":   rsum,
+		"response":  map[string]any{"isException": false, "summary": rsum},
+	}
+	if decoded, derr := DecodeRTUFrame(rx); derr == nil && len(raw) >= 4 {
+		top, rspObj := decodeResponsePayload(raw[1:len(raw)-2], decoded)
+		res["crcHex"] = fmt.Sprintf("%04X", decoded.CRC)
+		res["response"] = rspObj
+		for k, v := range top {
+			res[k] = v
+		}
+	}
+	return res, nil
 }
 
-func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, error) {
+func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, exchangeMeta, error) {
 	txFrame, err := EncodeRTUFrame(slaveAddr, pdu)
 	if err != nil {
-		return RTUFrame{}, err
+		return RTUFrame{}, exchangeMeta{}, err
 	}
 
 	c.ioMu.Lock()
@@ -364,9 +611,10 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, error) {
 	port, reader, stopCh, cfg := c.port, c.reader, c.stopCh, c.cfg
 	c.mu.RUnlock()
 	if port == nil || reader == nil {
-		return RTUFrame{}, errors.New("请先打开串口连接")
+		return RTUFrame{}, exchangeMeta{}, errors.New("请先打开串口连接")
 	}
 
+	reqHex := modbustcp.FormatHex(txFrame)
 	sum, fields, _ := DescribeRTUFrame(txFrame, true)
 	timeout := time.Duration(cfg.TimeoutMs) * time.Millisecond
 	attempts := 1 + cfg.Retries
@@ -374,6 +622,7 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, error) {
 		attempts = 1
 	}
 
+	start := time.Now()
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
 		if _, err := port.Write(txFrame); err != nil {
@@ -383,7 +632,7 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, error) {
 			c.mu.Unlock()
 			c.logSys("ERROR", fmt.Sprintf("串口 %s 写入失败: %v", cfg.PortName, err), true)
 			c.emitStatus()
-			return RTUFrame{}, err
+			return RTUFrame{}, exchangeMeta{reqHex: reqHex, attempts: attempt + 1}, err
 		}
 		c.sentCnt.Add(1)
 		unit := slaveAddr
@@ -393,13 +642,17 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, error) {
 			UnitID:    &unit,
 			FC:        fmt.Sprintf("0x%02X", pdu[0]),
 			Summary:   sum,
-			RawHex:    modbustcp.FormatHex(txFrame),
+			RawHex:    reqHex,
 			Fields:    fields,
 		})
 		if slaveAddr == 0 {
 			c.okCnt.Add(1)
 			c.emitStatus()
-			return RTUFrame{SlaveAddr: 0}, nil
+			return RTUFrame{SlaveAddr: 0}, exchangeMeta{
+				reqHex:    reqHex,
+				latencyMs: float64(time.Since(start).Microseconds()) / 1000.0,
+				attempts:  1,
+			}, nil
 		}
 
 		rxRaw, rerr := reader.readFrame(stopCh, timeout)
@@ -407,6 +660,7 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, error) {
 			lastErr = rerr
 			continue
 		}
+		rspHex := modbustcp.FormatHex(rxRaw)
 		rsum, rfields, _ := DescribeRTUFrame(rxRaw, false)
 		rsp, derr := DecodeRTUFrame(rxRaw)
 		if derr != nil {
@@ -416,7 +670,7 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, error) {
 				Peer:      cfg.PortName,
 				FC:        "CRCERR",
 				Summary:   rsum,
-				RawHex:    modbustcp.FormatHex(rxRaw),
+				RawHex:    rspHex,
 				Fields:    rfields,
 				IsError:   true,
 			})
@@ -431,7 +685,7 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, error) {
 				Peer:      cfg.PortName,
 				FC:        "ADDRERR",
 				Summary:   lastErr.Error(),
-				RawHex:    modbustcp.FormatHex(rxRaw),
+				RawHex:    rspHex,
 				Fields:    rfields,
 				IsError:   true,
 			})
@@ -450,12 +704,17 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, error) {
 			UnitID:    &ru,
 			FC:        fmt.Sprintf("0x%02X", rsp.PDU[0]),
 			Summary:   rsum,
-			RawHex:    modbustcp.FormatHex(rxRaw),
+			RawHex:    rspHex,
 			Fields:    rfields,
 			IsError:   isExc,
 		})
 		c.emitStatus()
-		return rsp, nil
+		return rsp, exchangeMeta{
+			reqHex:    reqHex,
+			rspHex:    rspHex,
+			latencyMs: float64(time.Since(start).Microseconds()) / 1000.0,
+			attempts:  attempt + 1,
+		}, nil
 	}
 
 	c.errCnt.Add(1)
@@ -466,12 +725,12 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, error) {
 	c.lastError = lastErr.Error()
 	c.mu.Unlock()
 	c.emitStatus()
-	return RTUFrame{}, lastErr
+	return RTUFrame{}, exchangeMeta{reqHex: reqHex, attempts: attempts}, lastErr
 }
 
 func (c *Client) pollLoop(stopCh <-chan struct{}) {
 	defer c.wg.Done()
-	t := time.NewTicker(200 * time.Millisecond)
+	t := time.NewTicker(100 * time.Millisecond)
 	defer t.Stop()
 	lastRun := make(map[string]time.Time)
 	for {
@@ -480,46 +739,80 @@ func (c *Client) pollLoop(stopCh <-chan struct{}) {
 			return
 		case now := <-t.C:
 			c.pollsMu.RLock()
-			snap := append([]PollTask(nil), c.polls...)
+			snap := make([]PollTask, len(c.polls))
+			for i, ps := range c.polls {
+				snap[i] = ps.PollTask
+			}
 			c.pollsMu.RUnlock()
+
 			changed := false
 			for i, tk := range snap {
 				if !tk.Enabled {
 					continue
 				}
 				iv := tk.IntervalMs
-				if iv < 200 {
+				if iv < 100 {
 					iv = 1000
 				}
 				if prev, ok := lastRun[tk.ID]; ok && now.Sub(prev) < time.Duration(iv)*time.Millisecond {
 					continue
 				}
 				lastRun[tk.ID] = now
-				res, err := c.SendRequest(tk.Request)
+
+				req := RequestParams{
+					SlaveAddr: tk.SlaveAddr,
+					FC:        tk.FC,
+					Address:   tk.Address,
+					Quantity:  tk.Quantity,
+				}
+				res, err := c.SendRequest(req)
 				c.pollsMu.Lock()
 				if i < len(c.polls) && c.polls[i].ID == tk.ID {
-					c.polls[i].UpdatedAt = now.Format("15:04:05.000")
+					ps := c.polls[i]
+					ts := now.Format("15:04:05.000")
+					ps.LastTime = ts
+					ps.UpdatedAt = ts
 					if err != nil {
-						c.polls[i].LastError = err.Error()
-						c.polls[i].LastValue = ""
-					} else if s, ok := res["summary"].(string); ok && s != "" {
-						c.polls[i].LastValue = s
-						c.polls[i].LastError = ""
-					} else if regs, ok := res["registers"].([]uint16); ok && len(regs) > 0 {
-						c.polls[i].LastValue = fmt.Sprintf("%v", regs)
-						c.polls[i].LastError = ""
-					} else if bits, ok := res["bits"].([]bool); ok && len(bits) > 0 {
-						c.polls[i].LastValue = fmt.Sprintf("%v", bits)
-						c.polls[i].LastError = ""
+						ps.ErrCount++
+						ps.LastError = err.Error()
+						ps.LastValue = ""
 					} else {
-						c.polls[i].LastValue = "OK"
-						c.polls[i].LastError = ""
+						if lat, ok := res["latencyMs"].(float64); ok {
+							ps.LastLatencyMs = lat
+						}
+						rspObj, _ := res["response"].(map[string]any)
+						isExc, _ := rspObj["isException"].(bool)
+						if isExc {
+							ps.ExcCount++
+							code, _ := rspObj["exceptionCode"].(byte)
+							name, _ := rspObj["exceptionName"].(string)
+							ps.LastError = fmt.Sprintf("异常码 0x%02X: %s", code, name)
+							ps.LastValue = ""
+						} else {
+							ps.OKCount++
+							ps.LastError = ""
+							if regs, ok := res["registers"].([]uint16); ok && len(regs) > 0 {
+								ps.LastRegs = append([]uint16(nil), regs...)
+								ps.LastBits = nil
+								ps.LastValue = ""
+							} else if bits, ok := res["bits"].([]bool); ok && len(bits) > 0 {
+								ps.LastBits = append([]bool(nil), bits...)
+								ps.LastRegs = nil
+								ps.LastValue = ""
+							} else if s, ok := res["summary"].(string); ok && s != "" {
+								ps.LastValue = s
+								ps.LastBits = nil
+								ps.LastRegs = nil
+							} else {
+								ps.LastValue = "OK"
+							}
+						}
 					}
 					changed = true
 				}
 				c.pollsMu.Unlock()
 			}
-			if changed {
+			if changed && c.host != nil {
 				c.host.Emit("modbusrtu:polls", c.ListPolls())
 			}
 		}

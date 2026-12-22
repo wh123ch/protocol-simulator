@@ -446,6 +446,11 @@ func NewDataStore() *DataStore {
 }
 
 func seedDemoSlave(s *SlaveData) {
+	SeedDemoSlave(s)
+}
+
+// SeedDemoSlave populates a slave with sample coils, inputs, holding registers, FIFO queue, and labels.
+func SeedDemoSlave(s *SlaveData) {
 	s.SetCellDirect(TableCoils, 0, 1)
 	s.SetCellDirect(TableCoils, 2, 1)
 	s.SetCellDirect(TableCoils, 5, 1)
