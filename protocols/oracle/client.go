@@ -14,18 +14,19 @@ import (
 )
 
 type ClientConfig struct {
-	Host             string `json:"host"`
-	Port             int    `json:"port"`
-	UseTLS           bool   `json:"useTls"`
-	ServiceName      string `json:"serviceName"`
-	UserName         string `json:"userName"`
-	Password         string `json:"password"`
-	RequestTimeoutMs int    `json:"requestTimeoutMs"`
-	AutoReconnect    bool   `json:"autoReconnect"`
+	Host                string `json:"host"`
+	Port                int    `json:"port"`
+	UseTLS              bool   `json:"useTls"`
+	ServiceName         string `json:"serviceName"`
+	UserName            string `json:"userName"`
+	Password            string `json:"password"`
+	RequestTimeoutMs    int    `json:"requestTimeoutMs"`
+	AutoReconnect       bool   `json:"autoReconnect"`
+	ReconnectIntervalMs int    `json:"reconnectIntervalMs"`
 }
 
 func DefaultClientConfig() ClientConfig {
-	return ClientConfig{Host: "127.0.0.1", Port: DefaultPort, ServiceName: "ORCL", UserName: "SYSTEM", Password: "oracle", RequestTimeoutMs: 5000, AutoReconnect: true}
+	return ClientConfig{Host: "127.0.0.1", Port: DefaultPort, ServiceName: "ORCL", UserName: "SYSTEM", Password: "oracle", RequestTimeoutMs: 5000, AutoReconnect: true, ReconnectIntervalMs: 3000}
 }
 
 type ClientStatus struct {
@@ -46,6 +47,11 @@ type PollTask struct {
 	UpdatedAt  string `json:"updatedAt"`
 }
 
+type respEvent struct {
+	pkt TNSPacket
+	err error
+}
+
 type Client struct {
 	host core.Host
 
@@ -57,6 +63,9 @@ type Client struct {
 	lastError string
 
 	ioMu        sync.Mutex
+	respMu      sync.Mutex
+	pendingCh   chan respEvent
+	pendingFC   string
 	pollsMu     sync.RWMutex
 	polls       []PollTask
 	stopCh      chan struct{}
@@ -212,25 +221,32 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.RequestTimeoutMs <= 0 {
 		cfg.RequestTimeoutMs = 5000
 	}
+	if cfg.ReconnectIntervalMs < 500 {
+		cfg.ReconnectIntervalMs = 3000
+	} else if cfg.ReconnectIntervalMs > 60000 {
+		cfg.ReconnectIntervalMs = 60000
+	}
 	conn, err := c.dialAndLogin(cfg)
 	if err != nil {
 		c.logSys("ERROR", fmt.Sprintf("连接/登录 Oracle %s/%s 失败: %v", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), cfg.ServiceName, err), true)
 		return err
 	}
+	stopCh := make(chan struct{})
 	c.mu.Lock()
 	c.cfg = cfg
 	c.conn = conn
 	c.running = true
 	c.state = "connected"
 	c.lastError = ""
-	c.stopCh = make(chan struct{})
+	c.stopCh = stopCh
 	c.reconnectCh = make(chan struct{}, 1)
 	c.mu.Unlock()
 	c.logSys("CONNECT", fmt.Sprintf("已连接并登录 Oracle %s/%s (%s)", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), cfg.ServiceName, cfg.UserName), false)
 	c.host.Emit("oracle:client_status", c.Status())
-	c.wg.Add(2)
-	go c.reconnectLoop()
-	go c.pollLoop()
+	c.wg.Add(3)
+	go c.readLoop(conn, stopCh)
+	go c.reconnectLoop(stopCh)
+	go c.pollLoop(stopCh)
 	return nil
 }
 
@@ -246,7 +262,9 @@ func (c *Client) Stop() error {
 	c.conn = nil
 	c.state = "stopped"
 	c.mu.Unlock()
+	c.failPending(errors.New("客户端已停止"))
 	if conn != nil {
+		_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
 		_ = c.writePkt(conn, encodeData(TNSFlagEOF, TTCFuncLogoff, nil), "LOGOFF", "TTC LOGOFF")
 		_ = conn.Close()
 	}
@@ -254,6 +272,50 @@ func (c *Client) Stop() error {
 	c.logSys("STOP", "Oracle 客户端已断开并停止", false)
 	c.host.Emit("oracle:client_status", c.Status())
 	return nil
+}
+
+func (c *Client) failPending(err error) {
+	c.respMu.Lock()
+	ch := c.pendingCh
+	c.pendingCh = nil
+	c.pendingFC = ""
+	c.respMu.Unlock()
+	if ch != nil {
+		ch <- respEvent{err: err}
+	}
+}
+
+func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
+	defer c.wg.Done()
+	peer := conn.RemoteAddr().String()
+	for {
+		pkt, raw, err := readTNSPacket(conn)
+		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+			}
+			c.markDisconnected(conn, err)
+			return
+		}
+		c.respMu.Lock()
+		ch := c.pendingCh
+		fc := c.pendingFC
+		c.pendingCh = nil
+		c.pendingFC = ""
+		c.respMu.Unlock()
+
+		label := tnsTypeName(pkt.Type)
+		sum := fmt.Sprintf("TNS %s (%d B)", label, len(raw))
+		if fc != "" {
+			sum = fmt.Sprintf("TNS %s (%s, %d B)", label, fc, len(raw))
+		}
+		c.logRaw(core.DirRX, peer, label, sum, raw, pkt.Type == TNSTypeRefuse)
+		if ch != nil {
+			ch <- respEvent{pkt: pkt}
+		}
+	}
 }
 
 func (c *Client) ReconnectNow() error {
@@ -270,93 +332,180 @@ func (c *Client) ReconnectNow() error {
 	return nil
 }
 
-func (c *Client) markDisconnected(err error) {
+func (c *Client) markDisconnected(conn net.Conn, err error) {
 	c.mu.Lock()
-	if !c.running {
+	if !c.running || (conn != nil && c.conn != conn) || c.conn == nil {
 		c.mu.Unlock()
 		return
 	}
-	if c.conn != nil {
-		_ = c.conn.Close()
-		c.conn = nil
-	}
+	old := c.conn
+	c.conn = nil
 	c.lastError = err.Error()
-	if c.cfg.AutoReconnect {
+	autoRec := c.cfg.AutoReconnect
+	if autoRec {
 		c.state = "reconnecting"
 	} else {
 		c.state = "disconnected"
 	}
+	rch := c.reconnectCh
 	c.mu.Unlock()
+	_ = old.Close()
+	c.failPending(err)
 	c.logSys("DISCONNECT", fmt.Sprintf("与 Oracle 服务端连接已断开: %v", err), true)
 	c.host.Emit("oracle:client_status", c.Status())
+	if autoRec {
+		select {
+		case rch <- struct{}{}:
+		default:
+		}
+	}
 }
 
-func (c *Client) reconnectLoop() {
+func (c *Client) reconnectLoop(stopCh chan struct{}) {
 	defer c.wg.Done()
-	t := time.NewTicker(1500 * time.Millisecond)
-	defer t.Stop()
 	for {
 		select {
-		case <-c.stopCh:
+		case <-stopCh:
 			return
 		case <-c.reconnectCh:
-			c.tryReconnect()
-		case <-t.C:
+		}
+		for {
 			c.mu.RLock()
-			need := c.running && c.conn == nil && c.cfg.AutoReconnect
+			running := c.running
+			connected := c.conn != nil
+			autoRec := c.cfg.AutoReconnect
+			interval := time.Duration(c.cfg.ReconnectIntervalMs) * time.Millisecond
 			c.mu.RUnlock()
-			if need {
-				c.tryReconnect()
+			if !running || connected {
+				break
+			}
+			if interval < 500*time.Millisecond {
+				interval = 3 * time.Second
+			}
+			timer := time.NewTimer(interval)
+			select {
+			case <-stopCh:
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			c.mu.RLock()
+			running = c.running
+			connected = c.conn != nil
+			autoRec = c.cfg.AutoReconnect
+			c.mu.RUnlock()
+			if !running || connected {
+				break
+			}
+			if !autoRec {
+				c.mu.Lock()
+				c.state = "disconnected"
+				c.mu.Unlock()
+				c.host.Emit("oracle:client_status", c.Status())
+				break
+			}
+			if c.tryReconnect(stopCh) {
+				break
 			}
 		}
 	}
 }
 
-func (c *Client) tryReconnect() {
+func (c *Client) tryReconnect(stopCh chan struct{}) bool {
 	c.mu.RLock()
 	cfg := c.cfg
 	c.mu.RUnlock()
 	conn, err := c.dialAndLogin(cfg)
 	if err != nil {
 		c.mu.Lock()
+		if !c.running {
+			c.mu.Unlock()
+			return false
+		}
 		c.lastError = err.Error()
+		c.state = "reconnecting"
 		c.mu.Unlock()
 		c.logSys("RECONNECT", fmt.Sprintf("重连 Oracle 失败: %v", err), true)
 		c.host.Emit("oracle:client_status", c.Status())
-		return
+		return false
 	}
 	c.mu.Lock()
 	if !c.running {
-		_ = conn.Close()
 		c.mu.Unlock()
-		return
+		_ = conn.Close()
+		return false
 	}
 	c.conn = conn
 	c.state = "connected"
 	c.lastError = ""
+	c.wg.Add(1)
+	go c.readLoop(conn, stopCh)
 	c.mu.Unlock()
 	c.logSys("RECONNECT", fmt.Sprintf("重新连接 Oracle 成功: %s/%s", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), cfg.ServiceName), false)
 	c.host.Emit("oracle:client_status", c.Status())
+	return true
 }
 
-func (c *Client) Query(sqlText string) (SQLResult, error) {
+func (c *Client) roundTrip(raw []byte, fc, sum string) (TNSPacket, error) {
 	c.ioMu.Lock()
 	defer c.ioMu.Unlock()
 	c.mu.RLock()
 	conn := c.conn
+	stopCh := c.stopCh
 	timeout := time.Duration(c.cfg.RequestTimeoutMs) * time.Millisecond
 	c.mu.RUnlock()
 	if conn == nil {
-		return SQLResult{}, errors.New("未连接到 Oracle 服务端")
+		return TNSPacket{}, errors.New("未连接到 Oracle 服务端")
 	}
-	_ = conn.SetDeadline(time.Now().Add(timeout))
-	if err := c.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncOAll8, []byte(sqlText)), "OALL8", sqlText); err != nil {
-		c.markDisconnected(err)
-		return SQLResult{}, err
-	}
-	resp, err := c.readPkt(conn, "OALL8")
+	ch := make(chan respEvent, 1)
+	c.respMu.Lock()
+	c.pendingCh = ch
+	c.pendingFC = fc
+	c.respMu.Unlock()
+
+	_ = conn.SetWriteDeadline(time.Now().Add(timeout))
+	err := c.writePkt(conn, raw, fc, sum)
+	_ = conn.SetWriteDeadline(time.Time{})
 	if err != nil {
-		c.markDisconnected(err)
+		c.respMu.Lock()
+		if c.pendingCh == ch {
+			c.pendingCh = nil
+			c.pendingFC = ""
+		}
+		c.respMu.Unlock()
+		c.markDisconnected(conn, err)
+		return TNSPacket{}, err
+	}
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case ev := <-ch:
+		return ev.pkt, ev.err
+	case <-timer.C:
+		c.respMu.Lock()
+		if c.pendingCh == ch {
+			c.pendingCh = nil
+			c.pendingFC = ""
+		}
+		c.respMu.Unlock()
+		terr := fmt.Errorf("等待 Oracle 应答超时 (%s)", timeout)
+		c.markDisconnected(conn, terr)
+		return TNSPacket{}, terr
+	case <-stopCh:
+		c.respMu.Lock()
+		if c.pendingCh == ch {
+			c.pendingCh = nil
+			c.pendingFC = ""
+		}
+		c.respMu.Unlock()
+		return TNSPacket{}, errors.New("客户端已停止")
+	}
+}
+
+func (c *Client) Query(sqlText string) (SQLResult, error) {
+	resp, err := c.roundTrip(encodeData(TNSFlagNormal, TTCFuncOAll8, []byte(sqlText)), "OALL8", sqlText)
+	if err != nil {
 		return SQLResult{}, err
 	}
 	_, _, payload, err := decodeData(resp.Body)
@@ -367,36 +516,21 @@ func (c *Client) Query(sqlText string) (SQLResult, error) {
 }
 
 func (c *Client) SendMarker() (map[string]any, error) {
-	c.ioMu.Lock()
-	defer c.ioMu.Unlock()
-	c.mu.RLock()
-	conn := c.conn
-	timeout := time.Duration(c.cfg.RequestTimeoutMs) * time.Millisecond
-	c.mu.RUnlock()
-	if conn == nil {
-		return nil, errors.New("未连接到 Oracle 服务端")
-	}
-	_ = conn.SetDeadline(time.Now().Add(timeout))
-	if err := c.writePkt(conn, encodeMarker(1, 2), "MARKER", "TNS MARKER"); err != nil {
-		c.markDisconnected(err)
-		return nil, err
-	}
-	resp, err := c.readPkt(conn, "MARKER")
+	resp, err := c.roundTrip(encodeMarker(1, 2), "MARKER", "TNS MARKER")
 	if err != nil {
-		c.markDisconnected(err)
 		return nil, err
 	}
 	return map[string]any{"type": tnsTypeName(resp.Type)}, nil
 }
 
-func (c *Client) pollLoop() {
+func (c *Client) pollLoop(stopCh chan struct{}) {
 	defer c.wg.Done()
 	t := time.NewTicker(300 * time.Millisecond)
 	defer t.Stop()
 	last := make(map[string]time.Time)
 	for {
 		select {
-		case <-c.stopCh:
+		case <-stopCh:
 			return
 		case now := <-t.C:
 			c.pollsMu.RLock()

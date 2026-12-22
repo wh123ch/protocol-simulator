@@ -221,6 +221,11 @@ func (s *Server) acceptLoop(ln net.Listener) {
 		sid := s.nextSID.Add(1)
 		s.connCnt.Add(1)
 		s.mu.Lock()
+		if !s.running {
+			s.mu.Unlock()
+			_ = c.Close()
+			return
+		}
 		s.conns[sid] = c
 		s.sessions[sid] = &SessionInfo{ID: sid, Remote: c.RemoteAddr().String(), State: "Connecting", ConnectedAt: time.Now().Format("15:04:05")}
 		s.mu.Unlock()

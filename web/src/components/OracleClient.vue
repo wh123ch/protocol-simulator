@@ -6,7 +6,7 @@ import { invoke, onEvent, formatError } from '../api'
 
 defineProps({ running: Boolean })
 const tab = ref('sql')
-const config = reactive({ host: '127.0.0.1', port: 1521, useTls: false, serviceName: 'ORCL', userName: 'SYSTEM', password: 'oracle', requestTimeoutMs: 5000, autoReconnect: true })
+const config = reactive({ host: '127.0.0.1', port: 1521, useTls: false, serviceName: 'ORCL', userName: 'SYSTEM', password: 'oracle', requestTimeoutMs: 5000, autoReconnect: true, reconnectIntervalMs: 3000 })
 const status = reactive({ state: 'stopped', remoteAddr: '', serviceName: '', userName: '', lastError: '' })
 const sqlText = ref('SELECT * FROM SIM_TABLE')
 const result = ref(null)
@@ -19,7 +19,7 @@ const statusLabel = computed(() => {
   if (status.state === 'disconnected') return '连接已断开'
   return '未连接'
 })
-function buildConfigPayload() { return { ...config, port: Number(config.port) } }
+function buildConfigPayload() { return { ...config, port: Number(config.port), reconnectIntervalMs: Number(config.reconnectIntervalMs) || 3000 } }
 defineExpose({ buildConfigPayload })
 
 async function loadSnapshot() {
@@ -64,6 +64,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         <el-input v-model="config.password" :disabled="running" size="small" style="width: 85px" type="password" show-password placeholder="密码" />
         <el-checkbox v-model="config.useTls" :disabled="running" size="small">TCPS</el-checkbox>
         <el-checkbox v-model="config.autoReconnect" :disabled="running" size="small">自动重连</el-checkbox>
+        <el-input-number v-if="config.autoReconnect" v-model="config.reconnectIntervalMs" :disabled="running" :min="500" :max="60000" :step="500" size="small" style="width: 96px" controls-position="right" title="重连间隔(ms)" />
         <el-button v-if="running && status.state !== 'connected'" size="small" @click="onReconnect">重连</el-button>
       </div>
       <span class="status-pill" :class="statusClass"><span class="dot"></span>{{ statusLabel }}</span>

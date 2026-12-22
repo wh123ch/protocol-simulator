@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"protosim/core"
 )
@@ -17,6 +19,30 @@ func (testHost) Emit(string, any)     {}
 func (testHost) Log(core.FrameLog)    {}
 func (testHost) NotifyStopped(string) {}
 func (testHost) ConfigDir() string    { return "" }
+
+type captureLogHost struct {
+	mu   sync.Mutex
+	logs []core.FrameLog
+}
+
+func (h *captureLogHost) Emit(string, any)     {}
+func (h *captureLogHost) NotifyStopped(string) {}
+func (h *captureLogHost) ConfigDir() string    { return "" }
+func (h *captureLogHost) Log(l core.FrameLog) {
+	h.mu.Lock()
+	h.logs = append(h.logs, l)
+	h.mu.Unlock()
+}
+func (h *captureLogHost) hasSys(fc, substr string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, l := range h.logs {
+		if l.Direction == core.DirSYS && l.FC == fc && (substr == "" || strings.Contains(l.Summary, substr)) {
+			return true
+		}
+	}
+	return false
+}
 
 func TestOracleConfigPersistence(t *testing.T) {
 	dir := t.TempDir()
@@ -125,5 +151,73 @@ func TestOracleBinaryTTCTxnsMultiTableAndTLS(t *testing.T) {
 				t.Fatalf("Marker failed: %+v err=%v", mk, err)
 			}
 		})
+	}
+}
+
+func TestOracleIdleDisconnectAndAutoReconnect(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	srv := NewServer(testHost{})
+	sc := DefaultServerConfig()
+	sc.Host, sc.Port, sc.EnableTLS, sc.TLSPort = "127.0.0.1", port, false, 0
+	if err := srv.Start(sc); err != nil {
+		t.Fatal(err)
+	}
+
+	ch := &captureLogHost{}
+	cli := NewClient(ch)
+	cc := DefaultClientConfig()
+	cc.Host = "127.0.0.1"
+	cc.Port = port
+	cc.AutoReconnect = true
+	cc.ReconnectIntervalMs = 500
+	cc.RequestTimeoutMs = 2000
+	if err := cli.Start(cc); err != nil {
+		_ = srv.Stop()
+		t.Fatal(err)
+	}
+	defer func() { _ = cli.Stop() }()
+
+	// Stop server while client is completely idle (no Query/Marker sent).
+	if err := srv.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		st := cli.Status()
+		if ch.hasSys("DISCONNECT", "断开") && st.State == "reconnecting" && st.LastError != "" {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !ch.hasSys("DISCONNECT", "断开") || cli.Status().State != "reconnecting" {
+		t.Fatalf("expected idle DISCONNECT log and reconnecting state, status=%+v logs=%+v", cli.Status(), ch.logs)
+	}
+
+	// Restart server on the same port; client must reconnect automatically and serve SQL.
+	srv2 := NewServer(testHost{})
+	if err := srv2.Start(sc); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv2.Stop() }()
+
+	deadline = time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if ch.hasSys("RECONNECT", "成功") && cli.Status().State == "connected" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !ch.hasSys("RECONNECT", "成功") || cli.Status().State != "connected" {
+		t.Fatalf("expected automatic RECONNECT to connected state, status=%+v logs=%+v", cli.Status(), ch.logs)
+	}
+	res, err := cli.Query("SELECT SYSDATE FROM DUAL")
+	if err != nil || len(res.Rows) != 1 {
+		t.Fatalf("query after reconnect failed: %+v err=%v", res, err)
 	}
 }
