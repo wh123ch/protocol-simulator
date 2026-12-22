@@ -18,15 +18,16 @@ type App struct {
 }
 
 // NewApp creates a Wails App bound to the given role.
-// For server executables, default per-protocol config files live alongside the executable.
+// For server executables, default per-protocol config files and file-transfer roots live under <exeDir>/protocolSim.
 func NewApp(role core.Role) *App {
 	cfgDir := ""
 	if role == core.RoleServer {
 		if exePath, err := os.Executable(); err == nil {
-			cfgDir = filepath.Dir(exePath)
+			cfgDir = filepath.Join(filepath.Dir(exePath), "protocolSim")
 		} else {
-			cfgDir = "."
+			cfgDir = filepath.Join(".", "protocolSim")
 		}
+		_ = os.MkdirAll(cfgDir, 0o755)
 	}
 	return &App{
 		engine: core.NewEngineWithConfigDir(role, cfgDir, nil),

@@ -74,6 +74,26 @@ import FinsServer from './components/FinsServer.vue'
 import FinsClient from './components/FinsClient.vue'
 import McServer from './components/McServer.vue'
 import McClient from './components/McClient.vue'
+import Jtt808Server from './components/Jtt808Server.vue'
+import Jtt808Client from './components/Jtt808Client.vue'
+import Gbt32960Server from './components/Gbt32960Server.vue'
+import Gbt32960Client from './components/Gbt32960Client.vue'
+import Dlt645Server from './components/Dlt645Server.vue'
+import Dlt645Client from './components/Dlt645Client.vue'
+import Dlt698Server from './components/Dlt698Server.vue'
+import Dlt698Client from './components/Dlt698Client.vue'
+import Qgdw1376Server from './components/Qgdw1376Server.vue'
+import Qgdw1376Client from './components/Qgdw1376Client.vue'
+import Sl651Server from './components/Sl651Server.vue'
+import Sl651Client from './components/Sl651Client.vue'
+import Szy206Server from './components/Szy206Server.vue'
+import Szy206Client from './components/Szy206Client.vue'
+import Cjt188Server from './components/Cjt188Server.vue'
+import Cjt188Client from './components/Cjt188Client.vue'
+import YkcServer from './components/YkcServer.vue'
+import YkcClient from './components/YkcClient.vue'
+import Gbt26875Server from './components/Gbt26875Server.vue'
+import Gbt26875Client from './components/Gbt26875Client.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -476,6 +496,26 @@ onBeforeUnmount(() => {
         <FinsClient v-else-if="state.selected === 'fins' && !isServer" ref="panelRef" :running="state.running" />
         <McServer v-else-if="state.selected === 'mc' && isServer" ref="panelRef" :running="state.running" />
         <McClient v-else-if="state.selected === 'mc' && !isServer" ref="panelRef" :running="state.running" />
+        <Jtt808Server v-else-if="state.selected === 'jtt808' && isServer" ref="panelRef" :running="state.running" />
+        <Jtt808Client v-else-if="state.selected === 'jtt808' && !isServer" ref="panelRef" :running="state.running" />
+        <Gbt32960Server v-else-if="state.selected === 'gbt32960' && isServer" ref="panelRef" :running="state.running" />
+        <Gbt32960Client v-else-if="state.selected === 'gbt32960' && !isServer" ref="panelRef" :running="state.running" />
+        <Dlt645Server v-else-if="state.selected === 'dlt645' && isServer" ref="panelRef" :running="state.running" />
+        <Dlt645Client v-else-if="state.selected === 'dlt645' && !isServer" ref="panelRef" :running="state.running" />
+        <Dlt698Server v-else-if="state.selected === 'dlt698' && isServer" ref="panelRef" :running="state.running" />
+        <Dlt698Client v-else-if="state.selected === 'dlt698' && !isServer" ref="panelRef" :running="state.running" />
+        <Qgdw1376Server v-else-if="state.selected === 'qgdw1376' && isServer" ref="panelRef" :running="state.running" />
+        <Qgdw1376Client v-else-if="state.selected === 'qgdw1376' && !isServer" ref="panelRef" :running="state.running" />
+        <Sl651Server v-else-if="state.selected === 'sl651' && isServer" ref="panelRef" :running="state.running" />
+        <Sl651Client v-else-if="state.selected === 'sl651' && !isServer" ref="panelRef" :running="state.running" />
+        <Szy206Server v-else-if="state.selected === 'szy206' && isServer" ref="panelRef" :running="state.running" />
+        <Szy206Client v-else-if="state.selected === 'szy206' && !isServer" ref="panelRef" :running="state.running" />
+        <Cjt188Server v-else-if="state.selected === 'cjt188' && isServer" ref="panelRef" :running="state.running" />
+        <Cjt188Client v-else-if="state.selected === 'cjt188' && !isServer" ref="panelRef" :running="state.running" />
+        <YkcServer v-else-if="state.selected === 'ykc' && isServer" ref="panelRef" :running="state.running" />
+        <YkcClient v-else-if="state.selected === 'ykc' && !isServer" ref="panelRef" :running="state.running" />
+        <Gbt26875Server v-else-if="state.selected === 'gbt26875' && isServer" ref="panelRef" :running="state.running" />
+        <Gbt26875Client v-else-if="state.selected === 'gbt26875' && !isServer" ref="panelRef" :running="state.running" />
         <div v-else class="placeholder-panel">
           <strong>{{ state.selected }} 尚未实现</strong>
           <span class="muted">请选择 Modbus-TCP 开始模拟</span>

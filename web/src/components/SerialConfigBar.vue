@@ -7,16 +7,17 @@ import { listSerialPorts, formatError } from '../api'
 const props = defineProps({
   modelValue: { type: Object, required: true },
   disabled: { type: Boolean, default: false },
-  transportOptions: {
+  showMode: { type: Boolean, default: false },
+  modeOptions: {
     type: Array,
-    default: () => [{ value: 'serial', label: '串口 (Serial)' }],
+    default: () => [],
   },
-  transport: { type: String, default: 'serial' },
+  mode: { type: String, default: 'serial' },
   showTimeout: { type: Boolean, default: true },
   showFrameGap: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['update:transport'])
+const emit = defineEmits(['update:mode'])
 
 const ports = ref([])
 const loadingPorts = ref(false)
@@ -80,16 +81,18 @@ defineExpose({ refreshPorts })
       @click="refreshPorts(true)"
     />
 
-    <span class="muted">传输层协议</span>
-    <el-select
-      :model-value="transport"
-      :disabled="disabled"
-      size="small"
-      style="width: 122px"
-      @change="(v) => emit('update:transport', v)"
-    >
-      <el-option v-for="opt in transportOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
-    </el-select>
+    <template v-if="showMode && modeOptions.length">
+      <span class="muted">通信方式</span>
+      <el-select
+        :model-value="mode"
+        :disabled="disabled"
+        size="small"
+        style="width: 118px"
+        @change="(v) => emit('update:mode', v)"
+      >
+        <el-option v-for="opt in modeOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
+      </el-select>
+    </template>
 
     <span class="muted">波特率</span>
     <el-select

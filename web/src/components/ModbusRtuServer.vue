@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Delete, Refresh, Download, Upload, FolderOpened, DocumentChecked } from '@element-plus/icons-vue'
@@ -655,7 +655,7 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
         <div class="section-card">
           <div class="section-title">
             <span>配置文件</span>
-            <span class="muted" style="font-weight: 400">默认与服务端程序同级目录，启动时不存在自动生成</span>
+            <span class="muted" style="font-weight: 400">默认位于程序同级 protocolSim 目录，启动时不存在自动生成</span>
           </div>
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px">
             <el-input v-model="configPath" class="mono" style="flex: 1; min-width: 280px" placeholder="配置文件路径" />
@@ -675,10 +675,8 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
           <SerialConfigBar
             v-model="config"
             :disabled="running"
-            :transport="config.transport"
             show-timeout
             show-frame-gap
-            @update:transport="(v) => (config.transport = v)"
           />
           <div class="muted mono" style="margin-top: 6px; font-size: 11px">
             默认按 Serial Line V1.02 §2.5.1 使用 9600 8E1 | t3.5 规范值: {{ specFrameGapMs.toFixed(2) }} ms（帧间隔填 0 时按规范自动计算，Windows 下最小取 15ms）

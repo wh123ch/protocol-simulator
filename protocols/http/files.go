@@ -32,7 +32,7 @@ type FileInfo struct {
 func resolveFileStoreDir(dir string) string {
 	d := strings.TrimSpace(dir)
 	if d == "" {
-		return filepath.Join(".", "http-files")
+		return filepath.Join(".", "protocolSim", "http-files")
 	}
 	return d
 }

@@ -344,10 +344,8 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
             <SerialConfigBar
               v-model="config"
               :disabled="running"
-              :transport="config.transport"
               show-timeout
               show-frame-gap
-              @update:transport="(v) => (config.transport = v)"
             />
           </div>
 

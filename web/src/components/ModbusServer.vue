@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Delete, Refresh, Download, Upload, FolderOpened, DocumentChecked } from '@element-plus/icons-vue'
@@ -639,7 +639,7 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
         <div class="section-card">
           <div class="section-title">
             <span>配置文件</span>
-            <span class="muted" style="font-weight: 400">默认与服务端程序同级目录，启动时不存在自动生成</span>
+            <span class="muted" style="font-weight: 400">默认位于程序同级 protocolSim 目录，启动时不存在自动生成</span>
           </div>
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px">
             <el-input v-model="configPath" class="mono" style="flex: 1; min-width: 280px" placeholder="配置文件路径" />

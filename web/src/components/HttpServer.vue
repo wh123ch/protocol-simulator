@@ -222,7 +222,7 @@ onBeforeUnmount(() => {
 
     <el-tab-pane label="文件服务 (/files)" name="files">
       <div class="toolbar">
-        <span class="muted">目录：<span class="mono">{{ config.fileStoreDir || 'http-files' }}</span>（支持 Range 206/416、ETag/304、Content-Disposition、PUT 与 multipart 上传）</span>
+        <span class="muted">目录：<span class="mono">{{ config.fileStoreDir || 'protocolSim/http-files' }}</span>（支持 Range 206/416、ETag/304、Content-Disposition、PUT 与 multipart 上传）</span>
         <div class="toolbar-group">
           <el-button size="small" :icon="Upload" @click="onImportFile">导入文件</el-button>
           <el-button size="small" :icon="Refresh" @click="refreshFiles">刷新</el-button>
