@@ -19,13 +19,19 @@ import (
 const (
 	ProtocolID           = "dlt645"
 	ServerConfigFileName = "dlt645-server.json"
-	CtrlReadData         = 0x11
-	CtrlReadAddr         = 0x13
-	CtrlWriteData        = 0x14
-	CtrlWriteAddr        = 0x15
-	CtrlBroadcastTime    = 0x08
-	CtrlFreeze           = 0x16
-	CtrlSwitchCtrl       = 0x1C
+	CtrlReadData      = 0x11
+	CtrlReadNext      = 0x12
+	CtrlReadAddr      = 0x13
+	CtrlWriteData     = 0x14
+	CtrlWriteAddr     = 0x15
+	CtrlBroadcastTime = 0x08
+	CtrlFreeze        = 0x16
+	CtrlSetBaud       = 0x17
+	CtrlChangePwd     = 0x18
+	CtrlClearDemand   = 0x19
+	CtrlClearMeter    = 0x1A
+	CtrlClearEvent    = 0x1B
+	CtrlSwitchCtrl    = 0x1C // 扩展拉合闸控制（国网 2009 扩充）
 )
 
 func init() { core.Register(&factory{}) }
@@ -60,12 +66,18 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 			p := filepath.Join(dir, ServerConfigFileName)
 			si.defPath, si.cfgPath = p, p
 			if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
-				_ = core.WriteJSONFileAtomic(p, s.GetConfig())
+				if werr := core.WriteJSONFileAtomic(p, s.GetConfig()); werr != nil {
+					s.logSys("ERROR", fmt.Sprintf("生成默认配置文件失败 (%s): %v", p, werr), true)
+				}
 			} else if err == nil {
 				var cfg ServerConfig
-				if core.ReadJSONFile(p, &cfg) == nil {
+				if lerr := core.ReadJSONFile(p, &cfg); lerr != nil {
+					s.logSys("ERROR", fmt.Sprintf("加载配置文件失败，保留默认配置 (%s): %v", p, lerr), true)
+				} else {
 					s.ApplyConfig(cfg)
 				}
+			} else {
+				s.logSys("ERROR", fmt.Sprintf("访问配置文件失败 (%s): %v", p, err), true)
 			}
 		}
 		return si, nil
@@ -105,13 +117,20 @@ func ExtractFrame(buf []byte) ([]byte, int) {
 		if buf[i] != 0x68 {
 			continue
 		}
-		if i+12 > len(buf) {
+		if i+8 > len(buf) {
 			return nil, i
 		}
 		if buf[i+7] != 0x68 {
+			// Spurious 0x68 byte: advance past i and keep scanning.
 			continue
 		}
+		if i+12 > len(buf) {
+			return nil, i
+		}
 		dlen := int(buf[i+9])
+		if dlen > 200 {
+			continue
+		}
 		total := 12 + dlen
 		if i+total > len(buf) {
 			return nil, i
@@ -151,69 +170,41 @@ func DecodeFrame(raw []byte) (Frame, error) {
 	return f, nil
 }
 
-func CtrlName(c byte) string {
-	switch c {
-	case CtrlReadData:
-		return "读数据"
-	case 0x91:
-		return "读数据应答"
-	case 0xD1:
-		return "读数据异常"
-	case CtrlReadAddr:
-		return "读通信地址"
-	case 0x93:
-		return "读地址应答"
-	case CtrlWriteData:
-		return "写数据"
-	case 0x94:
-		return "写数据应答"
-	case CtrlWriteAddr:
-		return "写通信地址"
-	case 0x95:
-		return "写地址应答"
-	case CtrlBroadcastTime:
-		return "广播校时"
-	case CtrlFreeze:
-		return "冻结命令"
-	case 0x96:
-		return "冻结应答"
-	case CtrlSwitchCtrl:
-		return "拉合闸控制"
-	case 0x9C:
-		return "控制应答"
-	default:
-		return fmt.Sprintf("控制码 0x%02X", c)
+// addrMatchesWildcard checks DL/T 645-2007 §5.2.2 reduced/suffix wildcard addressing
+// (leading 'A' nibbles match any digit, remaining low digits must equal meter addr).
+func addrMatchesWildcard(reqAddr, meterAddr string) bool {
+	if len(reqAddr) != 12 || len(meterAddr) != 12 {
+		return false
 	}
+	seenDigit := false
+	for i := 0; i < 12; i++ {
+		if reqAddr[i] == 'A' {
+			if seenDigit {
+				return false
+			}
+			continue
+		}
+		seenDigit = true
+		if reqAddr[i] != meterAddr[i] {
+			return false
+		}
+	}
+	return true
 }
 
-func DescribeFrame(raw []byte) (string, []core.FieldDetail, bool) {
-	f, err := DecodeFrame(raw)
-	if f.Addr == "" {
-		m := "DL/T 645 短/异常帧"
-		if err != nil {
-			m = err.Error()
+func isValidConcreteAddr(addr string) bool {
+	if len(addr) != 12 {
+		return false
+	}
+	if addr == "AAAAAAAAAAAA" || addr == "999999999999" {
+		return false
+	}
+	for i := 0; i < 12; i++ {
+		if addr[i] < '0' || addr[i] > '9' {
+			return false
 		}
-		return m, []core.FieldDetail{{Name: "Raw", Raw: core.FormatHexBytes(raw), Value: m}}, true
 	}
-	sum := fmt.Sprintf("C=0x%02X %s 表地址=%s", f.Ctrl, CtrlName(f.Ctrl), f.Addr)
-	fields := []core.FieldDetail{
-		{Name: "帧起始符", Raw: "68", Value: "DL/T 645-2007"},
-		{Name: "表地址(BCD LE)", Raw: f.Addr, Value: f.Addr},
-		{Name: "控制码", Raw: fmt.Sprintf("%02X", f.Ctrl), Value: CtrlName(f.Ctrl)},
-		{Name: "数据长度", Raw: fmt.Sprintf("%02X", len(f.Data)), Value: fmt.Sprintf("%d 字节", len(f.Data))},
-	}
-	if len(f.Data) >= 4 {
-		di := core.FormatHexBytes(core.ReverseBytesCopy(f.Data[:4]))
-		fields = append(fields, core.FieldDetail{Name: "数据标识(DI)", Raw: di, Value: di})
-	}
-	if len(f.Data) > 0 {
-		fields = append(fields, core.FieldDetail{Name: "数据域(-33H)", Raw: core.FormatHexBytes(f.Data), Value: fmt.Sprintf("%dB", len(f.Data))})
-	}
-	fields = append(fields, core.FieldDetail{Name: "CS校验", Raw: fmt.Sprintf("%v", f.CSValid), Value: map[bool]string{true: "通过", false: "失败"}[f.CSValid]})
-	if err != nil {
-		sum += " (" + err.Error() + ")"
-	}
-	return sum, fields, err != nil || (f.Ctrl&0x40) != 0
+	return true
 }
 
 type DIPoint struct {
@@ -263,7 +254,9 @@ type Server struct {
 	mu         sync.RWMutex
 	cfg        ServerConfig
 	running    bool
+	starting   bool
 	port       io.ReadWriteCloser
+	sr         *core.SerialFrameReader
 	stopCh     chan struct{}
 	rxCnt      atomic.Uint64
 	txCnt      atomic.Uint64
@@ -293,22 +286,34 @@ func (s *Server) Start(cfg ServerConfig) error {
 		return err
 	}
 	s.mu.Lock()
-	if s.running {
+	if s.running || s.starting {
 		s.mu.Unlock()
 		return errors.New("DL/T 645 服务端已在运行")
 	}
+	s.starting = true
 	opener := s.openStream
 	s.mu.Unlock()
 	port, err := opener(cfg.SerialConfig)
 	if err != nil {
+		s.mu.Lock()
+		s.starting = false
+		s.mu.Unlock()
 		s.logSys("ERROR", err.Error(), true)
 		return err
 	}
 	stopCh := make(chan struct{})
+	sr := core.NewSerialFrameReader(port)
 	s.mu.Lock()
-	s.cfg, s.port, s.running, s.stopCh = cfg, port, true, stopCh
+	if s.running {
+		s.starting = false
+		s.mu.Unlock()
+		sr.Close()
+		_ = port.Close()
+		return errors.New("DL/T 645 服务端已在运行")
+	}
+	s.cfg, s.port, s.sr, s.running, s.starting, s.stopCh = cfg, port, sr, true, false, stopCh
 	s.wg.Add(1)
-	go s.serveLoop(port, stopCh, cfg.PortName)
+	go s.serveLoop(port, sr, stopCh, cfg.PortName)
 	s.mu.Unlock()
 	s.logSys("START", fmt.Sprintf("DL/T 645-2007 服务端已打开串口 %s (%s)", cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig)), false)
 	return nil
@@ -320,11 +325,14 @@ func (s *Server) Stop() error {
 		return nil
 	}
 	s.running = false
-	stopCh, port := s.stopCh, s.port
-	s.stopCh, s.port = nil, nil
+	stopCh, port, sr := s.stopCh, s.port, s.sr
+	s.stopCh, s.port, s.sr = nil, nil, nil
 	s.mu.Unlock()
 	if stopCh != nil {
 		close(stopCh)
+	}
+	if sr != nil {
+		sr.Close()
 	}
 	if port != nil {
 		_ = port.Close()
@@ -333,18 +341,28 @@ func (s *Server) Stop() error {
 	s.logSys("STOP", "DL/T 645-2007 服务端已关闭串口", false)
 	return nil
 }
-func (s *Server) serveLoop(port io.ReadWriteCloser, stopCh <-chan struct{}, peer string) {
+func (s *Server) serveLoop(port io.ReadWriteCloser, sr *core.SerialFrameReader, stopCh <-chan struct{}, peer string) {
 	defer s.wg.Done()
-	sr := core.NewSerialFrameReader(port)
+	defer sr.Close()
 	for {
 		raw, err := sr.ReadFrame(stopCh, 0, ExtractFrame)
 		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+			}
+			s.logSys("ERROR", fmt.Sprintf("串口 %s 读取异常: %v", peer, err), true)
 			return
 		}
 		s.rxCnt.Add(1)
 		sum, fields, isErr := DescribeFrame(raw)
 		f, derr := DecodeFrame(raw)
-		s.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fmt.Sprintf("0x%02X", f.Ctrl), Summary: sum, RawHex: core.FormatHexBytes(raw), Fields: fields, IsError: isErr || derr != nil})
+		fc := fmt.Sprintf("0x%02X", f.Ctrl)
+		if derr != nil {
+			fc = DecodeErrFC(raw)
+		}
+		s.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fc, Summary: sum, RawHex: core.FormatHexBytes(raw), Fields: fields, IsError: isErr || derr != nil})
 		if derr != nil {
 			continue
 		}
@@ -353,6 +371,12 @@ func (s *Server) serveLoop(port io.ReadWriteCloser, stopCh <-chan struct{}, peer
 			continue
 		}
 		if _, werr := port.Write(rsp); werr != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+			}
+			s.logSys("ERROR", fmt.Sprintf("串口 %s 写入应答失败: %v", peer, werr), true)
 			return
 		}
 		s.txCnt.Add(1)
@@ -374,16 +398,53 @@ func (s *Server) handleFrame(f Frame) []byte {
 	if len(s.cfg.MeterAddr) > 0 {
 		addrNorm = core.DecodeBCDDigits(core.EncodeBCDDigits(s.cfg.MeterAddr, 6, false), false)
 	}
+	isBroadcast := f.Addr == "999999999999"
+	isFullWild := f.Addr == "AAAAAAAAAAAA"
+
+	// Broadcast time sync (0x08): requires addr 999999999999 and 6B data; NEVER reply.
 	if f.Ctrl == CtrlBroadcastTime {
 		return nil
 	}
-	isWild := f.Addr == "AAAAAAAAAAAA" || f.Addr == "999999999999"
-	if !isWild && f.Addr != addrNorm {
+	// Broadcast address (99..99): ONLY allow 0x08 and 0x16 (broadcast freeze); NEVER reply.
+	if isBroadcast {
 		return nil
 	}
+	// Full wildcard (AA..AA): ONLY allow 0x13 (read addr) and 0x15 (write addr per §7.5).
+	if isFullWild {
+		switch f.Ctrl {
+		case CtrlReadAddr:
+			if len(f.Data) != 0 {
+				return nil
+			}
+			return EncodeFrame(addrNorm, 0x93, core.EncodeBCDDigits(addrNorm, 6, true), true)
+		case CtrlWriteAddr:
+			if len(f.Data) != 6 {
+				return nil
+			}
+			newAddr := core.DecodeBCDDigits(f.Data[:6], true)
+			if !isValidConcreteAddr(newAddr) {
+				return nil
+			}
+			s.cfg.MeterAddr = newAddr
+			dirty = true
+			return EncodeFrame(s.cfg.MeterAddr, 0x95, nil, true)
+		default:
+			return nil
+		}
+	}
+	// Reduced/suffix wildcard addressing (AA..AA + low digits): allowed for read data (0x11) per §5.2.2.
+	if strings.Contains(f.Addr, "A") {
+		if f.Ctrl != CtrlReadData || !addrMatchesWildcard(f.Addr, addrNorm) {
+			return nil
+		}
+	} else if f.Addr != addrNorm {
+		return nil
+	}
+
 	switch f.Ctrl {
 	case CtrlReadAddr:
-		return EncodeFrame(addrNorm, 0x93, core.EncodeBCDDigits(addrNorm, 6, true), true)
+		// Per DL/T 645-2007 §7.4, read address uses wildcard AA..AA and replies silently on mismatch.
+		return nil
 	case CtrlReadData:
 		if len(f.Data) < 4 {
 			return EncodeFrame(addrNorm, 0xD1, []byte{0x01}, true)
@@ -402,28 +463,37 @@ func (s *Server) handleFrame(f Frame) []byte {
 		}
 		return EncodeFrame(addrNorm, 0xD1, []byte{0x02}, true) // 无请求数据
 	case CtrlWriteData:
-		if len(f.Data) >= 12 {
-			diHex := strings.ToUpper(strings.ReplaceAll(core.FormatHexBytes(core.ReverseBytesCopy(f.Data[:4])), " ", ""))
-			valHex := core.DecodeBCDDigits(f.Data[12:], true)
-			for i := range s.cfg.Points {
-				if strings.ToUpper(s.cfg.Points[i].DI) == diHex {
-					s.cfg.Points[i].Value = valHex
-					dirty = true
-					return EncodeFrame(addrNorm, 0x94, nil, true)
+		if len(f.Data) < 12 {
+			return EncodeFrame(addrNorm, 0xD4, []byte{0x04}, true) // 密码/授权字段缺失
+		}
+		if len(f.Data) == 12 {
+			return EncodeFrame(addrNorm, 0xD4, []byte{0x02}, true) // 无请求数据
+		}
+		diHex := strings.ToUpper(strings.ReplaceAll(core.FormatHexBytes(core.ReverseBytesCopy(f.Data[:4])), " ", ""))
+		payload := f.Data[12:]
+		for i := range s.cfg.Points {
+			if strings.ToUpper(s.cfg.Points[i].DI) == diHex {
+				if s.cfg.Points[i].Bytes > 0 && len(payload) != s.cfg.Points[i].Bytes {
+					return EncodeFrame(addrNorm, 0xD4, []byte{0x01}, true) // 长度不符
 				}
+				s.cfg.Points[i].Value = core.DecodeBCDDigits(payload, true)
+				dirty = true
+				return EncodeFrame(addrNorm, 0x94, nil, true)
 			}
 		}
 		return EncodeFrame(addrNorm, 0xD4, []byte{0x02}, true)
 	case CtrlWriteAddr:
-		if len(f.Data) >= 6 {
-			s.cfg.MeterAddr = core.DecodeBCDDigits(f.Data[:6], true)
-			dirty = true
-			return EncodeFrame(s.cfg.MeterAddr, 0x95, nil, true)
-		}
-		return EncodeFrame(addrNorm, 0xD5, []byte{0x01}, true)
+		// Per DL/T 645-2007 §7.5, write address uses wildcard AA..AA; abnormal does not reply.
+		return nil
 	case CtrlFreeze:
+		if len(f.Data) != 4 {
+			return EncodeFrame(addrNorm, 0xD6, []byte{0x01}, true)
+		}
 		return EncodeFrame(addrNorm, 0x96, nil, true)
 	case CtrlSwitchCtrl:
+		if len(f.Data) < 8 {
+			return EncodeFrame(addrNorm, 0xDC, []byte{0x04}, true) // 密码/操作者字段缺失
+		}
 		return EncodeFrame(addrNorm, 0x9C, nil, true)
 	default:
 		return EncodeFrame(addrNorm, f.Ctrl|0xC0, []byte{0x01}, true)
@@ -449,6 +519,7 @@ func (s *Server) logSys(fc, msg string, isErr bool) {
 type serverInstance struct {
 	host    core.Host
 	server  *Server
+	cfgMu   sync.RWMutex
 	cfgPath string
 	defPath string
 }
@@ -463,8 +534,13 @@ func (si *serverInstance) Start(raw json.RawMessage) error {
 	if err := si.server.Start(cfg); err != nil {
 		return err
 	}
-	if si.cfgPath != "" {
-		_ = core.WriteJSONFileAtomic(si.cfgPath, si.server.GetConfig())
+	si.cfgMu.RLock()
+	p := si.cfgPath
+	si.cfgMu.RUnlock()
+	if p != "" {
+		if err := core.WriteJSONFileAtomic(p, si.server.GetConfig()); err != nil {
+			si.server.logSys("ERROR", fmt.Sprintf("保存配置文件失败 (%s): %v", p, err), true)
+		}
 	}
 	return nil
 }
@@ -474,15 +550,23 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 	case "get_snapshot":
 		cfg := si.server.GetConfig()
 		sort.Slice(cfg.Points, func(i, j int) bool { return cfg.Points[i].DI < cfg.Points[j].DI })
-		return map[string]any{"config": cfg, "configPath": si.cfgPath, "defaultConfigPath": si.defPath, "stats": si.server.Stats()}, nil
+		si.cfgMu.RLock()
+		cp, dp := si.cfgPath, si.defPath
+		si.cfgMu.RUnlock()
+		return map[string]any{"config": cfg, "configPath": cp, "defaultConfigPath": dp, "stats": si.server.Stats()}, nil
 	case "update_config":
 		var cfg ServerConfig
 		if err := json.Unmarshal(params, &cfg); err != nil {
 			return nil, err
 		}
 		si.server.ApplyConfig(cfg)
-		if si.cfgPath != "" {
-			_ = core.WriteJSONFileAtomic(si.cfgPath, si.server.GetConfig())
+		si.cfgMu.RLock()
+		p := si.cfgPath
+		si.cfgMu.RUnlock()
+		if p != "" {
+			if err := core.WriteJSONFileAtomic(p, si.server.GetConfig()); err != nil {
+				return nil, err
+			}
 		}
 		return si.server.GetConfig(), nil
 	case "save_config_file":
@@ -490,25 +574,39 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			Path   string        `json:"path"`
 			Config *ServerConfig `json:"config,omitempty"`
 		}
-		_ = json.Unmarshal(params, &p)
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
 		if p.Config != nil {
 			si.server.ApplyConfig(*p.Config)
 		}
+		si.cfgMu.RLock()
 		t := si.cfgPath
+		si.cfgMu.RUnlock()
 		if p.Path != "" {
 			t = p.Path
 		}
 		if err := core.WriteJSONFileAtomic(t, si.server.GetConfig()); err != nil {
 			return nil, err
 		}
+		si.cfgMu.Lock()
 		si.cfgPath = t
+		si.cfgMu.Unlock()
 		return map[string]any{"configPath": t}, nil
 	case "load_config_file":
 		var p struct {
 			Path string `json:"path"`
 		}
-		_ = json.Unmarshal(params, &p)
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
+		si.cfgMu.RLock()
 		t := si.cfgPath
+		si.cfgMu.RUnlock()
 		if p.Path != "" {
 			t = p.Path
 		}
@@ -517,13 +615,25 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			return nil, err
 		}
 		si.server.ApplyConfig(cfg)
+		si.cfgMu.Lock()
 		si.cfgPath = t
+		si.cfgMu.Unlock()
 		return si.Invoke("get_snapshot", nil)
 	case "reset_config_path":
+		si.cfgMu.RLock()
+		dp := si.defPath
+		si.cfgMu.RUnlock()
+		if dp == "" {
+			return nil, errors.New("当前环境未设置默认配置文件路径")
+		}
 		def := DefaultServerConfig()
-		_ = core.WriteJSONFileAtomic(si.defPath, def)
+		if err := core.WriteJSONFileAtomic(dp, def); err != nil {
+			return nil, err
+		}
 		si.server.ApplyConfig(def)
-		si.cfgPath = si.defPath
+		si.cfgMu.Lock()
+		si.cfgPath = dp
+		si.cfgMu.Unlock()
 		return si.Invoke("get_snapshot", nil)
 	default:
 		return nil, fmt.Errorf("未知 DL/T 645 服务端指令: %s", method)
@@ -552,6 +662,8 @@ type Client struct {
 	ioMu       sync.Mutex
 	cfg        ClientConfig
 	running    bool
+	starting   bool
+	lastError  string
 	port       io.ReadWriteCloser
 	sr         *core.SerialFrameReader
 	stopCh     chan struct{}
@@ -568,20 +680,43 @@ func (c *Client) Status() map[string]any {
 	if c.running {
 		st = core.ConnStateConnected
 	}
-	return map[string]any{"state": st, "connected": c.running, "portName": c.cfg.PortName, "lineSpec": core.FormatSerialSummary(c.cfg.SerialConfig)}
+	return map[string]any{"state": st, "connected": c.running, "portName": c.cfg.PortName, "lineSpec": core.FormatSerialSummary(c.cfg.SerialConfig), "lastError": c.lastError}
 }
 func (c *Client) Start(cfg ClientConfig) error {
 	cfg.normalize()
 	if err := core.ValidateSerialConfig(cfg.SerialConfig); err != nil {
 		return err
 	}
-	port, err := c.openStream(cfg.SerialConfig)
+	c.mu.Lock()
+	if c.running || c.starting {
+		c.mu.Unlock()
+		return errors.New("DL/T 645 客户端已打开串口")
+	}
+	c.starting = true
+	opener := c.openStream
+	c.mu.Unlock()
+	port, err := opener(cfg.SerialConfig)
 	if err != nil {
+		c.mu.Lock()
+		c.starting = false
+		c.lastError = err.Error()
+		c.mu.Unlock()
 		c.logSys("ERROR", err.Error(), true)
+		if c.host != nil {
+			c.host.Emit("dlt645:client_status", c.Status())
+		}
 		return err
 	}
+	sr := core.NewSerialFrameReader(port)
 	c.mu.Lock()
-	c.cfg, c.port, c.sr, c.running, c.stopCh = cfg, port, core.NewSerialFrameReader(port), true, make(chan struct{})
+	if c.running {
+		c.starting = false
+		c.mu.Unlock()
+		sr.Close()
+		_ = port.Close()
+		return errors.New("DL/T 645 客户端已打开串口")
+	}
+	c.cfg, c.port, c.sr, c.running, c.starting, c.lastError, c.stopCh = cfg, port, sr, true, false, "", make(chan struct{})
 	c.mu.Unlock()
 	c.logSys("START", fmt.Sprintf("DL/T 645 客户端已打开串口 %s (%s)", cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig)), false)
 	if c.host != nil {
@@ -596,11 +731,14 @@ func (c *Client) Stop() error {
 		return nil
 	}
 	c.running = false
-	port, stopCh := c.port, c.stopCh
+	port, sr, stopCh := c.port, c.sr, c.stopCh
 	c.port, c.sr, c.stopCh = nil, nil, nil
 	c.mu.Unlock()
 	if stopCh != nil {
 		close(stopCh)
+	}
+	if sr != nil {
+		sr.Close()
 	}
 	if port != nil {
 		_ = port.Close()
@@ -611,6 +749,14 @@ func (c *Client) Stop() error {
 	}
 	return nil
 }
+func (c *Client) setLastError(msg string) {
+	c.mu.Lock()
+	c.lastError = msg
+	c.mu.Unlock()
+	if c.host != nil {
+		c.host.Emit("dlt645:client_status", c.Status())
+	}
+}
 func (c *Client) Exchange(addr string, ctrl byte, data []byte, expectReply bool) (map[string]any, error) {
 	c.ioMu.Lock()
 	defer c.ioMu.Unlock()
@@ -620,29 +766,78 @@ func (c *Client) Exchange(addr string, ctrl byte, data []byte, expectReply bool)
 	if port == nil || sr == nil {
 		return nil, errors.New("请先打开串口")
 	}
-	tx := EncodeFrame(addr, ctrl, data, true)
+	reqAddrNorm := core.DecodeBCDDigits(core.EncodeBCDDigits(addr, 6, false), false)
+	tx := EncodeFrame(reqAddrNorm, ctrl, data, true)
 	tsum, tfields, _ := DescribeFrame(tx)
 	if _, err := port.Write(tx); err != nil {
+		c.setLastError(err.Error())
+		c.logSys("ERROR", fmt.Sprintf("串口 %s 写入失败: %v", cfg.PortName, err), true)
 		return nil, err
 	}
 	c.logFrame(core.FrameLog{Direction: core.DirTX, Peer: cfg.PortName, FC: fmt.Sprintf("0x%02X", ctrl), Summary: tsum, RawHex: core.FormatHexBytes(tx), Fields: tfields})
 	if !expectReply {
-		return map[string]any{"reqHex": core.FormatHexBytes(tx), "summary": "广播帧已发送（不应答）"}, nil
+		c.setLastError("")
+		return map[string]any{"reqHex": core.FormatHexBytes(tx), "summary": "广播帧已发送（不应答）", "isException": false}, nil
 	}
 	rx, err := sr.ReadFrame(stopCh, time.Duration(cfg.TimeoutMs)*time.Millisecond, ExtractFrame)
 	if err != nil {
+		c.setLastError(err.Error())
 		return nil, err
 	}
 	rsum, rfields, rerr := DescribeFrame(rx)
 	rf, derr := DecodeFrame(rx)
-	c.logFrame(core.FrameLog{Direction: core.DirRX, Peer: cfg.PortName, FC: fmt.Sprintf("0x%02X", rf.Ctrl), Summary: rsum, RawHex: core.FormatHexBytes(rx), Fields: rfields, IsError: rerr || derr != nil})
-	valStr := ""
-	if len(rf.Data) > 4 {
-		valStr = core.DecodeBCDDigits(rf.Data[4:], true)
-	} else if rf.Ctrl == 0x93 && len(rf.Data) == 6 {
-		valStr = core.DecodeBCDDigits(rf.Data, true)
+	fc := fmt.Sprintf("0x%02X", rf.Ctrl)
+	if derr != nil {
+		fc = DecodeErrFC(rx)
+		c.logFrame(core.FrameLog{Direction: core.DirRX, Peer: cfg.PortName, FC: fc, Summary: rsum, RawHex: core.FormatHexBytes(rx), Fields: rfields, IsError: true})
+		c.setLastError(derr.Error())
+		return map[string]any{"reqHex": core.FormatHexBytes(tx), "rspHex": core.FormatHexBytes(rx), "summary": rsum, "isException": false}, derr
 	}
-	return map[string]any{"reqHex": core.FormatHexBytes(tx), "rspHex": core.FormatHexBytes(rx), "summary": rsum, "value": valStr, "ctrl": fmt.Sprintf("0x%02X", rf.Ctrl)}, derr
+	// Verify control code direction & function match.
+	if (rf.Ctrl&0x80) == 0 || (rf.Ctrl&0x1F) != (ctrl&0x1F) {
+		mErr := fmt.Errorf("应答控制码不匹配: 期望=0x%02X/0x%02X 实际=0x%02X", (ctrl&0x1F)|0x80, (ctrl&0x1F)|0xC0, rf.Ctrl)
+		c.logFrame(core.FrameLog{Direction: core.DirRX, Peer: cfg.PortName, FC: "CTRLERR", Summary: mErr.Error(), RawHex: core.FormatHexBytes(rx), Fields: rfields, IsError: true})
+		c.setLastError(mErr.Error())
+		return map[string]any{"reqHex": core.FormatHexBytes(tx), "rspHex": core.FormatHexBytes(rx), "summary": mErr.Error()}, mErr
+	}
+	// Verify address match (except 0x13/0x15 or wildcard addressing).
+	if ctrl != CtrlReadAddr && ctrl != CtrlWriteAddr && !strings.Contains(reqAddrNorm, "A") && rf.Addr != reqAddrNorm {
+		aErr := fmt.Errorf("应答表地址不匹配: 期望=%s 实际=%s", reqAddrNorm, rf.Addr)
+		c.logFrame(core.FrameLog{Direction: core.DirRX, Peer: cfg.PortName, FC: "ADDRERR", Summary: aErr.Error(), RawHex: core.FormatHexBytes(rx), Fields: rfields, IsError: true})
+		c.setLastError(aErr.Error())
+		return map[string]any{"reqHex": core.FormatHexBytes(tx), "rspHex": core.FormatHexBytes(rx), "summary": aErr.Error()}, aErr
+	}
+	isExc := (rf.Ctrl & 0x40) != 0
+	c.logFrame(core.FrameLog{Direction: core.DirRX, Peer: cfg.PortName, FC: fc, Summary: rsum, RawHex: core.FormatHexBytes(rx), Fields: rfields, IsError: rerr || isExc})
+	res := map[string]any{
+		"reqHex":      core.FormatHexBytes(tx),
+		"rspHex":      core.FormatHexBytes(rx),
+		"summary":     rsum,
+		"ctrl":        fc,
+		"addr":        rf.Addr,
+		"isException": isExc,
+	}
+	if isExc {
+		var errByte byte
+		if len(rf.Data) >= 1 {
+			errByte = rf.Data[0]
+		}
+		errDesc := ErrCodeDesc(errByte)
+		res["errCode"] = fmt.Sprintf("0x%02X", errByte)
+		res["errDesc"] = errDesc
+		res["summary"] = fmt.Sprintf("%s 异常应答: %s", CtrlName(rf.Ctrl), errDesc)
+		c.setLastError(res["summary"].(string))
+		return res, nil
+	}
+	c.setLastError("")
+	valStr := ""
+	if rf.Ctrl == 0x93 && len(rf.Data) == 6 {
+		valStr = core.DecodeBCDDigits(rf.Data, true)
+	} else if len(rf.Data) > 4 {
+		valStr = core.DecodeBCDDigits(rf.Data[4:], true)
+	}
+	res["value"] = valStr
+	return res, nil
 }
 func (c *Client) logFrame(l core.FrameLog) {
 	if c.host != nil {
@@ -676,7 +871,11 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 		}
 		p.Addr = ci.client.GetConfig().MeterAddr
 		p.DI = "00010000"
-		_ = json.Unmarshal(params, &p)
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
 		diBytes, err := core.ParseHexString(p.DI)
 		if err != nil || len(diBytes) != 4 {
 			return nil, errors.New("数据标识 DI 必须为 4 字节 HEX（如 00010000）")
@@ -691,7 +890,11 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 			Value string `json:"value"`
 		}
 		p.Addr = ci.client.GetConfig().MeterAddr
-		_ = json.Unmarshal(params, &p)
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
 		diBytes, err := core.ParseHexString(p.DI)
 		if err != nil || len(diBytes) != 4 {
 			return nil, errors.New("DI 必须为 4 字节 HEX")
@@ -706,7 +909,17 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 	case "broadcast_time":
 		return ci.client.Exchange("999999999999", CtrlBroadcastTime, core.ReverseBytesCopy(core.TimeToBCD6(time.Now())), false)
 	case "freeze":
-		return ci.client.Exchange(ci.client.GetConfig().MeterAddr, CtrlFreeze, []byte{0x99, 0x99, 0x99, 0x99}, true)
+		var p struct {
+			Addr string `json:"addr"`
+		}
+		p.Addr = ci.client.GetConfig().MeterAddr
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
+		expect := core.DecodeBCDDigits(core.EncodeBCDDigits(p.Addr, 6, false), false) != "999999999999"
+		return ci.client.Exchange(p.Addr, CtrlFreeze, []byte{0x99, 0x99, 0x99, 0x99}, expect)
 	default:
 		return nil, fmt.Errorf("未知 DL/T 645 客户端指令: %s", method)
 	}

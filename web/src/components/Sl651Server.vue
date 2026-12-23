@@ -8,15 +8,22 @@ defineProps({ running: Boolean })
 const tab = ref('station')
 const configPath = ref('')
 const defaultConfigPath = ref('')
+const passwordHex = ref('1234')
 const stats = reactive({ activeConns: 0, totalRx: 0, totalTx: 0, lastSummary: '' })
-const config = reactive({ host: '0.0.0.0', port: 6510, transport: 'tcp', centerAddr: 1, station: '0012345678', waterLevel: 12.345, rainfall: 25.4, voltage: 12.6 })
-function buildConfigPayload() { return { ...config, port: Number(config.port) || 6510, centerAddr: Number(config.centerAddr) || 1 } }
+const config = reactive({ host: '0.0.0.0', port: 6510, transport: 'tcp', centerAddr: 1, station: '0012345678', password: 0x1234, waterLevel: 12.345, rainfall: 25.4, voltage: 12.6 })
+function syncPwdFromConfig() { passwordHex.value = Number(config.password || 0).toString(16).toUpperCase().padStart(4, '0') }
+function parsePwdHex() {
+  const clean = String(passwordHex.value || '').replace(/[^0-9a-fA-F]/g, '')
+  const v = parseInt(clean || '0', 16)
+  return Number.isFinite(v) ? (v & 0xFFFF) : 0x1234
+}
+function buildConfigPayload() { return { ...config, port: Number(config.port) || 6510, centerAddr: Number(config.centerAddr) || 1, password: parsePwdHex() } }
 defineExpose({ buildConfigPayload })
 
 async function loadSnapshot(includeConfig = false) {
   try {
     const s = await invoke('get_snapshot')
-    if (includeConfig && s?.config) Object.assign(config, s.config)
+    if (includeConfig && s?.config) { Object.assign(config, s.config); syncPwdFromConfig() }
     configPath.value = s?.configPath || ''
     defaultConfigPath.value = s?.defaultConfigPath || ''
     if (s?.stats) Object.assign(stats, s.stats)
@@ -24,9 +31,23 @@ async function loadSnapshot(includeConfig = false) {
 }
 async function saveCfg() { try { const r = await invoke('save_config_file', { path: configPath.value.trim(), config: buildConfigPayload() }); if (r?.configPath) configPath.value = r.configPath; ElMessage.success('配置已保存并实时生效') } catch (e) { ElMessage.error(formatError(e)) } }
 async function reloadCfg() { try { await invoke('load_config_file', { path: configPath.value.trim() }); await loadSnapshot(true) } catch (e) { ElMessage.error(formatError(e)) } }
-async function browseCfg() { const c = await pickOpenFile('选择 SL 651 配置文件', '*.json'); if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) } }
-async function saveAsCfg() { const c = await pickSaveFile('sl651-server.json', '*.json'); if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c } }
-async function resetCfg() { await invoke('reset_config_path'); await loadSnapshot(true) }
+async function browseCfg() {
+  try {
+    const c = await pickOpenFile('选择 SL 651 配置文件', '*.json')
+    if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) }
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function saveAsCfg() {
+  try {
+    const c = await pickSaveFile('sl651-server.json', '*.json')
+    if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c; ElMessage.success('已另存为配置文件') }
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function resetCfg() {
+  try {
+    await invoke('reset_config_path'); await loadSnapshot(true); ElMessage.success('已恢复默认配置')
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
 
 const unsubs = []
 onMounted(async () => { await loadSnapshot(true); unsubs.push(onEvent('sl651:data', (p) => { if (p?.stats) Object.assign(stats, p.stats) })) })
@@ -37,7 +58,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
   <el-tabs v-model="tab" class="pane-tabs">
     <el-tab-pane label="水文监测站要素" name="station">
       <div class="stat-grid" style="margin-bottom: 10px">
-        <div class="stat-card"><div class="stat-label">TCP连接</div><div class="stat-val ok">{{ stats.activeConns }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ config.transport === 'udp' ? 'UDP模式' : 'TCP连接' }}</div><div class="stat-val ok">{{ config.transport === 'udp' ? (running ? '监听中' : '未启动') : stats.activeConns }}</div></div>
         <div class="stat-card"><div class="stat-label">接收报文</div><div class="stat-val">{{ stats.totalRx }}</div></div>
         <div class="stat-card"><div class="stat-label">应答报文</div><div class="stat-val ok">{{ stats.totalTx }}</div></div>
       </div>
@@ -45,6 +66,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         <el-form inline label-width="105px">
           <el-form-item label="中心站地址"><el-input-number v-model="config.centerAddr" :min="1" :max="255" style="width: 100px" /></el-form-item>
           <el-form-item label="遥测站(10位BCD)"><el-input v-model="config.station" class="mono" style="width: 135px" /></el-form-item>
+          <el-form-item label="密码(HEX)"><el-input v-model="passwordHex" maxlength="4" class="mono" placeholder="1234" style="width: 90px" /></el-form-item>
           <el-form-item label="河道水位(m)"><el-input-number v-model="config.waterLevel" :precision="3" :step="0.1" style="width: 120px" /></el-form-item>
           <el-form-item label="降水量(mm)"><el-input-number v-model="config.rainfall" :precision="1" :step="1" style="width: 110px" /></el-form-item>
           <el-form-item label="电源电压(V)"><el-input-number v-model="config.voltage" :precision="2" :step="0.1" style="width: 110px" /></el-form-item>

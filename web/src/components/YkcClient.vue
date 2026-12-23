@@ -13,11 +13,33 @@ const statusLabel = computed(() => ({ connected: '已连接', reconnecting: '重
 function buildConfigPayload() { return { ...config, port: Number(config.port) || 8768, gunNo: Number(config.gunNo) || 1, reconnectIntervalMs: Number(config.reconnectIntervalMs) || 3000 } }
 defineExpose({ buildConfigPayload })
 
-async function loadSnapshot() { try { const s = await invoke('get_snapshot'); if (s?.config) Object.assign(config, s.config); if (s?.status) Object.assign(status, s.status) } catch {} }
-async function call(method, params = {}) { try { lastResult.value = await invoke(method, params); ElMessage.success(lastResult.value?.summary || '成功') } catch (e) { ElMessage.error(formatError(e)) } }
-async function onReconnect() { try { await invoke('reconnect') } catch (e) { ElMessage.error(formatError(e)) } }
+async function loadSnapshot(showErr = false) {
+  try {
+    const s = await invoke('get_snapshot')
+    if (s?.config) Object.assign(config, s.config)
+    if (s?.status) Object.assign(status, s.status)
+  } catch (e) {
+    if (showErr) ElMessage.error(formatError(e))
+  }
+}
+async function call(method, params = {}) {
+  try {
+    lastResult.value = await invoke(method, params)
+    if (lastResult.value?.noAckExpected) {
+      ElMessage.info('0x13 实时监测已单向上送（协议无需平台应答）')
+    } else {
+      ElMessage.success(lastResult.value?.summary || '成功')
+    }
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function onReconnect() {
+  try {
+    const res = await invoke('reconnect')
+    if (res?.ok === false) ElMessage.error(res.error || '重连失败')
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
 const unsubs = []
-onMounted(async () => { await loadSnapshot(); unsubs.push(onEvent('ykc:client_status', (st) => { if (st) Object.assign(status, st) })) })
+onMounted(async () => { await loadSnapshot(true); unsubs.push(onEvent('ykc:client_status', (st) => { if (st) Object.assign(status, st) })) })
 onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 </script>
 
@@ -41,7 +63,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       </div>
     </div>
     <div class="section-card">
-      <div class="section-title">充电桩上行指令 (YKC V1.5/V1.6, CRC16-0x180D)</div>
+      <div class="section-title">充电桩上行指令 (YKC V1.5/V1.6, CRC16-Modbus LE)</div>
       <div class="toolbar-group" style="flex-wrap: wrap; margin-bottom: 10px">
         <el-button type="primary" @click="call('login')">0x01 登录认证</el-button>
         <el-button @click="call('heartbeat')">0x03 心跳</el-button>
@@ -50,6 +72,14 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         <el-button type="warning" @click="call('report_trade')">0x3B 交易记录上报</el-button>
       </div>
       <el-form inline label-width="64px">
+        <el-form-item label="状态">
+          <el-select v-model="rt.status" style="width: 96px">
+            <el-option :value="0" label="0 离线" />
+            <el-option :value="1" label="1 故障" />
+            <el-option :value="2" label="2 空闲" />
+            <el-option :value="3" label="3 充电中" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="电压"><el-input-number v-model="rt.voltage" :step="1" style="width: 95px" /></el-form-item>
         <el-form-item label="电流"><el-input-number v-model="rt.current" :step="1" style="width: 95px" /></el-form-item>
         <el-form-item label="SOC"><el-input-number v-model="rt.soc" :min="0" :max="100" style="width: 80px" /></el-form-item>
@@ -61,7 +91,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       <div class="section-title">应答：{{ lastResult.summary }}</div>
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
         <div><div class="muted">TX:</div><div class="hex-box" style="font-size: 11px">{{ lastResult.reqHex }}</div></div>
-        <div><div class="muted">RX:</div><div class="hex-box" style="font-size: 11px">{{ lastResult.rspHex }}</div></div>
+        <div><div class="muted">RX:</div><div class="hex-box" style="font-size: 11px">{{ lastResult.rspHex || (lastResult.noAckExpected ? '（单向上送，协议无需应答）' : '') }}</div></div>
       </div>
     </div>
   </div>

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -19,33 +18,6 @@ import (
 	"protosim/core"
 )
 
-const (
-	ProtocolID           = "ykc"
-	DefaultPort          = 8768
-	ServerConfigFileName = "ykc-server.json"
-)
-
-const (
-	TypeLoginReq      byte = 0x01
-	TypeLoginAck      byte = 0x02
-	TypeHeartbeatReq  byte = 0x03
-	TypeHeartbeatAck  byte = 0x04
-	TypeBillingChkReq byte = 0x05
-	TypeBillingChkAck byte = 0x06
-	TypeBillingReq    byte = 0x09
-	TypeBillingAck    byte = 0x0A
-	TypeReadRealtime  byte = 0x12
-	TypeRealtimeData  byte = 0x13
-	TypeStartReply    byte = 0x33
-	TypeStartCmd      byte = 0x34
-	TypeStopReply     byte = 0x35
-	TypeStopCmd       byte = 0x36
-	TypeTradeRecord   byte = 0x3B
-	TypeTradeAck      byte = 0x40
-	TypeTimeSyncAck   byte = 0x55
-	TypeTimeSyncCmd   byte = 0x56
-)
-
 func init() { core.Register(&factory{}) }
 
 type factory struct{}
@@ -54,7 +26,7 @@ func (f *factory) Info() core.Info {
 	return core.Info{
 		ID:          ProtocolID,
 		Name:        "云快充 (YKC)",
-		Description: "国内主流充电桩接入协议 V1.5/V1.6（TCP 8768、0x68 帧/奇偶类型/CRC16-0x180D 小端、登录/心跳/监测/启停/交易记录）",
+		Description: "国内主流充电桩接入协议 V1.5/V1.6（TCP 8768、0x68 帧/奇偶类型/CRC16-Modbus 小端、登录/心跳/监测/启停/交易记录）",
 		Roles:       []core.Role{core.RoleServer, core.RoleClient},
 		Available:   true,
 		Version:     "V1.5 / V1.6",
@@ -74,160 +46,27 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 	if role == core.RoleServer {
 		s := NewServer(host)
 		si := &serverInstance{host: host, server: s}
-		if dir := host.ConfigDir(); dir != "" {
-			p := filepath.Join(dir, ServerConfigFileName)
-			si.defPath, si.cfgPath = p, p
-			if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
-				_ = core.WriteJSONFileAtomic(p, s.GetConfig())
-			} else if err == nil {
-				var cfg ServerConfig
-				if core.ReadJSONFile(p, &cfg) == nil {
-					s.ApplyConfig(cfg)
+		if host != nil {
+			if dir := host.ConfigDir(); dir != "" {
+				p := filepath.Join(dir, ServerConfigFileName)
+				si.defPath, si.cfgPath = p, p
+				if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+					if err := core.WriteJSONFileAtomic(p, s.GetConfig()); err != nil {
+						s.logSys("ERROR", "写入默认配置失败: "+err.Error(), true)
+					}
+				} else if err == nil {
+					var cfg ServerConfig
+					if err := core.ReadJSONFile(p, &cfg); err != nil {
+						s.logSys("ERROR", "读取配置文件失败: "+err.Error(), true)
+					} else {
+						s.ApplyConfig(cfg)
+					}
 				}
 			}
 		}
 		return si, nil
 	}
 	return &clientInstance{client: NewClient(host)}, nil
-}
-
-type Frame struct {
-	Seq      uint16
-	Encrypt  byte
-	Type     byte
-	Body     []byte
-	Raw      []byte
-	CRCValid bool
-}
-
-func EncodeFrame(seq uint16, frameType byte, body []byte) []byte {
-	n := len(body)
-	payload := make([]byte, 4+n)
-	binary.LittleEndian.PutUint16(payload[0:2], seq)
-	payload[2] = 0x00 // unencrypted
-	payload[3] = frameType
-	copy(payload[4:], body)
-	crc := core.CRC16YKC(payload)
-	out := make([]byte, 0, 2+len(payload)+2)
-	out = append(out, 0x68, byte(len(payload)))
-	out = append(out, payload...)
-	out = append(out, byte(crc&0xFF), byte(crc>>8))
-	return out
-}
-
-func DecodeFrame(raw []byte) (Frame, error) {
-	f := Frame{Raw: raw}
-	if len(raw) < 8 || raw[0] != 0x68 {
-		return f, errors.New("YKC 帧头错误或过短")
-	}
-	dlen := int(raw[1])
-	if dlen < 4 || len(raw) != dlen+4 {
-		return f, fmt.Errorf("YKC 长度不匹配: Len=%d 实际=%d", dlen, len(raw)-4)
-	}
-	payload := raw[2 : 2+dlen]
-	gotCRC := binary.LittleEndian.Uint16(raw[2+dlen:])
-	wantCRC := core.CRC16YKC(payload)
-	f.Seq = binary.LittleEndian.Uint16(payload[0:2])
-	f.Encrypt = payload[2]
-	f.Type = payload[3]
-	f.Body = append([]byte(nil), payload[4:]...)
-	f.CRCValid = (gotCRC == wantCRC)
-	if !f.CRCValid {
-		return f, fmt.Errorf("CRC16-180D 校验失败: 收到=0x%04X 期望=0x%04X", gotCRC, wantCRC)
-	}
-	return f, nil
-}
-
-func ReadFrame(r io.Reader) ([]byte, error) {
-	var h [2]byte
-	for {
-		if _, err := io.ReadFull(r, h[:1]); err != nil {
-			return nil, err
-		}
-		if h[0] == 0x68 {
-			break
-		}
-	}
-	if _, err := io.ReadFull(r, h[1:2]); err != nil {
-		return nil, err
-	}
-	dlen := int(h[1])
-	rest := make([]byte, dlen+2)
-	if _, err := io.ReadFull(r, rest); err != nil {
-		return nil, err
-	}
-	return append(h[:], rest...), nil
-}
-
-func TypeName(t byte) string {
-	switch t {
-	case TypeLoginReq:
-		return "登录认证请求"
-	case TypeLoginAck:
-		return "登录认证应答"
-	case TypeHeartbeatReq:
-		return "心跳包"
-	case TypeHeartbeatAck:
-		return "心跳应答"
-	case TypeBillingChkReq:
-		return "计费模型验证"
-	case TypeBillingChkAck:
-		return "计费模型验证应答"
-	case TypeBillingReq:
-		return "计费模型请求"
-	case TypeBillingAck:
-		return "计费模型下发"
-	case TypeReadRealtime:
-		return "读取实时监测"
-	case TypeRealtimeData:
-		return "实时监测数据"
-	case TypeStartCmd:
-		return "远程启动充电"
-	case TypeStartReply:
-		return "启动充电回复"
-	case TypeStopCmd:
-		return "远程停机"
-	case TypeStopReply:
-		return "停机回复"
-	case TypeTradeRecord:
-		return "交易记录上报"
-	case TypeTradeAck:
-		return "交易记录确认"
-	case TypeTimeSyncCmd:
-		return "对时设置"
-	case TypeTimeSyncAck:
-		return "对时应答"
-	default:
-		return fmt.Sprintf("帧类型 0x%02X", t)
-	}
-}
-
-func DescribeFrame(raw []byte) (string, []core.FieldDetail, bool) {
-	f, err := DecodeFrame(raw)
-	if len(raw) < 8 {
-		m := "YKC 短/异常帧"
-		if err != nil {
-			m = err.Error()
-		}
-		return m, []core.FieldDetail{{Name: "Raw", Raw: core.FormatHexBytes(raw), Value: m}}, true
-	}
-	dir := "平台→桩(偶)"
-	if f.Type%2 == 1 {
-		dir = "桩→平台(奇)"
-	}
-	sum := fmt.Sprintf("0x%02X %s [%s] Seq=%d", f.Type, TypeName(f.Type), dir, f.Seq)
-	fields := []core.FieldDetail{
-		{Name: "起始标志", Raw: "68", Value: "YKC 1.5/1.6"},
-		{Name: "数据长度", Raw: fmt.Sprintf("%02X", raw[1]), Value: fmt.Sprintf("%dB", raw[1])},
-		{Name: "序列号", Raw: fmt.Sprintf("%04X", f.Seq), Value: fmt.Sprintf("%d", f.Seq)},
-		{Name: "加密标志", Raw: fmt.Sprintf("%02X", f.Encrypt), Value: map[byte]string{0: "不加密", 1: "3DES"}[f.Encrypt]},
-		{Name: "帧类型", Raw: fmt.Sprintf("%02X", f.Type), Value: TypeName(f.Type) + " (" + dir + ")"},
-		{Name: "CRC16(180D)", Raw: core.FormatHexBytes(raw[len(raw)-2:]), Value: map[bool]string{true: "通过", false: "失败"}[f.CRCValid]},
-	}
-	if err != nil {
-		sum += " (" + err.Error() + ")"
-	}
-	return sum, fields, err != nil
 }
 
 type ServerConfig struct {
@@ -316,8 +155,9 @@ func (s *Server) Start(cfg ServerConfig) error {
 		return err
 	}
 	s.cfg, s.ln, s.stopCh, s.running = cfg, ln, make(chan struct{}), true
+	stopCh := s.stopCh
 	s.wg.Add(1)
-	go s.acceptLoop(ln)
+	go s.acceptLoop(ln, stopCh)
 	s.mu.Unlock()
 	s.logSys("START", "云快充 YKC 服务端启动，监听 "+ln.Addr().String(), false)
 	return nil
@@ -347,11 +187,22 @@ func (s *Server) Stop() error {
 	s.logSys("STOP", "云快充 YKC 服务端已停止", false)
 	return nil
 }
-func (s *Server) acceptLoop(ln net.Listener) {
+func (s *Server) acceptLoop(ln net.Listener, stopCh <-chan struct{}) {
 	defer s.wg.Done()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+			}
+			s.mu.RLock()
+			running := s.running
+			s.mu.RUnlock()
+			if running {
+				s.logSys("ERROR", "YKC Accept 异常: "+err.Error(), true)
+			}
 			return
 		}
 		s.mu.Lock()
@@ -386,87 +237,133 @@ func (s *Server) serveConn(conn net.Conn, peer string) {
 		s.rxCnt.Add(1)
 		sum, fields, isErr := DescribeFrame(raw)
 		f, derr := DecodeFrame(raw)
-		s.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fmt.Sprintf("0x%02X", f.Type), Summary: sum, RawHex: core.FormatHexBytes(raw), Fields: fields, IsError: isErr || derr != nil})
-		if derr != nil {
-			continue
+		fc := "ERR"
+		if f.HasHeader {
+			fc = fmt.Sprintf("0x%02X", f.Type)
 		}
-		rsp := s.handleFrame(f, peer)
-		if len(rsp) == 0 {
-			continue
+		rsp, rejReason, stateChanged := s.processFrame(f, derr, peer)
+		if rejReason != "" {
+			sum = rejReason + ": " + sum
 		}
-		if _, werr := conn.Write(rsp); werr != nil {
-			return
+		s.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fc, Summary: sum, RawHex: core.FormatHexBytes(raw), Fields: fields, IsError: isErr || derr != nil || rejReason != ""})
+		if len(rsp) > 0 {
+			if _, werr := conn.Write(rsp); werr != nil {
+				return
+			}
+			s.txCnt.Add(1)
+			rsum, rfields, rerr := DescribeFrame(rsp)
+			rf, _ := DecodeFrame(rsp)
+			s.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: fmt.Sprintf("0x%02X", rf.Type), Summary: rsum, RawHex: core.FormatHexBytes(rsp), Fields: rfields, IsError: rerr})
 		}
-		s.txCnt.Add(1)
-		rsum, rfields, rerr := DescribeFrame(rsp)
-		rf, _ := DecodeFrame(rsp)
-		s.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: fmt.Sprintf("0x%02X", rf.Type), Summary: rsum, RawHex: core.FormatHexBytes(rsp), Fields: rfields, IsError: rerr})
-		s.emitData()
+		if stateChanged || len(rsp) > 0 {
+			s.emitData()
+		}
 	}
 }
-func (s *Server) handleFrame(f Frame, peer string) []byte {
+
+func (s *Server) processFrame(f Frame, derr error, peer string) (rsp []byte, rejReason string, changed bool) {
+	if derr != nil {
+		return nil, "", false
+	}
+	if f.Type%2 == 0 {
+		return nil, "方向错误(收到平台→桩偶数帧类型，已拒绝)", false
+	}
+	if f.Encrypt != 0x00 {
+		return nil, fmt.Sprintf("不支持加密标志 0x%02X (%s)", f.Encrypt, encryptName(f.Encrypt)), false
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	pileNo := "00000000000001"
-	if len(f.Body) >= 7 {
-		pileNo = core.DecodeBCDDigits(f.Body[:7], false)
+
+	getOrCreate := func(pileNo string) *PileRecord {
+		pr, ok := s.piles[pileNo]
+		if !ok {
+			pr = &PileRecord{PileNo: pileNo, GunNo: 1, Status: "空闲"}
+			s.piles[pileNo] = pr
+		}
+		pr.Peer = peer
+		pr.LastSeen = time.Now().Format("15:04:05")
+		return pr
 	}
-	if f.Type == TypeRealtimeData && len(f.Body) >= 23 {
-		pileNo = core.DecodeBCDDigits(f.Body[16:23], false)
-	}
-	if f.Type == TypeTradeRecord && len(f.Body) >= 23 {
-		pileNo = core.DecodeBCDDigits(f.Body[16:23], false)
-	}
-	pr, ok := s.piles[pileNo]
-	if !ok {
-		pr = &PileRecord{PileNo: pileNo, GunNo: 1, Status: "空闲"}
-		s.piles[pileNo] = pr
-	}
-	pr.Peer = peer
-	pr.LastSeen = time.Now().Format("15:04:05")
+
 	switch f.Type {
 	case TypeLoginReq:
+		if len(f.Body) < 30 {
+			return nil, fmt.Sprintf("登录认证体长度不足(%dB，规范 30B)", len(f.Body)), false
+		}
+		pileNo := core.DecodeBCDDigits(f.Body[0:7], false)
+		pr := getOrCreate(pileNo)
 		pr.Online = true
-		body := append(core.EncodeBCDDigits(pileNo, 7, false), 0x00) // 0x00=login ok
-		return EncodeFrame(f.Seq, TypeLoginAck, body)
+		body := append(append([]byte(nil), f.Body[0:7]...), 0x00) // 0x00 = 登录成功
+		return s.encodeChecked(f.Seq, TypeLoginAck, body), "", true
+
 	case TypeHeartbeatReq:
-		gun := byte(1)
-		if len(f.Body) >= 8 {
-			gun = f.Body[7]
+		if len(f.Body) < 9 {
+			return nil, fmt.Sprintf("心跳体长度不足(%dB，规范 9B)", len(f.Body)), false
 		}
-		pr.GunNo = gun
-		return EncodeFrame(f.Seq, TypeHeartbeatAck, append(core.EncodeBCDDigits(pileNo, 7, false), gun, 0x00))
+		pileNo := core.DecodeBCDDigits(f.Body[0:7], false)
+		pr := getOrCreate(pileNo)
+		pr.GunNo = bcdToUint8(f.Body[7])
+		body := append(append([]byte(nil), f.Body[0:8]...), 0x00) // echo pileNo + gunNo BCD + 0x00
+		return s.encodeChecked(f.Seq, TypeHeartbeatAck, body), "", true
+
 	case TypeBillingChkReq:
-		body := append(core.EncodeBCDDigits(pileNo, 7, false), 0x01, 0x00, 0x01) // model ok
-		return EncodeFrame(f.Seq, TypeBillingChkAck, body)
+		if len(f.Body) < 9 {
+			return nil, fmt.Sprintf("计费验证体长度不足(%dB，规范 9B)", len(f.Body)), false
+		}
+		pileNo := core.DecodeBCDDigits(f.Body[0:7], false)
+		_ = getOrCreate(pileNo)
+		// V1.6 p.14: 0x00 = 一致 (ok), 0x01 = 不一致 (mismatch)
+		body := append(append([]byte(nil), f.Body[0:9]...), 0x00)
+		return s.encodeChecked(f.Seq, TypeBillingChkAck, body), "", true
+
 	case TypeBillingReq:
-		body := append(core.EncodeBCDDigits(pileNo, 7, false), 0x01, 0x00)
-		rates := make([]byte, 8) // simplified sample rates
-		binary.LittleEndian.PutUint32(rates[0:4], 120000)
-		binary.LittleEndian.PutUint32(rates[4:8], 40000)
-		return EncodeFrame(f.Seq, TypeBillingAck, append(body, rates...))
+		if len(f.Body) < 7 {
+			return nil, fmt.Sprintf("计费请求体长度不足(%dB，规范 7B)", len(f.Body)), false
+		}
+		pileNo := core.DecodeBCDDigits(f.Body[0:7], false)
+		_ = getOrCreate(pileNo)
+		return s.encodeChecked(f.Seq, TypeBillingAck, BuildBillingModelAck(pileNo)), "", true
+
 	case TypeRealtimeData:
-		if len(f.Body) >= 35 {
-			pr.GunNo = f.Body[23]
-			st := f.Body[24]
-			pr.Status = map[byte]string{0: "离线", 1: "故障", 2: "空闲", 3: "充电中"}[st]
-			pr.Voltage = float64(binary.LittleEndian.Uint16(f.Body[26:28])) / 10.0
-			pr.Current = float64(binary.LittleEndian.Uint16(f.Body[28:30])) / 10.0
-			pr.SOC = f.Body[30]
-			pr.Energy = float64(binary.LittleEndian.Uint32(f.Body[31:35])) / 10000.0
+		if len(f.Body) < 60 {
+			return nil, fmt.Sprintf("实时监测体长度不足(%dB，规范 60B)", len(f.Body)), false
 		}
-		return EncodeFrame(f.Seq, TypeReadRealtime, []byte{0x01})
+		pileNo := core.DecodeBCDDigits(f.Body[16:23], false)
+		pr := getOrCreate(pileNo)
+		pr.GunNo = bcdToUint8(f.Body[23])
+		pr.Status = gunStatusName(f.Body[24])
+		pr.Voltage = float64(binary.LittleEndian.Uint16(f.Body[27:29])) / 10.0
+		pr.Current = float64(binary.LittleEndian.Uint16(f.Body[29:31])) / 10.0
+		pr.SOC = f.Body[40]
+		pr.Energy = float64(binary.LittleEndian.Uint32(f.Body[46:50])) / 10000.0
+		// V1.6: 0x13 实时监测为充电桩单向上送，无平台 ACK（切勿伪造 0x12 下行召唤帧）
+		return nil, "", true
+
 	case TypeTradeRecord:
-		pr.Trades++
-		orderNo := make([]byte, 16)
-		if len(f.Body) >= 16 {
-			copy(orderNo, f.Body[:16])
+		if len(f.Body) < 158 {
+			return nil, fmt.Sprintf("交易记录体长度不足(%dB，规范 158B)", len(f.Body)), false
 		}
-		return EncodeFrame(f.Seq, TypeTradeAck, append(orderNo, 0x00))
+		pileNo := core.DecodeBCDDigits(f.Body[16:23], false)
+		pr := getOrCreate(pileNo)
+		pr.Trades++
+		body := append(append([]byte(nil), f.Body[0:16]...), 0x00) // 0x00 = 上传成功
+		return s.encodeChecked(f.Seq, TypeTradeAck, body), "", true
+
 	default:
-		return nil
+		return nil, fmt.Sprintf("未支持的帧类型 0x%02X", f.Type), false
 	}
 }
+
+func (s *Server) encodeChecked(seq uint16, frameType byte, body []byte) []byte {
+	out, err := EncodeFrameChecked(seq, frameType, body)
+	if err != nil {
+		s.logSys("ERROR", "编码应答帧失败: "+err.Error(), true)
+		return nil
+	}
+	return out
+}
+
 func (s *Server) emitData() {
 	if s.host != nil {
 		s.host.Emit("ykc:data", map[string]any{"piles": s.ListPiles(), "stats": s.Stats()})
@@ -482,6 +379,7 @@ func (s *Server) logSys(fc, msg string, isErr bool) {
 }
 
 type serverInstance struct {
+	mu      sync.Mutex
 	host    core.Host
 	server  *Server
 	cfgPath string
@@ -498,8 +396,13 @@ func (si *serverInstance) Start(raw json.RawMessage) error {
 	if err := si.server.Start(cfg); err != nil {
 		return err
 	}
-	if si.cfgPath != "" {
-		_ = core.WriteJSONFileAtomic(si.cfgPath, si.server.GetConfig())
+	si.mu.Lock()
+	cp := si.cfgPath
+	si.mu.Unlock()
+	if cp != "" {
+		if err := core.WriteJSONFileAtomic(cp, si.server.GetConfig()); err != nil {
+			si.server.logSys("ERROR", "保存配置失败: "+err.Error(), true)
+		}
 	}
 	return nil
 }
@@ -507,15 +410,23 @@ func (si *serverInstance) Stop() error { return si.server.Stop() }
 func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, error) {
 	switch method {
 	case "get_snapshot":
-		return map[string]any{"config": si.server.GetConfig(), "configPath": si.cfgPath, "defaultConfigPath": si.defPath, "piles": si.server.ListPiles(), "stats": si.server.Stats()}, nil
+		si.mu.Lock()
+		cp, dp := si.cfgPath, si.defPath
+		si.mu.Unlock()
+		return map[string]any{"config": si.server.GetConfig(), "configPath": cp, "defaultConfigPath": dp, "piles": si.server.ListPiles(), "stats": si.server.Stats()}, nil
 	case "update_config":
 		var cfg ServerConfig
 		if err := json.Unmarshal(params, &cfg); err != nil {
 			return nil, err
 		}
 		si.server.ApplyConfig(cfg)
-		if si.cfgPath != "" {
-			_ = core.WriteJSONFileAtomic(si.cfgPath, si.server.GetConfig())
+		si.mu.Lock()
+		cp := si.cfgPath
+		si.mu.Unlock()
+		if cp != "" {
+			if err := core.WriteJSONFileAtomic(cp, si.server.GetConfig()); err != nil {
+				return nil, err
+			}
 		}
 		return si.server.GetConfig(), nil
 	case "save_config_file":
@@ -523,40 +434,66 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			Path   string        `json:"path"`
 			Config *ServerConfig `json:"config,omitempty"`
 		}
-		_ = json.Unmarshal(params, &p)
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
 		if p.Config != nil {
 			si.server.ApplyConfig(*p.Config)
 		}
+		si.mu.Lock()
 		t := si.cfgPath
-		if p.Path != "" {
-			t = p.Path
+		si.mu.Unlock()
+		if strings.TrimSpace(p.Path) != "" {
+			t = strings.TrimSpace(p.Path)
 		}
 		if err := core.WriteJSONFileAtomic(t, si.server.GetConfig()); err != nil {
 			return nil, err
 		}
+		si.mu.Lock()
 		si.cfgPath = t
+		si.mu.Unlock()
 		return map[string]any{"configPath": t}, nil
 	case "load_config_file":
 		var p struct {
 			Path string `json:"path"`
 		}
-		_ = json.Unmarshal(params, &p)
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
+		si.mu.Lock()
 		t := si.cfgPath
-		if p.Path != "" {
-			t = p.Path
+		si.mu.Unlock()
+		if strings.TrimSpace(p.Path) != "" {
+			t = strings.TrimSpace(p.Path)
 		}
 		var cfg ServerConfig
 		if err := core.ReadJSONFile(t, &cfg); err != nil {
 			return nil, err
 		}
 		si.server.ApplyConfig(cfg)
+		si.mu.Lock()
 		si.cfgPath = t
+		si.mu.Unlock()
 		return si.Invoke("get_snapshot", nil)
 	case "reset_config_path":
+		si.mu.Lock()
+		dp := si.defPath
+		si.mu.Unlock()
+		if dp == "" {
+			return nil, errors.New("未设置默认配置路径")
+		}
 		def := DefaultServerConfig()
-		_ = core.WriteJSONFileAtomic(si.defPath, def)
+		if err := core.WriteJSONFileAtomic(dp, def); err != nil {
+			return nil, err
+		}
 		si.server.ApplyConfig(def)
-		si.cfgPath = si.defPath
+		si.mu.Lock()
+		si.cfgPath = dp
+		si.mu.Unlock()
 		return si.Invoke("get_snapshot", nil)
 	default:
 		return nil, fmt.Errorf("未知 YKC 服务端指令: %s", method)
@@ -594,6 +531,8 @@ func (c *ClientConfig) normalize() {
 	}
 	if c.GunNo == 0 {
 		c.GunNo = 1
+	} else if c.GunNo > 99 {
+		c.GunNo = 99
 	}
 	c.ReconnectIntervalMs = core.NormalizeReconnectIntervalMs(c.ReconnectIntervalMs)
 	if c.TimeoutMs < 200 {
@@ -628,8 +567,11 @@ func (c *Client) Status() map[string]any {
 func (c *Client) Start(cfg ClientConfig) error {
 	cfg.normalize()
 	c.mu.Lock()
+	if c.tcp != nil {
+		c.mu.Unlock()
+		return errors.New("云快充客户端已在运行")
+	}
 	c.cfg = cfg
-	c.mu.Unlock()
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	cli := core.NewTCPReqRespClient(core.TCPReqRespOptions{
 		AutoReconnect:     cfg.AutoReconnect,
@@ -655,11 +597,15 @@ func (c *Client) Start(cfg ClientConfig) error {
 			}
 		},
 	})
-	c.mu.Lock()
 	c.tcp = cli
 	c.mu.Unlock()
 	peer, err := cli.Start()
 	if err != nil {
+		c.mu.Lock()
+		if c.tcp == cli {
+			c.tcp = nil
+		}
+		c.mu.Unlock()
 		c.logSys("ERROR", fmt.Sprintf("连接 %s 失败: %v", addr, err), true)
 		return err
 	}
@@ -686,6 +632,7 @@ func (c *Client) Reconnect() error {
 	}
 	return t.Reconnect()
 }
+
 func (c *Client) Send(frameType byte, body []byte) (map[string]any, error) {
 	c.mu.RLock()
 	t, cfg := c.tcp, c.cfg
@@ -693,19 +640,75 @@ func (c *Client) Send(frameType byte, body []byte) (map[string]any, error) {
 	if t == nil {
 		return nil, errors.New("请先连接平台")
 	}
-	tx := EncodeFrame(uint16(c.seq.Add(1)), frameType, body)
-	tsum, tfields, _ := DescribeFrame(tx)
+	seq := uint16(c.seq.Add(1))
+	tx, err := EncodeFrameChecked(seq, frameType, body)
+	if err != nil {
+		return nil, err
+	}
+	tsum, tfields, tisErr := DescribeFrame(tx)
 	rx, err := t.RoundTrip(tx, time.Duration(cfg.TimeoutMs)*time.Millisecond, func(peer string) {
-		c.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: fmt.Sprintf("0x%02X", frameType), Summary: tsum, RawHex: core.FormatHexBytes(tx), Fields: tfields})
+		c.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: fmt.Sprintf("0x%02X", frameType), Summary: tsum, RawHex: core.FormatHexBytes(tx), Fields: tfields, IsError: tisErr})
 	})
 	if err != nil {
 		return nil, err
 	}
 	rsum, rfields, rerr := DescribeFrame(rx)
+	rf, derr := DecodeFrame(rx)
+	rfc := "RAW"
+	if len(rx) >= 6 && rf.HasHeader {
+		rfc = fmt.Sprintf("0x%02X", rx[5])
+	}
+	var respErr error
+	if derr == nil {
+		switch {
+		case rf.Seq != seq:
+			respErr = fmt.Errorf("应答序列号不匹配: 收到=%d 期望=%d", rf.Seq, seq)
+		case rf.Type%2 != 0:
+			respErr = fmt.Errorf("方向错误: 收到奇数帧类型 0x%02X", rf.Type)
+		default:
+			if msg := ResultError(rf); msg != "" {
+				respErr = errors.New(msg)
+			}
+		}
+	}
 	_, _, _, peer := t.State()
-	c.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fmt.Sprintf("0x%02X", rx[5]), Summary: rsum, RawHex: core.FormatHexBytes(rx), Fields: rfields, IsError: rerr})
-	return map[string]any{"reqHex": core.FormatHexBytes(tx), "rspHex": core.FormatHexBytes(rx), "summary": rsum}, nil
+	c.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: rfc, Summary: rsum, RawHex: core.FormatHexBytes(rx), Fields: rfields, IsError: rerr || derr != nil || respErr != nil})
+	retErr := derr
+	if retErr == nil {
+		retErr = respErr
+	}
+	return map[string]any{"reqHex": core.FormatHexBytes(tx), "rspHex": core.FormatHexBytes(rx), "summary": rsum, "type": rfc}, retErr
 }
+
+// SendOneWay transmits a protocol-defined one-way uplink frame (e.g. 0x13) without waiting for an ACK.
+func (c *Client) SendOneWay(frameType byte, body []byte) (map[string]any, error) {
+	c.mu.RLock()
+	t, cfg := c.tcp, c.cfg
+	c.mu.RUnlock()
+	if t == nil {
+		return nil, errors.New("请先连接平台")
+	}
+	seq := uint16(c.seq.Add(1))
+	tx, err := EncodeFrameChecked(seq, frameType, body)
+	if err != nil {
+		return nil, err
+	}
+	tsum, tfields, tisErr := DescribeFrame(tx)
+	err = t.SendOnly(tx, time.Duration(cfg.TimeoutMs)*time.Millisecond, func(peer string) {
+		c.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: fmt.Sprintf("0x%02X", frameType), Summary: tsum + " (单向上送，无需应答)", RawHex: core.FormatHexBytes(tx), Fields: tfields, IsError: tisErr})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"reqHex":        core.FormatHexBytes(tx),
+		"rspHex":        "",
+		"summary":       tsum + " (已单向上送，无需平台应答)",
+		"sent":          true,
+		"noAckExpected": true,
+	}, nil
+}
+
 func (c *Client) logFrame(l core.FrameLog) {
 	if c.host != nil {
 		c.host.Log(l)
@@ -734,14 +737,16 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 	case "get_snapshot":
 		return map[string]any{"config": cfg, "status": ci.client.Status()}, nil
 	case "reconnect":
-		return map[string]any{"ok": ci.client.Reconnect() == nil}, nil
+		if err := ci.client.Reconnect(); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, err
+		}
+		return map[string]any{"ok": true}, nil
 	case "login":
-		body := append(pile, 0x00, cfg.GunNo, 0x16)
-		body = append(body, []byte("V1.6.000")...)
-		body = append(body, 0x00)
+		// V1.6: 30B = 7B pileNo + 1B pileType(0=DC) + 1B gunCnt + 1B protoVer(0x10=V1.6) + 8B fwVer + 1B netType + 10B sim + 1B carrier
+		body := BuildLoginBody(cfg.PileNo, 0x00, cfg.GunNo, ProtoVerV16, "V1.6.000", 0x00, "00000000000000000000", 0x04)
 		return ci.client.Send(TypeLoginReq, body)
 	case "heartbeat":
-		return ci.client.Send(TypeHeartbeatReq, append(pile, cfg.GunNo, 0x00))
+		return ci.client.Send(TypeHeartbeatReq, append(pile, uint8ToBCD(cfg.GunNo), 0x00))
 	case "billing_check":
 		return ci.client.Send(TypeBillingChkReq, append(pile, 0x01, 0x00))
 	case "billing_req":
@@ -755,23 +760,18 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 			Energy  float64 `json:"energy"`
 		}
 		p.Status, p.Voltage, p.Current, p.SOC, p.Energy = 3, 400.5, 62.5, 78, 18.4321
-		_ = json.Unmarshal(params, &p)
-		body := make([]byte, 35)
-		copy(body[0:16], core.EncodeBCDDigits("2026122300010001", 16, false))
-		copy(body[16:23], pile)
-		body[23] = cfg.GunNo
-		body[24] = p.Status
-		body[25] = 0x01 // plugged
-		binary.LittleEndian.PutUint16(body[26:28], uint16(p.Voltage*10))
-		binary.LittleEndian.PutUint16(body[28:30], uint16(p.Current*10))
-		body[30] = p.SOC
-		binary.LittleEndian.PutUint32(body[31:35], uint32(p.Energy*10000))
-		return ci.client.Send(TypeRealtimeData, body)
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
+		body := BuildRealtimeBody("20261223000100010000000000000001", cfg.PileNo, cfg.GunNo,
+			p.Status, 0x00, 0x01, p.Voltage, p.Current, 32, nil, p.SOC, 36, 15, 25, p.Energy, p.Energy, p.Energy*1.2, 0)
+		return ci.client.SendOneWay(TypeRealtimeData, body)
 	case "report_trade":
-		body := make([]byte, 24)
-		copy(body[0:16], core.EncodeBCDDigits("2026122300010001", 16, false))
-		copy(body[16:23], pile)
-		body[23] = cfg.GunNo
+		now := time.Now()
+		body := BuildTradeRecordBody("20261223000100010000000000000001", cfg.PileNo, cfg.GunNo,
+			now.Add(-15*time.Minute), now, 18.4321, 22.1185, "LNBSCU3H9JU000001", 0x01, 0x00, "00000000D14B0A54")
 		return ci.client.Send(TypeTradeRecord, body)
 	default:
 		return nil, fmt.Errorf("未知 YKC 客户端指令: %s", method)

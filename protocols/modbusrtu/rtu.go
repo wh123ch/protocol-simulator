@@ -31,18 +31,7 @@ const (
 
 // CRC16Modbus computes Modbus RTU CRC-16 (poly 0xA001, init 0xFFFF, LSB-first).
 func CRC16Modbus(data []byte) uint16 {
-	var crc uint16 = 0xFFFF
-	for _, b := range data {
-		crc ^= uint16(b)
-		for i := 0; i < 8; i++ {
-			if crc&0x0001 != 0 {
-				crc = (crc >> 1) ^ 0xA001
-			} else {
-				crc >>= 1
-			}
-		}
-	}
-	return crc
+	return core.CRC16Modbus(data)
 }
 
 // EncodeRTUFrame builds [SlaveAddr][PDU...][CRC_Lo][CRC_Hi] per Serial Line V1.02 §2.5.1.
@@ -143,6 +132,7 @@ type rtuStreamReader struct {
 	rwc     io.ReadWriteCloser
 	gap     time.Duration
 	chunkCh chan serialChunk
+	stopCh  chan struct{}
 	doneCh  chan struct{}
 }
 
@@ -154,10 +144,22 @@ func newRTUStreamReader(rwc io.ReadWriteCloser, gap time.Duration) *rtuStreamRea
 		rwc:     rwc,
 		gap:     gap,
 		chunkCh: make(chan serialChunk, 64),
+		stopCh:  make(chan struct{}),
 		doneCh:  make(chan struct{}),
 	}
 	go sr.pump()
 	return sr
+}
+
+func (sr *rtuStreamReader) close() {
+	if sr == nil {
+		return
+	}
+	select {
+	case <-sr.stopCh:
+	default:
+		close(sr.stopCh)
+	}
 }
 
 func (sr *rtuStreamReader) pump() {
@@ -170,12 +172,15 @@ func (sr *rtuStreamReader) pump() {
 			copy(cp, buf[:n])
 			select {
 			case sr.chunkCh <- serialChunk{data: cp}:
-			case <-sr.doneCh:
+			case <-sr.stopCh:
 				return
 			}
 		}
 		if err != nil {
-			sr.chunkCh <- serialChunk{err: err}
+			select {
+			case sr.chunkCh <- serialChunk{err: err}:
+			case <-sr.stopCh:
+			}
 			return
 		}
 	}
@@ -236,6 +241,38 @@ func (sr *rtuStreamReader) readFrame(stopCh <-chan struct{}, overallTimeout time
 				return nil, ch.err
 			}
 		}
+	}
+}
+
+// DecodeErrFC classifies a Modbus-RTU decode failure into a loggable FC label.
+func DecodeErrFC(raw []byte) string {
+	if len(raw) < MinRTUFrameLen {
+		return "SHORT"
+	}
+	if len(raw) > MaxRTUFrameLen {
+		return "OVERLEN"
+	}
+	return "CRCERR"
+}
+
+// isBroadcastAllowed checks Modbus Serial Line V1.02 §2.2 broadcast rules.
+// Broadcast address 0 is permitted only for write functions (0x05/0x06/0x0F/0x10/0x16)
+// and Diagnostics Clear Counters & Diagnostic Register (0x08 / 0x000A).
+func isBroadcastAllowed(pdu []byte) (bool, string) {
+	if len(pdu) == 0 {
+		return false, "广播帧 PDU 不能为空"
+	}
+	fc := pdu[0]
+	switch fc {
+	case 0x05, 0x06, 0x0F, 0x10, 0x16:
+		return true, ""
+	case FCDiagnostics:
+		if len(pdu) == 5 && binary.BigEndian.Uint16(pdu[1:3]) == DiagClearCounters {
+			return true, ""
+		}
+		return false, "广播地址 0 下功能码 0x08 仅允许子功能 0x000A (清除计数器，5B PDU)"
+	default:
+		return false, fmt.Sprintf("规范禁止对功能码 0x%02X 使用广播地址 0（仅允许写功能码 0x05/0x06/0x0F/0x10/0x16 与 0x08/0x000A）", fc)
 	}
 }
 

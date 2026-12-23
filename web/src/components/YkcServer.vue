@@ -26,9 +26,31 @@ async function loadSnapshot(includeConfig = false) {
 }
 async function saveCfg() { try { const r = await invoke('save_config_file', { path: configPath.value.trim(), config: buildConfigPayload() }); if (r?.configPath) configPath.value = r.configPath; ElMessage.success('配置已保存') } catch (e) { ElMessage.error(formatError(e)) } }
 async function reloadCfg() { try { await invoke('load_config_file', { path: configPath.value.trim() }); await loadSnapshot(true) } catch (e) { ElMessage.error(formatError(e)) } }
-async function browseCfg() { const c = await pickOpenFile('选择 YKC 配置文件', '*.json'); if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) } }
-async function saveAsCfg() { const c = await pickSaveFile('ykc-server.json', '*.json'); if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c } }
-async function resetCfg() { await invoke('reset_config_path'); await loadSnapshot(true) }
+async function browseCfg() {
+  try {
+    const c = await pickOpenFile('选择 YKC 配置文件', '*.json')
+    if (c) {
+      await invoke('load_config_file', { path: c })
+      await loadSnapshot(true)
+    }
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function saveAsCfg() {
+  try {
+    const c = await pickSaveFile('ykc-server.json', '*.json')
+    if (c) {
+      const r = await invoke('save_config_file', { path: c, config: buildConfigPayload() })
+      configPath.value = r?.configPath || c
+      ElMessage.success('配置已另存')
+    }
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function resetCfg() {
+  try {
+    await invoke('reset_config_path')
+    await loadSnapshot(true)
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
 
 const unsubs = []
 onMounted(async () => {

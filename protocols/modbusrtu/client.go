@@ -44,6 +44,10 @@ type PollTask struct {
 	FC         uint8          `json:"fc"`
 	Address    uint16         `json:"address"`
 	Quantity   uint16         `json:"quantity"`
+	SubFunc    uint16         `json:"subFunc,omitempty"`
+	DiagData   uint16         `json:"diagData,omitempty"`
+	ReadDevID  uint8          `json:"readDevIdCode,omitempty"`
+	ObjectID   uint8          `json:"objectId,omitempty"`
 	IntervalMs int            `json:"intervalMs"`
 	Request    *RequestParams `json:"request,omitempty"` // optional legacy wrapper
 }
@@ -83,6 +87,7 @@ type Client struct {
 	mu        sync.RWMutex
 	cfg       ClientConfig
 	running   bool
+	starting  bool
 	port      io.ReadWriteCloser
 	reader    *rtuStreamReader
 	lastError string
@@ -159,6 +164,10 @@ func normalizePollTask(t PollTask) PollTask {
 		t.FC = t.Request.FC
 		t.Address = t.Request.Address
 		t.Quantity = t.Request.Quantity
+		t.SubFunc = t.Request.SubFunc
+		t.DiagData = t.Request.DiagData
+		t.ReadDevID = t.Request.ReadDevID
+		t.ObjectID = t.Request.ObjectID
 	}
 	if t.SlaveAddr == 0 || t.SlaveAddr > 247 {
 		t.SlaveAddr = 1
@@ -226,16 +235,18 @@ func (c *Client) Start(cfg ClientConfig) error {
 		return err
 	}
 	c.mu.Lock()
-	if c.running {
+	if c.running || c.starting {
 		c.mu.Unlock()
 		return errors.New("Modbus-RTU 客户端已打开串口")
 	}
+	c.starting = true
 	opener := c.openStream
 	c.mu.Unlock()
 
 	port, err := opener(cfg.SerialConfig)
 	if err != nil {
 		c.mu.Lock()
+		c.starting = false
 		c.lastError = err.Error()
 		c.mu.Unlock()
 		c.logSys("ERROR", err.Error(), true)
@@ -245,10 +256,18 @@ func (c *Client) Start(cfg ClientConfig) error {
 	stopCh := make(chan struct{})
 	reader := newRTUStreamReader(port, EffectiveFrameGap(cfg.SerialConfig))
 	c.mu.Lock()
+	if c.running {
+		c.starting = false
+		c.mu.Unlock()
+		reader.close()
+		_ = port.Close()
+		return errors.New("Modbus-RTU 客户端已打开串口")
+	}
 	c.cfg = cfg
 	c.port = port
 	c.reader = reader
 	c.running = true
+	c.starting = false
 	c.lastError = ""
 	c.stopCh = stopCh
 	c.wg.Add(1)
@@ -269,6 +288,7 @@ func (c *Client) Stop() error {
 	c.running = false
 	stopCh := c.stopCh
 	port := c.port
+	reader := c.reader
 	c.stopCh = nil
 	c.port = nil
 	c.reader = nil
@@ -277,8 +297,17 @@ func (c *Client) Stop() error {
 	if stopCh != nil {
 		close(stopCh)
 	}
+	if reader != nil {
+		reader.close()
+	}
 	if port != nil {
 		_ = port.Close()
+	}
+	if reader != nil {
+		select {
+		case <-reader.doneCh:
+		case <-time.After(500 * time.Millisecond):
+		}
 	}
 	c.wg.Wait()
 	c.logSys("STOP", "Modbus-RTU 客户端已关闭串口", false)
@@ -411,18 +440,25 @@ func decodeResponsePayload(reqPDU []byte, rspFrame RTUFrame) (map[string]any, ma
 			top["summary"] = s
 		}
 	case FCReportServerID:
-		if len(rspFrame.PDU) >= 4 {
-			info := string(rspFrame.PDU[4:])
-			run := rspFrame.PDU[3] == 0xFF
-			s := fmt.Sprintf("ServerID=%d Run=%v %s", rspFrame.PDU[2], run, info)
-			rsp["serverId"] = rspFrame.PDU[2]
-			rsp["run"] = run
-			rsp["info"] = info
-			rsp["summary"] = s
-			top["serverId"] = rspFrame.PDU[2]
-			top["run"] = run
-			top["info"] = info
-			top["summary"] = s
+		if len(rspFrame.PDU) >= 2 {
+			bc := int(rspFrame.PDU[1])
+			body := rspFrame.PDU[2:]
+			if bc < len(body) {
+				body = body[:bc]
+			}
+			if len(body) >= 2 {
+				info := string(body[2:])
+				run := body[1] == 0xFF
+				s := fmt.Sprintf("ServerID=%d Run=%v %s", body[0], run, info)
+				rsp["serverId"] = body[0]
+				rsp["run"] = run
+				rsp["info"] = info
+				rsp["summary"] = s
+				top["serverId"] = body[0]
+				top["run"] = run
+				top["info"] = info
+				top["summary"] = s
+			}
 		}
 	default:
 		if parsed, perr := modbustcp.ParseResponse(reqPDU, rspFrame.PDU); perr == nil && parsed != nil {
@@ -450,6 +486,11 @@ func (c *Client) SendRequest(p RequestParams) (map[string]any, error) {
 	pdu, err := buildPDU(p)
 	if err != nil {
 		return nil, err
+	}
+	if p.SlaveAddr == 0 {
+		if ok, reason := isBroadcastAllowed(pdu); !ok {
+			return nil, errors.New(reason)
+		}
 	}
 	rspFrame, meta, err := c.exchange(p.SlaveAddr, pdu)
 	if err != nil {
@@ -504,6 +545,11 @@ func (c *Client) SendRaw(slaveAddr uint8, hexStr string, appendCRC bool) (map[st
 		return nil, errors.New("HEX 内容不能为空")
 	}
 	if appendCRC {
+		if slaveAddr == 0 {
+			if ok, reason := isBroadcastAllowed(raw); !ok {
+				return nil, errors.New(reason)
+			}
+		}
 		rsp, meta, err := c.exchange(slaveAddr, raw)
 		if err != nil {
 			return nil, err
@@ -552,15 +598,23 @@ func (c *Client) SendRaw(slaveAddr uint8, hexStr string, appendCRC bool) (map[st
 	sum, fields, isErr := DescribeRTUFrame(raw, true)
 	if _, err := port.Write(raw); err != nil {
 		c.errCnt.Add(1)
+		c.mu.Lock()
+		c.lastError = err.Error()
+		c.mu.Unlock()
 		c.emitStatus()
 		return nil, err
 	}
 	c.sentCnt.Add(1)
-	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: cfg.PortName, FC: "RAW", Summary: sum, RawHex: modbustcp.FormatHex(raw), Fields: fields, IsError: isErr})
+	c.logFrame(core.FrameLog{Direction: core.DirTX, Peer: cfg.PortName, FC: "RAW", Summary: sum, RawHex: modbustcp.FormatHex(raw), Fields: fields, IsError: isErr})
 	c.emitStatus()
 	rx, rerr := reader.readFrame(stopCh, time.Duration(cfg.TimeoutMs)*time.Millisecond)
 	lat := float64(time.Since(start).Microseconds()) / 1000.0
 	if rerr != nil {
+		c.errCnt.Add(1)
+		c.mu.Lock()
+		c.lastError = rerr.Error()
+		c.mu.Unlock()
+		c.emitStatus()
 		note := fmt.Sprintf("无应答: %v", rerr)
 		return map[string]any{
 			"slaveAddr": slaveAddr,
@@ -575,7 +629,7 @@ func (c *Client) SendRaw(slaveAddr uint8, hexStr string, appendCRC bool) (map[st
 		}, nil
 	}
 	rsum, rfields, risErr := DescribeRTUFrame(rx, false)
-	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: cfg.PortName, FC: "RAW", Summary: rsum, RawHex: modbustcp.FormatHex(rx), Fields: rfields, IsError: risErr})
+	c.logFrame(core.FrameLog{Direction: core.DirRX, Peer: cfg.PortName, FC: "RAW", Summary: rsum, RawHex: modbustcp.FormatHex(rx), Fields: rfields, IsError: risErr})
 	res := map[string]any{
 		"slaveAddr": slaveAddr,
 		"latencyMs": lat,
@@ -587,14 +641,30 @@ func (c *Client) SendRaw(slaveAddr uint8, hexStr string, appendCRC bool) (map[st
 		"summary":   rsum,
 		"response":  map[string]any{"isException": false, "summary": rsum},
 	}
-	if decoded, derr := DecodeRTUFrame(rx); derr == nil && len(raw) >= 4 {
-		top, rspObj := decodeResponsePayload(raw[1:len(raw)-2], decoded)
-		res["crcHex"] = fmt.Sprintf("%04X", decoded.CRC)
-		res["response"] = rspObj
-		for k, v := range top {
-			res[k] = v
+	if decoded, derr := DecodeRTUFrame(rx); derr == nil {
+		if len(decoded.PDU) > 0 && decoded.PDU[0]&0x80 != 0 {
+			c.excCnt.Add(1)
+		} else {
+			c.okCnt.Add(1)
 		}
+		c.mu.Lock()
+		c.lastError = ""
+		c.mu.Unlock()
+		if len(raw) >= 4 {
+			top, rspObj := decodeResponsePayload(raw[1:len(raw)-2], decoded)
+			res["crcHex"] = fmt.Sprintf("%04X", decoded.CRC)
+			res["response"] = rspObj
+			for k, v := range top {
+				res[k] = v
+			}
+		}
+	} else {
+		c.errCnt.Add(1)
+		c.mu.Lock()
+		c.lastError = derr.Error()
+		c.mu.Unlock()
 	}
+	c.emitStatus()
 	return res, nil
 }
 
@@ -624,7 +694,16 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, exchangeMeta, 
 
 	start := time.Now()
 	var lastErr error
+	usedAttempts := 0
+loop:
 	for attempt := 0; attempt < attempts; attempt++ {
+		select {
+		case <-stopCh:
+			lastErr = errors.New("连接已停止")
+			break loop
+		default:
+		}
+		usedAttempts = attempt + 1
 		if _, err := port.Write(txFrame); err != nil {
 			c.errCnt.Add(1)
 			c.mu.Lock()
@@ -632,11 +711,11 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, exchangeMeta, 
 			c.mu.Unlock()
 			c.logSys("ERROR", fmt.Sprintf("串口 %s 写入失败: %v", cfg.PortName, err), true)
 			c.emitStatus()
-			return RTUFrame{}, exchangeMeta{reqHex: reqHex, attempts: attempt + 1}, err
+			return RTUFrame{}, exchangeMeta{reqHex: reqHex, attempts: usedAttempts}, err
 		}
 		c.sentCnt.Add(1)
 		unit := slaveAddr
-		c.host.Log(core.FrameLog{
+		c.logFrame(core.FrameLog{
 			Direction: core.DirTX,
 			Peer:      cfg.PortName,
 			UnitID:    &unit,
@@ -647,6 +726,9 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, exchangeMeta, 
 		})
 		if slaveAddr == 0 {
 			c.okCnt.Add(1)
+			c.mu.Lock()
+			c.lastError = ""
+			c.mu.Unlock()
 			c.emitStatus()
 			return RTUFrame{SlaveAddr: 0}, exchangeMeta{
 				reqHex:    reqHex,
@@ -658,6 +740,14 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, exchangeMeta, 
 		rxRaw, rerr := reader.readFrame(stopCh, timeout)
 		if rerr != nil {
 			lastErr = rerr
+			select {
+			case <-stopCh:
+				break loop
+			default:
+			}
+			if errors.Is(rerr, io.EOF) {
+				break loop
+			}
 			continue
 		}
 		rspHex := modbustcp.FormatHex(rxRaw)
@@ -665,10 +755,10 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, exchangeMeta, 
 		rsp, derr := DecodeRTUFrame(rxRaw)
 		if derr != nil {
 			c.errCnt.Add(1)
-			c.host.Log(core.FrameLog{
+			c.logFrame(core.FrameLog{
 				Direction: core.DirRX,
 				Peer:      cfg.PortName,
-				FC:        "CRCERR",
+				FC:        DecodeErrFC(rxRaw),
 				Summary:   rsum,
 				RawHex:    rspHex,
 				Fields:    rfields,
@@ -680,7 +770,7 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, exchangeMeta, 
 		if rsp.SlaveAddr != slaveAddr {
 			c.errCnt.Add(1)
 			lastErr = fmt.Errorf("应答从站地址不匹配: 期望=%d 实际=%d", slaveAddr, rsp.SlaveAddr)
-			c.host.Log(core.FrameLog{
+			c.logFrame(core.FrameLog{
 				Direction: core.DirRX,
 				Peer:      cfg.PortName,
 				FC:        "ADDRERR",
@@ -691,14 +781,35 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, exchangeMeta, 
 			})
 			continue
 		}
+		if len(rsp.PDU) == 0 || (rsp.PDU[0]&0x7F) != pdu[0] {
+			c.errCnt.Add(1)
+			gotFC := byte(0)
+			if len(rsp.PDU) > 0 {
+				gotFC = rsp.PDU[0]
+			}
+			lastErr = fmt.Errorf("应答功能码不匹配: 期望=0x%02X 实际=0x%02X", pdu[0], gotFC)
+			c.logFrame(core.FrameLog{
+				Direction: core.DirRX,
+				Peer:      cfg.PortName,
+				FC:        "FCERR",
+				Summary:   lastErr.Error(),
+				RawHex:    rspHex,
+				Fields:    rfields,
+				IsError:   true,
+			})
+			continue
+		}
 		ru := rsp.SlaveAddr
-		isExc := len(rsp.PDU) > 0 && rsp.PDU[0]&0x80 != 0
+		isExc := rsp.PDU[0]&0x80 != 0
 		if isExc {
 			c.excCnt.Add(1)
 		} else {
 			c.okCnt.Add(1)
 		}
-		c.host.Log(core.FrameLog{
+		c.mu.Lock()
+		c.lastError = ""
+		c.mu.Unlock()
+		c.logFrame(core.FrameLog{
 			Direction: core.DirRX,
 			Peer:      cfg.PortName,
 			UnitID:    &ru,
@@ -725,7 +836,7 @@ func (c *Client) exchange(slaveAddr uint8, pdu []byte) (RTUFrame, exchangeMeta, 
 	c.lastError = lastErr.Error()
 	c.mu.Unlock()
 	c.emitStatus()
-	return RTUFrame{}, exchangeMeta{reqHex: reqHex, attempts: attempts}, lastErr
+	return RTUFrame{}, exchangeMeta{reqHex: reqHex, attempts: usedAttempts}, lastErr
 }
 
 func (c *Client) pollLoop(stopCh <-chan struct{}) {
@@ -764,6 +875,10 @@ func (c *Client) pollLoop(stopCh <-chan struct{}) {
 					FC:        tk.FC,
 					Address:   tk.Address,
 					Quantity:  tk.Quantity,
+					SubFunc:   tk.SubFunc,
+					DiagData:  tk.DiagData,
+					ReadDevID: tk.ReadDevID,
+					ObjectID:  tk.ObjectID,
 				}
 				res, err := c.SendRequest(req)
 				c.pollsMu.Lock()
@@ -819,16 +934,20 @@ func (c *Client) pollLoop(stopCh <-chan struct{}) {
 	}
 }
 
-func (c *Client) logSys(fc, msg string, isErr bool) {
+func (c *Client) logFrame(entry core.FrameLog) {
 	if c.host != nil {
-		c.host.Log(core.FrameLog{
-			Time:      time.Now().Format("15:04:05.000"),
-			Direction: core.DirSYS,
-			FC:        fc,
-			Summary:   msg,
-			IsError:   isErr,
-		})
+		c.host.Log(entry)
 	}
+}
+
+func (c *Client) logSys(fc, msg string, isErr bool) {
+	c.logFrame(core.FrameLog{
+		Time:      time.Now().Format("15:04:05.000"),
+		Direction: core.DirSYS,
+		FC:        fc,
+		Summary:   msg,
+		IsError:   isErr,
+	})
 }
 
 func (c *Client) emitStatus() {

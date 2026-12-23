@@ -122,10 +122,14 @@ func TestCNProtocolOfficialVectors(t *testing.T) {
 		t.Fatalf("SZY 206 decode failed: %+v err=%v", df, err)
 	}
 
-	// YKC 1.5/1.6 (CRC16 poly 0x180D)
-	fykc := ykc.EncodeFrame(1, ykc.TypeLoginReq, []byte{0x32, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06})
-	if df, err := ykc.DecodeFrame(fykc); err != nil || !df.CRCValid || df.Type != 0x01 {
-		t.Fatalf("YKC decode failed: %+v err=%v", df, err)
+	// YKC V1.5/V1.6 (CRC16-Modbus LE, verified against V1.6 PDF Appendix 13.2 and 0x02/0x06 samples)
+	ykc02 := []byte{0x68, 0x0C, 0x00, 0x00, 0x00, 0x02, 0x55, 0x03, 0x14, 0x12, 0x78, 0x23, 0x05, 0x00, 0xDA, 0x4C}
+	if df, err := ykc.DecodeFrame(ykc02); err != nil || !df.CRCValid || df.Type != ykc.TypeLoginAck {
+		t.Fatalf("YKC 0x02 PDF sample decode failed: %+v err=%v", df, err)
+	}
+	fykc := ykc.EncodeFrame(1, ykc.TypeLoginReq, ykc.BuildLoginBody("32010200000001", 0, 2, ykc.ProtoVerV16, "V1.6.0", 1, "00000000000000000000", 4))
+	if df, err := ykc.DecodeFrame(fykc); err != nil || !df.CRCValid || df.Type != 0x01 || len(df.Body) != 30 {
+		t.Fatalf("YKC 0x01 decode failed: %+v err=%v", df, err)
 	}
 
 	// GB/T 26875.3
@@ -150,8 +154,8 @@ func TestCNProtocolsE2EAndFields(t *testing.T) {
 		{"qgdw1376", "tcp", "send_afn", `{"afn":12}`},
 		{"sl651", "tcp", "send_fc", `{"fc":55}`},
 		{"sl651", "udp", "send_fc", `{"fc":55}`},
-		{"szy206", "tcp", "send_afn", `{"afn":18}`},
-		{"szy206", "udp", "send_afn", `{"afn":18}`},
+		{"szy206", "tcp", "send_afn", `{"afn":176}`},
+		{"szy206", "udp", "send_afn", `{"afn":176}`},
 		{"gbt26875", "tcp", "send_alarm", "{}"},
 		{"gbt26875", "udp", "send_alarm", "{}"},
 	}

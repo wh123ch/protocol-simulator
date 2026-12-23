@@ -15,12 +15,14 @@ const statusLabel = computed(() => ({ connected: '已连接', reconnecting: '重
 function buildConfigPayload() { return { ...config, port: Number(config.port) || 7600, reconnectIntervalMs: Number(config.reconnectIntervalMs) || 3000 } }
 defineExpose({ buildConfigPayload })
 
-async function loadSnapshot() {
+async function loadSnapshot(showErr = false) {
   try {
     const s = await invoke('get_snapshot')
     if (s?.config) Object.assign(config, s.config)
     if (s?.status) Object.assign(status, s.status)
-  } catch {}
+  } catch (e) {
+    if (showErr) ElMessage.error(formatError(e))
+  }
 }
 async function call(method, params = {}) {
   try {
@@ -29,11 +31,16 @@ async function call(method, params = {}) {
     ElMessage.success(lastResult.value?.summary || '发送成功')
   } catch (e) { ElMessage.error(formatError(e)) }
 }
-async function onReconnect() { try { await invoke('reconnect') } catch (e) { ElMessage.error(formatError(e)) } }
+async function onReconnect() {
+  try {
+    const res = await invoke('reconnect')
+    if (res?.ok === false) ElMessage.error(res.error || '重连失败')
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
 
 const unsubs = []
 onMounted(async () => {
-  await loadSnapshot()
+  await loadSnapshot(true)
   unsubs.push(onEvent('jtt808:client_status', (st) => { if (st) Object.assign(status, st) }))
 })
 onBeforeUnmount(() => unsubs.forEach((u) => u?.()))

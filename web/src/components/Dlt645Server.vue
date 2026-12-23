@@ -25,14 +25,14 @@ async function loadSnapshot(includeConfig = false) {
 }
 async function saveCfg() { try { const r = await invoke('save_config_file', { path: configPath.value.trim(), config: buildConfigPayload() }); if (r?.configPath) configPath.value = r.configPath; ElMessage.success('配置已保存并实时生效') } catch (e) { ElMessage.error(formatError(e)) } }
 async function reloadCfg() { try { await invoke('load_config_file', { path: configPath.value.trim() }); await loadSnapshot(true) } catch (e) { ElMessage.error(formatError(e)) } }
-async function browseCfg() { const c = await pickOpenFile('选择 DL/T 645 配置文件', '*.json'); if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) } }
-async function saveAsCfg() { const c = await pickSaveFile('dlt645-server.json', '*.json'); if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c } }
-async function resetCfg() { await invoke('reset_config_path'); await loadSnapshot(true) }
+async function browseCfg() { try { const c = await pickOpenFile('选择 DL/T 645 配置文件', '*.json'); if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) } } catch (e) { ElMessage.error(formatError(e)) } }
+async function saveAsCfg() { try { const c = await pickSaveFile('dlt645-server.json', '*.json'); if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c } } catch (e) { ElMessage.error(formatError(e)) } }
+async function resetCfg() { try { await invoke('reset_config_path'); await loadSnapshot(true) } catch (e) { ElMessage.error(formatError(e)) } }
 
 const unsubs = []
 onMounted(async () => {
   await loadSnapshot(true)
-  unsubs.push(onEvent('dlt645:data', (p) => { if (p?.config?.points) config.points = p.config.points; if (p?.config?.meterAddr) config.meterAddr = p.config.meterAddr; if (p?.stats) Object.assign(stats, p.stats) }))
+  unsubs.push(onEvent('dlt645:data', (p) => { if (p?.stats) Object.assign(stats, p.stats) }))
 })
 onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 </script>

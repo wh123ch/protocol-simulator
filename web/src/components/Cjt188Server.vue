@@ -25,14 +25,14 @@ async function loadSnapshot(includeConfig = false) {
 }
 async function saveCfg() { try { const r = await invoke('save_config_file', { path: configPath.value.trim(), config: buildConfigPayload() }); if (r?.configPath) configPath.value = r.configPath; ElMessage.success('配置已保存并实时生效') } catch (e) { ElMessage.error(formatError(e)) } }
 async function reloadCfg() { try { await invoke('load_config_file', { path: configPath.value.trim() }); await loadSnapshot(true) } catch (e) { ElMessage.error(formatError(e)) } }
-async function browseCfg() { const c = await pickOpenFile('选择 CJ/T 188 配置文件', '*.json'); if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) } }
-async function saveAsCfg() { const c = await pickSaveFile('cjt188-server.json', '*.json'); if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c } }
-async function resetCfg() { await invoke('reset_config_path'); await loadSnapshot(true) }
+async function browseCfg() { try { const c = await pickOpenFile('选择 CJ/T 188 配置文件', '*.json'); if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) } } catch (e) { ElMessage.error(formatError(e)) } }
+async function saveAsCfg() { try { const c = await pickSaveFile('cjt188-server.json', '*.json'); if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c } } catch (e) { ElMessage.error(formatError(e)) } }
+async function resetCfg() { try { await invoke('reset_config_path'); await loadSnapshot(true) } catch (e) { ElMessage.error(formatError(e)) } }
 
 const unsubs = []
 onMounted(async () => {
   await loadSnapshot(true)
-  unsubs.push(onEvent('cjt188:data', (p) => { if (p?.config) { config.flowValue = p.config.flowValue; config.valveOpen = p.config.valveOpen; config.meterAddr = p.config.meterAddr }; if (p?.stats) Object.assign(stats, p.stats) }))
+  unsubs.push(onEvent('cjt188:data', (p) => { if (p?.stats) Object.assign(stats, p.stats) }))
 })
 onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 </script>
@@ -49,9 +49,15 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       <div class="section-card">
         <el-form inline label-width="110px">
           <el-form-item label="仪表类型">
-            <el-select v-model="config.meterType" style="width: 150px">
-              <el-option :value="0x10" label="0x10 冷水水表" /><el-option :value="0x11" label="0x11 热水水表" />
-              <el-option :value="0x20" label="0x20 热量表" /><el-option :value="0x30" label="0x30 燃气表" /><el-option :value="0x40" label="0x40 电度表" />
+            <el-select v-model="config.meterType" style="width: 170px">
+              <el-option :value="0x10" label="0x10 冷水水表" />
+              <el-option :value="0x11" label="0x11 热水水表" />
+              <el-option :value="0x12" label="0x12 直饮水水表" />
+              <el-option :value="0x13" label="0x13 中水水表" />
+              <el-option :value="0x20" label="0x20 热量表(计热量)" />
+              <el-option :value="0x21" label="0x21 热量表(计冷量)" />
+              <el-option :value="0x30" label="0x30 燃气表" />
+              <el-option :value="0x40" label="0x40 电度表" />
             </el-select>
           </el-form-item>
           <el-form-item label="表地址(14位BCD)"><el-input v-model="config.meterAddr" class="mono" style="width: 165px" /></el-form-item>

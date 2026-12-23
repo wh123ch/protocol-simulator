@@ -56,7 +56,7 @@ func assertAllTXRXHaveFields(t *testing.T, label string, logs []core.FrameLog, r
 	}
 }
 
-func TestAll29ProtocolsTXRXHaveFields(t *testing.T) {
+func TestAll37NetworkProtocolsTXRXHaveFields(t *testing.T) {
 	type invokeStep struct {
 		method string
 		params map[string]any
@@ -302,10 +302,42 @@ func TestAll29ProtocolsTXRXHaveFields(t *testing.T) {
 				{"read_words", map[string]any{"device": "D", "start": 0, "count": 2}},
 			},
 		},
+		{
+			id:    "jtt808",
+			steps: []invokeStep{{"register", map[string]any{}}},
+		},
+		{
+			id:    "gbt32960",
+			steps: []invokeStep{{"login", map[string]any{}}},
+		},
+		{
+			id:    "ykc",
+			steps: []invokeStep{{"login", map[string]any{}}},
+		},
+		{
+			id:    "dlt698",
+			steps: []invokeStep{{"get_oad", map[string]any{"oad": "00100200"}}},
+		},
+		{
+			id:    "qgdw1376",
+			steps: []invokeStep{{"send_afn", map[string]any{"afn": 12}}},
+		},
+		{
+			id:    "sl651",
+			steps: []invokeStep{{"send_fc", map[string]any{"fc": 55}}},
+		},
+		{
+			id:    "szy206",
+			steps: []invokeStep{{"send_afn", map[string]any{"afn": 176}}},
+		},
+		{
+			id:    "gbt26875",
+			steps: []invokeStep{{"send_alarm", map[string]any{}}},
+		},
 	}
 
-	if len(cases) != 29 {
-		t.Fatalf("expected 29 protocol cases, got %d", len(cases))
+	if len(cases) != 37 {
+		t.Fatalf("expected 37 network protocol cases, got %d", len(cases))
 	}
 
 	for _, tc := range cases {
@@ -332,7 +364,7 @@ func TestAll29ProtocolsTXRXHaveFields(t *testing.T) {
 				t.Fatalf("new client: %v", err)
 			}
 
-			scfg := map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp"}
+			scfg := map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp", "mode": "tcp"}
 			if tc.extraSrv != nil {
 				for k, v := range tc.extraSrv(port, srvDir) {
 					scfg[k] = v
@@ -349,7 +381,7 @@ func TestAll29ProtocolsTXRXHaveFields(t *testing.T) {
 				}
 			}()
 
-			ccfg := map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp"}
+			ccfg := map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp", "mode": "tcp"}
 			if tc.extraCli != nil {
 				for k, v := range tc.extraCli(port) {
 					ccfg[k] = v

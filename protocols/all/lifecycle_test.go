@@ -106,6 +106,7 @@ func TestTCPServersStopPromptlyAndLogLifecycle(t *testing.T) {
 		"hj212", "ocpp", "sparkplug-b", "hart-ip", "secs-gem",
 		"enip", "opcua", "oracle", "ftp", "dnp3", "telnet", "s7", "mqtt", "iec104", "mms",
 		"coap", "sip", "snmp",
+		"jtt808", "gbt32960", "ykc", "dlt698", "qgdw1376", "sl651", "szy206", "gbt26875",
 	}
 	for _, id := range ids {
 		f, ok := core.Lookup(id)
@@ -119,7 +120,7 @@ func TestTCPServersStopPromptlyAndLogLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatalf("new server: %v", err)
 			}
-			cfg := map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp", "enableTcp": true}
+			cfg := map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp", "mode": "tcp", "enableTcp": true}
 			if id == "oracle" {
 				cfg["tlsPort"] = 0
 			}
@@ -273,6 +274,54 @@ func TestKeyClientsLogTXRXAndSYS(t *testing.T) {
 		}{
 			{"query", map[string]any{"sql": "SELECT 1 FROM DUAL"}},
 		}},
+		{"jtt808", []struct {
+			method string
+			params map[string]any
+		}{
+			{"register", map[string]any{}},
+		}},
+		{"gbt32960", []struct {
+			method string
+			params map[string]any
+		}{
+			{"login", map[string]any{}},
+		}},
+		{"ykc", []struct {
+			method string
+			params map[string]any
+		}{
+			{"login", map[string]any{}},
+		}},
+		{"dlt698", []struct {
+			method string
+			params map[string]any
+		}{
+			{"get_oad", map[string]any{"oad": "00100200"}},
+		}},
+		{"qgdw1376", []struct {
+			method string
+			params map[string]any
+		}{
+			{"send_afn", map[string]any{"afn": 12}},
+		}},
+		{"sl651", []struct {
+			method string
+			params map[string]any
+		}{
+			{"send_fc", map[string]any{"fc": 55}},
+		}},
+		{"szy206", []struct {
+			method string
+			params map[string]any
+		}{
+			{"send_afn", map[string]any{"afn": 176}},
+		}},
+		{"gbt26875", []struct {
+			method string
+			params map[string]any
+		}{
+			{"send_alarm", map[string]any{}},
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.id, func(t *testing.T) {
@@ -285,7 +334,7 @@ func TestKeyClientsLogTXRXAndSYS(t *testing.T) {
 			ch := &captureHost{dir: t.TempDir()}
 			srv, _ := f.New(core.RoleServer, sh)
 			cli, _ := f.New(core.RoleClient, ch)
-			scfg := map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp"}
+			scfg := map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp", "mode": "tcp"}
 			if tc.id == "oracle" {
 				scfg["tlsPort"] = 0
 			}
@@ -293,7 +342,7 @@ func TestKeyClientsLogTXRXAndSYS(t *testing.T) {
 			if err := srv.Start(sraw); err != nil {
 				t.Fatalf("start srv: %v", err)
 			}
-			craw, _ := json.Marshal(map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp"})
+			craw, _ := json.Marshal(map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp", "mode": "tcp"})
 			if err := cli.Start(craw); err != nil {
 				_ = srv.Stop()
 				t.Fatalf("start cli: %v", err)

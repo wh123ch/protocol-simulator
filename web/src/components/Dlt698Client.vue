@@ -12,12 +12,38 @@ const oad = ref('00100200')
 const setVal = ref(123456)
 const lastResult = ref(null)
 const statusLabel = computed(() => ({ connected: config.mode === 'serial' ? '串口已打开' : '已连接', reconnecting: '重连中', disconnected: '已断开' }[status.state] || '未连接'))
-function buildConfigPayload() { return { ...config, port: Number(config.port) || 6980, ca: Number(config.ca) || 1, baudRate: Number(config.baudRate) || 9600, dataBits: Number(config.dataBits) || 8, reconnectIntervalMs: Number(config.reconnectIntervalMs) || 3000 } }
+function buildConfigPayload() {
+  const caNum = Number(config.ca)
+  return {
+    ...config,
+    port: Number(config.port) || 6980,
+    ca: Number.isFinite(caNum) ? caNum : 1,
+    baudRate: Number(config.baudRate) || 9600,
+    dataBits: Number(config.dataBits) || 8,
+    reconnectIntervalMs: Number(config.reconnectIntervalMs) || 3000,
+  }
+}
 defineExpose({ buildConfigPayload })
 
-async function loadSnapshot() { try { const s = await invoke('get_snapshot'); if (s?.config) Object.assign(config, s.config); if (s?.status) Object.assign(status, s.status) } catch {} }
-async function call(method, params = {}) { try { lastResult.value = await invoke(method, params); ElMessage.success(lastResult.value?.summary || '成功') } catch (e) { ElMessage.error(formatError(e)) } }
-async function onReconnect() { try { await invoke('reconnect') } catch (e) { ElMessage.error(formatError(e)) } }
+async function loadSnapshot() { try { const s = await invoke('get_snapshot'); if (s?.config) Object.assign(config, s.config); if (s?.status) Object.assign(status, s.status) } catch (e) { ElMessage.error(formatError(e)) } }
+async function call(method, params = {}) {
+  try {
+    lastResult.value = await invoke(method, params)
+    if (lastResult.value?.isException) {
+      ElMessage.warning(lastResult.value?.summary || `服务端返回错误 DAR=${lastResult.value?.darCode || ''}`)
+    } else {
+      ElMessage.success(lastResult.value?.summary || '成功')
+    }
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function onReconnect() {
+  try {
+    const res = await invoke('reconnect')
+    if (res?.ok === false) {
+      ElMessage.error(res?.error || '重连失败')
+    }
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
 const unsubs = []
 onMounted(async () => { await loadSnapshot(); unsubs.push(onEvent('dlt698:client_status', (st) => { if (st) Object.assign(status, st) })) })
 onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
@@ -31,18 +57,21 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         <el-radio-group v-model="config.mode" :disabled="running" size="small">
           <el-radio-button value="tcp">TCP</el-radio-button><el-radio-button value="serial">RS-485 串口</el-radio-button>
         </el-radio-group>
-        <span class="muted">SA</span><el-input v-model="config.sa" :disabled="running" class="mono" style="width: 130px" />
-        <span class="muted">CA</span><el-input-number v-model="config.ca" :min="0" :max="255" :disabled="running" controls-position="right" style="width: 72px" />
+        <span class="muted">SA</span><el-input v-model="config.sa" :disabled="running" class="mono" style="width: 145px" />
+        <span class="muted">CA</span><el-input-number v-model="config.ca" :min="0" :max="255" :disabled="running" controls-position="right" style="width: 82px" />
       </div>
       <div v-if="config.mode === 'tcp'" class="toolbar-group" style="flex-wrap: wrap; margin-bottom: 6px">
-        <span class="muted">服务端IP</span><el-input v-model="config.host" :disabled="running" style="width: 125px" class="mono" />
-        <span class="muted">端口</span><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" controls-position="right" style="width: 84px" />
+        <span class="muted">服务端IP</span><el-input v-model="config.host" :disabled="running" style="width: 130px" class="mono" />
+        <span class="muted">端口</span><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" controls-position="right" style="width: 96px" />
         <el-checkbox v-model="config.autoReconnect" :disabled="running">自动重连</el-checkbox>
-        <span class="muted">重连间隔(ms)</span><el-input-number v-model="config.reconnectIntervalMs" :min="500" :max="60000" :step="500" :disabled="running" controls-position="right" style="width: 90px" />
+        <span class="muted">重连间隔(ms)</span><el-input-number v-model="config.reconnectIntervalMs" :min="500" :max="60000" :step="500" :disabled="running" controls-position="right" style="width: 100px" />
         <el-button :icon="Refresh" :disabled="!running" @click="onReconnect">重连</el-button>
       </div>
       <SerialConfigBar v-else v-model="config" :disabled="running" show-timeout />
-      <div style="margin-top: 6px"><span class="status-pill" :class="{ running: status.state === 'connected', reconnecting: status.state === 'reconnecting', disconnected: status.state === 'disconnected' }"><span class="dot"></span>{{ statusLabel }}</span></div>
+      <div class="toolbar-group" style="margin-top: 6px; flex-wrap: wrap">
+        <span class="status-pill" :class="{ running: status.state === 'connected', reconnecting: status.state === 'reconnecting', disconnected: status.state === 'disconnected' }"><span class="dot"></span>{{ statusLabel }}</span>
+        <span v-if="status.lastError" class="mono" style="font-size: 11px; color: var(--err)">{{ status.lastError }}</span>
+      </div>
     </div>
     <div class="section-card">
       <div class="section-title">DL/T 698.45 应用层服务 (CRC16/X.25 HCS+FCS)</div>

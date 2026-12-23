@@ -10,7 +10,11 @@ const configPath = ref('')
 const defaultConfigPath = ref('')
 const terminals = ref([])
 const stats = reactive({ activeConns: 0, totalRx: 0, totalTx: 0, terminals: 0 })
-const config = reactive({ host: '0.0.0.0', port: 7600, transport: 'tcp', authTokenPrefix: 'AUTH-' })
+const config = reactive({ host: '0.0.0.0', port: 7600, transport: 'tcp', authTokenPrefix: 'AUTH-', defaultParams: {} })
+
+function defaultParamRows() {
+  return Object.entries(config.defaultParams || {}).map(([id, val]) => ({ id, val }))
+}
 
 function buildConfigPayload() {
   return { ...config, port: Number(config.port) || 7600 }
@@ -45,19 +49,20 @@ async function reloadCfg() {
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function browseCfg() {
-  const chosen = await pickOpenFile('选择 JT/T 808 配置文件', '*.json')
-  if (!chosen) return
   try {
+    const chosen = await pickOpenFile('选择 JT/T 808 配置文件', '*.json')
+    if (!chosen) return
     await invoke('load_config_file', { path: chosen })
     await loadSnapshot(true)
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function saveAsCfg() {
-  const chosen = await pickSaveFile('jtt808-server.json', '*.json')
-  if (!chosen) return
   try {
+    const chosen = await pickSaveFile('jtt808-server.json', '*.json')
+    if (!chosen) return
     const res = await invoke('save_config_file', { path: chosen, config: buildConfigPayload() })
     if (res?.configPath) configPath.value = res.configPath
+    ElMessage.success('配置已另存')
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function resetCfg() {
@@ -97,7 +102,9 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
           </el-table-column>
           <el-table-column prop="lat" label="纬度" width="105" class-name="mono" />
           <el-table-column prop="lon" label="经度" width="105" class-name="mono" />
+          <el-table-column prop="alt" label="高程(m)" width="80" class-name="mono" />
           <el-table-column prop="speed" label="速度(km/h)" width="100" class-name="mono" />
+          <el-table-column prop="locTime" label="定位时间" width="150" class-name="mono" />
           <el-table-column prop="heartbeats" label="心跳" width="70" align="right" class-name="mono" />
           <el-table-column prop="locReports" label="位置数" width="76" align="right" class-name="mono" />
           <el-table-column prop="lastSeen" label="最后活跃" width="90" class-name="mono" />
@@ -132,6 +139,13 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
           <el-form-item label="鉴权码前缀"><el-input v-model="config.authTokenPrefix" style="width: 140px" class="mono" /></el-form-item>
         </el-form>
         <el-button type="primary" @click="saveCfg">保存并应用</el-button>
+      </div>
+      <div class="section-card">
+        <div class="section-title"><span>默认终端参数 (只读展示)</span><span class="muted" style="font-weight: 400">当前仅在配置文件中维护，服务端暂不主动下发 0x8103/0x8104</span></div>
+        <el-table :data="defaultParamRows()" border stripe size="small" empty-text="无默认参数">
+          <el-table-column prop="id" label="参数 ID" width="140" class-name="mono" />
+          <el-table-column prop="val" label="默认值" min-width="160" class-name="mono" />
+        </el-table>
       </div>
     </el-tab-pane>
   </el-tabs>

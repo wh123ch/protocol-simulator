@@ -9,7 +9,7 @@ defineProps({ running: Boolean })
 const tab = ref('data')
 const configPath = ref('')
 const defaultConfigPath = ref('')
-const stats = reactive({ activeConns: 0, totalRx: 0, totalTx: 0 })
+const stats = reactive({ activeConns: 0, totalRx: 0, totalTx: 0, heartbeatMin: 1 })
 const config = reactive({ mode: 'tcp', host: '0.0.0.0', port: 9001, transport: 'tcp', portName: '', baudRate: 9600, dataBits: 8, parity: 'E', stopBits: '1', timeoutMs: 1500, frameGapMs: 0, region: '1101', termId: 1, voltageA: 220.5, currentA: 15.2, activePower: 3.35 })
 function buildConfigPayload() { return { ...config, port: Number(config.port) || 9001, termId: Number(config.termId) || 1, baudRate: Number(config.baudRate) || 9600, dataBits: Number(config.dataBits) || 8 } }
 defineExpose({ buildConfigPayload })
@@ -25,9 +25,23 @@ async function loadSnapshot(includeConfig = false) {
 }
 async function saveCfg() { try { const r = await invoke('save_config_file', { path: configPath.value.trim(), config: buildConfigPayload() }); if (r?.configPath) configPath.value = r.configPath; ElMessage.success('配置已保存并实时生效') } catch (e) { ElMessage.error(formatError(e)) } }
 async function reloadCfg() { try { await invoke('load_config_file', { path: configPath.value.trim() }); await loadSnapshot(true) } catch (e) { ElMessage.error(formatError(e)) } }
-async function browseCfg() { const c = await pickOpenFile('选择 Q/GDW 1376.1 配置文件', '*.json'); if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) } }
-async function saveAsCfg() { const c = await pickSaveFile('qgdw1376-server.json', '*.json'); if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c } }
-async function resetCfg() { await invoke('reset_config_path'); await loadSnapshot(true) }
+async function browseCfg() {
+  try {
+    const c = await pickOpenFile('选择 Q/GDW 1376.1 配置文件', '*.json')
+    if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) }
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function saveAsCfg() {
+  try {
+    const c = await pickSaveFile('qgdw1376-server.json', '*.json')
+    if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c; ElMessage.success('已另存为配置文件') }
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function resetCfg() {
+  try {
+    await invoke('reset_config_path'); await loadSnapshot(true); ElMessage.success('已恢复默认配置')
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
 
 const unsubs = []
 onMounted(async () => { await loadSnapshot(true); unsubs.push(onEvent('qgdw1376:data', (p) => { if (p?.stats) Object.assign(stats, p.stats) })) })
@@ -38,17 +52,18 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
   <el-tabs v-model="tab" class="pane-tabs">
     <el-tab-pane label="集中器终端数据" name="data">
       <div class="stat-grid" style="margin-bottom: 10px">
-        <div class="stat-card"><div class="stat-label">活跃连接</div><div class="stat-val ok">{{ stats.activeConns }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ config.mode === 'serial' ? '串口模式' : '活跃连接' }}</div><div class="stat-val ok">{{ config.mode === 'serial' ? (running ? '已打开' : '未打开') : stats.activeConns }}</div></div>
         <div class="stat-card"><div class="stat-label">接收报文</div><div class="stat-val">{{ stats.totalRx }}</div></div>
         <div class="stat-card"><div class="stat-label">应答报文</div><div class="stat-val ok">{{ stats.totalTx }}</div></div>
+        <div class="stat-card"><div class="stat-label">F1心跳周期(min)</div><div class="stat-val">{{ stats.heartbeatMin }}</div></div>
       </div>
       <div class="section-card">
         <el-form inline label-width="100px">
           <el-form-item label="行政区划码"><el-input v-model="config.region" class="mono" style="width: 100px" /></el-form-item>
           <el-form-item label="终端地址"><el-input-number v-model="config.termId" :min="1" :max="65535" style="width: 110px" /></el-form-item>
-          <el-form-item label="A相电压(V)"><el-input-number v-model="config.voltageA" :step="1" style="width: 110px" /></el-form-item>
-          <el-form-item label="A相电流(A)"><el-input-number v-model="config.currentA" :step="0.5" style="width: 110px" /></el-form-item>
-          <el-form-item label="有功功率(kW)"><el-input-number v-model="config.activePower" :step="0.1" style="width: 115px" /></el-form-item>
+          <el-form-item label="A相电压(V)"><el-input-number v-model="config.voltageA" :min="0" :max="999.9" :precision="1" :step="1" style="width: 115px" /></el-form-item>
+          <el-form-item label="A相电流(A)"><el-input-number v-model="config.currentA" :min="-799.999" :max="799.999" :precision="3" :step="0.5" style="width: 125px" /></el-form-item>
+          <el-form-item label="有功功率(kW)"><el-input-number v-model="config.activePower" :min="-79.9999" :max="79.9999" :precision="4" :step="0.1" style="width: 130px" /></el-form-item>
         </el-form>
         <el-button type="primary" @click="saveCfg">保存终端参数</el-button>
       </div>

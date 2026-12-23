@@ -256,6 +256,35 @@ func (c *TCPReqRespClient) RoundTrip(tx []byte, timeout time.Duration, afterWrit
 	}
 }
 
+// SendOnly writes tx over the active TCP connection without waiting for a response frame.
+// Useful for protocol-defined one-way pushes (e.g. YKC 0x13 realtime monitoring).
+func (c *TCPReqRespClient) SendOnly(tx []byte, timeout time.Duration, afterWrite func(peer string)) error {
+	if timeout <= 0 {
+		timeout = c.opts.RequestTimeout
+	}
+	c.ioMu.Lock()
+	defer c.ioMu.Unlock()
+
+	c.mu.RLock()
+	conn := c.conn
+	peer := c.peer
+	c.mu.RUnlock()
+	if conn == nil {
+		return errors.New("连接未建立或已断开")
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(timeout))
+	_, err := conn.Write(tx)
+	_ = conn.SetWriteDeadline(time.Time{})
+	if err != nil {
+		c.markDisconnected(conn, err)
+		return err
+	}
+	if afterWrite != nil {
+		afterWrite(peer)
+	}
+	return nil
+}
+
 func (c *TCPReqRespClient) clearPending(ch chan tcpRespEvent) {
 	c.respMu.Lock()
 	if c.pendingCh == ch {

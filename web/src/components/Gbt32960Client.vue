@@ -13,12 +13,25 @@ const statusLabel = computed(() => ({ connected: '已连接', reconnecting: '重
 function buildConfigPayload() { return { ...config, port: Number(config.port) || 32960, reconnectIntervalMs: Number(config.reconnectIntervalMs) || 3000 } }
 defineExpose({ buildConfigPayload })
 
-async function loadSnapshot() { try { const s = await invoke('get_snapshot'); if (s?.config) Object.assign(config, s.config); if (s?.status) Object.assign(status, s.status) } catch {} }
+async function loadSnapshot(showErr = false) {
+  try {
+    const s = await invoke('get_snapshot')
+    if (s?.config) Object.assign(config, s.config)
+    if (s?.status) Object.assign(status, s.status)
+  } catch (e) {
+    if (showErr) ElMessage.error(formatError(e))
+  }
+}
 async function call(method, params = {}) { try { lastResult.value = await invoke(method, params); ElMessage.success(lastResult.value?.summary || '成功') } catch (e) { ElMessage.error(formatError(e)) } }
-async function onReconnect() { try { await invoke('reconnect') } catch (e) { ElMessage.error(formatError(e)) } }
+async function onReconnect() {
+  try {
+    const res = await invoke('reconnect')
+    if (res?.ok === false) ElMessage.error(res.error || '重连失败')
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
 
 const unsubs = []
-onMounted(async () => { await loadSnapshot(); unsubs.push(onEvent('gbt32960:client_status', (st) => { if (st) Object.assign(status, st) })) })
+onMounted(async () => { await loadSnapshot(true); unsubs.push(onEvent('gbt32960:client_status', (st) => { if (st) Object.assign(status, st) })) })
 onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 </script>
 
@@ -29,6 +42,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         <span class="muted">服务端IP</span><el-input v-model="config.host" :disabled="running" style="width: 125px" class="mono" />
         <span class="muted">端口</span><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" controls-position="right" style="width: 86px" />
         <span class="muted">VIN</span><el-input v-model="config.vin" :disabled="running" style="width: 175px" class="mono" />
+        <span class="muted">ICCID</span><el-input v-model="config.iccid" :disabled="running" style="width: 190px" class="mono" />
         <el-checkbox v-model="config.autoReconnect" :disabled="running">自动重连</el-checkbox>
         <span class="muted">重连间隔(ms)</span><el-input-number v-model="config.reconnectIntervalMs" :min="500" :max="60000" :step="500" :disabled="running" controls-position="right" style="width: 90px" />
       </div>
@@ -52,7 +66,10 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         <el-form-item label="车速"><el-input-number v-model="rt.speed" :step="5" style="width: 95px" /></el-form-item>
         <el-form-item label="SOC"><el-input-number v-model="rt.soc" :min="0" :max="100" style="width: 85px" /></el-form-item>
         <el-form-item label="总电压"><el-input-number v-model="rt.voltage" :step="1" style="width: 100px" /></el-form-item>
+        <el-form-item label="总电流"><el-input-number v-model="rt.current" :step="1" style="width: 100px" /></el-form-item>
         <el-form-item label="里程"><el-input-number v-model="rt.odo" :step="10" style="width: 105px" /></el-form-item>
+        <el-form-item label="纬度"><el-input-number v-model="rt.lat" :precision="6" :step="0.001" style="width: 130px" /></el-form-item>
+        <el-form-item label="经度"><el-input-number v-model="rt.lon" :precision="6" :step="0.001" style="width: 130px" /></el-form-item>
         <el-form-item><el-button type="primary" :icon="Promotion" @click="call('report_realtime', rt)">0x02 实时上报</el-button></el-form-item>
         <el-form-item><el-button @click="call('report_reissue', rt)">0x03 补发上报</el-button></el-form-item>
       </el-form>

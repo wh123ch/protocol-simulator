@@ -84,6 +84,13 @@ const conv = reactive({
 })
 
 const fcGroup = computed(() => RTU_FC_OPTIONS.find((f) => f.code === form.fc)?.group || '')
+const isBroadcastBlocked = computed(() => {
+  if (reqMode.value !== 'structured' || Number(form.slaveAddr) !== 0) return false
+  const allowedWrite = [0x05, 0x06, 0x0f, 0x10, 0x16]
+  if (allowedWrite.includes(Number(form.fc))) return false
+  if (Number(form.fc) === 0x08 && Number(form.subFunc) === 0x000a) return false
+  return true
+})
 const statusLabel = computed(() => (status.state === 'connected' ? `串口已打开 ${status.portName}` : '未打开串口'))
 
 function buildConfigPayload() {
@@ -93,7 +100,7 @@ function buildConfigPayload() {
     dataBits: Number(config.dataBits) || 8,
     timeoutMs: Number(config.timeoutMs) || 1000,
     frameGapMs: Number(config.frameGapMs) || 0,
-    defaultSlaveAddr: Number(config.defaultSlaveAddr) || 1,
+    defaultSlaveAddr: Number.isFinite(Number(config.defaultSlaveAddr)) ? Number(config.defaultSlaveAddr) : 1,
     retries: Number(config.retries) || 0,
   }
 }
@@ -137,6 +144,10 @@ function parseRegList(text) {
 async function onSend() {
   if (status.state !== 'connected') {
     ElMessage.warning('请先点击右上角“启动连接”打开串口')
+    return
+  }
+  if (isBroadcastBlocked.value) {
+    ElMessage.warning('广播地址 0 仅允许写功能码 (0x05/0x06/0x0F/0x10/0x16) 与 0x08/0x000A 清除计数器，禁止读操作')
     return
   }
   sending.value = true
@@ -479,7 +490,8 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
           </template>
 
           <div style="margin-top: 8px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-            <el-button type="primary" :icon="Promotion" :loading="sending" @click="onSend">发送请求</el-button>
+            <el-button type="primary" :icon="Promotion" :loading="sending" :disabled="isBroadcastBlocked" @click="onSend">发送请求</el-button>
+            <el-tag v-if="isBroadcastBlocked" type="danger" effect="plain">广播地址 0 禁止读操作（仅允许 0x05/0x06/0x0F/0x10/0x16 及 0x08/0x000A）</el-tag>
             <span class="muted">从站地址 0 为广播写（按规范从站不应答）；异常应答 (FC+0x80) 按规范属于肯定确认。</span>
           </div>
         </div>

@@ -172,20 +172,14 @@ func CRC16X25(data []byte) uint16 {
 	return ^crc
 }
 
-// CRC16YKC computes YKC 1.5/1.6 CRC-16 (init 0xFFFF, poly 0x180D, MSB-first).
+// CRC16YKC computes YKC V1.5/V1.6 CRC-16.
+// Per YKC V1.6 PDF Appendix 13.2 (ModbusCRC gabyCRCHi/gabyCRCLo table) and sample frames
+// 0x02 (DA 4C) / 0x06 (8E 2F), this is CRC-16/MODBUS (written little-endian on wire);
+// the "0x180D" mention on p.6 of the PDF is a specification typo.
+//
+// Deprecated: use CRC16Modbus directly.
 func CRC16YKC(data []byte) uint16 {
-	var crc uint16 = 0xFFFF
-	for _, v := range data {
-		crc ^= uint16(v) << 8
-		for i := 0; i < 8; i++ {
-			if crc&0x8000 != 0 {
-				crc = (crc << 1) ^ 0x180D
-			} else {
-				crc <<= 1
-			}
-		}
-	}
-	return crc
+	return CRC16Modbus(data)
 }
 
 // WriteJSONFileAtomic saves v as pretty-printed JSON with atomic rename fallback.
@@ -231,32 +225,56 @@ func TimeToBCD6(t time.Time) []byte {
 type SerialFrameReader struct {
 	chunks chan []byte
 	errCh  chan error
+	stopCh chan struct{}
+	doneCh chan struct{}
 	buf    []byte
 }
 
-// NewSerialFrameReader starts a pump goroutine reading from r. Close r to exit the pump.
+// NewSerialFrameReader starts a pump goroutine reading from r. Close r and call Close() to stop the pump cleanly.
 func NewSerialFrameReader(r io.Reader) *SerialFrameReader {
 	sr := &SerialFrameReader{
 		chunks: make(chan []byte, 32),
 		errCh:  make(chan error, 1),
+		stopCh: make(chan struct{}),
+		doneCh: make(chan struct{}),
 	}
 	go func() {
+		defer close(sr.doneCh)
+		defer close(sr.chunks)
 		tmp := make([]byte, 512)
 		for {
 			n, err := r.Read(tmp)
 			if n > 0 {
 				cp := make([]byte, n)
 				copy(cp, tmp[:n])
-				sr.chunks <- cp
+				select {
+				case sr.chunks <- cp:
+				case <-sr.stopCh:
+					return
+				}
 			}
 			if err != nil {
-				sr.errCh <- err
-				close(sr.chunks)
+				select {
+				case sr.errCh <- err:
+				default:
+				}
 				return
 			}
 		}
 	}()
 	return sr
+}
+
+// Close signals the background pump goroutine to stop sending chunks without deadlocking.
+func (sr *SerialFrameReader) Close() {
+	if sr == nil || sr.stopCh == nil {
+		return
+	}
+	select {
+	case <-sr.stopCh:
+	default:
+		close(sr.stopCh)
+	}
 }
 
 // ReadFrame waits until extract returns a non-empty frame (and how many bytes to consume from buffer),

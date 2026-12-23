@@ -33,6 +33,17 @@ const (
 	FCReadRT    byte = 0x37
 )
 
+const (
+	CtrlSTX byte = 0x02
+	CtrlETX byte = 0x03
+	CtrlEOT byte = 0x04
+	CtrlENQ byte = 0x05
+	CtrlACK byte = 0x06
+	CtrlSYN byte = 0x16
+	CtrlETB byte = 0x17
+	CtrlESC byte = 0x1B
+)
+
 func init() { core.Register(&factory{}) }
 
 type factory struct{}
@@ -41,7 +52,7 @@ func (f *factory) Info() core.Info {
 	return core.Info{
 		ID:          ProtocolID,
 		Name:        "SL 651-2014",
-		Description: "水文监测数据通信规约（TCP / UDP 双模、7E7E 帧/STX/ETX/CRC16-Modbus、心跳/定时/加报/召测）",
+		Description: "水文监测数据通信规约（TCP / UDP 双模、7E7E 帧/STX/ETX/ETB/CRC16-Modbus、心跳/定时/加报/召测）",
 		Roles:       []core.Role{core.RoleServer, core.RoleClient},
 		Available:   true,
 		Version:     "SL 651-2014",
@@ -65,12 +76,18 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 			p := filepath.Join(dir, ServerConfigFileName)
 			si.defPath, si.cfgPath = p, p
 			if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
-				_ = core.WriteJSONFileAtomic(p, s.GetConfig())
+				if werr := core.WriteJSONFileAtomic(p, s.GetConfig()); werr != nil {
+					s.logSys("ERROR", "创建默认配置失败: "+werr.Error(), true)
+				}
 			} else if err == nil {
 				var cfg ServerConfig
-				if core.ReadJSONFile(p, &cfg) == nil {
+				if rerr := core.ReadJSONFile(p, &cfg); rerr != nil {
+					s.logSys("ERROR", "读取配置文件失败: "+rerr.Error(), true)
+				} else {
 					s.ApplyConfig(cfg)
 				}
+			} else {
+				s.logSys("ERROR", "访问配置文件失败: "+err.Error(), true)
 			}
 		}
 		return si, nil
@@ -79,17 +96,45 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 }
 
 type Frame struct {
-	Center   byte
-	Station  string
-	Password uint16
-	FC       byte
-	Downlink bool
-	Body     []byte
-	Raw      []byte
-	CRCValid bool
+	Center    byte
+	Station   string
+	Password  uint16
+	FC        byte
+	DirNibble byte
+	Downlink  bool
+	StartCtrl byte
+	EndCtrl   byte
+	Body      []byte
+	Raw       []byte
+	CRCValid  bool
+}
+
+func normStation(s string) string {
+	return core.DecodeBCDDigits(core.EncodeBCDDigits(strings.TrimSpace(s), 5, false), false)
+}
+
+func isValidStartCtrl(b byte) bool { return b == CtrlSTX || b == CtrlSYN }
+
+func isValidEndCtrl(b byte) bool {
+	switch b {
+	case CtrlETX, CtrlETB, CtrlENQ, CtrlACK, CtrlEOT, CtrlESC:
+		return true
+	default:
+		return false
+	}
 }
 
 func EncodeFrame(center byte, station string, pwd uint16, fc byte, downlink bool, body []byte) []byte {
+	return EncodeFrameEx(center, station, pwd, fc, downlink, CtrlSTX, CtrlETX, body)
+}
+
+func EncodeFrameEx(center byte, station string, pwd uint16, fc byte, downlink bool, startCtrl, endCtrl byte, body []byte) []byte {
+	if !isValidStartCtrl(startCtrl) {
+		startCtrl = CtrlSTX
+	}
+	if !isValidEndCtrl(endCtrl) {
+		endCtrl = CtrlETX
+	}
 	dirLen := uint16(len(body) & 0x0FFF)
 	if downlink {
 		dirLen |= 0x8000
@@ -104,9 +149,9 @@ func EncodeFrame(center byte, station string, pwd uint16, fc byte, downlink bool
 	var lb [2]byte
 	binary.BigEndian.PutUint16(lb[:], dirLen)
 	mid = append(mid, lb[:]...)
-	mid = append(mid, 0x02) // STX
+	mid = append(mid, startCtrl)
 	mid = append(mid, body...)
-	mid = append(mid, 0x03) // ETX
+	mid = append(mid, endCtrl)
 	out := make([]byte, 0, 2+len(mid)+2)
 	out = append(out, 0x7E, 0x7E)
 	out = append(out, mid...)
@@ -125,13 +170,22 @@ func DecodeFrame(raw []byte) (Frame, error) {
 	f.Password = binary.BigEndian.Uint16(raw[8:10])
 	f.FC = raw[10]
 	dl := binary.BigEndian.Uint16(raw[11:13])
+	f.DirNibble = byte((dl >> 12) & 0x0F)
 	f.Downlink = (dl & 0x8000) != 0
 	blen := int(dl & 0x0FFF)
 	if len(raw) != 17+blen {
 		return f, fmt.Errorf("SL651 长度不匹配: 声明=%d 实际=%d", blen, len(raw)-17)
 	}
-	if raw[13] != 0x02 || raw[14+blen] != 0x03 {
-		return f, errors.New("缺少 STX(0x02) 或 ETX(0x03)")
+	f.StartCtrl = raw[13]
+	f.EndCtrl = raw[14+blen]
+	if !isValidStartCtrl(f.StartCtrl) {
+		return f, fmt.Errorf("不支持的报文起始符: 0x%02X (期望 STX 0x02 / SYN 0x16)", f.StartCtrl)
+	}
+	if !isValidEndCtrl(f.EndCtrl) {
+		return f, fmt.Errorf("不支持的报文结束符: 0x%02X (期望 ETX/ETB/ENQ/ACK/EOT/ESC)", f.EndCtrl)
+	}
+	if f.StartCtrl == CtrlSYN && blen < 3 {
+		return f, errors.New("SYN 多包帧正文至少包含 3 字节包总数/序列号")
 	}
 	f.Body = append([]byte(nil), raw[14:14+blen]...)
 	got := binary.BigEndian.Uint16(raw[15+blen:])
@@ -164,7 +218,7 @@ func ReadFrameTCP(r io.Reader) ([]byte, error) {
 		return nil, err
 	}
 	blen := int(binary.BigEndian.Uint16(hdr[9:11]) & 0x0FFF)
-	rest := make([]byte, 1+blen+1+2) // STX+Body+ETX+CRC16
+	rest := make([]byte, 1+blen+1+2) // StartCtrl+Body+EndCtrl+CRC16
 	if _, err := io.ReadFull(r, rest); err != nil {
 		return nil, err
 	}
@@ -189,38 +243,39 @@ func FCName(fc byte) string {
 		return "小时报"
 	case FCReadRT:
 		return "查询实时数据"
+	case 0x38:
+		return "查询时段数据"
+	case 0x40:
+		return "修改遥测站基本配置表"
+	case 0x41:
+		return "读取遥测站基本配置表"
 	default:
 		return fmt.Sprintf("功能码 0x%02X", fc)
 	}
 }
 
-func DescribeFrame(raw []byte) (string, []core.FieldDetail, bool) {
-	f, err := DecodeFrame(raw)
-	if len(raw) < 17 {
-		m := "SL 651 短/异常帧"
-		if err != nil {
-			m = err.Error()
-		}
-		return m, []core.FieldDetail{{Name: "Raw", Raw: core.FormatHexBytes(raw), Value: m}}, true
+func frameFC(raw []byte, f Frame, derr error) string {
+	if derr != nil && (len(raw) < 17 || raw[0] != 0x7E || raw[1] != 0x7E) {
+		return "ERR"
 	}
-	dir := "上行"
-	if f.Downlink {
-		dir = "下行"
-	}
-	sum := fmt.Sprintf("FC=0x%02X %s [%s] 站号=%s", f.FC, FCName(f.FC), dir, f.Station)
-	fields := []core.FieldDetail{
-		{Name: "起始符", Raw: "7E 7E", Value: "SL 651-2014"},
-		{Name: "中心站", Raw: fmt.Sprintf("%02X", f.Center), Value: fmt.Sprintf("%d", f.Center)},
-		{Name: "遥测站地址", Raw: f.Station, Value: f.Station},
-		{Name: "密码", Raw: fmt.Sprintf("%04X", f.Password), Value: fmt.Sprintf("%04X", f.Password)},
-		{Name: "功能码", Raw: fmt.Sprintf("%02X", f.FC), Value: FCName(f.FC)},
-		{Name: "方向/长度", Raw: dir, Value: fmt.Sprintf("%dB", len(f.Body))},
-		{Name: "CRC16(Modbus)", Raw: core.FormatHexBytes(raw[len(raw)-2:]), Value: map[bool]string{true: "通过", false: "失败"}[f.CRCValid]},
-	}
-	if err != nil {
-		sum += " (" + err.Error() + ")"
-	}
-	return sum, fields, err != nil
+	return fmt.Sprintf("0x%02X", f.FC)
+}
+
+func timeToBCD5(t time.Time) []byte {
+	return core.EncodeBCDDigits(fmt.Sprintf("%02d%02d%02d%02d%02d",
+		t.Year()%100, int(t.Month()), t.Day(), t.Hour(), t.Minute()), 5, false)
+}
+
+func buildTelemetryElements(station string, cfg ServerConfig, now time.Time) []byte {
+	out := make([]byte, 0, 32)
+	out = append(out, 0xF1, 0xF1)
+	out = append(out, core.EncodeBCDDigits(station, 5, false)...)
+	out = append(out, 0xF0, 0xF0)
+	out = append(out, timeToBCD5(now)...)
+	out = append(out, encodeSL651Element(0x20, cfg.Rainfall, 3, 1)...)
+	out = append(out, encodeSL651Element(0x39, cfg.WaterLevel, 4, 3)...)
+	out = append(out, encodeSL651Element(0x38, cfg.Voltage, 2, 2)...)
+	return out
 }
 
 type ServerConfig struct {
@@ -229,13 +284,18 @@ type ServerConfig struct {
 	Transport  string  `json:"transport"` // "tcp" | "udp"
 	CenterAddr byte    `json:"centerAddr"`
 	Station    string  `json:"station"`
+	Password   uint16  `json:"password"`
 	WaterLevel float64 `json:"waterLevel"` // m
 	Rainfall   float64 `json:"rainfall"`   // mm
 	Voltage    float64 `json:"voltage"`    // V
 }
 
 func DefaultServerConfig() ServerConfig {
-	return ServerConfig{Host: "0.0.0.0", Port: DefaultPort, Transport: "tcp", CenterAddr: 1, Station: "0012345678", WaterLevel: 12.345, Rainfall: 25.4, Voltage: 12.6}
+	return ServerConfig{
+		Host: "0.0.0.0", Port: DefaultPort, Transport: "tcp",
+		CenterAddr: 1, Station: "0012345678", Password: 0x1234,
+		WaterLevel: 12.345, Rainfall: 25.4, Voltage: 12.6,
+	}
 }
 func (c *ServerConfig) normalize() {
 	if strings.TrimSpace(c.Host) == "" {
@@ -253,6 +313,8 @@ func (c *ServerConfig) normalize() {
 	}
 	if strings.TrimSpace(c.Station) == "" {
 		c.Station = "0012345678"
+	} else {
+		c.Station = normStation(c.Station)
 	}
 }
 
@@ -294,9 +356,15 @@ func (s *Server) Start(cfg ServerConfig) error {
 	if cfg.Transport == "udp" {
 		pc, err := net.ListenPacket("udp", addr)
 		if err != nil {
+			s.logSys("ERROR", fmt.Sprintf("UDP 监听 %s 失败: %v", addr, err), true)
 			return err
 		}
 		s.mu.Lock()
+		if s.running {
+			s.mu.Unlock()
+			_ = pc.Close()
+			return errors.New("SL 651 服务端已在运行")
+		}
 		s.cfg, s.pc, s.stopCh, s.running = cfg, pc, make(chan struct{}), true
 		s.wg.Add(1)
 		go s.serveUDP(pc)
@@ -306,9 +374,15 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
+		s.logSys("ERROR", fmt.Sprintf("TCP 监听 %s 失败: %v", addr, err), true)
 		return err
 	}
 	s.mu.Lock()
+	if s.running {
+		s.mu.Unlock()
+		_ = ln.Close()
+		return errors.New("SL 651 服务端已在运行")
+	}
 	s.cfg, s.ln, s.stopCh, s.running = cfg, ln, make(chan struct{}), true
 	s.wg.Add(1)
 	go s.acceptLoop(ln)
@@ -386,14 +460,14 @@ func (s *Server) serveTCP(conn net.Conn, peer string) {
 			}
 			s.txCnt.Add(1)
 			rsum, rfields, rerr := DescribeFrame(rsp)
-			rf, _ := DecodeFrame(rsp)
-			s.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: fmt.Sprintf("0x%02X", rf.FC), Summary: rsum, RawHex: core.FormatHexBytes(rsp), Fields: rfields, IsError: rerr})
+			rf, derr := DecodeFrame(rsp)
+			s.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: frameFC(rsp, rf, derr), Summary: rsum, RawHex: redactRawHex(rsp), Fields: rfields, IsError: rerr || derr != nil})
 		}
 	}
 }
 func (s *Server) serveUDP(pc net.PacketConn) {
 	defer s.wg.Done()
-	buf := make([]byte, 2048)
+	buf := make([]byte, 4096)
 	for {
 		n, addr, err := pc.ReadFrom(buf)
 		if err != nil {
@@ -406,8 +480,8 @@ func (s *Server) serveUDP(pc net.PacketConn) {
 			if _, werr := pc.WriteTo(rsp, addr); werr == nil {
 				s.txCnt.Add(1)
 				rsum, rfields, rerr := DescribeFrame(rsp)
-				rf, _ := DecodeFrame(rsp)
-				s.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: fmt.Sprintf("0x%02X", rf.FC), Summary: rsum, RawHex: core.FormatHexBytes(rsp), Fields: rfields, IsError: rerr})
+				rf, derr := DecodeFrame(rsp)
+				s.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: frameFC(rsp, rf, derr), Summary: rsum, RawHex: redactRawHex(rsp), Fields: rfields, IsError: rerr || derr != nil})
 			}
 		}
 	}
@@ -416,28 +490,34 @@ func (s *Server) handleRaw(raw []byte, peer string) []byte {
 	s.rxCnt.Add(1)
 	sum, fields, isErr := DescribeFrame(raw)
 	f, derr := DecodeFrame(raw)
-	s.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fmt.Sprintf("0x%02X", f.FC), Summary: sum, RawHex: core.FormatHexBytes(raw), Fields: fields, IsError: isErr || derr != nil})
+	fcLabel := frameFC(raw, f, derr)
 	if derr != nil {
+		s.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fcLabel, Summary: sum, RawHex: redactRawHex(raw), Fields: fields, IsError: true})
 		return nil
 	}
+	cfg := s.GetConfig()
+	if f.Center != cfg.CenterAddr || f.Station != normStation(cfg.Station) || f.Password != cfg.Password {
+		reason := "中心站/遥测站/密码不匹配，已忽略"
+		s.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fcLabel, Summary: sum + " (" + reason + ")", RawHex: redactRawHex(raw), Fields: fields, IsError: true})
+		return nil
+	}
+	s.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fcLabel, Summary: sum, RawHex: redactRawHex(raw), Fields: fields, IsError: isErr})
 	s.lastMsg.Store(sum)
 	s.emitData()
-	cfg := s.GetConfig()
+	now := time.Now()
 	body := make([]byte, 8)
 	if len(f.Body) >= 2 {
 		copy(body[0:2], f.Body[0:2])
 	}
-	copy(body[2:8], core.TimeToBCD6(time.Now()))
+	copy(body[2:8], core.TimeToBCD6(now))
+	// FC=0x37: center queries RTU (downlink=true) -> RTU replies with uplink=false!
+	// Other uplink reports (0x2F/0x30/0x32/0x33/0x34): center ACKs with downlink=true.
+	rspDownlink := true
 	if f.FC == FCReadRT {
-		// Elements: Rainfall(0x20), WaterLevel(0x39), Voltage(0x38)
-		body = append(body, 0x20, 0x19)
-		body = append(body, core.EncodeBCDDigits(fmt.Sprintf("%06d", int(cfg.Rainfall*10)), 3, false)...)
-		body = append(body, 0x39, 0x23)
-		body = append(body, core.EncodeBCDDigits(fmt.Sprintf("%08d", int(cfg.WaterLevel*1000)), 4, false)...)
-		body = append(body, 0x38, 0x12)
-		body = append(body, core.EncodeBCDDigits(fmt.Sprintf("%04d", int(cfg.Voltage*100)), 2, false)...)
+		rspDownlink = false
+		body = append(body, buildTelemetryElements(f.Station, cfg, now)...)
 	}
-	return EncodeFrame(f.Center, f.Station, f.Password, f.FC, true, body)
+	return EncodeFrame(f.Center, f.Station, f.Password, f.FC, rspDownlink, body)
 }
 func (s *Server) Stats() map[string]any {
 	s.mu.RLock()
@@ -463,6 +543,7 @@ func (s *Server) logSys(fc, msg string, isErr bool) {
 type serverInstance struct {
 	host    core.Host
 	server  *Server
+	mu      sync.Mutex
 	cfgPath string
 	defPath string
 }
@@ -477,8 +558,13 @@ func (si *serverInstance) Start(raw json.RawMessage) error {
 	if err := si.server.Start(cfg); err != nil {
 		return err
 	}
-	if si.cfgPath != "" {
-		_ = core.WriteJSONFileAtomic(si.cfgPath, si.server.GetConfig())
+	si.mu.Lock()
+	p := si.cfgPath
+	si.mu.Unlock()
+	if p != "" {
+		if err := core.WriteJSONFileAtomic(p, si.server.GetConfig()); err != nil {
+			si.server.logSys("ERROR", "保存配置文件失败: "+err.Error(), true)
+		}
 	}
 	return nil
 }
@@ -486,15 +572,23 @@ func (si *serverInstance) Stop() error { return si.server.Stop() }
 func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, error) {
 	switch method {
 	case "get_snapshot":
-		return map[string]any{"config": si.server.GetConfig(), "configPath": si.cfgPath, "defaultConfigPath": si.defPath, "stats": si.server.Stats()}, nil
+		si.mu.Lock()
+		cp, dp := si.cfgPath, si.defPath
+		si.mu.Unlock()
+		return map[string]any{"config": si.server.GetConfig(), "configPath": cp, "defaultConfigPath": dp, "stats": si.server.Stats()}, nil
 	case "update_config":
 		var cfg ServerConfig
 		if err := json.Unmarshal(params, &cfg); err != nil {
 			return nil, err
 		}
 		si.server.ApplyConfig(cfg)
-		if si.cfgPath != "" {
-			_ = core.WriteJSONFileAtomic(si.cfgPath, si.server.GetConfig())
+		si.mu.Lock()
+		p := si.cfgPath
+		si.mu.Unlock()
+		if p != "" {
+			if err := core.WriteJSONFileAtomic(p, si.server.GetConfig()); err != nil {
+				return nil, err
+			}
 		}
 		return si.server.GetConfig(), nil
 	case "save_config_file":
@@ -502,40 +596,65 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			Path   string        `json:"path"`
 			Config *ServerConfig `json:"config,omitempty"`
 		}
-		_ = json.Unmarshal(params, &p)
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
 		if p.Config != nil {
 			si.server.ApplyConfig(*p.Config)
 		}
+		si.mu.Lock()
 		t := si.cfgPath
 		if p.Path != "" {
 			t = p.Path
 		}
+		si.mu.Unlock()
 		if err := core.WriteJSONFileAtomic(t, si.server.GetConfig()); err != nil {
 			return nil, err
 		}
+		si.mu.Lock()
 		si.cfgPath = t
+		si.mu.Unlock()
 		return map[string]any{"configPath": t}, nil
 	case "load_config_file":
 		var p struct {
 			Path string `json:"path"`
 		}
-		_ = json.Unmarshal(params, &p)
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
+		si.mu.Lock()
 		t := si.cfgPath
 		if p.Path != "" {
 			t = p.Path
 		}
+		si.mu.Unlock()
 		var cfg ServerConfig
 		if err := core.ReadJSONFile(t, &cfg); err != nil {
 			return nil, err
 		}
 		si.server.ApplyConfig(cfg)
+		si.mu.Lock()
 		si.cfgPath = t
+		si.mu.Unlock()
 		return si.Invoke("get_snapshot", nil)
 	case "reset_config_path":
 		def := DefaultServerConfig()
-		_ = core.WriteJSONFileAtomic(si.defPath, def)
+		si.mu.Lock()
+		dp := si.defPath
+		si.mu.Unlock()
+		if dp != "" {
+			if err := core.WriteJSONFileAtomic(dp, def); err != nil {
+				return nil, err
+			}
+		}
 		si.server.ApplyConfig(def)
-		si.cfgPath = si.defPath
+		si.mu.Lock()
+		si.cfgPath = dp
+		si.mu.Unlock()
 		return si.Invoke("get_snapshot", nil)
 	default:
 		return nil, fmt.Errorf("未知 SL 651 服务端指令: %s", method)
@@ -577,6 +696,8 @@ func (c *ClientConfig) normalize() {
 	}
 	if strings.TrimSpace(c.Station) == "" {
 		c.Station = "0012345678"
+	} else {
+		c.Station = normStation(c.Station)
 	}
 	c.ReconnectIntervalMs = core.NormalizeReconnectIntervalMs(c.ReconnectIntervalMs)
 	if c.TimeoutMs < 200 {
@@ -587,7 +708,9 @@ func (c *ClientConfig) normalize() {
 type Client struct {
 	host    core.Host
 	mu      sync.RWMutex
+	ioMu    sync.Mutex
 	cfg     ClientConfig
+	lastErr string
 	seq     atomic.Uint32
 	tcp     *core.TCPReqRespClient
 	udpConn net.Conn
@@ -601,16 +724,16 @@ func (c *Client) GetConfig() ClientConfig {
 }
 func (c *Client) Status() map[string]any {
 	c.mu.RLock()
-	cfg, t, uc := c.cfg, c.tcp, c.udpConn
+	cfg, t, uc, le := c.cfg, c.tcp, c.udpConn, c.lastErr
 	c.mu.RUnlock()
 	if cfg.Transport == "udp" {
 		st := core.ConnStateStopped
 		if uc != nil {
 			st = core.ConnStateConnected
 		}
-		return map[string]any{"state": st, "connected": uc != nil, "transport": "udp"}
+		return map[string]any{"state": st, "lastError": le, "connected": uc != nil, "transport": "udp"}
 	}
-	st, lastErr, conn, peer := core.ConnStateStopped, "", false, ""
+	st, lastErr, conn, peer := core.ConnStateStopped, le, false, ""
 	if t != nil {
 		st, lastErr, conn, peer = t.State()
 	}
@@ -619,15 +742,27 @@ func (c *Client) Status() map[string]any {
 func (c *Client) Start(cfg ClientConfig) error {
 	cfg.normalize()
 	c.mu.Lock()
+	if c.tcp != nil || c.udpConn != nil {
+		c.mu.Unlock()
+		return errors.New("SL 651 客户端已在运行，请先停止")
+	}
 	c.cfg = cfg
+	c.lastErr = ""
 	c.mu.Unlock()
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	if cfg.Transport == "udp" {
 		uc, err := net.Dial("udp", addr)
 		if err != nil {
+			c.setLastErr(err.Error())
+			c.logSys("ERROR", fmt.Sprintf("UDP 连接 %s 失败: %v", addr, err), true)
 			return err
 		}
 		c.mu.Lock()
+		if c.tcp != nil || c.udpConn != nil {
+			c.mu.Unlock()
+			_ = uc.Close()
+			return errors.New("SL 651 客户端已在运行，请先停止")
+		}
 		c.udpConn = uc
 		c.mu.Unlock()
 		c.logSys("START", "SL 651 UDP 客户端已就绪 -> "+addr, false)
@@ -646,8 +781,10 @@ func (c *Client) Start(cfg ClientConfig) error {
 		},
 		OnReconnectResult: func(peer string, err error) {
 			if err == nil {
+				c.setLastErr("")
 				c.logSys("RECONNECT", "已自动重连到中心站 "+peer, false)
 			} else {
+				c.setLastErr(err.Error())
 				c.logSys("ERROR", "自动重连失败: "+err.Error(), true)
 			}
 		},
@@ -662,6 +799,12 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Unlock()
 	peer, err := cli.Start()
 	if err != nil {
+		c.mu.Lock()
+		if c.tcp == cli {
+			c.tcp = nil
+		}
+		c.lastErr = err.Error()
+		c.mu.Unlock()
 		c.logSys("ERROR", fmt.Sprintf("连接 %s 失败: %v", addr, err), true)
 		return err
 	}
@@ -695,28 +838,41 @@ func (c *Client) SendFC(fc byte) (map[string]any, error) {
 	c.mu.RLock()
 	cfg, t, uc := c.cfg, c.tcp, c.udpConn
 	c.mu.RUnlock()
+	now := time.Now()
 	body := make([]byte, 8)
 	binary.BigEndian.PutUint16(body[0:2], uint16(c.seq.Add(1)))
-	copy(body[2:8], core.TimeToBCD6(time.Now()))
-	tx := EncodeFrame(cfg.CenterAddr, cfg.Station, cfg.Password, fc, fc == FCReadRT, body)
+	copy(body[2:8], core.TimeToBCD6(now))
+	if fc == FCTest || fc == FCTimed || fc == FCAlarm || fc == FCHourly {
+		body = append(body, 0xF1, 0xF1)
+		body = append(body, core.EncodeBCDDigits(cfg.Station, 5, false)...)
+		body = append(body, 0xF0, 0xF0)
+		body = append(body, timeToBCD5(now)...)
+	}
+	reqDownlink := (fc == FCReadRT)
+	tx := EncodeFrame(cfg.CenterAddr, cfg.Station, cfg.Password, fc, reqDownlink, body)
 	tsum, tfields, _ := DescribeFrame(tx)
+	txHexRedacted := redactRawHex(tx)
 	var rx []byte
 	var err error
 	var peer string
 	if cfg.Transport == "udp" {
+		c.ioMu.Lock()
+		defer c.ioMu.Unlock()
 		if uc == nil {
 			return nil, errors.New("请先启动 UDP 客户端")
 		}
 		peer = uc.RemoteAddr().String()
-		_, err = uc.Write(tx)
-		if err != nil {
+		if _, err = uc.Write(tx); err != nil {
+			c.setLastErr(err.Error())
+			c.logSys("ERROR", "UDP 发送失败: "+err.Error(), true)
 			return nil, err
 		}
-		c.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: fmt.Sprintf("0x%02X", fc), Summary: tsum, RawHex: core.FormatHexBytes(tx), Fields: tfields})
+		c.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: fmt.Sprintf("0x%02X", fc), Summary: tsum, RawHex: txHexRedacted, Fields: tfields})
 		_ = uc.SetReadDeadline(time.Now().Add(time.Duration(cfg.TimeoutMs) * time.Millisecond))
-		buf := make([]byte, 2048)
+		buf := make([]byte, 4096)
 		n, rerr := uc.Read(buf)
 		if rerr != nil {
+			c.setLastErr(rerr.Error())
 			return nil, rerr
 		}
 		rx = buf[:n]
@@ -725,17 +881,47 @@ func (c *Client) SendFC(fc byte) (map[string]any, error) {
 			return nil, errors.New("请先连接中心站")
 		}
 		rx, err = t.RoundTrip(tx, time.Duration(cfg.TimeoutMs)*time.Millisecond, func(p string) {
-			c.logFrame(core.FrameLog{Direction: core.DirTX, Peer: p, FC: fmt.Sprintf("0x%02X", fc), Summary: tsum, RawHex: core.FormatHexBytes(tx), Fields: tfields})
+			c.logFrame(core.FrameLog{Direction: core.DirTX, Peer: p, FC: fmt.Sprintf("0x%02X", fc), Summary: tsum, RawHex: txHexRedacted, Fields: tfields})
 		})
 		_, _, _, peer = t.State()
 	}
 	if err != nil {
+		c.setLastErr(err.Error())
 		return nil, err
 	}
 	rsum, rfields, rerr := DescribeFrame(rx)
 	rf, derr := DecodeFrame(rx)
-	c.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fmt.Sprintf("0x%02X", rf.FC), Summary: rsum, RawHex: core.FormatHexBytes(rx), Fields: rfields, IsError: rerr || derr != nil})
-	return map[string]any{"reqHex": core.FormatHexBytes(tx), "rspHex": core.FormatHexBytes(rx), "summary": rsum}, derr
+	fcLabel := frameFC(rx, rf, derr)
+	wantDownlink := !reqDownlink
+	var verr error
+	if derr != nil {
+		verr = derr
+	} else {
+		switch {
+		case rf.Center != cfg.CenterAddr:
+			verr = fmt.Errorf("应答中心站地址不匹配: 收到=%d 期望=%d", rf.Center, cfg.CenterAddr)
+		case rf.Station != normStation(cfg.Station):
+			verr = fmt.Errorf("应答遥测站地址不匹配: 收到=%s 期望=%s", rf.Station, normStation(cfg.Station))
+		case rf.FC != fc:
+			verr = fmt.Errorf("应答功能码不匹配: 收到=0x%02X 期望=0x%02X", rf.FC, fc)
+		case rf.Downlink != wantDownlink:
+			verr = fmt.Errorf("应答方向位不匹配: 收到Downlink=%v 期望=%v", rf.Downlink, wantDownlink)
+		}
+	}
+	if verr != nil {
+		rsum += " (" + verr.Error() + ")"
+		c.setLastErr(verr.Error())
+	} else {
+		c.setLastErr("")
+	}
+	rxHexRedacted := redactRawHex(rx)
+	c.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fcLabel, Summary: rsum, RawHex: rxHexRedacted, Fields: rfields, IsError: rerr || verr != nil})
+	return map[string]any{"reqHex": txHexRedacted, "rspHex": rxHexRedacted, "summary": rsum}, verr
+}
+func (c *Client) setLastErr(s string) {
+	c.mu.Lock()
+	c.lastErr = s
+	c.mu.Unlock()
 }
 func (c *Client) logFrame(l core.FrameLog) {
 	if c.host != nil {
@@ -763,13 +949,20 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 	case "get_snapshot":
 		return map[string]any{"config": ci.client.GetConfig(), "status": ci.client.Status()}, nil
 	case "reconnect":
-		return map[string]any{"ok": ci.client.Reconnect() == nil}, nil
+		if err := ci.client.Reconnect(); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, err
+		}
+		return map[string]any{"ok": true}, nil
 	case "send_fc":
 		var p struct {
 			FC byte `json:"fc"`
 		}
 		p.FC = FCHeartbeat
-		_ = json.Unmarshal(params, &p)
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, fmt.Errorf("参数解析失败: %w", err)
+			}
+		}
 		return ci.client.SendFC(p.FC)
 	default:
 		return nil, fmt.Errorf("未知 SL 651 客户端指令: %s", method)

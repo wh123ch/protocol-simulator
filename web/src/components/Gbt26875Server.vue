@@ -10,7 +10,7 @@ const configPath = ref('')
 const defaultConfigPath = ref('')
 const alarms = ref([])
 const stats = reactive({ activeConns: 0, alarms: 0, totalRx: 0, totalTx: 0 })
-const config = reactive({ host: '0.0.0.0', port: 7799, transport: 'tcp' })
+const config = reactive({ host: '0.0.0.0', port: 7799, transport: 'tcp', localAddr: '020000000000' })
 function buildConfigPayload() { return { ...config, port: Number(config.port) || 7799 } }
 defineExpose({ buildConfigPayload })
 
@@ -26,9 +26,23 @@ async function loadSnapshot(includeConfig = false) {
 }
 async function saveCfg() { try { const r = await invoke('save_config_file', { path: configPath.value.trim(), config: buildConfigPayload() }); if (r?.configPath) configPath.value = r.configPath; ElMessage.success('配置已保存') } catch (e) { ElMessage.error(formatError(e)) } }
 async function reloadCfg() { try { await invoke('load_config_file', { path: configPath.value.trim() }); await loadSnapshot(true) } catch (e) { ElMessage.error(formatError(e)) } }
-async function browseCfg() { const c = await pickOpenFile('选择 GB/T 26875.3 配置文件', '*.json'); if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) } }
-async function saveAsCfg() { const c = await pickSaveFile('gbt26875-server.json', '*.json'); if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c } }
-async function resetCfg() { await invoke('reset_config_path'); await loadSnapshot(true) }
+async function browseCfg() {
+  try {
+    const c = await pickOpenFile('选择 GB/T 26875.3 配置文件', '*.json')
+    if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) }
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function saveAsCfg() {
+  try {
+    const c = await pickSaveFile('gbt26875-server.json', '*.json')
+    if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c; ElMessage.success('已另存为配置文件') }
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function resetCfg() {
+  try {
+    await invoke('reset_config_path'); await loadSnapshot(true); ElMessage.success('已恢复默认配置')
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
 
 const unsubs = []
 onMounted(async () => {
@@ -42,10 +56,10 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
   <el-tabs v-model="tab" class="pane-tabs">
     <el-tab-pane label="消防报警与状态记录" name="alarms">
       <div class="stat-grid" style="margin-bottom: 8px">
-        <div class="stat-card"><div class="stat-label">TCP连接</div><div class="stat-val ok">{{ stats.activeConns }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ config.transport === 'udp' ? 'UDP模式' : 'TCP连接' }}</div><div class="stat-val ok">{{ config.transport === 'udp' ? (running ? '监听中' : '未启动') : stats.activeConns }}</div></div>
         <div class="stat-card"><div class="stat-label">告警/状态数</div><div class="stat-val warn">{{ stats.alarms }}</div></div>
         <div class="stat-card"><div class="stat-label">接收报文</div><div class="stat-val">{{ stats.totalRx }}</div></div>
-        <div class="stat-card"><div class="stat-label">确认报文</div><div class="stat-val ok">{{ stats.totalTx }}</div></div>
+        <div class="stat-card"><div class="stat-label">应答报文</div><div class="stat-val ok">{{ stats.totalTx }}</div></div>
       </div>
       <div class="table-scroll">
         <el-table :data="alarms" height="100%" border stripe empty-text="等待消防用传上报 (@@...##)...">
@@ -73,12 +87,13 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       </div>
       <div class="section-card">
         <div class="section-title">监听参数</div>
-        <el-form inline label-width="96px">
+        <el-form inline label-width="105px">
           <el-form-item label="监听地址"><el-input v-model="config.host" :disabled="running" style="width: 150px" class="mono" /></el-form-item>
           <el-form-item label="传输层协议">
             <el-select v-model="config.transport" :disabled="running" style="width: 96px"><el-option value="tcp" label="TCP" /><el-option value="udp" label="UDP" /></el-select>
           </el-form-item>
           <el-form-item label="监听端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 115px" /></el-form-item>
+          <el-form-item label="本机地址(6B)"><el-input v-model="config.localAddr" maxlength="12" style="width: 145px" class="mono" placeholder="020000000000" /></el-form-item>
         </el-form>
         <el-button type="primary" @click="saveCfg">保存并应用</el-button>
       </div>

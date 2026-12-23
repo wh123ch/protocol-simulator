@@ -45,12 +45,14 @@ type Server struct {
 	store      *modbustcp.DataStore
 	openStream func(core.SerialConfig) (io.ReadWriteCloser, error) // overridable for io.Pipe tests
 
-	mu      sync.RWMutex
-	cfg     ServerConfig
-	running bool
-	port    io.ReadWriteCloser
-	stopCh  chan struct{}
-	wg      sync.WaitGroup
+	mu       sync.RWMutex
+	cfg      ServerConfig
+	running  bool
+	starting bool
+	port     io.ReadWriteCloser
+	reader   *rtuStreamReader
+	stopCh   chan struct{}
+	wg       sync.WaitGroup
 
 	busMsgs    atomic.Uint64
 	busCommErr atomic.Uint64
@@ -128,26 +130,40 @@ func (s *Server) Start(cfg ServerConfig) error {
 		return err
 	}
 	s.mu.Lock()
-	if s.running {
+	if s.running || s.starting {
 		s.mu.Unlock()
 		return errors.New("Modbus-RTU 服务端已在运行中")
 	}
+	s.starting = true
 	opener := s.openStream
 	s.mu.Unlock()
 
 	port, err := opener(cfg.SerialConfig)
 	if err != nil {
+		s.mu.Lock()
+		s.starting = false
+		s.mu.Unlock()
 		s.logSys("ERROR", err.Error(), true)
 		return err
 	}
 	stopCh := make(chan struct{})
+	reader := newRTUStreamReader(port, EffectiveFrameGap(cfg.SerialConfig))
 	s.mu.Lock()
+	if s.running {
+		s.starting = false
+		s.mu.Unlock()
+		reader.close()
+		_ = port.Close()
+		return errors.New("Modbus-RTU 服务端已在运行中")
+	}
 	s.cfg = cfg
 	s.port = port
+	s.reader = reader
 	s.running = true
+	s.starting = false
 	s.stopCh = stopCh
 	s.wg.Add(3)
-	go s.serveLoop(port, stopCh, cfg)
+	go s.serveLoop(port, reader, stopCh, cfg)
 	go s.simLoop(stopCh)
 	go s.notifyLoop(stopCh)
 	s.mu.Unlock()
@@ -166,15 +182,26 @@ func (s *Server) Stop() error {
 	s.running = false
 	stopCh := s.stopCh
 	port := s.port
+	reader := s.reader
 	s.stopCh = nil
 	s.port = nil
+	s.reader = nil
 	s.mu.Unlock()
 
 	if stopCh != nil {
 		close(stopCh)
 	}
+	if reader != nil {
+		reader.close()
+	}
 	if port != nil {
 		_ = port.Close()
+	}
+	if reader != nil {
+		select {
+		case <-reader.doneCh:
+		case <-time.After(500 * time.Millisecond):
+		}
 	}
 	s.wg.Wait()
 	s.logSys("STOP", "Modbus-RTU 服务端已关闭串口并停止", false)
@@ -193,9 +220,9 @@ func isWriteFC(fc byte) bool {
 	}
 }
 
-func (s *Server) serveLoop(port io.ReadWriteCloser, stopCh <-chan struct{}, cfg ServerConfig) {
+func (s *Server) serveLoop(port io.ReadWriteCloser, reader *rtuStreamReader, stopCh <-chan struct{}, cfg ServerConfig) {
 	defer s.wg.Done()
-	reader := newRTUStreamReader(port, EffectiveFrameGap(cfg.SerialConfig))
+	defer reader.close()
 	peer := cfg.PortName
 
 	for {
@@ -223,7 +250,7 @@ func (s *Server) serveLoop(port io.ReadWriteCloser, stopCh <-chan struct{}, cfg 
 			s.logFrame(core.FrameLog{
 				Direction: core.DirRX,
 				Peer:      peer,
-				FC:        "CRCERR",
+				FC:        DecodeErrFC(raw),
 				Summary:   sum,
 				RawHex:    modbustcp.FormatHex(raw),
 				Fields:    fields,
@@ -374,6 +401,9 @@ func (s *Server) handleBroadcast(pdu []byte, disabled map[byte]bool) {
 		return
 	}
 	fc := pdu[0]
+	if disabled[fc] {
+		return
+	}
 	switch fc {
 	case modbustcp.FCWriteSingleCoil, modbustcp.FCWriteSingleRegister,
 		modbustcp.FCWriteMultipleCoils, modbustcp.FCWriteMultipleRegisters,
@@ -388,10 +418,10 @@ func (s *Server) handleBroadcast(pdu []byte, disabled map[byte]bool) {
 		}
 		if changed {
 			s.dataDirty.Store(true)
+			s.eventCnt.Add(1)
 		}
-		s.eventCnt.Add(1)
 	case FCDiagnostics:
-		if len(pdu) >= 3 && binary.BigEndian.Uint16(pdu[1:3]) == DiagClearCounters {
+		if len(pdu) == 5 && binary.BigEndian.Uint16(pdu[1:3]) == DiagClearCounters {
 			s.ClearCounters()
 		}
 	}

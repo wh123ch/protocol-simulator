@@ -7,7 +7,7 @@ import SerialConfigBar from './SerialConfigBar.vue'
 
 defineProps({ running: Boolean })
 const config = reactive({ portName: '', baudRate: 2400, dataBits: 8, parity: 'E', stopBits: '1', timeoutMs: 1000, frameGapMs: 0, meterAddr: '000000000001' })
-const status = reactive({ state: 'stopped', connected: false, portName: '' })
+const status = reactive({ state: 'stopped', connected: false, portName: '', lastError: '' })
 const di = ref('00010000')
 const writeVal = ref('00023456')
 const lastResult = ref(null)
@@ -24,8 +24,17 @@ const diChoices = [
 function buildConfigPayload() { return { ...config, baudRate: Number(config.baudRate) || 2400, dataBits: Number(config.dataBits) || 8 } }
 defineExpose({ buildConfigPayload })
 
-async function loadSnapshot() { try { const s = await invoke('get_snapshot'); if (s?.config) Object.assign(config, s.config); if (s?.status) Object.assign(status, s.status) } catch {} }
-async function call(method, params = {}) { try { lastResult.value = await invoke(method, params); ElMessage.success(lastResult.value?.summary || '成功') } catch (e) { ElMessage.error(formatError(e)) } }
+async function loadSnapshot() { try { const s = await invoke('get_snapshot'); if (s?.config) Object.assign(config, s.config); if (s?.status) Object.assign(status, s.status) } catch (e) { ElMessage.error(formatError(e)) } }
+async function call(method, params = {}) {
+  try {
+    lastResult.value = await invoke(method, params)
+    if (lastResult.value?.isException) {
+      ElMessage.warning(lastResult.value?.summary || `电表返回异常 ${lastResult.value?.errCode || ''}`)
+    } else {
+      ElMessage.success(lastResult.value?.summary || '成功')
+    }
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
 
 const unsubs = []
 onMounted(async () => { await loadSnapshot(); unsubs.push(onEvent('dlt645:client_status', (st) => { if (st) Object.assign(status, st) })) })
@@ -39,6 +48,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       <div class="toolbar-group" style="margin-top: 8px">
         <span class="muted">电表地址(12位BCD)</span><el-input v-model="config.meterAddr" class="mono" style="width: 145px" />
         <span class="status-pill" :class="{ running: status.connected }"><span class="dot"></span>{{ status.connected ? `串口已打开 ${status.portName}` : '未打开串口' }}</span>
+        <span v-if="status.lastError" class="mono" style="font-size: 11px; color: var(--err)">{{ status.lastError }}</span>
       </div>
     </div>
     <div class="section-card">

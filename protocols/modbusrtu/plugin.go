@@ -176,6 +176,13 @@ func (si *serverInstance) Stop() error {
 	return si.server.Stop()
 }
 
+func validateUnitID(unitID uint8) error {
+	if unitID < 1 || unitID > 247 {
+		return errors.New("Modbus-RTU 从站地址必须在 1–247 之间")
+	}
+	return nil
+}
+
 func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, error) {
 	switch method {
 	case "get_snapshot":
@@ -324,11 +331,13 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
-		if p.UnitID < 1 || p.UnitID > 247 {
-			return nil, errors.New("Modbus-RTU 从站地址必须在 1–247 之间")
+		if err := validateUnitID(p.UnitID); err != nil {
+			return nil, err
 		}
 		si.store.Add(p.UnitID)
-		_ = si.persist()
+		if err := si.persist(); err != nil {
+			return nil, err
+		}
 		return uint8sToInts(si.store.ListIDs()), nil
 
 	case "remove_slave":
@@ -338,10 +347,15 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
+		if err := validateUnitID(p.UnitID); err != nil {
+			return nil, err
+		}
 		if err := si.store.Remove(p.UnitID); err != nil {
 			return nil, err
 		}
-		_ = si.persist()
+		if err := si.persist(); err != nil {
+			return nil, err
+		}
 		return uint8sToInts(si.store.ListIDs()), nil
 
 	case "set_range":
@@ -354,11 +368,16 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
+		if err := validateUnitID(p.UnitID); err != nil {
+			return nil, err
+		}
 		s := si.store.GetOrCreate(p.UnitID)
 		if err := s.SetRange(p.Table, p.Start, p.End); err != nil {
 			return nil, err
 		}
-		_ = si.persist()
+		if err := si.persist(); err != nil {
+			return nil, err
+		}
 		return s.GetRanges(), nil
 
 	case "get_ranges":
@@ -366,6 +385,9 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			UnitID uint8 `json:"unitId"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := validateUnitID(p.UnitID); err != nil {
 			return nil, err
 		}
 		return si.store.GetOrCreate(p.UnitID).GetRanges(), nil
@@ -378,6 +400,9 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			Count  int                 `json:"count"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := validateUnitID(p.UnitID); err != nil {
 			return nil, err
 		}
 		if p.Count <= 0 {
@@ -408,6 +433,9 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
+		if err := validateUnitID(p.UnitID); err != nil {
+			return nil, err
+		}
 		sd := si.store.GetOrCreate(p.UnitID)
 		for _, c := range p.Cells {
 			if c.Value != nil {
@@ -426,6 +454,9 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
+		if err := validateUnitID(p.UnitID); err != nil {
+			return nil, err
+		}
 		return si.store.GetOrCreate(p.UnitID).GetDeviceID(), nil
 
 	case "set_device_id":
@@ -436,8 +467,13 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
+		if err := validateUnitID(p.UnitID); err != nil {
+			return nil, err
+		}
 		si.store.GetOrCreate(p.UnitID).SetDeviceID(p.DeviceID)
-		_ = si.persist()
+		if err := si.persist(); err != nil {
+			return nil, err
+		}
 		return si.store.GetOrCreate(p.UnitID).GetDeviceID(), nil
 
 	case "load_demo":
@@ -445,6 +481,9 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			UnitID uint8 `json:"unitId"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := validateUnitID(p.UnitID); err != nil {
 			return nil, err
 		}
 		modbustcp.SeedDemoSlave(si.store.GetOrCreate(p.UnitID))
@@ -456,6 +495,9 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			UnitID uint8 `json:"unitId"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := validateUnitID(p.UnitID); err != nil {
 			return nil, err
 		}
 		sd := si.store.GetOrCreate(p.UnitID)

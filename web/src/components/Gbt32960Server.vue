@@ -28,9 +28,31 @@ async function saveCfg() {
   try { const r = await invoke('save_config_file', { path: configPath.value.trim(), config: buildConfigPayload() }); if (r?.configPath) configPath.value = r.configPath; ElMessage.success('配置已保存') } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function reloadCfg() { try { await invoke('load_config_file', { path: configPath.value.trim() }); await loadSnapshot(true) } catch (e) { ElMessage.error(formatError(e)) } }
-async function browseCfg() { const c = await pickOpenFile('选择 GB/T 32960 配置文件', '*.json'); if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) } }
-async function saveAsCfg() { const c = await pickSaveFile('gbt32960-server.json', '*.json'); if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c } }
-async function resetCfg() { await invoke('reset_config_path'); await loadSnapshot(true) }
+async function browseCfg() {
+  try {
+    const c = await pickOpenFile('选择 GB/T 32960 配置文件', '*.json')
+    if (c) {
+      await invoke('load_config_file', { path: c })
+      await loadSnapshot(true)
+    }
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function saveAsCfg() {
+  try {
+    const c = await pickSaveFile('gbt32960-server.json', '*.json')
+    if (c) {
+      const r = await invoke('save_config_file', { path: c, config: buildConfigPayload() })
+      configPath.value = r?.configPath || c
+      ElMessage.success('配置已另存')
+    }
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function resetCfg() {
+  try {
+    await invoke('reset_config_path')
+    await loadSnapshot(true)
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
 
 const unsubs = []
 onMounted(async () => {
@@ -56,6 +78,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
           <el-table-column prop="speed" label="车速(km/h)" width="100" class-name="mono" />
           <el-table-column prop="soc" label="SOC(%)" width="80" class-name="mono" />
           <el-table-column prop="voltage" label="总电压(V)" width="96" class-name="mono" />
+          <el-table-column prop="current" label="总电流(A)" width="96" class-name="mono" />
           <el-table-column prop="odo" label="里程(km)" width="96" class-name="mono" />
           <el-table-column prop="lat" label="纬度" width="105" class-name="mono" />
           <el-table-column prop="lon" label="经度" width="105" class-name="mono" />

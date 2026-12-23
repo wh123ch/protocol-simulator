@@ -671,7 +671,7 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
         </div>
 
         <div class="section-card">
-          <div class="section-title">串口参数 <span v-if="running" class="muted">（运行中锁定串口与线路参数，停止后可修改）</span></div>
+          <div class="section-title">串口参数</div>
           <SerialConfigBar
             v-model="config"
             :disabled="running"
