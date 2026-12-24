@@ -40,6 +40,8 @@ import EnipServer from './components/EnipServer.vue'
 import EnipClient from './components/EnipClient.vue'
 import CoapServer from './components/CoapServer.vue'
 import CoapClient from './components/CoapClient.vue'
+import DdsServer from './components/DdsServer.vue'
+import DdsClient from './components/DdsClient.vue'
 import ProfinetServer from './components/ProfinetServer.vue'
 import ProfinetClient from './components/ProfinetClient.vue'
 import SnmpServer from './components/SnmpServer.vue'
@@ -424,6 +426,8 @@ onBeforeUnmount(() => {
           ref="panelRef"
           :running="state.running"
         />
+        <DdsServer v-else-if="state.selected === 'dds' && isServer" ref="panelRef" :running="state.running" />
+        <DdsClient v-else-if="state.selected === 'dds' && !isServer" ref="panelRef" :running="state.running" />
         <ProfinetServer
           v-else-if="state.selected === 'profinet-io' && isServer"
           ref="panelRef"

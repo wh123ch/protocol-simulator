@@ -7,7 +7,7 @@
 
 两个程序均内置统一的协议插件注册表，支持多协议搜索与动态切换、可拖拽缩放/折叠的报文与事件日志面板、统一 TX/RX 逐字段解析、TCP 协议自动重连，以及基于真实/虚拟串口（`go.bug.st/serial`）的串口参数配置；**模拟运行期间锁定协议切换，停止模拟后方可切换**（前后端双重校验）。
 
-## 支持的协议（41 种）
+## 支持的协议（42 种）
 
 | 顺序 | 协议 ID | 显示名称 | 默认端口 / 传输 | 核心能力概述 |
 |---:|---|---|---|---|
@@ -24,34 +24,35 @@
 | 11 | `opcua` | OPC UA | TCP `4840` | UA Binary、`Basic256Sha256`、`Browse`/`Read`/`Write`/`History`/`Call`/订阅 |
 | 12 | `enip` | ENIP | TCP/UDP `44818`、UDP `2222` | EtherNet/IP 与 CIP、UDP `44818` 发现（`ListIdentity`/`Services`/`Interfaces`）、UDP `2222` Class 1 隐式 I/O、Tag 读写/分片、`Forward Open`、`Multiple Service Packet` |
 | 13 | `coap` | CoAP | UDP/TCP `5683` | RFC 7252/6690/7641/7959/8132/8323、重传去重、Separate Response、`ETag`/Observe/Block、`FETCH`/`PATCH`/`iPATCH`、CoAP over TCP |
-| 14 | `profinet-io` | PROFINET-IO | UDP `34964` / RT 模拟 `34965` | DCE/RPC、多块 `AR`/`IOCR`/`AlarmCR`/`ExpectedSubmodule`/`ModuleDiffBlock`、I&M0–I&M4 及诊断记录、告警、GSDML XML 解析、UDP RT 循环 I/O 仿真 |
-| 15 | `snmp` | SNMP | UDP `161` / Trap `162` | v1/v2c/v3（RFC 1157/3414/3415/3416/3430/7860）、TrapV1、HMAC-MD5/SHA1/SHA224/SHA256/SHA384/SHA512、CBC-DES/AES128/192/256、VACM、原子 SET 回滚、SNMP over TCP、SMI `.mib` 解析 |
-| 16 | `sip` | SIP | UDP/TCP `5060` / TLS `5061` | RFC 3261/3262/3311/3515/6665/2976/3550/8866、Digest `401`/`407`、`PRACK`、re-INVITE Hold/Resume、`REFER`/`INFO`/`UPDATE`/`SUBSCRIBE`/`NOTIFY`、SIPS/TLS、PCMU RTP UDP 回显 |
-| 17 | `trdp` | TRDP | PD UDP `17224` / MD UDP+TCP `17225` | IEC 61375-2-3、PD 周期发布与组播、拓扑校验、Typed Dataset、SDTv2/SC-32、`Pr`/`Pp`/`Pd`/`Mn`/`Mr`/`Mp`/`Mq`/`Mc` |
-| 18 | `oracle` | ORACLE | TCP `1521` / TCPS `2484` | Oracle TNS + 二进制 TTC 帧（`OSESSKEY`/`OAUTH` HMAC-SHA256、`OALL8`/`OPING`/`OCOMMIT`/`OROLLBACK`）、TCPS/TLS、多表事务性内存 SQL 引擎 |
-| 19 | `bacnet-ip` | BACnet/IP | UDP `47808` / WSS | ASHRAE 135 Annex J、BVLC/BBMD/FDT、Who-Is/Who-Has、RP/RPM/WP/WPM、16 级 PriorityArray、COV 订阅推送、AtomicRead/WriteFile（含 Record 模式）、APDU 分片重组、BACnet/SC (`wss://` TLS)、Create/DeleteObject、DCC/Reinit |
-| 20 | `knxnet-ip` | KNXnet/IP | UDP/TCP `3671` | ISO/IEC 14543、Search/Extended Search (`0x020B`/`0x020C`)/Description/Connect/Heartbeat/Disconnect、Tunneling（UDP/TCP）cEMI、KNX IP Secure (`0x0950` AES-128-CTR + CBC-MAC)、设备管理 (`M_PropRead`)、Routing（可选组播 `224.0.23.12`）、DPT 1/5/9/14/16/20 |
-| 21 | `dlms-cosem` | DLMS/COSEM | TCP `4059` | IEC 62056 TCP Wrapper (`0x0001`) 与 HDLC-over-TCP (`0x7E`/X-25 CRC)、ACSE `AARQ/AARE` (LLS)、HLS-GMAC (AES-128-GCM)、xDLMS `GET/SET/ACTION`、分块传输、`GET-With-List` (`0xC0 0x03`)、Profile Generic (`Class 7`) |
-| 22 | `hart-ip` | HART-IP | TCP/UDP/TLS `5094` | HCF_SPEC-085、Session Initiate/Close/Keep-Alive、TCP/TLS v2 监听、Audit Log (`0x05`)、Burst Publish (`0x02`)、Pass-Through HART PDU + LRC + Packed-ASCII、CMD `0/1/2/3/6/9/11/12/13/14/15/16/17/18/19/33/35/48` |
-| 23 | `secs-gem` | SECS/GEM | TCP `5000` | SEMI E37/E5/E30 HSMS、`Select`/`Deselect`/`Linktest`/`Separate`、递归 SECS-II 编解码、`S1/S2/S5/S6/S10`、动态报告 (`S2F33/35/37`)、Recipe 配方管理 (`S7F1/3/5/17/19`) 与 SML 展示 |
-| 24 | `sparkplug-b` | Sparkplug B | TCP `1883` / TLS `8883` | Eclipse Sparkplug 3.0.0、内置 MQTT 3.1.1 Broker (含 MQTTS/TLS) + EdgeNode + HostApp、Protobuf 载荷（含 `DataSet`/`PropertySet`/`Template` 编码）、`NBIRTH`/`NDEATH`/`DBIRTH`/`DDATA`/`NCMD`/`DCMD`/`STATE`、Rebirth |
-| 25 | `mtconnect` | MTConnect | HTTP `5000` | ANSI/MTC1.4 CNC 机床采集、XML Agent `/probe`/`/current`/`/sample`/`/assets`、`path=` 过滤、`<Condition>`（`Normal`/`Warning`/`Fault`）、multipart `/sample?interval=` 流式采样与 JSON 输出模式 |
-| 26 | `hj212` | HJ 212 | TCP `9000` | 生态环境部 HJ 212-2017、`##` 长度 + `CP=&&...&&` + `CRC16(0xA001)`、`PNUM`/`PNO` 分包与乱序重组、`CN=2011/2051/2061/2031/3020` 与 `9014/9011/9012 (ExeRtn)`、纯 Go GB/T 32907-2016 SM4-CBC 加解密 |
-| 27 | `ocpp` | OCPP | WS/WSS `8887` | OCPP 1.6J (`ocpp1.6`) 与 2.0.1 (`ocpp2.0.1`) 子协议、WSS/TLS + HTTP Basic Auth、`ChangeConfiguration`/`GetConfiguration`/`UnlockConnector`/`ChangeAvailability` 持久化状态、交易与 `TransactionEvent` |
-| 28 | `amqp` | AMQP | TCP `5672` / TLS `5671` | AMQP 0-9-1 嵌入式 Broker (含 AMQPS/TLS) + 客户端、topic 通配路由 (`*`/`#`)、`Basic.Ack`/`Reject`/`Nack` (含 requeue)、`Basic.Get`、`Confirm.Select` 及 AMQP 1.0 帧/Performative 编解码回环 |
-| 29 | `fins` | FINS | TCP/UDP `9600` | 欧姆龙 PLC 以太网协议、FINS/TCP 节点握手、`0101`/`0102`/`0501`、`DM`/`CIO`/`WR`/`HR` 字与位级读写、强制置位/复位 (`2301`/`2302`)、时钟读写 (`0701`/`0702`) 与路由表/`GCT` 递减校验 |
-| 30 | `mc` | MC / SLMP | TCP/UDP `5000` | 三菱 MELSEC 3E/4E 二进制与 ASCII 帧、TCP/UDP 传输、`0401`/`1401`/`0101`、随机读写 (`0403`/`1402`)、`D`/`W`/`R`/`ZR`/`M`/`X`/`Y`/`B` 字与位读写 |
-| 31 | `jtt808` | JT/T 808 | TCP `7600` | 车联网部标 JT/T 808-2013/2019、`0x7E` 帧/转义/BCC、终端注册/鉴权/心跳/位置汇报、参数配置与查询 |
-| 32 | `gbt32960` | GB/T 32960 | TCP `32960` | 新能源汽车远程服务与管理国标（GB/T 32960.3-2016）、`0x2323` 帧/BCC、30B 登入/17 位 VIN 校验、TLV 实时/补发/登出/心跳/校时 |
-| 33 | `dlt645` | DL/T 645-2007 | 纯串口 `2400 8E1` | 多功能电能表通信规约（无 TCP 透传）、`FE` 前导符、6B BCD 地址、`+33H/-33H` 数据域、CS 校验、电能/电压/电流/功率/时间标识读写 |
-| 34 | `dlt698` | DL/T 698.45 | 串口 `9600 8E1` / TCP `6980` | 面向对象用电信息采集协议（DL/T 698.45-2017）、`0x68` 帧、CRC-16/X.25 HCS+FCS、`LINK`/`CONNECT`/`GET`/`SET`/`ACTION` 与常用 OAD |
-| 35 | `qgdw1376` | Q/GDW 1376.1 | TCP `9001` / 串口 `9600 8E1` | 国网集抄终端主站通信协议（2013）、双 `0x68`/双 `L` 帧、地址/广播校验、完整 F25 (67B)、`AFN 0x00~0x10`、CS 校验 |
-| 36 | `qgdw273` | QGDW273 | TCP `2404` | Q/GDW 273-2009 附录 A 继电保护故障信息系统主—子站规约（APCI+13位长度/2048B、2B ASDU地址、7B CP56Time2a、通用分类、定值两步写、录波/一般文件与断点续传、故障历史、3 类通用服务端治理页） |
-| 37 | `sl651` | SL 651-2014 | TCP/UDP `6510` | 水文监测数据通信规约、`7E7E` 帧/`STX`/`SYN`/`ETX`/`ETB`、CRC-16/MODBUS（大端）、密码脱敏、站址/密码校验、心跳/定时/加报/召测 |
-| 38 | `szy206` | SZY 206-2016 | TCP/UDP `6060` | 水资源监测数据传输规约、`0x68 L 0x68` 帧、`DIV`/`PW`/`Tp`、CRC-8（`0xE5`）、`AFN 0x02/0x10~0x12/0xB0/0xB1/0xC0` 与 BCD 监测 |
-| 39 | `cjt188` | CJ/T 188 | 纯串口 `2400 8E1` | 户用计量仪表协议（水表/热表/气表，2004/2018，无 TCP 透传）、`FE` 前导符、类型/地址过滤、DI `901F`/`810A`/`A017`/`A018`/`A016`、CS 校验 |
-| 40 | `ykc` | 云快充 (YKC) | TCP `8768` | 国内主流充电桩接入协议 V1.5/V1.6、`0x68` 帧/奇偶类型/CRC-16/MODBUS 小端、30B 登录/心跳/90B 计费模型/60B 单向监测/158B 交易记录 |
-| 41 | `gbt26875` | GB/T 26875.3 | TCP/UDP `7799` | 城市消防远程监控报警传输协议、`@@...##` 帧、`appLen≤1024`、地址校验、`Cmd 0x01~0x06`（含 `0x05` 应答与 `0x06` 否认） |
+| 14 | `dds` | DDS | UDP `7400` / 组播 `239.255.0.1` | OMG DDSI-RTPS v2.5（§9.6.1 端口公式、SPDP/SEDP 自动发现、QoS RxO 兼容校验、`DATA`/`HEARTBEAT`/`ACKNACK`/`GAP`/`INFO_TS`/`INFO_DST`、`TRANSIENT_LOCAL` 重放与 `PID_STATUS_INFO` 注销、3 类通用服务端治理页） |
+| 15 | `profinet-io` | PROFINET-IO | UDP `34964` / RT 模拟 `34965` | DCE/RPC、多块 `AR`/`IOCR`/`AlarmCR`/`ExpectedSubmodule`/`ModuleDiffBlock`、I&M0–I&M4 及诊断记录、告警、GSDML XML 解析、UDP RT 循环 I/O 仿真 |
+| 16 | `snmp` | SNMP | UDP `161` / Trap `162` | v1/v2c/v3（RFC 1157/3414/3415/3416/3430/7860）、TrapV1、HMAC-MD5/SHA1/SHA224/SHA256/SHA384/SHA512、CBC-DES/AES128/192/256、VACM、原子 SET 回滚、SNMP over TCP、SMI `.mib` 解析 |
+| 17 | `sip` | SIP | UDP/TCP `5060` / TLS `5061` | RFC 3261/3262/3311/3515/6665/2976/3550/8866、Digest `401`/`407`、`PRACK`、re-INVITE Hold/Resume、`REFER`/`INFO`/`UPDATE`/`SUBSCRIBE`/`NOTIFY`、SIPS/TLS、PCMU RTP UDP 回显 |
+| 18 | `trdp` | TRDP | PD UDP `17224` / MD UDP+TCP `17225` | IEC 61375-2-3、PD 周期发布与组播、拓扑校验、Typed Dataset、SDTv2/SC-32、`Pr`/`Pp`/`Pd`/`Mn`/`Mr`/`Mp`/`Mq`/`Mc` |
+| 19 | `oracle` | ORACLE | TCP `1521` / TCPS `2484` | Oracle TNS + 二进制 TTC 帧（`OSESSKEY`/`OAUTH` HMAC-SHA256、`OALL8`/`OPING`/`OCOMMIT`/`OROLLBACK`）、TCPS/TLS、多表事务性内存 SQL 引擎 |
+| 20 | `bacnet-ip` | BACnet/IP | UDP `47808` / WSS | ASHRAE 135 Annex J、BVLC/BBMD/FDT、Who-Is/Who-Has、RP/RPM/WP/WPM、16 级 PriorityArray、COV 订阅推送、AtomicRead/WriteFile（含 Record 模式）、APDU 分片重组、BACnet/SC (`wss://` TLS)、Create/DeleteObject、DCC/Reinit |
+| 21 | `knxnet-ip` | KNXnet/IP | UDP/TCP `3671` | ISO/IEC 14543、Search/Extended Search (`0x020B`/`0x020C`)/Description/Connect/Heartbeat/Disconnect、Tunneling（UDP/TCP）cEMI、KNX IP Secure (`0x0950` AES-128-CTR + CBC-MAC)、设备管理 (`M_PropRead`)、Routing（可选组播 `224.0.23.12`）、DPT 1/5/9/14/16/20 |
+| 22 | `dlms-cosem` | DLMS/COSEM | TCP `4059` | IEC 62056 TCP Wrapper (`0x0001`) 与 HDLC-over-TCP (`0x7E`/X-25 CRC)、ACSE `AARQ/AARE` (LLS)、HLS-GMAC (AES-128-GCM)、xDLMS `GET/SET/ACTION`、分块传输、`GET-With-List` (`0xC0 0x03`)、Profile Generic (`Class 7`) |
+| 23 | `hart-ip` | HART-IP | TCP/UDP/TLS `5094` | HCF_SPEC-085、Session Initiate/Close/Keep-Alive、TCP/TLS v2 监听、Audit Log (`0x05`)、Burst Publish (`0x02`)、Pass-Through HART PDU + LRC + Packed-ASCII、CMD `0/1/2/3/6/9/11/12/13/14/15/16/17/18/19/33/35/48` |
+| 24 | `secs-gem` | SECS/GEM | TCP `5000` | SEMI E37/E5/E30 HSMS、`Select`/`Deselect`/`Linktest`/`Separate`、递归 SECS-II 编解码、`S1/S2/S5/S6/S10`、动态报告 (`S2F33/35/37`)、Recipe 配方管理 (`S7F1/3/5/17/19`) 与 SML 展示 |
+| 25 | `sparkplug-b` | Sparkplug B | TCP `1883` / TLS `8883` | Eclipse Sparkplug 3.0.0、内置 MQTT 3.1.1 Broker (含 MQTTS/TLS) + EdgeNode + HostApp、Protobuf 载荷（含 `DataSet`/`PropertySet`/`Template` 编码）、`NBIRTH`/`NDEATH`/`DBIRTH`/`DDATA`/`NCMD`/`DCMD`/`STATE`、Rebirth |
+| 26 | `mtconnect` | MTConnect | HTTP `5000` | ANSI/MTC1.4 CNC 机床采集、XML Agent `/probe`/`/current`/`/sample`/`/assets`、`path=` 过滤、`<Condition>`（`Normal`/`Warning`/`Fault`）、multipart `/sample?interval=` 流式采样与 JSON 输出模式 |
+| 27 | `hj212` | HJ 212 | TCP `9000` | 生态环境部 HJ 212-2017、`##` 长度 + `CP=&&...&&` + `CRC16(0xA001)`、`PNUM`/`PNO` 分包与乱序重组、`CN=2011/2051/2061/2031/3020` 与 `9014/9011/9012 (ExeRtn)`、纯 Go GB/T 32907-2016 SM4-CBC 加解密 |
+| 28 | `ocpp` | OCPP | WS/WSS `8887` | OCPP 1.6J (`ocpp1.6`) 与 2.0.1 (`ocpp2.0.1`) 子协议、WSS/TLS + HTTP Basic Auth、`ChangeConfiguration`/`GetConfiguration`/`UnlockConnector`/`ChangeAvailability` 持久化状态、交易与 `TransactionEvent` |
+| 29 | `amqp` | AMQP | TCP `5672` / TLS `5671` | AMQP 0-9-1 嵌入式 Broker (含 AMQPS/TLS) + 客户端、topic 通配路由 (`*`/`#`)、`Basic.Ack`/`Reject`/`Nack` (含 requeue)、`Basic.Get`、`Confirm.Select` 及 AMQP 1.0 帧/Performative 编解码回环 |
+| 30 | `fins` | FINS | TCP/UDP `9600` | 欧姆龙 PLC 以太网协议、FINS/TCP 节点握手、`0101`/`0102`/`0501`、`DM`/`CIO`/`WR`/`HR` 字与位级读写、强制置位/复位 (`2301`/`2302`)、时钟读写 (`0701`/`0702`) 与路由表/`GCT` 递减校验 |
+| 31 | `mc` | MC / SLMP | TCP/UDP `5000` | 三菱 MELSEC 3E/4E 二进制与 ASCII 帧、TCP/UDP 传输、`0401`/`1401`/`0101`、随机读写 (`0403`/`1402`)、`D`/`W`/`R`/`ZR`/`M`/`X`/`Y`/`B` 字与位读写 |
+| 32 | `jtt808` | JT/T 808 | TCP `7600` | 车联网部标 JT/T 808-2013/2019、`0x7E` 帧/转义/BCC、终端注册/鉴权/心跳/位置汇报、参数配置与查询 |
+| 33 | `gbt32960` | GB/T 32960 | TCP `32960` | 新能源汽车远程服务与管理国标（GB/T 32960.3-2016）、`0x2323` 帧/BCC、30B 登入/17 位 VIN 校验、TLV 实时/补发/登出/心跳/校时 |
+| 34 | `dlt645` | DL/T 645-2007 | 纯串口 `2400 8E1` | 多功能电能表通信规约（无 TCP 透传）、`FE` 前导符、6B BCD 地址、`+33H/-33H` 数据域、CS 校验、电能/电压/电流/功率/时间标识读写 |
+| 35 | `dlt698` | DL/T 698.45 | 串口 `9600 8E1` / TCP `6980` | 面向对象用电信息采集协议（DL/T 698.45-2017）、`0x68` 帧、CRC-16/X.25 HCS+FCS、`LINK`/`CONNECT`/`GET`/`SET`/`ACTION` 与常用 OAD |
+| 36 | `qgdw1376` | Q/GDW 1376.1 | TCP `9001` / 串口 `9600 8E1` | 国网集抄终端主站通信协议（2013）、双 `0x68`/双 `L` 帧、地址/广播校验、完整 F25 (67B)、`AFN 0x00~0x10`、CS 校验 |
+| 37 | `qgdw273` | QGDW273 | TCP `2404` | Q/GDW 273-2009 附录 A 继电保护故障信息系统主—子站规约（APCI+13位长度/2048B、2B ASDU地址、7B CP56Time2a、通用分类、定值两步写、录波/一般文件与断点续传、故障历史、3 类通用服务端治理页） |
+| 38 | `sl651` | SL 651-2014 | TCP/UDP `6510` | 水文监测数据通信规约、`7E7E` 帧/`STX`/`SYN`/`ETX`/`ETB`、CRC-16/MODBUS（大端）、密码脱敏、站址/密码校验、心跳/定时/加报/召测 |
+| 39 | `szy206` | SZY 206-2016 | TCP/UDP `6060` | 水资源监测数据传输规约、`0x68 L 0x68` 帧、`DIV`/`PW`/`Tp`、CRC-8（`0xE5`）、`AFN 0x02/0x10~0x12/0xB0/0xB1/0xC0` 与 BCD 监测 |
+| 40 | `cjt188` | CJ/T 188 | 纯串口 `2400 8E1` | 户用计量仪表协议（水表/热表/气表，2004/2018，无 TCP 透传）、`FE` 前导符、类型/地址过滤、DI `901F`/`810A`/`A017`/`A018`/`A016`、CS 校验 |
+| 41 | `ykc` | 云快充 (YKC) | TCP `8768` | 国内主流充电桩接入协议 V1.5/V1.6、`0x68` 帧/奇偶类型/CRC-16/MODBUS 小端、30B 登录/心跳/90B 计费模型/60B 单向监测/158B 交易记录 |
+| 42 | `gbt26875` | GB/T 26875.3 | TCP/UDP `7799` | 城市消防远程监控报警传输协议、`@@...##` 帧、`appLen≤1024`、地址校验、`Cmd 0x01~0x06`（含 `0x05` 应答与 `0x06` 否认） |
 
 ## 已知边界与限制
 
@@ -73,7 +74,7 @@
 │   └── client/               # Wails 客户端工程 (ProtocolSim-Client.exe)
 ├── core/                     # 协议无关核心框架（插件接口、状态机、日志总线、串口公共层、编解码工具、Wails bridge）
 ├── protocols/
-│   ├── all/all.go            # 统一注册 41 个协议并设定显示顺序
+│   ├── all/all.go            # 统一注册 42 个协议并设定显示顺序
 │   └── <protocol>/           # 各协议独立实现、配置管理、编解码与测试
 ├── web/                      # Vue 3 + Element Plus 共用前端源码
 ├── CONTRIBUTING.md           # 贡献、提交流程与新增协议指南
@@ -93,7 +94,7 @@
 2. **服务配置**：独立配置文件与监听/串口参数管理。
 3. **仿真 / 异常注入**（公共组件：`core/servergov.go` + `web/src/components/ServerFaultSimPane.vue`）：全局应答延时、禁用命令/功能码、异常注入规则（静默丢包、损坏校验码、截断帧、额外延时、规范错误码、TCP 断开、概率与剩余次数）；数值/点表/仪表/PLC/监测类协议配套自动数据仿真，文件/CLI/SQL/路由类协议仅做异常注入与连接统计。
 
-当前已在 3 个代表协议完成试点打样：`iec104`（TCP）、`sl651`（TCP/UDP 双模）、`dlt645`（纯串口），新开发的 `qgdw273` 也已按本规范原生接入；其余旧协议待验收后分批推广。
+当前已在 3 个代表协议完成试点打样：`iec104`（TCP）、`sl651`（TCP/UDP 双模）、`dlt645`（纯串口），新开发的 `qgdw273`、`dds` 也已按本规范原生接入；其余旧协议待验收后分批推广。
 
 ## 环境要求
 

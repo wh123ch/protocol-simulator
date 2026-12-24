@@ -1,0 +1,323 @@
+<script setup>
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Refresh, DocumentChecked, FolderOpened, Download, Promotion } from '@element-plus/icons-vue'
+import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
+import ServerConnStatsPane from './ServerConnStatsPane.vue'
+import ServerFaultSimPane from './ServerFaultSimPane.vue'
+
+const props = defineProps({ running: Boolean })
+const tab = ref('topics')
+const configPath = ref('')
+const defaultConfigPath = ref('')
+const listenAddr = ref('')
+const guidPrefix = ref('')
+const portMap = reactive({ metaMulticast: 7400, userMulticast: 7401, metaUnicast: 7410, userUnicast: 7411 })
+const conns = ref([])
+const peers = ref([])
+const endpoints = ref([])
+const samples = ref([])
+
+const stats = reactive({
+  startedAt: '',
+  uptimeSec: 0,
+  activeConns: 0,
+  totalRx: 0,
+  totalTx: 0,
+  rxBytes: 0,
+  txBytes: 0,
+  totalErrors: 0,
+  droppedFrames: 0,
+  rejectedConns: 0,
+  faultHits: 0,
+  lastSummary: '',
+  badMagic: 0,
+  qosErrors: 0,
+  retransCount: 0,
+})
+
+function defaultGovernance() {
+  return {
+    maxConnections: 16,
+    ipWhitelistEnabled: false,
+    ipWhitelist: ['127.0.0.1', '::1'],
+    ipWhitelistText: '127.0.0.1\n::1',
+    responseDelayMs: 0,
+    disabledOps: [],
+    faultRules: [],
+    simRules: [],
+  }
+}
+
+const config = reactive({
+  host: '0.0.0.0',
+  port: 7400,
+  transport: 'udp',
+  domainId: 0,
+  participantId: 0,
+  multicastGroup: '239.255.0.1',
+  enableMulticast: true,
+  leaseSec: 20,
+  spdpIntervalMs: 3000,
+  hbIntervalMs: 2000,
+  topics: [],
+  governance: defaultGovernance(),
+})
+
+const pubForm = reactive({ topic: 'sensors/temperature', payload: '{"unit":"C","val":25.6}', dispose: false })
+
+const extraStats = computed(() => [
+  { label: '魔数/帧错', value: stats.badMagic ?? 0, tone: 'err' },
+  { label: 'QoS 不兼容', value: stats.qosErrors ?? 0, tone: 'warn' },
+  { label: 'ACKNACK 重传', value: stats.retransCount ?? 0, tone: 'ok' },
+])
+
+const opOptions = [
+  { value: 'DATA', label: 'DATA (用户/发现数据)' },
+  { value: 'HEARTBEAT', label: 'HEARTBEAT (序号心跳)' },
+  { value: 'ACKNACK', label: 'ACKNACK (确认/重传)' },
+  { value: 'GAP', label: 'GAP (跳过序号)' },
+]
+
+const errorCodeOptions = [{ value: 'GAP', label: 'GAP (回应序号跳过)' }]
+
+const simTargets = computed(() =>
+  (config.topics || []).map((t) => ({ value: t.name, label: `${t.name} (${t.typeName})` })),
+)
+
+function syncGovFromServer(gov) {
+  const g = gov || {}
+  const wl = Array.isArray(g.ipWhitelist) ? g.ipWhitelist : ['127.0.0.1', '::1']
+  Object.assign(config.governance, {
+    maxConnections: Number(g.maxConnections) || 16,
+    ipWhitelistEnabled: Boolean(g.ipWhitelistEnabled),
+    ipWhitelist: [...wl],
+    ipWhitelistText: wl.join('\n'),
+    responseDelayMs: Number(g.responseDelayMs) || 0,
+    disabledOps: Array.isArray(g.disabledOps) ? [...g.disabledOps] : [],
+    faultRules: Array.isArray(g.faultRules) ? g.faultRules.map((r) => ({ ...r })) : [],
+    simRules: Array.isArray(g.simRules) ? g.simRules.map((r) => ({ ...r })) : [],
+  })
+}
+
+function buildGovernancePayload() {
+  const g = config.governance
+  const wl = String(g.ipWhitelistText ?? '').split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean)
+  return {
+    maxConnections: Number(g.maxConnections) || 16,
+    ipWhitelistEnabled: Boolean(g.ipWhitelistEnabled),
+    ipWhitelist: wl,
+    responseDelayMs: Math.max(0, Number(g.responseDelayMs) || 0),
+    disabledOps: Array.isArray(g.disabledOps) ? [...g.disabledOps] : [],
+    faultRules: Array.isArray(g.faultRules) ? g.faultRules.map((r) => ({ ...r })) : [],
+    simRules: Array.isArray(g.simRules) ? g.simRules.map((r) => ({ ...r })) : [],
+  }
+}
+
+function buildConfigPayload() {
+  return { ...config, transport: 'udp', port: Number(config.port) || 7400, governance: buildGovernancePayload() }
+}
+defineExpose({ buildConfigPayload })
+
+function applyStatsPayload(p) {
+  if (p?.stats) Object.assign(stats, p.stats)
+  if (Array.isArray(p?.conns)) conns.value = p.conns
+  if (Array.isArray(p?.peers)) peers.value = p.peers
+  if (Array.isArray(p?.endpoints)) endpoints.value = p.endpoints
+  if (Array.isArray(p?.samples)) samples.value = p.samples
+  if (p?.listenAddr) listenAddr.value = p.listenAddr
+  if (p?.guidPrefix) guidPrefix.value = p.guidPrefix
+  if (p?.portMap) Object.assign(portMap, p.portMap)
+}
+
+async function loadSnapshot(includeConfig = false) {
+  try {
+    const s = await invoke('get_snapshot')
+    if (includeConfig && s?.config) {
+      const { governance, ...rest } = s.config
+      Object.assign(config, rest)
+      syncGovFromServer(governance)
+    }
+    configPath.value = s?.configPath || ''
+    defaultConfigPath.value = s?.defaultConfigPath || ''
+    applyStatsPayload(s)
+  } catch (e) { if (includeConfig) ElMessage.error(formatError(e)) }
+}
+
+async function saveCfg() {
+  try {
+    const r = await invoke('save_config_file', { path: configPath.value.trim(), config: buildConfigPayload() })
+    if (r?.configPath) configPath.value = r.configPath
+    applyStatsPayload(r)
+    ElMessage.success('配置已保存并实时生效')
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function saveGovernance() {
+  try {
+    const s = await invoke('save_governance', buildGovernancePayload())
+    if (s?.config?.governance) syncGovFromServer(s.config.governance)
+    applyStatsPayload(s)
+    ElMessage.success('治理与仿真配置已保存并实时生效')
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function resetStats() { try { applyStatsPayload(await invoke('reset_stats')); ElMessage.success('统计已清零') } catch (e) { ElMessage.error(formatError(e)) } }
+async function reloadCfg() { try { await invoke('load_config_file', { path: configPath.value.trim() }); await loadSnapshot(true) } catch (e) { ElMessage.error(formatError(e)) } }
+async function browseCfg() {
+  try { const c = await pickOpenFile('选择 DDS 配置文件', '*.json'); if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) } } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function saveAsCfg() {
+  try { const c = await pickSaveFile('dds-server.json', '*.json'); if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c; ElMessage.success('已另存为配置文件') } } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function resetCfg() { try { await invoke('reset_config_path'); await loadSnapshot(true); ElMessage.success('已恢复默认配置') } catch (e) { ElMessage.error(formatError(e)) } }
+async function publishSample() {
+  try { applyStatsPayload(await invoke('publish_sample', { ...pubForm })); ElMessage.success(`已发布 ${pubForm.topic}`) } catch (e) { ElMessage.error(formatError(e)) }
+}
+
+watch(() => props.running, () => { loadSnapshot(false) })
+const unsubs = []
+onMounted(async () => {
+  await loadSnapshot(true)
+  unsubs.push(onEvent('dds:data', (p) => applyStatsPayload(p)))
+})
+onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
+</script>
+
+<template>
+  <el-tabs v-model="tab" class="pane-tabs">
+    <el-tab-pane label="主题与发布" name="topics">
+      <div class="stat-grid" style="margin-bottom: 10px">
+        <div class="stat-card"><div class="stat-label">发现参与者</div><div class="stat-val ok">{{ peers.length }}</div></div>
+        <div class="stat-card"><div class="stat-label">发现端点</div><div class="stat-val">{{ endpoints.length }}</div></div>
+        <div class="stat-card"><div class="stat-label">接收报文</div><div class="stat-val">{{ stats.totalRx }}</div></div>
+        <div class="stat-card"><div class="stat-label">发送报文</div><div class="stat-val ok">{{ stats.totalTx }}</div></div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title"><span>发布主题与 QoS 策略（GuidPrefix: <span class="mono">{{ guidPrefix }}</span>）</span></div>
+        <el-table :data="config.topics" border stripe size="small" max-height="185">
+          <el-table-column prop="name" label="Topic 名称" min-width="165" class-name="mono" />
+          <el-table-column prop="typeName" label="类型" width="135" class-name="mono" />
+          <el-table-column label="Reliability" width="118"><template #default="{ row }">{{ row.qos?.reliability }}</template></el-table-column>
+          <el-table-column label="Durability" width="132"><template #default="{ row }">{{ row.qos?.durability }}</template></el-table-column>
+          <el-table-column label="History" width="125"><template #default="{ row }">{{ row.qos?.historyKind }}({{ row.qos?.historyDepth }})</template></el-table-column>
+          <el-table-column label="示例载荷" min-width="180">
+            <template #default="{ row }"><span class="mono" style="white-space: normal; word-break: break-all">{{ row.sampleValue }}</span></template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title"><span>手动发布样本（RTPS INFO_TS + DATA + HEARTBEAT）</span></div>
+        <el-form inline label-width="68px">
+          <el-form-item label="主题">
+            <el-select v-model="pubForm.topic" style="width: 190px">
+              <el-option v-for="t in config.topics" :key="t.name" :value="t.name" :label="t.name" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="载荷">
+            <el-input v-model="pubForm.payload" class="mono" style="width: 280px" />
+          </el-form-item>
+          <el-form-item><el-checkbox v-model="pubForm.dispose">Dispose (PID_STATUS_INFO)</el-checkbox></el-form-item>
+          <el-form-item><el-button type="primary" :icon="Promotion" :disabled="!running" @click="publishSample">发布样本</el-button></el-form-item>
+        </el-form>
+      </div>
+    </el-tab-pane>
+
+    <el-tab-pane label="发现与样本记录" name="discovery">
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px">
+        <div class="section-card" style="margin-bottom: 0">
+          <div class="section-title"><span>SPDP 发现参与者 ({{ peers.length }})</span></div>
+          <el-table :data="peers" border stripe size="small" max-height="170" empty-text="暂无远程参与者">
+            <el-table-column prop="guidPrefix" label="GuidPrefix" min-width="150" class-name="mono" />
+            <el-table-column prop="addr" label="地址" width="135" class-name="mono" />
+            <el-table-column prop="version" label="RTPS" width="60" align="center" />
+            <el-table-column prop="lastSeen" label="最近" width="76" class-name="mono" />
+          </el-table>
+        </div>
+        <div class="section-card" style="margin-bottom: 0">
+          <div class="section-title"><span>SEDP 发现端点 ({{ endpoints.length }})</span></div>
+          <el-table :data="endpoints" border stripe size="small" max-height="170" empty-text="暂无远程端点">
+            <el-table-column prop="kind" label="角色" width="66" />
+            <el-table-column prop="topic" label="主题" min-width="135" class-name="mono" />
+            <el-table-column prop="compat" label="QoS 兼容" min-width="150">
+              <template #default="{ row }"><span :style="{ color: row.compat.includes('INCOMPATIBLE') ? 'var(--el-color-danger)' : 'inherit' }">{{ row.compat }}</span></template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </div>
+      <div class="section-card" style="margin-bottom: 0">
+        <div class="section-title"><span>最近收发样本 (TX / RX)</span></div>
+        <el-table :data="samples" border stripe size="small" max-height="200" empty-text="暂无样本">
+          <el-table-column prop="time" label="时间" width="96" class-name="mono" />
+          <el-table-column prop="dir" label="方向" width="56" align="center" />
+          <el-table-column prop="topic" label="主题" width="160" class-name="mono" />
+          <el-table-column prop="sn" label="SN" width="56" align="right" class-name="mono" />
+          <el-table-column prop="status" label="状态" width="92" />
+          <el-table-column prop="payload" label="CDR_LE 载荷" min-width="200">
+            <template #default="{ row }"><span class="mono" style="white-space: pre-wrap; word-break: break-all">{{ row.payload }}</span></template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </el-tab-pane>
+
+    <el-tab-pane label="连接与统计" name="conns">
+      <ServerConnStatsPane
+        mode="udp"
+        :running="running"
+        :listen-addr="listenAddr"
+        :stats="stats"
+        :conns="conns"
+        identity-label="参与者前缀"
+        :extra-stats="extraStats"
+        @reset-stats="resetStats"
+      />
+    </el-tab-pane>
+
+    <el-tab-pane label="仿真 / 异常注入" name="fault">
+      <ServerFaultSimPane
+        mode="udp"
+        :governance="config.governance"
+        :op-options="opOptions"
+        :error-code-options="errorCodeOptions"
+        target-placeholder="对端 IP:端口或空=全部"
+        :sim-targets="simTargets"
+        :show-auto-push="true"
+        sim-note="按周期生成仿真 JSON 样本并可勾选主动上送，向已发现的所有参与者广播 RTPS DATA (+ HEARTBEAT)。"
+        @save-governance="saveGovernance"
+      />
+    </el-tab-pane>
+
+    <el-tab-pane label="服务配置" name="config">
+      <div class="section-card">
+        <div class="section-title"><span>配置文件</span><span class="muted" style="font-weight: 400">默认位于程序同级 protocolSim 目录 (dds-server.json)</span></div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap">
+          <el-input v-model="configPath" class="mono" style="flex: 1; min-width: 260px" />
+          <el-button type="primary" :icon="DocumentChecked" @click="saveCfg">保存</el-button>
+          <el-button :icon="Refresh" @click="reloadCfg">重新加载</el-button>
+          <el-button :icon="FolderOpened" @click="browseCfg">打开</el-button>
+          <el-button :icon="Download" @click="saveAsCfg">另存为</el-button>
+          <el-button @click="resetCfg">恢复默认</el-button>
+        </div>
+        <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px; margin-top: 4px">默认路径：{{ defaultConfigPath }}</div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">监听与 RTPS 参数（OMG §9.6.1 标准端口映射：元多播 {{ portMap.metaMulticast }} / 用户多播 {{ portMap.userMulticast }} / 元单播 {{ portMap.metaUnicast }} / 用户单播 {{ portMap.userUnicast }}）</div>
+        <el-form inline label-width="108px">
+          <el-form-item label="监听地址"><el-input v-model="config.host" :disabled="running" style="width: 140px" class="mono" /></el-form-item>
+          <el-form-item label="传输层协议">
+            <el-select v-model="config.transport" :disabled="running" style="width: 96px"><el-option value="udp" label="UDP" /></el-select>
+          </el-form-item>
+          <el-form-item label="监听端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 112px" /></el-form-item>
+          <el-form-item label="Domain ID"><el-input-number v-model="config.domainId" :min="0" :max="232" style="width: 95px" /></el-form-item>
+          <el-form-item label="Participant ID"><el-input-number v-model="config.participantId" :min="0" :max="119" style="width: 95px" /></el-form-item>
+          <el-form-item label="组播地址"><el-input v-model="config.multicastGroup" class="mono" style="width: 130px" /></el-form-item>
+          <el-form-item label="启用组播"><el-switch v-model="config.enableMulticast" /></el-form-item>
+          <el-form-item label="租约(s)"><el-input-number v-model="config.leaseSec" :min="3" :max="300" style="width: 92px" /></el-form-item>
+          <el-form-item label="心跳周期(ms)"><el-input-number v-model="config.hbIntervalMs" :min="500" :step="500" style="width: 110px" /></el-form-item>
+        </el-form>
+        <el-button type="primary" @click="saveCfg">保存并应用</el-button>
+      </div>
+    </el-tab-pane>
+  </el-tabs>
+</template>

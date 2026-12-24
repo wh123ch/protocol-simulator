@@ -12,6 +12,6 @@
   "info": {
     "productName": "协议模拟器 - 服务端",
     "productVersion": "1.0.0",
-    "comments": "Windows 10/11 多协议模拟器服务端 (支持 41 种工业/网络/串口协议)"
+    "comments": "Windows 10/11 多协议模拟器服务端 (支持 42 种工业/网络/串口协议)"
   }
 }
