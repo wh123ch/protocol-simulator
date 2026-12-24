@@ -33,6 +33,7 @@ import (
 	_ "protosim/protocols/oracle"
 	_ "protosim/protocols/profinetio"
 	_ "protosim/protocols/qgdw1376"
+	_ "protosim/protocols/qgdw273"
 	_ "protosim/protocols/s7"
 	_ "protosim/protocols/secsgem"
 	_ "protosim/protocols/sip"
@@ -51,6 +52,6 @@ func init() {
 		"enip", "coap", "profinet-io", "snmp", "sip", "trdp", "oracle",
 		"bacnet-ip", "knxnet-ip", "dlms-cosem", "hart-ip", "secs-gem", "sparkplug-b",
 		"mtconnect", "hj212", "ocpp", "amqp", "fins", "mc",
-		"jtt808", "gbt32960", "dlt645", "dlt698", "qgdw1376", "sl651", "szy206", "cjt188", "ykc", "gbt26875",
+		"jtt808", "gbt32960", "dlt645", "dlt698", "qgdw1376", "qgdw273", "sl651", "szy206", "cjt188", "ykc", "gbt26875",
 	)
 }

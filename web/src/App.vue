@@ -84,6 +84,8 @@ import Dlt698Server from './components/Dlt698Server.vue'
 import Dlt698Client from './components/Dlt698Client.vue'
 import Qgdw1376Server from './components/Qgdw1376Server.vue'
 import Qgdw1376Client from './components/Qgdw1376Client.vue'
+import Qgdw273Server from './components/Qgdw273Server.vue'
+import Qgdw273Client from './components/Qgdw273Client.vue'
 import Sl651Server from './components/Sl651Server.vue'
 import Sl651Client from './components/Sl651Client.vue'
 import Szy206Server from './components/Szy206Server.vue'
@@ -506,6 +508,8 @@ onBeforeUnmount(() => {
         <Dlt698Client v-else-if="state.selected === 'dlt698' && !isServer" ref="panelRef" :running="state.running" />
         <Qgdw1376Server v-else-if="state.selected === 'qgdw1376' && isServer" ref="panelRef" :running="state.running" />
         <Qgdw1376Client v-else-if="state.selected === 'qgdw1376' && !isServer" ref="panelRef" :running="state.running" />
+        <Qgdw273Server v-else-if="state.selected === 'qgdw273' && isServer" ref="panelRef" :running="state.running" />
+        <Qgdw273Client v-else-if="state.selected === 'qgdw273' && !isServer" ref="panelRef" :running="state.running" />
         <Sl651Server v-else-if="state.selected === 'sl651' && isServer" ref="panelRef" :running="state.running" />
         <Sl651Client v-else-if="state.selected === 'sl651' && !isServer" ref="panelRef" :running="state.running" />
         <Szy206Server v-else-if="state.selected === 'szy206' && isServer" ref="panelRef" :running="state.running" />
