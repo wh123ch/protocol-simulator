@@ -256,3 +256,256 @@ func TestDLT645ExtractResyncShortAndConfigDir(t *testing.T) {
 		t.Fatalf("expected password field masked in DescribeFrame: %+v", wf)
 	}
 }
+
+type spyPE struct {
+	pe
+	mu     sync.Mutex
+	writes [][]byte
+}
+
+func (s *spyPE) Write(b []byte) (int, error) {
+	cp := append([]byte(nil), b...)
+	s.mu.Lock()
+	s.writes = append(s.writes, cp)
+	s.mu.Unlock()
+	return s.pe.Write(b)
+}
+
+func (s *spyPE) lastWrite() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.writes) == 0 {
+		return nil
+	}
+	return s.writes[len(s.writes)-1]
+}
+
+func (s *spyPE) writeCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.writes)
+}
+
+func TestDLT645GovernanceAndSim(t *testing.T) {
+	r1, w1 := io.Pipe()
+	r2, w2 := io.Pipe()
+	srvEnd := &spyPE{pe: pe{r1, w2}}
+	cliEnd := &pe{r2, w1}
+
+	dir := t.TempDir()
+	sh, clh := &ch{dir: dir}, &ch{}
+	f := &factory{}
+	inst, err := f.New(core.RoleServer, sh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	si := inst.(*serverInstance)
+	srv := si.server
+	srv.openStream = func(core.SerialConfig) (io.ReadWriteCloser, error) { return srvEnd, nil }
+	cli := NewClient(clh)
+	cli.openStream = func(core.SerialConfig) (io.ReadWriteCloser, error) { return cliEnd, nil }
+
+	sc, cc := DefaultServerConfig(), DefaultClientConfig()
+	sc.PortName, cc.PortName = "VCOM1", "VCOM2"
+	cc.TimeoutMs = 200
+	if err := srv.Start(sc); err != nil {
+		t.Fatal(err)
+	}
+	if err := cli.Start(cc); err != nil {
+		_ = srv.Stop()
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = cli.Stop()
+		_ = srv.Stop()
+	}()
+
+	// 1. Verify serial counters: broadcast, addrMismatch, csErr, droppedFrames, totalErrors.
+	if _, err := cli.Exchange("999999999999", CtrlBroadcastTime, core.ReverseBytesCopy(core.TimeToBCD6(time.Now())), false); err != nil {
+		t.Fatalf("broadcast 0x08 failed: %v", err)
+	}
+	if _, err := cli.Exchange("999999999999", CtrlFreeze, []byte{0x99, 0x99, 0x99, 0x99}, false); err != nil {
+		t.Fatalf("broadcast 0x16 failed: %v", err)
+	}
+	if _, err := cli.Exchange("000000000099", CtrlReadData, core.ReverseBytesCopy([]byte{0x00, 0x01, 0x00, 0x00}), true); err == nil {
+		t.Fatal("expected timeout on mismatched addr")
+	}
+	badCS := EncodeFrame("000000000001", CtrlReadData, core.ReverseBytesCopy([]byte{0x00, 0x01, 0x00, 0x00}), true)
+	badCS[len(badCS)-2] ^= 0xFF
+	if _, err := cliEnd.Write(badCS); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(60 * time.Millisecond)
+
+	snapAny, err := si.Invoke("get_snapshot", nil)
+	if err != nil {
+		t.Fatalf("get_snapshot failed: %v", err)
+	}
+	snap := snapAny.(map[string]any)
+	if la, _ := snap["listenAddr"].(string); !strings.Contains(la, "VCOM1") {
+		t.Fatalf("expected listenAddr containing VCOM1, got %q", la)
+	}
+	st := snap["stats"].(map[string]any)
+	if st["broadcastCount"].(uint64) != 2 {
+		t.Fatalf("expected broadcastCount=2, got %v", st["broadcastCount"])
+	}
+	if st["addrMismatchCount"].(uint64) != 1 {
+		t.Fatalf("expected addrMismatchCount=1, got %v", st["addrMismatchCount"])
+	}
+	if st["csErrCount"].(uint64) != 1 {
+		t.Fatalf("expected csErrCount=1, got %v", st["csErrCount"])
+	}
+	if st["droppedFrames"].(uint64) < 3 {
+		t.Fatalf("expected droppedFrames>=3, got %v", st["droppedFrames"])
+	}
+	if st["totalErrors"].(uint64) < 1 {
+		t.Fatalf("expected totalErrors>=1, got %v", st["totalErrors"])
+	}
+
+	// 2. reset_stats zeroes aggregate and serial counters while keeping points count.
+	resetAny, err := si.Invoke("reset_stats", nil)
+	if err != nil {
+		t.Fatalf("reset_stats failed: %v", err)
+	}
+	rst := resetAny.(map[string]any)["stats"].(map[string]any)
+	for _, k := range []string{"totalRx", "totalTx", "rxBytes", "txBytes", "totalErrors", "droppedFrames", "faultHits", "broadcastCount", "addrMismatchCount", "csErrCount"} {
+		if rst[k].(uint64) != 0 {
+			t.Fatalf("expected %s=0 after reset_stats, got %v", k, rst[k])
+		}
+	}
+	if rst["points"].(int) == 0 {
+		t.Fatalf("expected points preserved after reset_stats")
+	}
+
+	// 3. disabledOps blocks 0x13 and increments droppedFrames.
+	govDisabled := core.DefaultGovernanceConfig()
+	govDisabled.DisabledOps = []string{"0x13"}
+	govRaw, _ := json.Marshal(govDisabled)
+	if _, err := si.Invoke("save_governance", govRaw); err != nil {
+		t.Fatalf("save_governance disabledOps failed: %v", err)
+	}
+	if _, err := cli.Exchange("AAAAAAAAAAAA", CtrlReadAddr, nil, true); err == nil {
+		t.Fatal("expected disabled 0x13 to drop silently")
+	}
+	if st := srv.Stats(); st["droppedFrames"].(uint64) != 1 {
+		t.Fatalf("expected droppedFrames=1 after disabled 0x13, got %v", st["droppedFrames"])
+	}
+
+	// 4. Fault rules: error_code (remaining=1 -> 0xD1 ERR=0x04 then auto-disabled), drop, corrupt_checksum, truncate, delay.
+	govFaults := core.DefaultGovernanceConfig()
+	govFaults.FaultRules = []core.FaultRule{
+		{ID: "err-1", Enabled: true, Op: "0x11", Target: "00010000", Action: core.FaultErrorCode, ErrorCode: "0x04", Remaining: 1},
+		{ID: "drop-1", Enabled: true, Op: "0x11", Target: "00020000", Action: core.FaultDrop, Remaining: 1},
+		{ID: "cs-1", Enabled: true, Op: "0x11", Target: "02010100", Action: core.FaultCorruptChecksum, Remaining: 1},
+		{ID: "trunc-1", Enabled: true, Op: "0x11", Target: "02020100", Action: core.FaultTruncate, Remaining: 1},
+		{ID: "delay-1", Enabled: true, Op: "0x11", Target: "02030000", Action: core.FaultDelay, DelayMs: 80, Remaining: 1},
+	}
+	govRaw, _ = json.Marshal(govFaults)
+	if _, err := si.Invoke("save_governance", govRaw); err != nil {
+		t.Fatalf("save_governance faults failed: %v", err)
+	}
+
+	// Verify persistence on disk.
+	var reloaded ServerConfig
+	if err := core.ReadJSONFile(filepath.Join(dir, ServerConfigFileName), &reloaded); err != nil {
+		t.Fatalf("reload config after save_governance failed: %v", err)
+	}
+	if len(reloaded.Governance.FaultRules) != 5 {
+		t.Fatalf("expected 5 fault rules persisted, got %d", len(reloaded.Governance.FaultRules))
+	}
+
+	// 4a. error_code 0x04 -> 0xD1 ERR=0x04 with remaining=1, then succeeds normally.
+	eres, err := cli.Exchange("000000000001", CtrlReadData, core.ReverseBytesCopy([]byte{0x00, 0x01, 0x00, 0x00}), true)
+	if err != nil {
+		t.Fatalf("error_code fault failed: %v", err)
+	}
+	if eres["isException"] != true || eres["ctrl"] != "0xD1" || eres["errCode"] != "0x04" {
+		t.Fatalf("expected 0xD1 ERR=0x04, got %+v", eres)
+	}
+	if srv.Stats()["faultHits"].(uint64) != 1 || srv.Stats()["totalErrors"].(uint64) != 1 {
+		t.Fatalf("expected faultHits=1 and totalErrors=1, got %+v", srv.Stats())
+	}
+	okRes, err := cli.Exchange("000000000001", CtrlReadData, core.ReverseBytesCopy([]byte{0x00, 0x01, 0x00, 0x00}), true)
+	if err != nil || okRes["isException"] != false || okRes["value"] != "00012345" {
+		t.Fatalf("expected second read after remaining=1 to succeed, got %+v err=%v", okRes, err)
+	}
+
+	// 4b. drop rule.
+	dropBefore := srv.Stats()["droppedFrames"].(uint64)
+	if _, err := cli.Exchange("000000000001", CtrlReadData, core.ReverseBytesCopy([]byte{0x00, 0x02, 0x00, 0x00}), true); err == nil {
+		t.Fatal("expected drop rule timeout")
+	}
+	if srv.Stats()["droppedFrames"].(uint64) != dropBefore+1 {
+		t.Fatalf("expected droppedFrames incremented on drop rule, got %v want %v", srv.Stats()["droppedFrames"], dropBefore+1)
+	}
+
+	// 4c. corrupt_checksum rule (CS byte before 0x16 XOR'd).
+	csRes, csErr := cli.Exchange("000000000001", CtrlReadData, core.ReverseBytesCopy([]byte{0x02, 0x01, 0x01, 0x00}), true)
+	if csErr == nil || !strings.Contains(csErr.Error(), "CS 校验失败") {
+		t.Fatalf("expected CS error on corrupt_checksum rule, got res=%+v err=%v", csRes, csErr)
+	}
+	csRsp := srvEnd.lastWrite()
+	if len(csRsp) < 12 || csRsp[len(csRsp)-1] != 0x16 {
+		t.Fatalf("expected framed response ending in 0x16, got % X", csRsp)
+	}
+	if _, derr := DecodeFrame(csRsp); derr == nil || DecodeErrFC(csRsp) != "CSERR" {
+		t.Fatalf("expected CSERR on corrupted checksum response, err=%v fc=%s", derr, DecodeErrFC(csRsp))
+	}
+
+	// 4d. truncate rule.
+	fullLen := len(EncodeFrame("000000000001", 0x91, make([]byte, 7), true)) // 4B DI + 3B A-phase current
+	writesBefore := srvEnd.writeCount()
+	if _, err := cli.Exchange("000000000001", CtrlReadData, core.ReverseBytesCopy([]byte{0x02, 0x02, 0x01, 0x00}), true); err == nil {
+		t.Fatal("expected timeout on truncated response")
+	}
+	if srvEnd.writeCount() != writesBefore+1 {
+		t.Fatalf("expected server to write 1 truncated frame, got writeCount %d -> %d", writesBefore, srvEnd.writeCount())
+	}
+	truncRsp := srvEnd.lastWrite()
+	if len(truncRsp) == 0 || len(truncRsp) >= fullLen {
+		t.Fatalf("expected truncated response (< %d bytes), got %d bytes: % X", fullLen, len(truncRsp), truncRsp)
+	}
+
+	// 4e. delay rule.
+	t0 := time.Now()
+	if dres, derr := cli.Exchange("000000000001", CtrlReadData, core.ReverseBytesCopy([]byte{0x02, 0x03, 0x00, 0x00}), true); derr != nil || dres["isException"] != false {
+		t.Fatalf("delay rule read failed: %+v err=%v", dres, derr)
+	}
+	if elapsed := time.Since(t0); elapsed < 65*time.Millisecond {
+		t.Fatalf("expected delay rule to pause >=65ms, elapsed=%v", elapsed)
+	}
+	if fh := srv.Stats()["faultHits"].(uint64); fh != 5 {
+		t.Fatalf("expected faultHits=5, got %v", fh)
+	}
+
+	// 5. Auto-simulation updates DI 00000000 as zero-padded BCD and live 0x11 reflects it.
+	govSim := core.DefaultGovernanceConfig()
+	govSim.SimRules = []core.SimRule{
+		{ID: "sim-energy", Enabled: true, Target: "00000000", Mode: "ramp", Min: 500, Max: 600, Step: 25, IntervalMs: 200},
+	}
+	govRaw, _ = json.Marshal(govSim)
+	if _, err := si.Invoke("save_governance", govRaw); err != nil {
+		t.Fatalf("save_governance sim failed: %v", err)
+	}
+	deadline := time.Now().Add(1 * time.Second)
+	simUpdated := ""
+	for time.Now().Before(deadline) {
+		for _, pt := range srv.GetConfig().Points {
+			if pt.DI == "00000000" && pt.Value != "00012345" {
+				simUpdated = pt.Value
+				break
+			}
+		}
+		if simUpdated != "" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if simUpdated == "" || len(simUpdated) != 8 {
+		t.Fatalf("expected DI 00000000 updated to 8-digit BCD by simLoop, got %q", simUpdated)
+	}
+	sres, err := cli.Exchange("000000000001", CtrlReadData, core.ReverseBytesCopy([]byte{0x00, 0x00, 0x00, 0x00}), true)
+	if err != nil || sres["value"] != simUpdated {
+		t.Fatalf("expected live 0x11 read %q, got %+v err=%v", simUpdated, sres, err)
+	}
+}

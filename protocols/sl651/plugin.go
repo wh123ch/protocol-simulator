@@ -279,15 +279,16 @@ func buildTelemetryElements(station string, cfg ServerConfig, now time.Time) []b
 }
 
 type ServerConfig struct {
-	Host       string  `json:"host"`
-	Port       int     `json:"port"`
-	Transport  string  `json:"transport"` // "tcp" | "udp"
-	CenterAddr byte    `json:"centerAddr"`
-	Station    string  `json:"station"`
-	Password   uint16  `json:"password"`
-	WaterLevel float64 `json:"waterLevel"` // m
-	Rainfall   float64 `json:"rainfall"`   // mm
-	Voltage    float64 `json:"voltage"`    // V
+	Host       string                `json:"host"`
+	Port       int                   `json:"port"`
+	Transport  string                `json:"transport"` // "tcp" | "udp"
+	CenterAddr byte                  `json:"centerAddr"`
+	Station    string                `json:"station"`
+	Password   uint16                `json:"password"`
+	WaterLevel float64               `json:"waterLevel"` // m
+	Rainfall   float64               `json:"rainfall"`   // mm
+	Voltage    float64               `json:"voltage"`    // V
+	Governance core.GovernanceConfig `json:"governance"`
 }
 
 func DefaultServerConfig() ServerConfig {
@@ -295,6 +296,7 @@ func DefaultServerConfig() ServerConfig {
 		Host: "0.0.0.0", Port: DefaultPort, Transport: "tcp",
 		CenterAddr: 1, Station: "0012345678", Password: 0x1234,
 		WaterLevel: 12.345, Rainfall: 25.4, Voltage: 12.6,
+		Governance: core.DefaultGovernanceConfig(),
 	}
 }
 func (c *ServerConfig) normalize() {
@@ -316,33 +318,109 @@ func (c *ServerConfig) normalize() {
 	} else {
 		c.Station = normStation(c.Station)
 	}
+	c.Governance = core.NormalizeGovernanceConfig(c.Governance)
+}
+
+func noteSuffix(note string) string {
+	if s := strings.TrimSpace(note); s != "" {
+		return " (" + s + ")"
+	}
+	return ""
+}
+
+func parseFaultEndCtrl(code string) (endCtrl byte, extraByte byte, hasExtra bool) {
+	c := strings.ToUpper(strings.TrimSpace(code))
+	switch c {
+	case "", "0X04", "04", "EOT":
+		return CtrlEOT, 0, false
+	case "0X1B", "1B", "ESC":
+		return CtrlESC, 0, false
+	case "0X15", "15", "NAK":
+		return CtrlEOT, 0x15, true
+	default:
+		s := strings.TrimPrefix(c, "0X")
+		if v, err := strconv.ParseUint(s, 16, 8); err == nil {
+			b := byte(v)
+			if isValidEndCtrl(b) {
+				return b, 0, false
+			}
+			return CtrlEOT, b, true
+		}
+		return CtrlEOT, 0, false
+	}
 }
 
 type Server struct {
-	host    core.Host
-	mu      sync.RWMutex
-	cfg     ServerConfig
-	running bool
-	ln      net.Listener
-	pc      net.PacketConn
-	stopCh  chan struct{}
-	conns   map[net.Conn]struct{}
-	rxCnt   atomic.Uint64
-	txCnt   atomic.Uint64
-	lastMsg atomic.Value
-	wg      sync.WaitGroup
+	host         core.Host
+	gov          *core.ServerGov
+	mu           sync.RWMutex
+	cfg          ServerConfig
+	running      bool
+	ln           net.Listener
+	pc           net.PacketConn
+	stopCh       chan struct{}
+	conns        map[net.Conn]struct{}
+	connSeq      atomic.Uint64
+	addrMismatch atomic.Uint64
+	crcErrors    atomic.Uint64
+	wg           sync.WaitGroup
 }
 
 func NewServer(host core.Host) *Server {
-	return &Server{host: host, cfg: DefaultServerConfig(), conns: make(map[net.Conn]struct{})}
+	cfg := DefaultServerConfig()
+	return &Server{
+		host:  host,
+		gov:   core.NewServerGov(cfg.Governance),
+		cfg:   cfg,
+		conns: make(map[net.Conn]struct{}),
+	}
 }
-func (s *Server) GetConfig() ServerConfig { s.mu.RLock(); defer s.mu.RUnlock(); return s.cfg }
+func (s *Server) GetConfig() ServerConfig {
+	s.mu.RLock()
+	cfg := s.cfg
+	s.mu.RUnlock()
+	cfg.Governance = s.gov.GetConfig()
+	return cfg
+}
 func (s *Server) ApplyConfig(cfg ServerConfig) {
 	cfg.normalize()
 	s.mu.Lock()
 	s.cfg = cfg
 	s.mu.Unlock()
+	s.gov.SetConfig(cfg.Governance)
 	s.emitData()
+}
+func (s *Server) ListenAddr() string {
+	s.mu.RLock()
+	ln, pc, cfg := s.ln, s.pc, s.cfg
+	s.mu.RUnlock()
+	if ln != nil {
+		return "TCP " + ln.Addr().String()
+	}
+	if pc != nil {
+		return "UDP " + pc.LocalAddr().String()
+	}
+	return strings.ToUpper(cfg.Transport) + " " + net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+}
+func (s *Server) waitDelay(d time.Duration) bool {
+	if d <= 0 {
+		return true
+	}
+	s.mu.RLock()
+	ch := s.stopCh
+	s.mu.RUnlock()
+	if ch == nil {
+		time.Sleep(d)
+		return true
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ch:
+		return false
+	case <-t.C:
+		return true
+	}
 }
 func (s *Server) Start(cfg ServerConfig) error {
 	cfg.normalize()
@@ -365,11 +443,16 @@ func (s *Server) Start(cfg ServerConfig) error {
 			_ = pc.Close()
 			return errors.New("SL 651 服务端已在运行")
 		}
-		s.cfg, s.pc, s.stopCh, s.running = cfg, pc, make(chan struct{}), true
-		s.wg.Add(1)
+		stopCh := make(chan struct{})
+		s.cfg, s.pc, s.stopCh, s.running = cfg, pc, stopCh, true
+		s.gov.SetConfig(cfg.Governance)
+		s.gov.MarkStarted()
+		s.wg.Add(2)
 		go s.serveUDP(pc)
+		go s.simLoop(stopCh)
 		s.mu.Unlock()
 		s.logSys("START", "SL 651-2014 服务端启动，监听 UDP "+pc.LocalAddr().String(), false)
+		s.emitData()
 		return nil
 	}
 	ln, err := net.Listen("tcp", addr)
@@ -383,11 +466,16 @@ func (s *Server) Start(cfg ServerConfig) error {
 		_ = ln.Close()
 		return errors.New("SL 651 服务端已在运行")
 	}
-	s.cfg, s.ln, s.stopCh, s.running = cfg, ln, make(chan struct{}), true
-	s.wg.Add(1)
+	stopCh := make(chan struct{})
+	s.cfg, s.ln, s.stopCh, s.running = cfg, ln, stopCh, true
+	s.gov.SetConfig(cfg.Governance)
+	s.gov.MarkStarted()
+	s.wg.Add(2)
 	go s.acceptLoop(ln)
+	go s.simLoop(stopCh)
 	s.mu.Unlock()
 	s.logSys("START", "SL 651-2014 服务端启动，监听 TCP "+ln.Addr().String(), false)
+	s.emitData()
 	return nil
 }
 func (s *Server) Stop() error {
@@ -415,8 +503,59 @@ func (s *Server) Stop() error {
 		_ = c.Close()
 	}
 	s.wg.Wait()
+	s.gov.MarkStopped()
 	s.logSys("STOP", "SL 651-2014 服务端已停止", false)
+	s.emitData()
 	return nil
+}
+func (s *Server) simLoop(stopCh chan struct{}) {
+	defer s.wg.Done()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	lastRun := make(map[string]time.Time)
+	ticks := make(map[string]uint64)
+	for {
+		select {
+		case <-stopCh:
+			return
+		case now := <-ticker.C:
+			rules := s.gov.GetConfig().SimRules
+			if len(rules) == 0 {
+				continue
+			}
+			changed := false
+			s.mu.Lock()
+			for _, r := range rules {
+				if !r.Enabled {
+					continue
+				}
+				interval := time.Duration(r.IntervalMs) * time.Millisecond
+				if interval < 200*time.Millisecond {
+					interval = 200 * time.Millisecond
+				}
+				if prev, ok := lastRun[r.ID]; ok && now.Sub(prev) < interval {
+					continue
+				}
+				lastRun[r.ID] = now
+				ticks[r.ID]++
+				switch strings.TrimSpace(r.Target) {
+				case "waterLevel":
+					s.cfg.WaterLevel = core.EvalSimValue(r, s.cfg.WaterLevel, ticks[r.ID])
+					changed = true
+				case "rainfall":
+					s.cfg.Rainfall = core.EvalSimValue(r, s.cfg.Rainfall, ticks[r.ID])
+					changed = true
+				case "voltage":
+					s.cfg.Voltage = core.EvalSimValue(r, s.cfg.Voltage, ticks[r.ID])
+					changed = true
+				}
+			}
+			s.mu.Unlock()
+			if changed {
+				s.emitData()
+			}
+		}
+	}
 }
 func (s *Server) acceptLoop(ln net.Listener) {
 	defer s.wg.Done()
@@ -425,27 +564,40 @@ func (s *Server) acceptLoop(ln net.Listener) {
 		if err != nil {
 			return
 		}
+		peer := conn.RemoteAddr().String()
 		s.mu.Lock()
 		if !s.running {
 			s.mu.Unlock()
 			_ = conn.Close()
 			return
 		}
+		ok, reason := s.gov.CheckTCPAccept(peer)
+		if !ok {
+			s.mu.Unlock()
+			_ = conn.Close()
+			s.logSys("REJECT", reason, true)
+			s.emitData()
+			continue
+		}
+		connID := fmt.Sprintf("tcp-%d", s.connSeq.Add(1))
 		s.conns[conn] = struct{}{}
+		s.gov.RegisterConn(connID, peer, "", func() { _ = conn.Close() })
 		s.mu.Unlock()
-		peer := conn.RemoteAddr().String()
 		s.logSys("CONNECT", "遥测站已连接: "+peer, false)
+		s.emitData()
 		s.wg.Add(1)
-		go s.serveTCP(conn, peer)
+		go s.serveTCP(conn, connID, peer)
 	}
 }
-func (s *Server) serveTCP(conn net.Conn, peer string) {
+func (s *Server) serveTCP(conn net.Conn, connID, peer string) {
 	defer func() {
 		_ = conn.Close()
 		s.mu.Lock()
 		delete(s.conns, conn)
 		s.mu.Unlock()
+		s.gov.UnregisterConn(connID)
 		s.logSys("DISCONNECT", "遥测站已断开: "+peer, false)
+		s.emitData()
 		s.wg.Done()
 	}()
 	for {
@@ -453,15 +605,20 @@ func (s *Server) serveTCP(conn net.Conn, peer string) {
 		if err != nil {
 			return
 		}
-		rsp := s.handleRaw(raw, peer)
+		rsp, closeConn, faultTag := s.handleFrame(raw, connID, peer, true)
 		if len(rsp) > 0 {
 			if _, werr := conn.Write(rsp); werr != nil {
 				return
 			}
-			s.txCnt.Add(1)
+			s.gov.IncTx(len(rsp))
+			s.gov.TouchConn(connID, 0, len(rsp), false)
 			rsum, rfields, rerr := DescribeFrame(rsp)
 			rf, derr := DecodeFrame(rsp)
-			s.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: frameFC(rsp, rf, derr), Summary: rsum, RawHex: redactRawHex(rsp), Fields: rfields, IsError: rerr || derr != nil})
+			s.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: frameFC(rsp, rf, derr), Summary: rsum + faultTag, RawHex: redactRawHex(rsp), Fields: rfields, IsError: rerr || derr != nil || faultTag != ""})
+			s.emitData()
+		}
+		if closeConn {
+			return
 		}
 	}
 }
@@ -475,35 +632,111 @@ func (s *Server) serveUDP(pc net.PacketConn) {
 		}
 		raw := append([]byte(nil), buf[:n]...)
 		peer := addr.String()
-		rsp := s.handleRaw(raw, peer)
+		rsp, _, faultTag := s.handleFrame(raw, "", peer, false)
 		if len(rsp) > 0 {
 			if _, werr := pc.WriteTo(rsp, addr); werr == nil {
-				s.txCnt.Add(1)
+				s.gov.IncTx(len(rsp))
+				s.gov.TouchPeer(peer, 0, len(rsp), false)
 				rsum, rfields, rerr := DescribeFrame(rsp)
 				rf, derr := DecodeFrame(rsp)
-				s.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: frameFC(rsp, rf, derr), Summary: rsum, RawHex: redactRawHex(rsp), Fields: rfields, IsError: rerr || derr != nil})
+				s.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: frameFC(rsp, rf, derr), Summary: rsum + faultTag, RawHex: redactRawHex(rsp), Fields: rfields, IsError: rerr || derr != nil || faultTag != ""})
+				s.emitData()
 			}
 		}
 	}
 }
 func (s *Server) handleRaw(raw []byte, peer string) []byte {
-	s.rxCnt.Add(1)
+	rsp, _, _ := s.handleFrame(raw, "", peer, false)
+	return rsp
+}
+func (s *Server) handleFrame(raw []byte, connID, peer string, isTCP bool) ([]byte, bool, string) {
+	s.gov.IncRx(len(raw))
 	sum, fields, isErr := DescribeFrame(raw)
 	f, derr := DecodeFrame(raw)
 	fcLabel := frameFC(raw, f, derr)
 	if derr != nil {
+		s.gov.IncError()
+		if strings.Contains(derr.Error(), "CRC16") {
+			s.crcErrors.Add(1)
+		}
+		if isTCP {
+			s.gov.TouchConn(connID, len(raw), 0, true)
+		} else {
+			s.gov.TouchPeer(peer, len(raw), 0, true)
+		}
+		s.gov.SetLastSummary(sum)
 		s.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fcLabel, Summary: sum, RawHex: redactRawHex(raw), Fields: fields, IsError: true})
-		return nil
+		s.emitData()
+		return nil, false, ""
 	}
 	cfg := s.GetConfig()
 	if f.Center != cfg.CenterAddr || f.Station != normStation(cfg.Station) || f.Password != cfg.Password {
 		reason := "中心站/遥测站/密码不匹配，已忽略"
-		s.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fcLabel, Summary: sum + " (" + reason + ")", RawHex: redactRawHex(raw), Fields: fields, IsError: true})
-		return nil
+		fullSum := sum + " (" + reason + ")"
+		s.addrMismatch.Add(1)
+		s.gov.IncError()
+		s.gov.IncDropped()
+		if isTCP {
+			s.gov.TouchConn(connID, len(raw), 0, true)
+		} else {
+			s.gov.TouchPeer(peer, len(raw), 0, true)
+		}
+		s.gov.SetLastSummary(fullSum)
+		s.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fcLabel, Summary: fullSum, RawHex: redactRawHex(raw), Fields: fields, IsError: true})
+		s.emitData()
+		return nil, false, ""
+	}
+	idLabel := "站号=" + f.Station
+	if isTCP {
+		s.gov.TouchConn(connID, len(raw), 0, isErr)
+		s.gov.SetConnIdentity(connID, idLabel)
+	} else {
+		s.gov.TouchPeer(peer, len(raw), 0, isErr)
+		s.gov.SetPeerIdentity(peer, idLabel)
 	}
 	s.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fcLabel, Summary: sum, RawHex: redactRawHex(raw), Fields: fields, IsError: isErr})
-	s.lastMsg.Store(sum)
+	s.gov.SetLastSummary(sum)
 	s.emitData()
+
+	op := fmt.Sprintf("0x%02X", f.FC)
+	if s.gov.IsOpDisabled(op) {
+		s.gov.IncDropped()
+		s.logSys("DISABLE", fmt.Sprintf("命令 %s 已禁用，丢弃来自 %s (站号=%s) 的请求", op, peer, f.Station), true)
+		s.emitData()
+		return nil, false, ""
+	}
+	if !s.waitDelay(s.gov.ResponseDelay()) {
+		return nil, false, ""
+	}
+	fault, hasFault := s.gov.MatchFault(op, f.Station)
+	if hasFault {
+		switch fault.Action {
+		case core.FaultDrop:
+			s.gov.IncDropped()
+			s.logSys("FAULT", fmt.Sprintf("异常注入 [drop] rule=%s %s 站号=%s，静默丢弃%s", fault.RuleID, op, f.Station, noteSuffix(fault.Note)), true)
+			s.emitData()
+			return nil, false, ""
+		case core.FaultDisconnect:
+			s.gov.IncDropped()
+			if isTCP {
+				s.logSys("FAULT", fmt.Sprintf("异常注入 [disconnect] rule=%s %s 站号=%s，断开连接 %s%s", fault.RuleID, op, f.Station, peer, noteSuffix(fault.Note)), true)
+				s.emitData()
+				return nil, true, ""
+			}
+			s.logSys("FAULT", fmt.Sprintf("异常注入 [disconnect] rule=%s %s 站号=%s（UDP 无连接，已丢弃应答）%s", fault.RuleID, op, f.Station, noteSuffix(fault.Note)), true)
+			s.emitData()
+			return nil, false, ""
+		case core.FaultDelay:
+			s.logSys("FAULT", fmt.Sprintf("异常注入 [delay] rule=%s %s 站号=%s 延时 %v%s", fault.RuleID, op, f.Station, fault.Delay, noteSuffix(fault.Note)), false)
+			s.emitData()
+			if !s.waitDelay(fault.Delay) {
+				return nil, false, ""
+			}
+		}
+	}
+
+	// Refresh config after any delay so simLoop updates are reflected.
+	cfg = s.GetConfig()
 	now := time.Now()
 	body := make([]byte, 8)
 	if len(f.Body) >= 2 {
@@ -515,20 +748,82 @@ func (s *Server) handleRaw(raw []byte, peer string) []byte {
 	rspDownlink := true
 	if f.FC == FCReadRT {
 		rspDownlink = false
-		body = append(body, buildTelemetryElements(f.Station, cfg, now)...)
 	}
-	return EncodeFrame(f.Center, f.Station, f.Password, f.FC, rspDownlink, body)
+
+	var rsp []byte
+	var faultTag string
+	if hasFault && fault.Action == core.FaultErrorCode {
+		endCtrl, extraByte, hasExtra := parseFaultEndCtrl(fault.ErrorCode)
+		if hasExtra {
+			body = append(body, extraByte)
+			faultTag = fmt.Sprintf(" [注入 error_code rule=%s endCtrl=0x%02X byte=0x%02X%s]", fault.RuleID, endCtrl, extraByte, noteSuffix(fault.Note))
+		} else {
+			faultTag = fmt.Sprintf(" [注入 error_code rule=%s endCtrl=0x%02X(%s)%s]", fault.RuleID, endCtrl, endCtrlName(endCtrl), noteSuffix(fault.Note))
+		}
+		rsp = EncodeFrameEx(f.Center, f.Station, f.Password, f.FC, rspDownlink, CtrlSTX, endCtrl, body)
+		s.logSys("FAULT", fmt.Sprintf("异常注入 [error_code] rule=%s %s 站号=%s%s", fault.RuleID, op, f.Station, faultTag), true)
+	} else {
+		if f.FC == FCReadRT {
+			body = append(body, buildTelemetryElements(f.Station, cfg, now)...)
+		}
+		rsp = EncodeFrame(f.Center, f.Station, f.Password, f.FC, rspDownlink, body)
+	}
+
+	if hasFault && (fault.Action == core.FaultCorruptChecksum || fault.Action == core.FaultTruncate) {
+		if fault.Action == core.FaultCorruptChecksum && len(rsp) >= 2 {
+			rsp = core.ApplyFrameFault(fault.Action, rsp, len(rsp)-2, len(rsp)-1)
+		} else {
+			rsp = core.ApplyFrameFault(fault.Action, rsp)
+		}
+		faultTag = fmt.Sprintf(" [注入 %s rule=%s%s]", fault.Action, fault.RuleID, noteSuffix(fault.Note))
+		s.logSys("FAULT", fmt.Sprintf("异常注入 [%s] rule=%s %s 站号=%s%s", fault.Action, fault.RuleID, op, f.Station, noteSuffix(fault.Note)), true)
+	}
+	return rsp, false, faultTag
+}
+func (s *Server) statsAndConns() (map[string]any, []core.ConnInfo) {
+	s.mu.RLock()
+	includeUDP := s.cfg.Transport == "udp"
+	s.mu.RUnlock()
+	gs, conns := s.gov.Snapshot(includeUDP)
+	if conns == nil {
+		conns = []core.ConnInfo{}
+	}
+	st := map[string]any{
+		"startedAt":     gs.StartedAt,
+		"uptimeSec":     gs.UptimeSec,
+		"activeConns":   gs.ActiveConns,
+		"totalRx":       gs.TotalRx,
+		"totalTx":       gs.TotalTx,
+		"rxBytes":       gs.RxBytes,
+		"txBytes":       gs.TxBytes,
+		"totalErrors":   gs.TotalErrors,
+		"droppedFrames": gs.DroppedFrames,
+		"rejectedConns": gs.RejectedConns,
+		"faultHits":     gs.FaultHits,
+		"lastSummary":   gs.LastSummary,
+		"addrMismatch":  s.addrMismatch.Load(),
+		"crcErrors":     s.crcErrors.Load(),
+	}
+	return st, conns
 }
 func (s *Server) Stats() map[string]any {
-	s.mu.RLock()
-	ac := len(s.conns)
-	s.mu.RUnlock()
-	lm, _ := s.lastMsg.Load().(string)
-	return map[string]any{"activeConns": ac, "totalRx": s.rxCnt.Load(), "totalTx": s.txCnt.Load(), "lastSummary": lm}
+	st, _ := s.statsAndConns()
+	return st
 }
 func (s *Server) emitData() {
 	if s.host != nil {
-		s.host.Emit("sl651:data", map[string]any{"config": s.GetConfig(), "stats": s.Stats()})
+		cfg := s.GetConfig()
+		st, conns := s.statsAndConns()
+		s.host.Emit("sl651:data", map[string]any{
+			"config": cfg,
+			"stats":  st,
+			"conns":  conns,
+			"telemetry": map[string]any{
+				"waterLevel": cfg.WaterLevel,
+				"rainfall":   cfg.Rainfall,
+				"voltage":    cfg.Voltage,
+			},
+		})
 	}
 }
 func (s *Server) logFrame(l core.FrameLog) {
@@ -569,13 +864,62 @@ func (si *serverInstance) Start(raw json.RawMessage) error {
 	return nil
 }
 func (si *serverInstance) Stop() error { return si.server.Stop() }
+func (si *serverInstance) snapshot() map[string]any {
+	si.mu.Lock()
+	cp, dp := si.cfgPath, si.defPath
+	si.mu.Unlock()
+	st, conns := si.server.statsAndConns()
+	return map[string]any{
+		"config":            si.server.GetConfig(),
+		"configPath":        cp,
+		"defaultConfigPath": dp,
+		"listenAddr":        si.server.ListenAddr(),
+		"stats":             st,
+		"conns":             conns,
+	}
+}
 func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, error) {
 	switch method {
 	case "get_snapshot":
+		return si.snapshot(), nil
+	case "reset_stats":
+		si.server.gov.ResetStats()
+		si.server.addrMismatch.Store(0)
+		si.server.crcErrors.Store(0)
+		si.server.emitData()
+		return si.snapshot(), nil
+	case "disconnect_conn":
+		var p struct {
+			ID string `json:"id"`
+		}
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+		}
+		if err := si.server.gov.DisconnectConn(strings.TrimSpace(p.ID)); err != nil {
+			return nil, err
+		}
+		return si.snapshot(), nil
+	case "save_governance":
+		var gov core.GovernanceConfig
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &gov); err != nil {
+				return nil, err
+			}
+		}
+		cfg := si.server.GetConfig()
+		cfg.Governance = core.NormalizeGovernanceConfig(gov)
+		si.server.ApplyConfig(cfg)
 		si.mu.Lock()
-		cp, dp := si.cfgPath, si.defPath
+		p := si.cfgPath
 		si.mu.Unlock()
-		return map[string]any{"config": si.server.GetConfig(), "configPath": cp, "defaultConfigPath": dp, "stats": si.server.Stats()}, nil
+		if p != "" {
+			if err := core.WriteJSONFileAtomic(p, si.server.GetConfig()); err != nil {
+				return nil, err
+			}
+		}
+		return si.snapshot(), nil
 	case "update_config":
 		var cfg ServerConfig
 		if err := json.Unmarshal(params, &cfg); err != nil {

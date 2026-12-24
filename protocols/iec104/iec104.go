@@ -372,6 +372,30 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		}
 		return map[string]any{"closed": si.server.DisconnectConn(p.ID)}, nil
 
+	case "reset_stats":
+		si.server.ResetStats()
+		return si.Invoke("get_snapshot", nil)
+
+	case "save_governance":
+		var gov core.GovernanceConfig
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &gov); err != nil {
+				return nil, err
+			}
+		}
+		gov = core.NormalizeGovernanceConfig(gov)
+		cfg := si.server.GetConfig()
+		cfg.Governance = gov
+		cfg.MaxConnections = gov.MaxConnections
+		cfg.IPWhitelistEnabled = gov.IPWhitelistEnabled
+		cfg.IPWhitelist = append([]string(nil), gov.IPWhitelist...)
+		cfg.ResponseDelayMs = gov.ResponseDelayMs
+		si.server.ApplyConfig(cfg)
+		if err := si.persistConfig(); err != nil {
+			return nil, err
+		}
+		return si.Invoke("get_snapshot", nil)
+
 	case "list_files":
 		files, err := si.server.FileStore().List()
 		if err != nil {

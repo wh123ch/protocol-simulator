@@ -84,6 +84,16 @@
 
 服务端为每个协议维护独立的 JSON 配置文件，默认保存在服务端可执行文件同级的 `protocolSim/` 目录下（如 `protocolSim/modbus-tcp-server.json`、`protocolSim/iec104-server.json`、`protocolSim/modbus-rtu-server.json`）；首次启动时若目录或配置文件不存在会自动创建并生成默认配置，并支持在界面中保存、重载、打开、另存为与恢复默认。支持文件传输的协议（FTP、HTTP、MMS、IEC104）的默认文件目录也统一位于 `protocolSim/` 下（`ftp-files/`、`http-files/`、`mms-files/`、`iec104-files/`）。运行时配置文件与数据目录已在 `.gitignore` 中忽略（`*-server.json`、`*-files/`）。
 
+## 服务端通用能力规范（试点中）
+
+除各协议自身的业务标签页外，后续新增与迭代的协议服务端均需提供 **3 类通用能力**（按 TCP / UDP / 纯串口与业务模型差异化实现，不硬套无关字段）：
+
+1. **连接与统计**（公共组件：`core/servergov.go` + `web/src/components/ServerConnStatsPane.vue`）：总收/发帧与字节数、异常/校验错、丢弃帧、注入命中、运行时长、最近报文与清零统计；TCP/WS 类含在线连接、断开、最大连接数与 IP 白名单；UDP 类含活跃对端表；纯串口类展示串口状态与校验/不匹配/广播计数。
+2. **服务配置**：独立配置文件与监听/串口参数管理。
+3. **仿真 / 异常注入**（公共组件：`core/servergov.go` + `web/src/components/ServerFaultSimPane.vue`）：全局应答延时、禁用命令/功能码、异常注入规则（静默丢包、损坏校验码、截断帧、额外延时、规范错误码、TCP 断开、概率与剩余次数）；数值/点表/仪表/PLC/监测类协议配套自动数据仿真，文件/CLI/SQL/路由类协议仅做异常注入与连接统计。
+
+当前已在 3 个代表协议完成试点打样：`iec104`（TCP）、`sl651`（TCP/UDP 双模）、`dlt645`（纯串口），待验收后分批推广至全部 40 个协议。
+
 ## 环境要求
 
 - **操作系统**：Windows 10 / 11（自带或自动提示安装 WebView2 运行时）

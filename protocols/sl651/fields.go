@@ -12,12 +12,14 @@ import (
 // redactRawHex formats raw bytes as uppercase hex while replacing the 2-byte password at indices 8..9 with "** **".
 func redactRawHex(raw []byte) string {
 	s := core.FormatHexBytes(raw)
-	if len(raw) < 10 {
+	if len(raw) <= 8 {
 		return s
 	}
 	parts := strings.Split(s, " ")
-	if len(parts) >= 10 {
+	if len(parts) > 8 {
 		parts[8] = "**"
+	}
+	if len(parts) > 9 {
 		parts[9] = "**"
 	}
 	return strings.Join(parts, " ")

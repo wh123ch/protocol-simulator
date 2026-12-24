@@ -49,9 +49,10 @@ type ServerConfig struct {
 	IPWhitelist        []string  `json:"ipWhitelist"`
 	ResponseDelayMs    int       `json:"responseDelayMs"`
 	KeepAliveSec       int       `json:"keepAliveSec"`
-	FileStoreDir       string    `json:"fileStoreDir"`
-	AllowFileWrite     bool      `json:"allowFileWrite"`
-	SimRules           []SimRule `json:"simRules"`
+	FileStoreDir       string                `json:"fileStoreDir"`
+	AllowFileWrite     bool                  `json:"allowFileWrite"`
+	SimRules           []SimRule             `json:"simRules"`
+	Governance         core.GovernanceConfig `json:"governance"`
 }
 
 func DefaultServerConfig() ServerConfig {
@@ -76,6 +77,7 @@ func DefaultServerConfig() ServerConfig {
 		FileStoreDir:       "",
 		AllowFileWrite:     true,
 		SimRules:           []SimRule{},
+		Governance:         core.DefaultGovernanceConfig(),
 	}
 }
 
@@ -126,6 +128,7 @@ func (c *ServerConfig) normalize() {
 	if c.SimRules == nil {
 		c.SimRules = []SimRule{}
 	}
+	c.Governance = core.NormalizeGovernanceConfig(c.Governance)
 }
 
 // ConnInfo describes an active IEC 104 client connection on the server.
@@ -145,13 +148,20 @@ type ConnInfo struct {
 
 // ServerStats tracks IEC 104 server metrics.
 type ServerStats struct {
+	StartedAt     string `json:"startedAt"`
+	UptimeSec     int64  `json:"uptimeSec"`
 	ActiveConns   int    `json:"activeConns"`
 	DataActiveCnt int    `json:"dataActiveCnt"`
 	TotalRx       uint64 `json:"totalRx"`
 	TotalTx       uint64 `json:"totalTx"`
+	RxBytes       uint64 `json:"rxBytes"`
+	TxBytes       uint64 `json:"txBytes"`
 	TotalSpont    uint64 `json:"totalSpont"`
 	TotalErrors   uint64 `json:"totalErrors"`
+	DroppedFrames uint64 `json:"droppedFrames"`
 	RejectedConns uint64 `json:"rejectedConns"`
+	FaultHits     uint64 `json:"faultHits"`
+	LastSummary   string `json:"lastSummary,omitempty"`
 	LastClockSync string `json:"lastClockSync,omitempty"`
 }
 
@@ -299,6 +309,8 @@ func (sc *srvConn) sendU(s *Server, uFunc byte) error {
 	}
 	sc.mu.Unlock()
 	s.totalTx.Add(1)
+	s.txBytes.Add(uint64(len(raw)))
+	s.gov.IncTx(len(raw))
 	s.connsDirty.Store(true)
 	if apdu, err := DecodeAPDU(raw); err == nil {
 		s.logAPDU(core.DirTX, sc.remoteAddr, apdu)
@@ -326,6 +338,8 @@ func (sc *srvConn) sendS(s *Server) error {
 	sc.lastActive = time.Now()
 	sc.mu.Unlock()
 	s.totalTx.Add(1)
+	s.txBytes.Add(uint64(len(raw)))
+	s.gov.IncTx(len(raw))
 	s.connsDirty.Store(true)
 	if apdu, err := DecodeAPDU(raw); err == nil {
 		s.logAPDU(core.DirTX, sc.remoteAddr, apdu)
@@ -366,6 +380,8 @@ func (sc *srvConn) sendI(s *Server, asdu []byte, stopCh chan struct{}) error {
 			sc.mu.Unlock()
 
 			s.totalTx.Add(1)
+			s.txBytes.Add(uint64(len(raw)))
+			s.gov.IncTx(len(raw))
 			s.connsDirty.Store(true)
 			if apdu, derr := DecodeAPDU(raw); derr == nil {
 				s.logAPDU(core.DirTX, sc.remoteAddr, apdu)
@@ -392,6 +408,7 @@ type Server struct {
 	host      core.Host
 	store     *PointStore
 	fileStore *FileStore
+	gov       *core.ServerGov
 
 	mu          sync.RWMutex
 	cfg         ServerConfig
@@ -405,17 +422,21 @@ type Server struct {
 	params      map[paramKey]ParamEntry
 	nextConnID  uint64
 	lastSync    string
+	startedAt   time.Time
 
-	totalRx     atomic.Uint64
-	totalTx     atomic.Uint64
-	totalSpont  atomic.Uint64
-	totalErr    atomic.Uint64
-	rejected    atomic.Uint64
-	dataDirty   atomic.Bool
-	connsDirty  atomic.Bool
-	filesDirty  atomic.Bool
-	paramsDirty atomic.Bool
-	wg          sync.WaitGroup
+	totalRx       atomic.Uint64
+	totalTx       atomic.Uint64
+	rxBytes       atomic.Uint64
+	txBytes       atomic.Uint64
+	totalSpont    atomic.Uint64
+	totalErr      atomic.Uint64
+	droppedFrames atomic.Uint64
+	rejected      atomic.Uint64
+	dataDirty     atomic.Bool
+	connsDirty    atomic.Bool
+	filesDirty    atomic.Bool
+	paramsDirty   atomic.Bool
+	wg            sync.WaitGroup
 }
 
 func NewServer(host core.Host, store *PointStore) *Server {
@@ -423,6 +444,7 @@ func NewServer(host core.Host, store *PointStore) *Server {
 		host:      host,
 		store:     store,
 		fileStore: NewFileStore(""),
+		gov:       core.NewServerGov(core.DefaultGovernanceConfig()),
 		conns:     make(map[uint64]*srvConn),
 		params:    make(map[paramKey]ParamEntry),
 	}
@@ -489,6 +511,9 @@ func (s *Server) ApplyConfig(cfg ServerConfig) {
 	s.whitelistIP = ips
 	s.whitelistNM = nets
 	s.mu.Unlock()
+	if s.gov != nil {
+		s.gov.SetConfig(cfg.Governance)
+	}
 	if strings.TrimSpace(cfg.FileStoreDir) != "" {
 		if err := s.fileStore.SetRootDir(cfg.FileStoreDir); err != nil {
 			s.logSys("设置 IEC 104 文件目录失败: "+err.Error(), true)
@@ -500,6 +525,31 @@ func (s *Server) ListenAddr() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.listenAddr
+}
+
+func (s *Server) ResetStats() {
+	s.totalRx.Store(0)
+	s.totalTx.Store(0)
+	s.rxBytes.Store(0)
+	s.txBytes.Store(0)
+	s.totalSpont.Store(0)
+	s.totalErr.Store(0)
+	s.droppedFrames.Store(0)
+	s.rejected.Store(0)
+	if s.gov != nil {
+		s.gov.ResetStats()
+	}
+	s.mu.RLock()
+	for _, sc := range s.conns {
+		sc.mu.Lock()
+		sc.rxFrames = 0
+		sc.txFrames = 0
+		sc.errCount = 0
+		sc.mu.Unlock()
+	}
+	s.mu.RUnlock()
+	s.connsDirty.Store(true)
+	s.emitConns()
 }
 
 func (s *Server) Stats() ServerStats {
@@ -514,15 +564,36 @@ func (s *Server) Stats() ServerStats {
 		sc.mu.Unlock()
 	}
 	lastSync := s.lastSync
+	startedAt := s.startedAt
 	s.mu.RUnlock()
+	var gs core.ServerGovStats
+	if s.gov != nil {
+		gs, _ = s.gov.Snapshot(false)
+	}
+	startedStr := ""
+	var uptime int64
+	if !startedAt.IsZero() {
+		startedStr = startedAt.Format("15:04:05")
+		uptime = int64(time.Since(startedAt).Seconds())
+		if uptime < 0 {
+			uptime = 0
+		}
+	}
 	return ServerStats{
+		StartedAt:     startedStr,
+		UptimeSec:     uptime,
 		ActiveConns:   active,
 		DataActiveCnt: da,
 		TotalRx:       s.totalRx.Load(),
 		TotalTx:       s.totalTx.Load(),
+		RxBytes:       s.rxBytes.Load(),
+		TxBytes:       s.txBytes.Load(),
 		TotalSpont:    s.totalSpont.Load(),
 		TotalErrors:   s.totalErr.Load(),
+		DroppedFrames: s.droppedFrames.Load(),
 		RejectedConns: s.rejected.Load(),
+		FaultHits:     gs.FaultHits,
+		LastSummary:   gs.LastSummary,
 		LastClockSync: lastSync,
 	}
 }
@@ -566,11 +637,19 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.listenAddr = ln.Addr().String()
 	s.stopCh = make(chan struct{})
 	s.running = true
+	s.startedAt = time.Now()
 	s.totalRx.Store(0)
 	s.totalTx.Store(0)
+	s.rxBytes.Store(0)
+	s.txBytes.Store(0)
 	s.totalSpont.Store(0)
 	s.totalErr.Store(0)
+	s.droppedFrames.Store(0)
 	s.rejected.Store(0)
+	if s.gov != nil {
+		s.gov.ResetStats()
+		s.gov.MarkStarted()
+	}
 	stopCh := s.stopCh
 	s.mu.Unlock()
 
@@ -605,6 +684,12 @@ func (s *Server) Stop() error {
 		_ = sc.conn.Close()
 	}
 	s.wg.Wait()
+	s.mu.Lock()
+	s.startedAt = time.Time{}
+	s.mu.Unlock()
+	if s.gov != nil {
+		s.gov.MarkStopped()
+	}
 	s.logSys("IEC 104 服务端已停止", false)
 	s.emitConns()
 	return nil
@@ -858,6 +943,10 @@ func (s *Server) serveConn(sc *srvConn, stopCh chan struct{}) {
 		sc.nextT3 = now.Add(time.Duration(cfg.T3) * time.Second)
 		sc.mu.Unlock()
 		s.totalRx.Add(1)
+		s.rxBytes.Add(uint64(len(apdu.Raw)))
+		if s.gov != nil {
+			s.gov.IncRx(len(apdu.Raw))
+		}
 		s.connsDirty.Store(true)
 		s.logAPDU(core.DirRX, sc.remoteAddr, apdu)
 
@@ -1050,8 +1139,12 @@ func (s *Server) asduWorker(sc *srvConn, stopCh chan struct{}, wg *sync.WaitGrou
 			return
 		case raw := <-sc.asduCh:
 			cfg := s.GetConfig()
-			if cfg.ResponseDelayMs > 0 {
-				t := time.NewTimer(time.Duration(cfg.ResponseDelayMs) * time.Millisecond)
+			delayMs := cfg.ResponseDelayMs
+			if delayMs <= 0 {
+				delayMs = cfg.Governance.ResponseDelayMs
+			}
+			if delayMs > 0 {
+				t := time.NewTimer(time.Duration(delayMs) * time.Millisecond)
 				select {
 				case <-t.C:
 				case <-sc.doneCh:
@@ -1090,6 +1183,84 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 	var firstObj InfoObject
 	if len(asdu.Objects) > 0 {
 		firstObj = asdu.Objects[0]
+	}
+
+	if s.gov != nil {
+		opT := fmt.Sprintf("T%d", asdu.TypeID)
+		opN := fmt.Sprintf("%d", asdu.TypeID)
+		targetKey := fmt.Sprintf("%d:%d", asdu.CA, firstObj.IOA)
+		if s.gov.IsOpDisabled(opT) || s.gov.IsOpDisabled(opN) {
+			s.droppedFrames.Add(1)
+			s.totalErr.Add(1)
+			s.gov.IncDropped()
+			s.logSys(fmt.Sprintf("已禁用 TypeID %s，返回否定确认 COT=44 (%s)", opT, sc.remoteAddr), true)
+			sendConfirm(COTUnknownTypeID, true, firstObj)
+			return
+		}
+		fault, matched := s.gov.MatchFault(opT, targetKey)
+		if !matched {
+			fault, matched = s.gov.MatchFault(opN, targetKey)
+		}
+		if matched {
+			switch fault.Action {
+			case core.FaultDrop:
+				s.droppedFrames.Add(1)
+				s.gov.IncDropped()
+				s.logSys(fmt.Sprintf("异常注入[静默丢包] 命中 %s %s (%s)", opT, targetKey, sc.remoteAddr), true)
+				return
+			case core.FaultDelay:
+				if fault.Delay > 0 {
+					t := time.NewTimer(fault.Delay)
+					select {
+					case <-t.C:
+					case <-sc.doneCh:
+						t.Stop()
+						return
+					case <-stopCh:
+						t.Stop()
+						return
+					}
+				}
+			case core.FaultDisconnect:
+				s.droppedFrames.Add(1)
+				s.gov.IncDropped()
+				s.logSys(fmt.Sprintf("异常注入[断开连接] 命中 %s %s (%s)", opT, targetKey, sc.remoteAddr), true)
+				_ = sc.conn.Close()
+				return
+			case core.FaultErrorCode:
+				cot := uint8(COTUnknownIOA)
+				if v, perr := strconv.ParseUint(strings.TrimSpace(fault.ErrorCode), 0, 8); perr == nil && v > 0 && v < 64 {
+					cot = uint8(v)
+				}
+				s.totalErr.Add(1)
+				s.logSys(fmt.Sprintf("异常注入[返回错误码] 命中 %s -> COT=%d 否定确认 (%s)", opT, cot, sc.remoteAddr), true)
+				sendConfirm(cot, true, firstObj)
+				return
+			case core.FaultCorruptChecksum, core.FaultTruncate:
+				b, e := EncodeASDU(ASDU{
+					TypeID:   asdu.TypeID,
+					COT:      COTActivationCon,
+					Negative: false,
+					OA:       asdu.OA,
+					CA:       asdu.CA,
+					Objects:  []InfoObject{firstObj},
+				}, cfg.AppParams)
+				if e == nil {
+					sc.mu.Lock()
+					ns, nr := sc.sendSeq, sc.recvSeq
+					sc.mu.Unlock()
+					if rawFrame, ferr := EncodeIFrame(ns, nr, b); ferr == nil {
+						mut := core.ApplyFrameFault(fault.Action, rawFrame)
+						_ = sc.writeRaw(mut)
+						s.totalTx.Add(1)
+						s.txBytes.Add(uint64(len(mut)))
+						s.gov.IncTx(len(mut))
+						s.logSys(fmt.Sprintf("异常注入[%s] 命中 %s (%s)", fault.Action, opT, sc.remoteAddr), true)
+						return
+					}
+				}
+			}
+		}
 	}
 
 	bcast := isBroadcastCA(asdu.CA, cfg.AppParams)
@@ -2074,6 +2245,9 @@ func (s *Server) emitConns() {
 func (s *Server) logAPDU(dir core.Direction, peer string, apdu APDU) {
 	cfg := s.GetConfig()
 	sum, tx, fc, fields, isErr := DescribeAPDU(apdu, cfg.AppParams)
+	if s.gov != nil {
+		s.gov.SetLastSummary(sum)
+	}
 	s.host.Log(core.FrameLog{
 		Direction: dir,
 		Peer:      peer,

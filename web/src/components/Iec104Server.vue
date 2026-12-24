@@ -3,6 +3,8 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Delete, Refresh, Download, Upload, FolderOpened, DocumentChecked, Promotion } from '@element-plus/icons-vue'
 import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
+import ServerConnStatsPane from './ServerConnStatsPane.vue'
+import ServerFaultSimPane from './ServerFaultSimPane.vue'
 
 const props = defineProps({
   running: Boolean,
@@ -103,6 +105,16 @@ const config = reactive({
   fileStoreDir: '',
   allowFileWrite: true,
   simRules: [],
+  governance: {
+    maxConnections: 16,
+    ipWhitelistEnabled: false,
+    ipWhitelist: ['127.0.0.1', '::1'],
+    ipWhitelistText: '127.0.0.1\n::1',
+    responseDelayMs: 0,
+    disabledOps: [],
+    faultRules: [],
+    simRules: [],
+  },
 })
 const whitelistText = ref('127.0.0.1\n::1')
 const serverFiles = ref([])
@@ -111,15 +123,63 @@ const points = ref([])
 const loadedParams = ref([])
 const conns = ref([])
 const stats = reactive({
+  startedAt: '',
+  uptimeSec: 0,
   activeConns: 0,
   dataActiveCnt: 0,
   totalRx: 0,
   totalTx: 0,
+  rxBytes: 0,
+  txBytes: 0,
   totalSpont: 0,
   totalErrors: 0,
+  droppedFrames: 0,
   rejectedConns: 0,
+  faultHits: 0,
+  lastSummary: '',
   lastClockSync: '',
 })
+
+const IEC104_OP_OPTIONS = [
+  { value: 'T45', label: 'T45 C_SC_NA_1 (单点遥控)' },
+  { value: 'T46', label: 'T46 C_DC_NA_1 (双点遥控)' },
+  { value: 'T47', label: 'T47 C_RC_NA_1 (步调节)' },
+  { value: 'T48', label: 'T48 C_SE_NA_1 (归一化设点)' },
+  { value: 'T49', label: 'T49 C_SE_NB_1 (标度化设点)' },
+  { value: 'T50', label: 'T50 C_SE_NC_1 (短浮点设点)' },
+  { value: 'T100', label: 'T100 C_IC_NA_1 (总召唤)' },
+  { value: 'T101', label: 'T101 C_CI_NA_1 (计数量总召)' },
+  { value: 'T102', label: 'T102 C_RD_NA_1 (读命令)' },
+  { value: 'T103', label: 'T103 C_CS_NA_1 (时钟同步)' },
+  { value: 'T104', label: 'T104 C_TS_NA_1 (测试命令)' },
+  { value: 'T105', label: 'T105 C_RP_NA_1 (复位进程)' },
+  { value: 'T110', label: 'T110 P_ME_NA_1 (归一化参数)' },
+  { value: 'T122', label: 'T122 F_SC_NA_1 (文件召唤/目录)' },
+]
+const IEC104_ERR_OPTIONS = [
+  { value: '44', label: '44 未知的类型标识 (COT=44)' },
+  { value: '45', label: '45 未知的传送原因 (COT=45)' },
+  { value: '46', label: '46 未知的应用公共地址 (COT=46)' },
+  { value: '47', label: '47 未知的信息对象地址 (COT=47)' },
+]
+const iec104ExtraStats = computed(() => {
+  const list = [
+    { label: 'STARTDT 激活', value: stats.dataActiveCnt, tone: 'ok' },
+    { label: '突发/SOE', value: stats.totalSpont },
+  ]
+  if (stats.lastClockSync) list.push({ label: '最近对时', value: stats.lastClockSync })
+  return list
+})
+const mappedConns = computed(() => (conns.value || []).map((c) => ({
+  id: String(c.id),
+  remoteAddr: c.remoteAddr,
+  identity: `${c.dataActive ? '已激活' : '未激活'} · N(S)=${c.sendSeq} N(R)=${c.recvSeq} 未确认=${c.unackedSent}`,
+  connectedAt: c.connectedAt,
+  lastActive: c.lastActive,
+  rxFrames: c.rxFrames,
+  txFrames: c.txFrames,
+  errors: c.errors,
+})))
 
 const pointDlg = ref(false)
 const pointForm = reactive({
@@ -298,12 +358,32 @@ function formatPointValue(p) {
   }
 }
 
+function buildGovPayload() {
+  const g = config.governance || {}
+  const wl = String(g.ipWhitelistText ?? whitelistText.value).split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean)
+  whitelistText.value = wl.join('\n')
+  return {
+    maxConnections: Number(g.maxConnections ?? config.maxConnections) || 16,
+    ipWhitelistEnabled: Boolean(g.ipWhitelistEnabled ?? config.ipWhitelistEnabled),
+    ipWhitelist: wl,
+    responseDelayMs: Number(g.responseDelayMs ?? config.responseDelayMs) || 0,
+    disabledOps: Array.isArray(g.disabledOps) ? [...g.disabledOps] : [],
+    faultRules: Array.isArray(g.faultRules) ? g.faultRules.map((r) => ({ ...r })) : [],
+    simRules: Array.isArray(g.simRules) ? g.simRules.map((r) => ({ ...r })) : [],
+  }
+}
+
 function buildConfigPayload() {
+  const gov = buildGovPayload()
   return {
     ...config,
+    maxConnections: gov.maxConnections,
+    ipWhitelistEnabled: gov.ipWhitelistEnabled,
+    ipWhitelist: gov.ipWhitelist,
+    responseDelayMs: gov.responseDelayMs,
     appParams: { ...config.appParams },
-    ipWhitelist: whitelistText.value.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean),
     simRules: config.simRules.map((r) => ({ ...r })),
+    governance: gov,
   }
 }
 defineExpose({ buildConfigPayload })
@@ -315,6 +395,18 @@ function applySnapshot(snap) {
     config.appParams = { sizeCot: 2, sizeCa: 2, sizeIoa: 3, oa: 0, ...(snap.config.appParams || {}) }
     whitelistText.value = (snap.config.ipWhitelist || []).join('\n')
     config.simRules = Array.isArray(snap.config.simRules) ? snap.config.simRules : []
+    const g = snap.config.governance || {}
+    const wl = Array.isArray(g.ipWhitelist) && g.ipWhitelist.length ? g.ipWhitelist : (snap.config.ipWhitelist || ['127.0.0.1', '::1'])
+    config.governance = {
+      maxConnections: g.maxConnections || snap.config.maxConnections || 16,
+      ipWhitelistEnabled: g.ipWhitelistEnabled ?? snap.config.ipWhitelistEnabled ?? false,
+      ipWhitelist: wl,
+      ipWhitelistText: wl.join('\n'),
+      responseDelayMs: g.responseDelayMs ?? snap.config.responseDelayMs ?? 0,
+      disabledOps: Array.isArray(g.disabledOps) ? g.disabledOps : [],
+      faultRules: Array.isArray(g.faultRules) ? g.faultRules : [],
+      simRules: Array.isArray(g.simRules) ? g.simRules : [],
+    }
   }
   configPath.value = snap.configPath || ''
   defaultConfigPath.value = snap.defaultConfigPath || ''
@@ -553,7 +645,39 @@ async function saveSimRules() {
 }
 
 async function onDisconnectConn(id) {
-  await invoke('disconnect_conn', { id })
+  try {
+    await invoke('disconnect_conn', { id: Number(id) })
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onResetStats() {
+  try {
+    const snap = await invoke('reset_stats')
+    if (snap?.stats) Object.assign(stats, snap.stats)
+    if (Array.isArray(snap?.conns)) conns.value = snap.conns
+    ElMessage.success('统计已清零')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
+}
+
+async function onSaveGovernance() {
+  try {
+    const gov = buildGovPayload()
+    config.maxConnections = gov.maxConnections
+    config.ipWhitelistEnabled = gov.ipWhitelistEnabled
+    config.responseDelayMs = gov.responseDelayMs
+    const snap = await invoke('save_governance', gov)
+    if (snap?.config) {
+      config.governance.faultRules = Array.isArray(snap.config.governance?.faultRules) ? snap.config.governance.faultRules : []
+      config.governance.disabledOps = Array.isArray(snap.config.governance?.disabledOps) ? snap.config.governance.disabledOps : []
+    }
+    ElMessage.success('连接控制与异常注入规则已保存并生效')
+  } catch (e) {
+    ElMessage.error(formatError(e))
+  }
 }
 
 function formatFileSize(bytes) {
@@ -717,42 +841,19 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
 
     <!-- Tab 2: Connections & Stats -->
     <el-tab-pane label="连接与统计" name="conns">
-      <div class="stat-grid">
-        <div class="stat-card"><div class="stat-label">TCP 连接数</div><div class="stat-val ok">{{ stats.activeConns }}</div></div>
-        <div class="stat-card"><div class="stat-label">STARTDT 激活</div><div class="stat-val ok">{{ stats.dataActiveCnt }}</div></div>
-        <div class="stat-card"><div class="stat-label">接收帧</div><div class="stat-val">{{ stats.totalRx }}</div></div>
-        <div class="stat-card"><div class="stat-label">发送帧</div><div class="stat-val ok">{{ stats.totalTx }}</div></div>
-        <div class="stat-card"><div class="stat-label">突发/SOE</div><div class="stat-val">{{ stats.totalSpont }}</div></div>
-        <div class="stat-card"><div class="stat-label">异常/否定</div><div class="stat-val warn">{{ stats.totalErrors }}</div></div>
-        <div class="stat-card"><div class="stat-label">拒绝连接</div><div class="stat-val err">{{ stats.rejectedConns }}</div></div>
-      </div>
-      <div class="section-title">
-        <span>已连接主站 ({{ conns.length }})</span>
-        <span class="muted mono">
-          <template v-if="listenAddr">监听: {{ listenAddr }}</template>
-          <template v-if="stats.lastClockSync"> · 最近对时: {{ stats.lastClockSync }}</template>
-        </span>
-      </div>
-      <div class="table-scroll">
-        <el-table :data="conns" height="100%" border stripe empty-text="暂无主站连接">
-          <el-table-column prop="id" label="ID" width="54" align="center" class-name="mono" />
-          <el-table-column prop="remoteAddr" label="主站地址" min-width="150" class-name="mono" />
-          <el-table-column label="数据链路" width="94" align="center">
-            <template #default="{ row }">
-              <el-tag size="small" :type="row.dataActive ? 'success' : 'info'">{{ row.dataActive ? '已激活' : '未激活' }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="sendSeq" label="N(S)" width="68" align="right" class-name="mono" />
-          <el-table-column prop="recvSeq" label="N(R)" width="68" align="right" class-name="mono" />
-          <el-table-column prop="unackedSent" label="未确认" width="72" align="right" class-name="mono" />
-          <el-table-column prop="rxFrames" label="RX" width="68" align="right" class-name="mono" />
-          <el-table-column prop="txFrames" label="TX" width="68" align="right" class-name="mono" />
-          <el-table-column prop="errors" label="错误" width="60" align="right" class-name="mono" />
-          <el-table-column label="操作" width="70" align="center">
-            <template #default="{ row }"><el-button type="danger" link @click="onDisconnectConn(row.id)">断开</el-button></template>
-          </el-table-column>
-        </el-table>
-      </div>
+      <ServerConnStatsPane
+        mode="tcp"
+        :running="running"
+        :listen-addr="listenAddr"
+        :stats="stats"
+        :conns="mappedConns"
+        identity-label="链路状态 / APCI 窗口"
+        :extra-stats="iec104ExtraStats"
+        :governance="config.governance"
+        @reset-stats="onResetStats"
+        @disconnect-conn="onDisconnectConn"
+        @save-governance="onSaveGovernance"
+      />
     </el-tab-pane>
 
     <!-- Tab 3: Config -->
@@ -850,40 +951,50 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
       </div>
     </el-tab-pane>
 
-    <!-- Tab 5: Simulation Rules -->
-    <el-tab-pane label="自动仿真与变位上送" name="sim">
-      <div style="overflow: auto; padding-right: 4px">
-        <div class="section-card">
-          <div class="section-title">
-            <span>点位自动仿真规则</span>
-            <div class="toolbar-group">
-              <el-button :icon="Plus" @click="addSimRule">新增规则</el-button>
-              <el-button type="primary" @click="saveSimRules">应用仿真规则</el-button>
+    <!-- Tab 5: Fault Injection & Simulation Rules -->
+    <el-tab-pane label="仿真 / 异常注入" name="sim">
+      <ServerFaultSimPane
+        mode="tcp"
+        :governance="config.governance"
+        :op-options="IEC104_OP_OPTIONS"
+        :error-code-options="IEC104_ERR_OPTIONS"
+        target-placeholder="CA:IOA 或空=全部"
+        :show-sim="false"
+        @save-governance="onSaveGovernance"
+      >
+        <template #extra>
+          <div class="section-card" style="margin-bottom: 0">
+            <div class="section-title">
+              <span>点位自动仿真与突发上送规则 (IEC 104)</span>
+              <div class="toolbar-group">
+                <el-button size="small" :icon="Plus" @click="addSimRule">新增规则</el-button>
+                <el-button size="small" type="primary" @click="saveSimRules">应用仿真规则</el-button>
+              </div>
             </div>
+            <el-table :data="config.simRules" border size="small" empty-text="暂无仿真规则">
+              <el-table-column label="启用" width="56" align="center"><template #default="{ row }"><el-switch v-model="row.enabled" /></template></el-table-column>
+              <el-table-column label="CA" width="66"><template #default="{ row }"><el-input-number v-model="row.ca" :controls="false" style="width: 100%" /></template></el-table-column>
+              <el-table-column label="IOA" width="90"><template #default="{ row }"><el-input-number v-model="row.ioa" :controls="false" style="width: 100%" /></template></el-table-column>
+              <el-table-column label="模式" width="102">
+                <template #default="{ row }">
+                  <el-select v-model="row.mode" style="width: 100%">
+                    <el-option value="sine" label="正弦波" />
+                    <el-option value="ramp" label="递增" />
+                    <el-option value="random" label="随机" />
+                    <el-option value="toggle" label="翻转" />
+                  </el-select>
+                </template>
+              </el-table-column>
+              <el-table-column label="Min" width="80"><template #default="{ row }"><el-input-number v-model="row.min" :controls="false" style="width: 100%" /></template></el-table-column>
+              <el-table-column label="Max" width="80"><template #default="{ row }"><el-input-number v-model="row.max" :controls="false" style="width: 100%" /></template></el-table-column>
+              <el-table-column label="Step" width="70"><template #default="{ row }"><el-input-number v-model="row.step" :controls="false" style="width: 100%" /></template></el-table-column>
+              <el-table-column label="周期(ms)" width="90"><template #default="{ row }"><el-input-number v-model="row.intervalMs" :min="200" :step="200" :controls="false" style="width: 100%" /></template></el-table-column>
+              <el-table-column label="自动上送" width="76" align="center"><template #default="{ row }"><el-switch v-model="row.autoPush" /></template></el-table-column>
+              <el-table-column width="46" align="center"><template #default="{ $index }"><el-button :icon="Delete" type="danger" link @click="config.simRules.splice($index, 1)" /></template></el-table-column>
+            </el-table>
           </div>
-          <el-table :data="config.simRules" border size="small" empty-text="暂无仿真规则">
-            <el-table-column label="启用" width="56" align="center"><template #default="{ row }"><el-switch v-model="row.enabled" /></template></el-table-column>
-            <el-table-column label="CA" width="66"><template #default="{ row }"><el-input-number v-model="row.ca" :controls="false" style="width: 100%" /></template></el-table-column>
-            <el-table-column label="IOA" width="90"><template #default="{ row }"><el-input-number v-model="row.ioa" :controls="false" style="width: 100%" /></template></el-table-column>
-            <el-table-column label="模式" width="102">
-              <template #default="{ row }">
-                <el-select v-model="row.mode" style="width: 100%">
-                  <el-option value="sine" label="正弦波" />
-                  <el-option value="ramp" label="递增" />
-                  <el-option value="random" label="随机" />
-                  <el-option value="toggle" label="翻转" />
-                </el-select>
-              </template>
-            </el-table-column>
-            <el-table-column label="Min" width="80"><template #default="{ row }"><el-input-number v-model="row.min" :controls="false" style="width: 100%" /></template></el-table-column>
-            <el-table-column label="Max" width="80"><template #default="{ row }"><el-input-number v-model="row.max" :controls="false" style="width: 100%" /></template></el-table-column>
-            <el-table-column label="Step" width="70"><template #default="{ row }"><el-input-number v-model="row.step" :controls="false" style="width: 100%" /></template></el-table-column>
-            <el-table-column label="周期(ms)" width="90"><template #default="{ row }"><el-input-number v-model="row.intervalMs" :min="200" :step="200" :controls="false" style="width: 100%" /></template></el-table-column>
-            <el-table-column label="自动上送" width="76" align="center"><template #default="{ row }"><el-switch v-model="row.autoPush" /></template></el-table-column>
-            <el-table-column width="46" align="center"><template #default="{ $index }"><el-button :icon="Delete" type="danger" link @click="config.simRules.splice($index, 1)" /></template></el-table-column>
-          </el-table>
-        </div>
-      </div>
+        </template>
+      </ServerFaultSimPane>
     </el-tab-pane>
     <!-- Tab 6: Extended ASDU Sender & Parameters -->
     <el-tab-pane :label="`扩展 ASDU 与参数 (${loadedParams.length})`" name="custom">

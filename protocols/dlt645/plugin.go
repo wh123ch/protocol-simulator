@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -217,8 +219,9 @@ type DIPoint struct {
 
 type ServerConfig struct {
 	core.SerialConfig
-	MeterAddr string    `json:"meterAddr"`
-	Points    []DIPoint `json:"points"`
+	MeterAddr  string                `json:"meterAddr"`
+	Points     []DIPoint             `json:"points"`
+	Governance core.GovernanceConfig `json:"governance"`
 }
 
 func DefaultServerConfig() ServerConfig {
@@ -235,6 +238,7 @@ func DefaultServerConfig() ServerConfig {
 			{DI: "04000101", Name: "日期及星期", Value: "26122303", Unit: "YYMMDDWW", Bytes: 4},
 			{DI: "04000102", Name: "时间", Value: "120000", Unit: "hhmmss", Bytes: 3},
 		},
+		Governance: core.DefaultGovernanceConfig(),
 	}
 }
 
@@ -246,38 +250,135 @@ func (c *ServerConfig) normalize() {
 	if len(c.Points) == 0 {
 		c.Points = DefaultServerConfig().Points
 	}
+	c.Governance = core.NormalizeGovernanceConfig(c.Governance)
+}
+
+func sleepAbortable(stopCh <-chan struct{}, d time.Duration) bool {
+	if d <= 0 {
+		return true
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-stopCh:
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func parseErrCode(s string) byte {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0x01
+	}
+	low := strings.ToLower(s)
+	if strings.HasPrefix(low, "0x") {
+		if v, err := strconv.ParseUint(low[2:], 16, 8); err == nil {
+			return byte(v)
+		}
+		return 0x01
+	}
+	if v, err := strconv.ParseUint(s, 16, 8); err == nil {
+		return byte(v)
+	}
+	return 0x01
+}
+
+func formatSimBCD(val float64, bytesLen int) string {
+	if bytesLen <= 0 {
+		bytesLen = 4
+	}
+	digits := bytesLen * 2
+	if math.IsNaN(val) || math.IsInf(val, 0) || val < 0 {
+		val = 0
+	}
+	s := fmt.Sprintf("%0*.0f", digits, math.Round(val))
+	if len(s) > digits {
+		return strings.Repeat("9", digits)
+	}
+	return s
+}
+
+func frameTarget(f Frame) string {
+	if (f.Ctrl == CtrlReadData || f.Ctrl == CtrlReadNext || f.Ctrl == CtrlWriteData) && len(f.Data) >= 4 {
+		return strings.ToUpper(strings.ReplaceAll(core.FormatHexBytes(core.ReverseBytesCopy(f.Data[:4])), " ", ""))
+	}
+	return f.Addr
+}
+
+func meterAddrNorm(raw string) string {
+	if len(raw) > 0 {
+		return core.DecodeBCDDigits(core.EncodeBCDDigits(raw, 6, false), false)
+	}
+	return strings.Repeat("0", 12)
 }
 
 type Server struct {
-	host       core.Host
-	openStream func(core.SerialConfig) (io.ReadWriteCloser, error)
-	mu         sync.RWMutex
-	cfg        ServerConfig
-	running    bool
-	starting   bool
-	port       io.ReadWriteCloser
-	sr         *core.SerialFrameReader
-	stopCh     chan struct{}
-	rxCnt      atomic.Uint64
-	txCnt      atomic.Uint64
-	wg         sync.WaitGroup
+	host              core.Host
+	openStream        func(core.SerialConfig) (io.ReadWriteCloser, error)
+	mu                sync.RWMutex
+	cfg               ServerConfig
+	gov               *core.ServerGov
+	running           bool
+	starting          bool
+	port              io.ReadWriteCloser
+	sr                *core.SerialFrameReader
+	stopCh            chan struct{}
+	broadcastCount    atomic.Uint64
+	addrMismatchCount atomic.Uint64
+	csErrCount        atomic.Uint64
+	wg                sync.WaitGroup
 }
 
 func NewServer(host core.Host) *Server {
-	return &Server{host: host, openStream: core.OpenSerial, cfg: DefaultServerConfig()}
+	cfg := DefaultServerConfig()
+	return &Server{
+		host:       host,
+		openStream: core.OpenSerial,
+		cfg:        cfg,
+		gov:        core.NewServerGov(cfg.Governance),
+	}
 }
 func (s *Server) GetConfig() ServerConfig {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	cp := s.cfg
 	cp.Points = append([]DIPoint(nil), s.cfg.Points...)
+	if s.gov != nil {
+		cp.Governance = s.gov.GetConfig()
+	}
 	return cp
+}
+func (s *Server) ListenAddr() string {
+	cfg := s.GetConfig()
+	sum := core.FormatSerialSummary(cfg.SerialConfig)
+	if cfg.PortName == "" {
+		return sum
+	}
+	return fmt.Sprintf("%s (%s)", cfg.PortName, sum)
 }
 func (s *Server) ApplyConfig(cfg ServerConfig) {
 	cfg.normalize()
+	s.gov.SetConfig(cfg.Governance)
 	s.mu.Lock()
 	s.cfg = cfg
 	s.mu.Unlock()
+	s.emitData()
+}
+func (s *Server) ApplyGovernance(g core.GovernanceConfig) {
+	n := core.NormalizeGovernanceConfig(g)
+	s.gov.SetConfig(n)
+	s.mu.Lock()
+	s.cfg.Governance = n
+	s.mu.Unlock()
+	s.emitData()
+}
+func (s *Server) ResetStats() {
+	s.gov.ResetStats()
+	s.broadcastCount.Store(0)
+	s.addrMismatchCount.Store(0)
+	s.csErrCount.Store(0)
 	s.emitData()
 }
 func (s *Server) Start(cfg ServerConfig) error {
@@ -312,10 +413,14 @@ func (s *Server) Start(cfg ServerConfig) error {
 		return errors.New("DL/T 645 服务端已在运行")
 	}
 	s.cfg, s.port, s.sr, s.running, s.starting, s.stopCh = cfg, port, sr, true, false, stopCh
-	s.wg.Add(1)
+	s.gov.SetConfig(cfg.Governance)
+	s.gov.MarkStarted()
+	s.wg.Add(2)
 	go s.serveLoop(port, sr, stopCh, cfg.PortName)
+	go s.simLoop(stopCh)
 	s.mu.Unlock()
 	s.logSys("START", fmt.Sprintf("DL/T 645-2007 服务端已打开串口 %s (%s)", cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig)), false)
+	s.emitData()
 	return nil
 }
 func (s *Server) Stop() error {
@@ -338,8 +443,62 @@ func (s *Server) Stop() error {
 		_ = port.Close()
 	}
 	s.wg.Wait()
+	s.gov.MarkStopped()
 	s.logSys("STOP", "DL/T 645-2007 服务端已关闭串口", false)
+	s.emitData()
 	return nil
+}
+func (s *Server) simLoop(stopCh <-chan struct{}) {
+	defer s.wg.Done()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	lastRun := make(map[string]time.Time)
+	ticks := make(map[string]uint64)
+	for {
+		select {
+		case <-stopCh:
+			return
+		case now := <-ticker.C:
+			rules := s.gov.GetConfig().SimRules
+			if len(rules) == 0 {
+				continue
+			}
+			dirty := false
+			s.mu.Lock()
+			for _, r := range rules {
+				if !r.Enabled || r.Target == "" {
+					continue
+				}
+				interval := time.Duration(r.IntervalMs) * time.Millisecond
+				if interval < 200*time.Millisecond {
+					interval = 200 * time.Millisecond
+				}
+				if last, ok := lastRun[r.ID]; ok && now.Sub(last) < interval {
+					continue
+				}
+				for i := range s.cfg.Points {
+					if !strings.EqualFold(s.cfg.Points[i].DI, r.Target) {
+						continue
+					}
+					cur, _ := strconv.ParseFloat(strings.TrimSpace(s.cfg.Points[i].Value), 64)
+					tick := ticks[r.ID]
+					next := core.EvalSimValue(r, cur, tick)
+					ticks[r.ID] = tick + 1
+					lastRun[r.ID] = now
+					valStr := formatSimBCD(next, s.cfg.Points[i].Bytes)
+					if s.cfg.Points[i].Value != valStr {
+						s.cfg.Points[i].Value = valStr
+						dirty = true
+					}
+					break
+				}
+			}
+			s.mu.Unlock()
+			if dirty {
+				s.emitData()
+			}
+		}
+	}
 }
 func (s *Server) serveLoop(port io.ReadWriteCloser, sr *core.SerialFrameReader, stopCh <-chan struct{}, peer string) {
 	defer s.wg.Done()
@@ -355,19 +514,26 @@ func (s *Server) serveLoop(port io.ReadWriteCloser, sr *core.SerialFrameReader, 
 			s.logSys("ERROR", fmt.Sprintf("串口 %s 读取异常: %v", peer, err), true)
 			return
 		}
-		s.rxCnt.Add(1)
+		s.gov.IncRx(len(raw))
 		sum, fields, isErr := DescribeFrame(raw)
+		s.gov.SetLastSummary(sum)
 		f, derr := DecodeFrame(raw)
 		fc := fmt.Sprintf("0x%02X", f.Ctrl)
 		if derr != nil {
 			fc = DecodeErrFC(raw)
+			s.gov.IncError()
+			if fc == "CSERR" {
+				s.csErrCount.Add(1)
+			}
 		}
 		s.logFrame(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: fc, Summary: sum, RawHex: core.FormatHexBytes(raw), Fields: fields, IsError: isErr || derr != nil})
 		if derr != nil {
+			s.emitData()
 			continue
 		}
-		rsp := s.handleFrame(f)
+		rsp := s.handleFrame(f, stopCh)
 		if len(rsp) == 0 {
+			s.emitData()
 			continue
 		}
 		if _, werr := port.Write(rsp); werr != nil {
@@ -379,13 +545,112 @@ func (s *Server) serveLoop(port io.ReadWriteCloser, sr *core.SerialFrameReader, 
 			s.logSys("ERROR", fmt.Sprintf("串口 %s 写入应答失败: %v", peer, werr), true)
 			return
 		}
-		s.txCnt.Add(1)
+		s.gov.IncTx(len(rsp))
 		rsum, rfields, rerr := DescribeFrame(rsp)
-		rf, _ := DecodeFrame(rsp)
-		s.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: fmt.Sprintf("0x%02X", rf.Ctrl), Summary: rsum, RawHex: core.FormatHexBytes(rsp), Fields: rfields, IsError: rerr})
+		s.gov.SetLastSummary(rsum)
+		rf, rderr := DecodeFrame(rsp)
+		rfc := fmt.Sprintf("0x%02X", rf.Ctrl)
+		if rderr != nil {
+			rfc = DecodeErrFC(rsp)
+		} else if (rf.Ctrl & 0x40) != 0 {
+			s.gov.IncError()
+		}
+		s.logFrame(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: rfc, Summary: rsum, RawHex: core.FormatHexBytes(rsp), Fields: rfields, IsError: rerr})
+		s.emitData()
 	}
 }
-func (s *Server) handleFrame(f Frame) []byte {
+func (s *Server) handleFrame(f Frame, stopCh <-chan struct{}) []byte {
+	s.mu.RLock()
+	addrNorm := meterAddrNorm(s.cfg.MeterAddr)
+	s.mu.RUnlock()
+
+	isBroadcast := f.Addr == "999999999999"
+	isFullWild := f.Addr == "AAAAAAAAAAAA"
+
+	// Broadcast time sync (0x08) and broadcast address (99..99): NEVER reply.
+	if f.Ctrl == CtrlBroadcastTime || isBroadcast {
+		s.broadcastCount.Add(1)
+		s.gov.IncDropped()
+		return nil
+	}
+	// Full wildcard (AA..AA): ONLY allow 0x13 (read addr) and 0x15 (write addr per §7.5).
+	if isFullWild {
+		switch f.Ctrl {
+		case CtrlReadAddr:
+			if len(f.Data) != 0 {
+				s.gov.IncDropped()
+				return nil
+			}
+		case CtrlWriteAddr:
+			if len(f.Data) != 6 {
+				s.gov.IncDropped()
+				return nil
+			}
+		default:
+			s.addrMismatchCount.Add(1)
+			s.gov.IncDropped()
+			return nil
+		}
+	} else if strings.Contains(f.Addr, "A") {
+		// Reduced/suffix wildcard addressing (AA..AA + low digits): allowed for read data (0x11) per §5.2.2.
+		if f.Ctrl != CtrlReadData || !addrMatchesWildcard(f.Addr, addrNorm) {
+			s.addrMismatchCount.Add(1)
+			s.gov.IncDropped()
+			return nil
+		}
+	} else if f.Addr != addrNorm || f.Ctrl == CtrlReadAddr || f.Ctrl == CtrlWriteAddr {
+		// Per DL/T 645-2007 §7.4/§7.5, read/write address require wildcard AA..AA.
+		s.addrMismatchCount.Add(1)
+		s.gov.IncDropped()
+		return nil
+	}
+
+	op := fmt.Sprintf("0x%02X", f.Ctrl)
+	target := frameTarget(f)
+
+	if s.gov.IsOpDisabled(op) {
+		s.gov.IncDropped()
+		s.logSys("DROP", fmt.Sprintf("命令 %s 已禁用，丢弃帧 (target=%s)", op, target), true)
+		return nil
+	}
+
+	if !sleepAbortable(stopCh, s.gov.ResponseDelay()) {
+		return nil
+	}
+
+	fault, hasFault := s.gov.MatchFault(op, target)
+	if hasFault {
+		switch fault.Action {
+		case core.FaultDrop:
+			s.gov.IncDropped()
+			s.logSys("FAULT", fmt.Sprintf("注入丢包 [%s]: op=%s target=%s %s", fault.RuleID, op, target, fault.Note), true)
+			return nil
+		case core.FaultDelay:
+			s.logSys("FAULT", fmt.Sprintf("注入延时 [%s]: op=%s target=%s delay=%v %s", fault.RuleID, op, target, fault.Delay, fault.Note), false)
+			if !sleepAbortable(stopCh, fault.Delay) {
+				return nil
+			}
+		case core.FaultErrorCode:
+			errByte := parseErrCode(fault.ErrorCode)
+			s.logSys("FAULT", fmt.Sprintf("注入异常码 [%s]: op=%s target=%s err=0x%02X %s", fault.RuleID, op, target, errByte, fault.Note), true)
+			return EncodeFrame(addrNorm, f.Ctrl|0xC0, []byte{errByte}, true)
+		}
+	}
+
+	rsp := s.processFrame(f, isFullWild)
+	if len(rsp) > 0 && hasFault {
+		switch fault.Action {
+		case core.FaultCorruptChecksum:
+			rsp = core.ApplyFrameFault(core.FaultCorruptChecksum, rsp, len(rsp)-2)
+			s.logSys("FAULT", fmt.Sprintf("注入损坏校验和 [%s]: op=%s target=%s %s", fault.RuleID, op, target, fault.Note), true)
+		case core.FaultTruncate:
+			rsp = core.ApplyFrameFault(core.FaultTruncate, rsp)
+			s.logSys("FAULT", fmt.Sprintf("注入截断帧 [%s]: op=%s target=%s len=%d %s", fault.RuleID, op, target, len(rsp), fault.Note), true)
+		}
+	}
+	return rsp
+}
+func (s *Server) processFrame(f Frame, isFullWild bool) []byte {
 	s.mu.Lock()
 	dirty := false
 	defer func() {
@@ -394,57 +659,28 @@ func (s *Server) handleFrame(f Frame) []byte {
 			s.emitData()
 		}
 	}()
-	addrNorm := strings.Repeat("0", 12)
-	if len(s.cfg.MeterAddr) > 0 {
-		addrNorm = core.DecodeBCDDigits(core.EncodeBCDDigits(s.cfg.MeterAddr, 6, false), false)
-	}
-	isBroadcast := f.Addr == "999999999999"
-	isFullWild := f.Addr == "AAAAAAAAAAAA"
+	addrNorm := meterAddrNorm(s.cfg.MeterAddr)
 
-	// Broadcast time sync (0x08): requires addr 999999999999 and 6B data; NEVER reply.
-	if f.Ctrl == CtrlBroadcastTime {
-		return nil
-	}
-	// Broadcast address (99..99): ONLY allow 0x08 and 0x16 (broadcast freeze); NEVER reply.
-	if isBroadcast {
-		return nil
-	}
-	// Full wildcard (AA..AA): ONLY allow 0x13 (read addr) and 0x15 (write addr per §7.5).
 	if isFullWild {
 		switch f.Ctrl {
 		case CtrlReadAddr:
-			if len(f.Data) != 0 {
-				return nil
-			}
 			return EncodeFrame(addrNorm, 0x93, core.EncodeBCDDigits(addrNorm, 6, true), true)
 		case CtrlWriteAddr:
-			if len(f.Data) != 6 {
-				return nil
-			}
 			newAddr := core.DecodeBCDDigits(f.Data[:6], true)
 			if !isValidConcreteAddr(newAddr) {
+				s.gov.IncDropped()
 				return nil
 			}
 			s.cfg.MeterAddr = newAddr
 			dirty = true
 			return EncodeFrame(s.cfg.MeterAddr, 0x95, nil, true)
 		default:
+			s.gov.IncDropped()
 			return nil
 		}
-	}
-	// Reduced/suffix wildcard addressing (AA..AA + low digits): allowed for read data (0x11) per §5.2.2.
-	if strings.Contains(f.Addr, "A") {
-		if f.Ctrl != CtrlReadData || !addrMatchesWildcard(f.Addr, addrNorm) {
-			return nil
-		}
-	} else if f.Addr != addrNorm {
-		return nil
 	}
 
 	switch f.Ctrl {
-	case CtrlReadAddr:
-		// Per DL/T 645-2007 §7.4, read address uses wildcard AA..AA and replies silently on mismatch.
-		return nil
 	case CtrlReadData:
 		if len(f.Data) < 4 {
 			return EncodeFrame(addrNorm, 0xD1, []byte{0x01}, true)
@@ -482,9 +718,6 @@ func (s *Server) handleFrame(f Frame) []byte {
 			}
 		}
 		return EncodeFrame(addrNorm, 0xD4, []byte{0x02}, true)
-	case CtrlWriteAddr:
-		// Per DL/T 645-2007 §7.5, write address uses wildcard AA..AA; abnormal does not reply.
-		return nil
 	case CtrlFreeze:
 		if len(f.Data) != 4 {
 			return EncodeFrame(addrNorm, 0xD6, []byte{0x01}, true)
@@ -500,11 +733,33 @@ func (s *Server) handleFrame(f Frame) []byte {
 	}
 }
 func (s *Server) Stats() map[string]any {
-	return map[string]any{"totalRx": s.rxCnt.Load(), "totalTx": s.txCnt.Load(), "points": len(s.GetConfig().Points)}
+	gs, _ := s.gov.Snapshot(false)
+	return map[string]any{
+		"startedAt":         gs.StartedAt,
+		"uptimeSec":         gs.UptimeSec,
+		"activeConns":       gs.ActiveConns,
+		"totalRx":           gs.TotalRx,
+		"totalTx":           gs.TotalTx,
+		"rxBytes":           gs.RxBytes,
+		"txBytes":           gs.TxBytes,
+		"totalErrors":       gs.TotalErrors,
+		"droppedFrames":     gs.DroppedFrames,
+		"rejectedConns":     gs.RejectedConns,
+		"faultHits":         gs.FaultHits,
+		"lastSummary":       gs.LastSummary,
+		"broadcastCount":    s.broadcastCount.Load(),
+		"addrMismatchCount": s.addrMismatchCount.Load(),
+		"csErrCount":        s.csErrCount.Load(),
+		"points":            len(s.GetConfig().Points),
+	}
 }
 func (s *Server) emitData() {
 	if s.host != nil {
-		s.host.Emit("dlt645:data", map[string]any{"config": s.GetConfig(), "stats": s.Stats()})
+		s.host.Emit("dlt645:data", map[string]any{
+			"config":     s.GetConfig(),
+			"listenAddr": s.ListenAddr(),
+			"stats":      s.Stats(),
+		})
 	}
 }
 func (s *Server) logFrame(l core.FrameLog) {
@@ -553,7 +808,33 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		si.cfgMu.RLock()
 		cp, dp := si.cfgPath, si.defPath
 		si.cfgMu.RUnlock()
-		return map[string]any{"config": cfg, "configPath": cp, "defaultConfigPath": dp, "stats": si.server.Stats()}, nil
+		return map[string]any{
+			"config":            cfg,
+			"configPath":        cp,
+			"defaultConfigPath": dp,
+			"listenAddr":        si.server.ListenAddr(),
+			"stats":             si.server.Stats(),
+		}, nil
+	case "reset_stats":
+		si.server.ResetStats()
+		return si.Invoke("get_snapshot", nil)
+	case "save_governance":
+		var g core.GovernanceConfig
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &g); err != nil {
+				return nil, err
+			}
+		}
+		si.server.ApplyGovernance(g)
+		si.cfgMu.RLock()
+		p := si.cfgPath
+		si.cfgMu.RUnlock()
+		if p != "" {
+			if err := core.WriteJSONFileAtomic(p, si.server.GetConfig()); err != nil {
+				return nil, err
+			}
+		}
+		return si.Invoke("get_snapshot", nil)
 	case "update_config":
 		var cfg ServerConfig
 		if err := json.Unmarshal(params, &cfg); err != nil {
