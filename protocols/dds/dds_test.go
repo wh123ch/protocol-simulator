@@ -68,8 +68,31 @@ func TestPortsCodecQoSAndFields(t *testing.T) {
 		t.Fatal("expected bad magic error")
 	}
 
-	// All submessages + short/corrupt yield non-empty DescribeRTPSFields
+	// §9.4.5.1.3: INFO_TS (I=1, octetsToNextHeader=0) followed by DATA must yield 2 submessages
 	pfx := NewGuidPrefix(0)
+	invTSPlusData := EncodeMessage(pfx, MakeInfoTS(time.Time{}), MakeData(EntityIDUnknown, UserWriterEntityID(1), 7, nil, WrapCDRPayload([]byte(`"ok"`)), false))
+	parsedInv, err := DecodeMessage(invTSPlusData)
+	if err != nil || len(parsedInv.Submessages) != 2 || parsedInv.Submessages[0].ID != SubInfoTS || parsedInv.Submessages[1].ID != SubData {
+		t.Fatalf("INFO_TS nextLen=0 followed by DATA failed: err=%v subs=%d", err, len(parsedInv.Submessages))
+	}
+
+	// §9.4.5.4: DATA with D=1 && K=1 must be rejected
+	badData := EncodeMessage(pfx, Submessage{ID: SubData, Flags: FlagEndian | FlagData | FlagKey, Body: make([]byte, 20)})
+	if _, err := DecodeMessage(badData); err == nil {
+		t.Fatal("expected error for DATA with both D=1 and K=1")
+	}
+
+	// §9.6.4.9: StatusInfo F=0x04 label decoded cleanly
+	filtFields := DescribeRTPSFields(EncodeMessage(pfx, MakeData(EntityIDUnknown, UserWriterEntityID(1), 8, MakeStatusInlineQoS(StatusInfoDisposed|StatusInfoFiltered), WrapCDRPayload([]byte(`"x"`)), false)))
+	joined := ""
+	for _, f := range filtFields {
+		joined += f.Value + " "
+	}
+	if !strings.Contains(joined, "DISPOSED") || !strings.Contains(joined, "FILTERED") {
+		t.Fatalf("expected DISPOSED|FILTERED in StatusInfo fields, got %s", joined)
+	}
+
+	// All submessages + short/corrupt yield non-empty DescribeRTPSFields
 	msgs := [][]byte{
 		[]byte("RTPS"),
 		[]byte("NOPE0123456789012345"),

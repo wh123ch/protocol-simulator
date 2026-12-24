@@ -33,14 +33,21 @@ const (
 	VerMajor  = 2
 	VerMinor  = 5
 
-	// Submessage IDs (OMG DDSI-RTPS v2.5 Table 9.13)
-	SubPad       byte = 0x01
-	SubAckNack   byte = 0x06
-	SubHeartbeat byte = 0x07
-	SubGap       byte = 0x08
-	SubInfoTS    byte = 0x09
-	SubInfoDST   byte = 0x0E
-	SubData      byte = 0x15
+	// Submessage IDs (OMG DDSI-RTPS v2.5 §9.4.5.1, p.165)
+	SubHeaderExt     byte = 0x00 // RTPS_HE
+	SubPad           byte = 0x01
+	SubAckNack       byte = 0x06
+	SubHeartbeat     byte = 0x07
+	SubGap           byte = 0x08
+	SubInfoTS        byte = 0x09
+	SubInfoSRC       byte = 0x0C
+	SubInfoReplyIP4  byte = 0x0D
+	SubInfoDST       byte = 0x0E
+	SubInfoReply     byte = 0x0F
+	SubNackFrag      byte = 0x12
+	SubHeartbeatFrag byte = 0x13
+	SubData          byte = 0x15
+	SubDataFrag      byte = 0x16
 
 	// Submessage common flags
 	FlagEndian byte = 0x01 // E: 1=Little-Endian
@@ -103,6 +110,7 @@ const (
 
 	StatusInfoDisposed     uint32 = 0x00000001
 	StatusInfoUnregistered uint32 = 0x00000002
+	StatusInfoFiltered     uint32 = 0x00000004
 )
 
 // Standard VendorId for experimental ProtoSim implementation.
@@ -112,6 +120,8 @@ var VendorIDProtoSim = [2]byte{0x01, 0xFF}
 var (
 	EntityIDUnknown      = [4]byte{0x00, 0x00, 0x00, 0x00}
 	EntityIDParticipant  = [4]byte{0x00, 0x00, 0x01, 0xC1}
+	EntityIDSEDPTopicsW  = [4]byte{0x00, 0x00, 0x02, 0xC2}
+	EntityIDSEDPTopicsR  = [4]byte{0x00, 0x00, 0x02, 0xC7}
 	EntityIDSPDPWriter   = [4]byte{0x00, 0x01, 0x00, 0xC2}
 	EntityIDSPDPReader   = [4]byte{0x00, 0x01, 0x00, 0xC7}
 	EntityIDSEDPPubW     = [4]byte{0x00, 0x00, 0x03, 0xC2}
@@ -315,17 +325,26 @@ func DecodeMessage(raw []byte) (Message, error) {
 			nextLen = binary.BigEndian.Uint16(raw[pos+2 : pos+4])
 		}
 		pos += 4
-		if nextLen == 0 && pos < len(raw) {
-			// Per RTPS §9.4.5.1.3: octetsToNextHeader=0 on non-PAD means rest of packet.
-			if id == SubPad {
+		if nextLen == 0 {
+			// Per RTPS v2.5 §9.4.5.1.3 (p.166): octetsToNextHeader=0 on PAD or INFO_TS
+			// means the next submessage starts immediately after this 4-byte header (or end).
+			if id == SubPad || id == SubInfoTS {
 				msg.Submessages = append(msg.Submessages, Submessage{ID: id, Flags: flags})
 				continue
 			}
-			msg.Submessages = append(msg.Submessages, Submessage{ID: id, Flags: flags, Body: raw[pos:]})
-			break
+			if pos < len(raw) {
+				if id == SubData && (flags&FlagData != 0) && (flags&FlagKey != 0) {
+					return msg, errors.New("DATA 子消息标志非法: D=1 与 K=1 不可同时置位 (§9.4.5.4)")
+				}
+				msg.Submessages = append(msg.Submessages, Submessage{ID: id, Flags: flags, Body: raw[pos:]})
+				break
+			}
 		}
 		if pos+int(nextLen) > len(raw) {
 			return msg, fmt.Errorf("子消息 0x%02X 长度越界 (声明 %d, 剩余 %d)", id, nextLen, len(raw)-pos)
+		}
+		if id == SubData && (flags&FlagData != 0) && (flags&FlagKey != 0) {
+			return msg, errors.New("DATA 子消息标志非法: D=1 与 K=1 不可同时置位 (§9.4.5.4)")
 		}
 		msg.Submessages = append(msg.Submessages, Submessage{ID: id, Flags: flags, Body: raw[pos : pos+int(nextLen)]})
 		pos += int(nextLen)
@@ -511,13 +530,18 @@ func encodeParameterList(withEncap bool, params []Param) []byte {
 }
 
 func parseParameterList(buf []byte) ([]Param, uint16, error) {
+	ps, encap, _, err := parseParameterListEnd(buf)
+	return ps, encap, err
+}
+
+func parseParameterListEnd(buf []byte) ([]Param, uint16, int, error) {
 	if len(buf) < 4 {
-		return nil, 0, errors.New("参数列表过短")
+		return nil, 0, 0, errors.New("参数列表过短")
 	}
 	encap := binary.BigEndian.Uint16(buf[0:2])
 	pos := 4
 	if encap != EncapPLCDRLE && encap != 0x0002 {
-		// Allow raw inlineQoS without encapsulation header
+		// Raw inlineQoS ParameterList without encapsulation header
 		encap = 0
 		pos = 0
 	}
@@ -527,15 +551,18 @@ func parseParameterList(buf []byte) ([]Param, uint16, error) {
 		plen := int(binary.LittleEndian.Uint16(buf[pos+2 : pos+4]))
 		pos += 4
 		if pid == PIDSentinel {
-			return out, encap, nil
+			if pos+plen <= len(buf) {
+				pos += plen
+			}
+			return out, encap, pos, nil
 		}
 		if pos+plen > len(buf) {
-			return out, encap, fmt.Errorf("PID 0x%04X 长度越界 (%d)", pid, plen)
+			return out, encap, pos, fmt.Errorf("PID 0x%04X 长度越界 (%d)", pid, plen)
 		}
 		out = append(out, Param{ID: pid, Val: buf[pos : pos+plen]})
 		pos += plen
 	}
-	return out, encap, nil
+	return out, encap, pos, nil
 }
 
 // WrapCDRPayload wraps UTF-8 bytes (e.g. JSON sample) in CDR_LE encapsulation.
@@ -705,6 +732,8 @@ func CheckQoSCompatible(offered, requested QoSPolicy) (bool, string) {
 
 func SubmessageLabel(id byte) string {
 	switch id {
+	case SubHeaderExt:
+		return "RTPS_HE (扩展报头)"
 	case SubPad:
 		return "PAD (填充)"
 	case SubAckNack:
@@ -715,10 +744,22 @@ func SubmessageLabel(id byte) string {
 		return "GAP (序号跳过)"
 	case SubInfoTS:
 		return "INFO_TS (时间戳)"
+	case SubInfoSRC:
+		return "INFO_SRC (源参与者)"
+	case SubInfoReplyIP4:
+		return "INFO_REPLY_IP4 (IPv4应答地址)"
 	case SubInfoDST:
 		return "INFO_DST (目标参与者)"
+	case SubInfoReply:
+		return "INFO_REPLY (应答地址)"
+	case SubNackFrag:
+		return "NACK_FRAG (分片重传请求)"
+	case SubHeartbeatFrag:
+		return "HEARTBEAT_FRAG (分片心跳)"
 	case SubData:
 		return "DATA (数据/发现载荷)"
+	case SubDataFrag:
+		return "DATA_FRAG (分片数据)"
 	default:
 		return fmt.Sprintf("SubMsg(0x%02X)", id)
 	}
@@ -730,6 +771,10 @@ func EntityIDLabel(e [4]byte) string {
 		return "ENTITYID_UNKNOWN"
 	case EntityIDParticipant:
 		return "PARTICIPANT"
+	case EntityIDSEDPTopicsW:
+		return "SEDP_BUILTIN_TOPICS_WRITER"
+	case EntityIDSEDPTopicsR:
+		return "SEDP_BUILTIN_TOPICS_READER"
 	case EntityIDSPDPWriter:
 		return "SPDP_BUILTIN_PARTICIPANT_WRITER"
 	case EntityIDSPDPReader:

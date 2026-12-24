@@ -46,13 +46,24 @@ func DescribeRTPSFields(raw []byte) []core.FieldDetail {
 			if (sm.Flags & FlagInvTS) != 0 {
 				fields = append(fields, core.FieldDetail{Name: pfx + "时间戳", Raw: "FLAG_I", Value: "无效/清除时间戳"})
 			} else if len(sm.Body) >= 8 {
-				sec := int64(binary.LittleEndian.Uint32(sm.Body[0:4]))
+				sec := binary.LittleEndian.Uint32(sm.Body[0:4])
 				frac := binary.LittleEndian.Uint32(sm.Body[4:8])
-				ns := int64((uint64(frac) * 1e9) >> 32)
+				var tsVal string
+				switch {
+				case sec == 0xFFFFFFFF && frac == 0xFFFFFFFF:
+					tsVal = "TIME_INVALID"
+				case sec == 0xFFFFFFFF && frac == 0xFFFFFFFE:
+					tsVal = "TIME_INFINITE"
+				case sec == 0 && frac == 0:
+					tsVal = "TIME_ZERO"
+				default:
+					ns := int64((uint64(frac) * 1e9) >> 32)
+					tsVal = time.Unix(int64(sec), ns).Format("2006-01-02 15:04:05.000")
+				}
 				fields = append(fields, core.FieldDetail{
 					Name:  pfx + "时间戳 Time_t",
 					Raw:   strings.ToUpper(hex.EncodeToString(sm.Body[0:8])),
-					Value: time.Unix(sec, ns).Format("2006-01-02 15:04:05.000"),
+					Value: tsVal,
 				})
 			}
 		case SubInfoDST:
@@ -117,14 +128,11 @@ func DescribeRTPSFields(raw []byte) []core.FieldDetail {
 					off = 20
 				}
 				if sm.Flags&FlagQos != 0 && off < len(sm.Body) {
-					ps, _, _ := parseParameterList(sm.Body[off:])
+					ps, _, used, _ := parseParameterListEnd(sm.Body[off:])
 					for _, p := range ps {
 						fields = append(fields, describeParam(pfx+"InlineQoS ", p))
-						off += 4 + len(p.Val)
 					}
-					if off+4 <= len(sm.Body) {
-						off += 4 // PID_SENTINEL
-					}
+					off += used
 				}
 				if (sm.Flags&FlagData != 0 || sm.Flags&FlagKey != 0) && off+4 <= len(sm.Body) {
 					enc := binary.BigEndian.Uint16(sm.Body[off : off+2])
@@ -198,7 +206,20 @@ func describeParam(pfx string, p Param) core.FieldDetail {
 	case PIDStatusInfo:
 		if len(p.Val) >= 4 {
 			st := binary.BigEndian.Uint32(p.Val[0:4])
-			val = fmt.Sprintf("0x%08X (%s)", st, cond(st&StatusInfoDisposed != 0, "DISPOSED", cond(st&StatusInfoUnregistered != 0, "UNREGISTERED", "ALIVE")))
+			var tags []string
+			if st&StatusInfoDisposed != 0 {
+				tags = append(tags, "DISPOSED")
+			}
+			if st&StatusInfoUnregistered != 0 {
+				tags = append(tags, "UNREGISTERED")
+			}
+			if st&StatusInfoFiltered != 0 {
+				tags = append(tags, "FILTERED")
+			}
+			if len(tags) == 0 {
+				tags = append(tags, "ALIVE")
+			}
+			val = fmt.Sprintf("0x%08X (%s)", st, strings.Join(tags, "|"))
 		}
 	}
 	return core.FieldDetail{Name: pfx + PIDLabel(p.ID), Raw: fmt.Sprintf("0x%04X (%dB)", p.ID, len(p.Val)), Value: val}

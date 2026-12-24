@@ -248,16 +248,13 @@ func (c *Client) handleDatagram(raw []byte, raddr *net.UDPAddr) {
 			}
 			var statusInfo uint32
 			if sm.Flags&FlagQos != 0 && off < len(sm.Body) {
-				if ps, _, err := parseParameterList(sm.Body[off:]); err == nil {
+				if ps, _, used, err := parseParameterListEnd(sm.Body[off:]); err == nil {
 					for _, p := range ps {
 						if p.ID == PIDStatusInfo && len(p.Val) >= 4 {
 							statusInfo = binary.BigEndian.Uint32(p.Val[0:4])
 						}
-						off += 4 + len(p.Val)
 					}
-					if off+4 <= len(sm.Body) {
-						off += 4
-					}
+					off += used
 				}
 			}
 			payload := []byte(nil)

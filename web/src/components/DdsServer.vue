@@ -302,7 +302,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       </div>
 
       <div class="section-card">
-        <div class="section-title">监听与 RTPS 参数（OMG §9.6.1 标准端口映射：元多播 {{ portMap.metaMulticast }} / 用户多播 {{ portMap.userMulticast }} / 元单播 {{ portMap.metaUnicast }} / 用户单播 {{ portMap.userUnicast }}）</div>
+        <div class="section-title">监听与 RTPS 参数（OMG §9.6.2 标准端口映射：元多播 {{ portMap.metaMulticast }} / 用户多播 {{ portMap.userMulticast }} / 元单播 {{ portMap.metaUnicast }} / 用户单播 {{ portMap.userUnicast }}）</div>
         <el-form inline label-width="108px">
           <el-form-item label="监听地址"><el-input v-model="config.host" :disabled="running" style="width: 140px" class="mono" /></el-form-item>
           <el-form-item label="传输层协议">
