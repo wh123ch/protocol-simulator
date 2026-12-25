@@ -20,11 +20,11 @@ import (
 type ClientConfig struct {
 	Host               string `json:"host"`
 	Port               int    `json:"port"`       // Server port (default 67)
-	Transport          string `json:"transport"`  // Always "udp"
-	ClientPort         int    `json:"clientPort"` // 68 standard, 0 = ephemeral (same-machine loopback)
+	Transport          string `json:"transport"`  // Always "udp" per RFC 2131 §4.1
+	ClientPort         int    `json:"clientPort"` // Standard 68 (bootpc) per RFC 2131 §4.1
 	AutoRenew          bool   `json:"autoRenew"`
 	AutoAcquireOnStart bool   `json:"autoAcquireOnStart"`
-	BroadcastFlag      bool   `json:"broadcastFlag"`
+	BroadcastFlag      bool   `json:"broadcastFlag"` // flags bit 15 (0x8000) requests broadcast OFFER/ACK
 	DefaultMacPrefix   string `json:"defaultMacPrefix"`
 	DefaultHostPrefix  string `json:"defaultHostPrefix"`
 	DefaultVendorClass string `json:"defaultVendorClass"`
@@ -34,7 +34,7 @@ type ClientConfig struct {
 
 func DefaultClientConfig() ClientConfig {
 	return ClientConfig{
-		Host:               "127.0.0.1",
+		Host:               "255.255.255.255",
 		Port:               DefaultPort,
 		Transport:          "udp",
 		ClientPort:         DefaultClientPort,
@@ -51,7 +51,7 @@ func DefaultClientConfig() ClientConfig {
 
 func (c *ClientConfig) normalize() {
 	if strings.TrimSpace(c.Host) == "" {
-		c.Host = "127.0.0.1"
+		c.Host = "255.255.255.255"
 	}
 	if c.Port <= 0 || c.Port > 65535 {
 		c.Port = DefaultPort
@@ -128,6 +128,7 @@ type Client struct {
 	totalTx  atomic.Uint64
 	totalRx  atomic.Uint64
 	totalErr atomic.Uint64
+	sendHook func(dst *net.UDPAddr, raw []byte) error
 }
 
 func NewClient(host core.Host) *Client {
@@ -221,8 +222,15 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if err != nil {
 		c.lastError = err.Error()
 		c.mu.Unlock()
-		c.logSys("ERROR", fmt.Sprintf("绑定客户端 UDP 端口 %d 失败: %v（同机联调请设 clientPort=0）", cfg.ClientPort, err), true)
+		c.logSys("ERROR", fmt.Sprintf("绑定客户端 UDP 端口 %d 失败: %v（RFC 2131 标准端口为 68，若被占用或无权限请检查环境）", cfg.ClientPort, err), true)
 		return err
+	}
+	if berr := enableBroadcast(conn); berr != nil {
+		_ = conn.Close()
+		c.lastError = berr.Error()
+		c.mu.Unlock()
+		c.logSys("ERROR", fmt.Sprintf("启用客户端 UDP SO_BROADCAST 失败: %v", berr), true)
+		return berr
 	}
 	c.conn = conn
 	c.remote = remote
@@ -232,7 +240,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.wg.Add(2)
 	c.mu.Unlock()
 
-	c.logSys("CONNECT", fmt.Sprintf("DHCP 多客户端引擎启动 (local=%s → server=udp://%s)", conn.LocalAddr().String(), remote.String()), false)
+	c.logSys("CONNECT", fmt.Sprintf("DHCP 多客户端引擎启动 (local=%s, broadcast=255.255.255.255:%d, fallback=%s)", conn.LocalAddr().String(), cfg.Port, remote.String()), false)
 	go c.readLoop(conn, stopCh)
 	go c.renewLoop(stopCh)
 
@@ -306,6 +314,40 @@ func (c *Client) attachCommonOpts(p *Packet, vc *VirtualClient) {
 	p.AddU16(OptMaxMsgSize, 1500)
 }
 
+// clientDestAddr computes the destination UDP address strictly per RFC 2131 §3.1, §4.1, §4.4 and Table 4.
+func clientDestAddr(msgType byte, state string, serverID net.IP, fallbackHost string, port int) *net.UDPAddr {
+	if port <= 0 || port > 65535 {
+		port = DefaultPort
+	}
+	switch msgType {
+	case MsgDiscover, MsgDecline, MsgInform:
+		return &net.UDPAddr{IP: net.IPv4bcast, Port: port}
+	case MsgRequest:
+		if state == "RENEWING" {
+			// RFC 2131 §4.1: unicast requests MUST go to Option 54 Server Identifier.
+			if srv := serverID.To4(); srv != nil && !isZeroIP(srv) {
+				return &net.UDPAddr{IP: srv, Port: port}
+			}
+			if fb := net.ParseIP(strings.TrimSpace(fallbackHost)).To4(); fb != nil && !isZeroIP(fb) {
+				return &net.UDPAddr{IP: fb, Port: port}
+			}
+		}
+		// SELECTING, INIT-REBOOT, and REBINDING MUST broadcast to 255.255.255.255:<port>.
+		return &net.UDPAddr{IP: net.IPv4bcast, Port: port}
+	case MsgRelease:
+		// RFC 2131 §4.1 & §4.4.6: unicast DHCPRELEASE to Option 54 Server Identifier.
+		if srv := serverID.To4(); srv != nil && !isZeroIP(srv) {
+			return &net.UDPAddr{IP: srv, Port: port}
+		}
+		if fb := net.ParseIP(strings.TrimSpace(fallbackHost)).To4(); fb != nil && !isZeroIP(fb) {
+			return &net.UDPAddr{IP: fb, Port: port}
+		}
+		return &net.UDPAddr{IP: net.IPv4bcast, Port: port}
+	default:
+		return &net.UDPAddr{IP: net.IPv4bcast, Port: port}
+	}
+}
+
 func (c *Client) Acquire(id string) error {
 	c.mu.Lock()
 	vc, ok := c.clients[id]
@@ -313,7 +355,7 @@ func (c *Client) Acquire(id string) error {
 		c.mu.Unlock()
 		return fmt.Errorf("未找到客户端 %s", id)
 	}
-	if c.conn == nil || c.remote == nil {
+	if c.conn == nil && c.sendHook == nil {
 		c.mu.Unlock()
 		return errors.New("DHCP 客户端引擎未启动")
 	}
@@ -332,10 +374,10 @@ func (c *Client) Acquire(id string) error {
 	vc.State = "SELECTING"
 	vc.LastError = ""
 	vc.UpdatedAt = time.Now().Format("15:04:05")
-	remote := c.remote
+	dst := clientDestAddr(MsgDiscover, "SELECTING", nil, c.cfg.Host, c.cfg.Port)
 	c.mu.Unlock()
 
-	err := c.sendPacket(remote, pkt, "DISCOVER", fmt.Sprintf("[%s] DISCOVER XID=0x%08X MAC=%s", vc.ID, xid, vc.MAC))
+	err := c.sendPacket(dst, pkt, "DISCOVER", fmt.Sprintf("[%s] DISCOVER XID=0x%08X MAC=%s", vc.ID, xid, vc.MAC))
 	c.emitSnapshot()
 	return err
 }
@@ -387,9 +429,9 @@ func (c *Client) Renew(id string, rebind bool) error {
 	vc.State = state
 	vc.LastError = ""
 	vc.UpdatedAt = time.Now().Format("15:04:05")
-	remote := c.remote
+	dst := clientDestAddr(MsgRequest, state, net.ParseIP(vc.ServerID).To4(), c.cfg.Host, c.cfg.Port)
 	c.mu.Unlock()
-	err := c.sendPacket(remote, pkt, "REQUEST", fmt.Sprintf("[%s] %s %s", vc.ID, state, vc.AssignedIP))
+	err := c.sendPacket(dst, pkt, "REQUEST", fmt.Sprintf("[%s] %s %s", vc.ID, state, vc.AssignedIP))
 	c.emitSnapshot()
 	return err
 }
@@ -437,9 +479,9 @@ func (c *Client) InitReboot(id, ipStr string) error {
 	c.attachCommonOpts(pkt, vc)
 	vc.State = "REQUESTING"
 	vc.UpdatedAt = time.Now().Format("15:04:05")
-	remote := c.remote
+	dst := clientDestAddr(MsgRequest, "INIT-REBOOT", nil, c.cfg.Host, c.cfg.Port)
 	c.mu.Unlock()
-	err := c.sendPacket(remote, pkt, "REQUEST", fmt.Sprintf("[%s] INIT-REBOOT 请求 %s", vc.ID, ip.String()))
+	err := c.sendPacket(dst, pkt, "REQUEST", fmt.Sprintf("[%s] INIT-REBOOT 请求 %s", vc.ID, ip.String()))
 	c.emitSnapshot()
 	return err
 }
@@ -460,18 +502,20 @@ func (c *Client) Release(id string) error {
 	pkt := &Packet{Op: OpBootRequest, XID: xid, CIAddr: net.ParseIP(ip).To4()}
 	pkt.SetMAC(vc.hw)
 	pkt.AddOption(OptMsgType, []byte{MsgRelease})
+	var srvIP net.IP
 	if srv := net.ParseIP(vc.ServerID).To4(); srv != nil {
 		pkt.AddIP(OptServerID, srv)
+		srvIP = srv
 	}
 	vc.State = "RELEASED"
 	vc.AssignedIP = ""
 	vc.RemainingSec = 0
 	vc.expiresAt = time.Time{}
 	vc.UpdatedAt = time.Now().Format("15:04:05")
-	remote := c.remote
+	dst := clientDestAddr(MsgRelease, "RELEASED", srvIP, c.cfg.Host, c.cfg.Port)
 	c.mu.Unlock()
 	c.logSys("RELEASE", fmt.Sprintf("[%s] 已释放租约 %s", vc.ID, ip), false)
-	err := c.sendPacket(remote, pkt, "RELEASE", fmt.Sprintf("[%s] RELEASE %s", vc.ID, ip))
+	err := c.sendPacket(dst, pkt, "RELEASE", fmt.Sprintf("[%s] RELEASE %s", vc.ID, ip))
 	c.emitSnapshot()
 	return err
 }
@@ -524,9 +568,9 @@ func (c *Client) Decline(id, reason string) error {
 	vc.RemainingSec = 0
 	vc.LastError = reason
 	vc.UpdatedAt = time.Now().Format("15:04:05")
-	remote := c.remote
+	dst := clientDestAddr(MsgDecline, "DECLINED", nil, c.cfg.Host, c.cfg.Port)
 	c.mu.Unlock()
-	err := c.sendPacket(remote, pkt, "DECLINE", fmt.Sprintf("[%s] DECLINE %s (%s)", vc.ID, ip, reason))
+	err := c.sendPacket(dst, pkt, "DECLINE", fmt.Sprintf("[%s] DECLINE %s (%s)", vc.ID, ip, reason))
 	c.emitSnapshot()
 	return err
 }
@@ -540,7 +584,11 @@ func (c *Client) Inform(id string) error {
 	}
 	ci := net.ParseIP(vc.AssignedIP).To4()
 	if ci == nil {
-		ci = net.IPv4(192, 168, 100, 250)
+		ci = net.ParseIP(strings.TrimSpace(vc.RequestedIP)).To4()
+	}
+	if ci == nil || isZeroIP(ci) {
+		c.mu.Unlock()
+		return errors.New("RFC 2131 §4.4.3 要求 DHCPINFORM 携带非零 ciaddr：请先获取 IP 或在 RequestedIP 中填写本地 IP")
 	}
 	xid := c.assignXIDLocked(vc)
 	pkt := &Packet{Op: OpBootRequest, XID: xid, CIAddr: ci}
@@ -548,9 +596,9 @@ func (c *Client) Inform(id string) error {
 	pkt.AddOption(OptMsgType, []byte{MsgInform})
 	c.attachCommonOpts(pkt, vc)
 	vc.UpdatedAt = time.Now().Format("15:04:05")
-	remote := c.remote
+	dst := clientDestAddr(MsgInform, vc.State, nil, c.cfg.Host, c.cfg.Port)
 	c.mu.Unlock()
-	return c.sendPacket(remote, pkt, "INFORM", fmt.Sprintf("[%s] INFORM ciaddr=%s", vc.ID, ci.String()))
+	return c.sendPacket(dst, pkt, "INFORM", fmt.Sprintf("[%s] INFORM ciaddr=%s", vc.ID, ci.String()))
 }
 
 func (c *Client) SendRawHex(hexStr string) error {
@@ -561,14 +609,21 @@ func (c *Client) SendRawHex(hexStr string) error {
 		return fmt.Errorf("十六进制解析失败: %w", err)
 	}
 	c.mu.RLock()
+	hook := c.sendHook
 	conn := c.conn
 	remote := c.remote
 	c.mu.RUnlock()
-	if conn == nil || remote == nil {
+	if (conn == nil && hook == nil) || remote == nil {
 		return errors.New("DHCP 客户端引擎未启动")
 	}
-	if _, err := conn.WriteToUDP(raw, remote); err != nil {
-		return err
+	if hook != nil {
+		if err := hook(remote, raw); err != nil {
+			return err
+		}
+	} else {
+		if _, err := conn.WriteToUDP(raw, remote); err != nil {
+			return err
+		}
 	}
 	c.totalTx.Add(1)
 	c.logFrame(core.DirTX, remote.String(), "RAW", fmt.Sprintf("自定义 DHCP 帧 (%d B)", len(raw)), raw, false)
@@ -594,7 +649,10 @@ func (c *Client) readLoop(conn *net.UDPConn, stopCh <-chan struct{}) {
 }
 
 func (c *Client) handleReply(raw []byte, raddr *net.UDPAddr) {
-	peer := raddr.String()
+	peer := ""
+	if raddr != nil {
+		peer = raddr.String()
+	}
 	pkt, err := Decode(raw)
 	if err != nil {
 		c.totalErr.Add(1)
@@ -617,9 +675,9 @@ func (c *Client) handleReply(raw []byte, raddr *net.UDPAddr) {
 		return
 	}
 	var nextReq *Packet
+	var nextDst *net.UDPAddr
 	var logEvFC, logEvMsg string
 	var logEvErr bool
-	remote := c.remote
 
 	switch mt {
 	case MsgOffer:
@@ -628,7 +686,7 @@ func (c *Client) handleReply(raw []byte, raddr *net.UDPAddr) {
 			vc.ServerID = ipStrSafe(srvID)
 			vc.State = "REQUESTING"
 			vc.UpdatedAt = time.Now().Format("15:04:05")
-			// Build RFC 2131 SELECTING DHCPREQUEST
+			// Build RFC 2131 SELECTING DHCPREQUEST (MUST broadcast so unchosen servers withdraw offers).
 			flags := uint16(0)
 			if vc.Broadcast || c.cfg.BroadcastFlag {
 				flags = FlagBroadcast
@@ -641,6 +699,7 @@ func (c *Client) handleReply(raw []byte, raddr *net.UDPAddr) {
 				nextReq.AddIP(OptServerID, srvID)
 			}
 			c.attachCommonOpts(nextReq, vc)
+			nextDst = clientDestAddr(MsgRequest, "SELECTING", srvID, c.cfg.Host, c.cfg.Port)
 		}
 
 	case MsgAck:
@@ -707,7 +766,7 @@ func (c *Client) handleReply(raw []byte, raddr *net.UDPAddr) {
 		c.logSys(logEvFC, logEvMsg, logEvErr)
 	}
 	if nextReq != nil {
-		_ = c.sendPacket(remote, nextReq, "REQUEST", fmt.Sprintf("[%s] REQUEST (SELECTING) %s", vc.ID, pkt.YIAddr.String()))
+		_ = c.sendPacket(nextDst, nextReq, "REQUEST", fmt.Sprintf("[%s] REQUEST (SELECTING) %s", vc.ID, pkt.YIAddr.String()))
 	}
 	c.emitSnapshot()
 }
@@ -748,15 +807,23 @@ func (c *Client) renewLoop(stopCh <-chan struct{}) {
 
 func (c *Client) sendPacket(dst *net.UDPAddr, pkt *Packet, fc, summary string) error {
 	c.mu.RLock()
+	hook := c.sendHook
 	conn := c.conn
 	c.mu.RUnlock()
-	if conn == nil || dst == nil {
+	if (conn == nil && hook == nil) || dst == nil {
 		return errors.New("DHCP 客户端引擎未启动")
 	}
 	raw := pkt.Encode()
-	if _, err := conn.WriteToUDP(raw, dst); err != nil {
-		c.totalErr.Add(1)
-		return err
+	if hook != nil {
+		if err := hook(dst, raw); err != nil {
+			c.totalErr.Add(1)
+			return err
+		}
+	} else {
+		if _, err := conn.WriteToUDP(raw, dst); err != nil {
+			c.totalErr.Add(1)
+			return err
+		}
 	}
 	c.totalTx.Add(1)
 	c.logFrame(core.DirTX, dst.String(), fc, summary, raw, false)

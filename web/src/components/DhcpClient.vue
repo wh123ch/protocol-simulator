@@ -7,7 +7,7 @@ import { invoke, onEvent, formatError } from '../api'
 const props = defineProps({ running: Boolean })
 
 const config = reactive({
-  host: '127.0.0.1',
+  host: '255.255.255.255',
   port: 67,
   transport: 'udp',
   clientPort: 68,
@@ -35,7 +35,8 @@ const batchForm = reactive({
 const rawHex = ref('')
 
 function buildConfigPayload() {
-  return { ...config, transport: 'udp', port: Number(config.port) || 67, clientPort: Number(config.clientPort) || 0 }
+  const cp = config.clientPort === 0 ? 0 : (Number(config.clientPort) || 68)
+  return { ...config, transport: 'udp', port: Number(config.port) || 67, clientPort: cp }
 }
 defineExpose({ buildConfigPayload })
 
@@ -76,20 +77,25 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         <span class="muted mono" style="font-size: 12px">TX={{ status.totalTx }} RX={{ status.totalRx }} ERR={{ status.totalErr }}</span>
         <span v-if="status.lastError" style="color: var(--el-color-danger); font-size: 12px">{{ status.lastError }}</span>
       </div>
-      <el-form inline label-width="78px" style="margin-top: 8px">
-        <el-form-item label="服务器地址"><el-input v-model="config.host" :disabled="running" class="mono" style="width: 125px" /></el-form-item>
+      <el-form inline label-width="92px" style="margin-top: 8px">
+        <el-form-item label="广播/兜底地址">
+          <el-input v-model="config.host" :disabled="running" class="mono" style="width: 138px" title="仅用于缺失 Server ID 的兜底单播及原始帧发送；标准发现/选择/重绑/冲突/INFORM 固定广播 255.255.255.255" />
+        </el-form-item>
         <el-form-item label="目标端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 96px" /></el-form-item>
         <el-form-item label="传输层">
           <el-select v-model="config.transport" :disabled="running" style="width: 78px"><el-option value="udp" label="UDP" /></el-select>
         </el-form-item>
         <el-form-item label="本地端口">
           <el-input-number v-model="config.clientPort" :min="0" :max="65535" :disabled="running" style="width: 96px" />
-          <span class="muted" style="margin-left: 4px; font-size: 11px">68/同机填0</span>
+          <span class="muted" style="margin-left: 4px; font-size: 11px">68 标准端口</span>
         </el-form-item>
         <el-form-item label="自动续租"><el-switch v-model="config.autoRenew" /></el-form-item>
-        <el-form-item label="广播标志B"><el-checkbox v-model="config.broadcastFlag" /></el-form-item>
+        <el-form-item label="广播应答 B"><el-checkbox v-model="config.broadcastFlag" title="设置 flags 最高位 0x8000，通知服务端广播回复 OFFER/ACK（不影响 DISCOVER 广播发送）" /></el-form-item>
         <el-form-item label="并发间隔ms"><el-input-number v-model="config.staggerMs" :min="0" :max="5000" style="width: 90px" /></el-form-item>
       </el-form>
+      <div class="muted" style="font-size: 11px; margin-top: 2px">
+        严格遵循 RFC 2131 §4.1 / 表 4：<code>DISCOVER</code>、<code>SELECTING</code>、<code>INIT-REBOOT</code>、<code>REBINDING</code>、<code>DECLINE</code>、<code>INFORM</code> 固定广播至 <code>255.255.255.255:{{ config.port }}</code>；<code>RENEWING</code> 与 <code>RELEASE</code> 单播至 <code>Option 54 Server ID:{{ config.port }}</code>（已开启 <code>SO_BROADCAST</code>）。
+      </div>
     </div>
 
     <div class="stat-grid" style="margin-bottom: 0">

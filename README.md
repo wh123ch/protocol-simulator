@@ -25,7 +25,7 @@
 | 12 | `enip` | ENIP | TCP/UDP `44818`、UDP `2222` | EtherNet/IP 与 CIP、UDP `44818` 发现（`ListIdentity`/`Services`/`Interfaces`）、UDP `2222` Class 1 隐式 I/O、Tag 读写/分片、`Forward Open`、`Multiple Service Packet` |
 | 13 | `coap` | CoAP | UDP/TCP `5683` | RFC 7252/6690/7641/7959/8132/8323、重传去重、Separate Response、`ETag`/Observe/Block、`FETCH`/`PATCH`/`iPATCH`、CoAP over TCP |
 | 14 | `dds` | DDS | UDP `7400` / 组播 `239.255.0.1` | OMG DDSI-RTPS v2.5（§9.6.2 端口公式、SPDP/SEDP 自动发现、QoS RxO 兼容校验、`DATA`/`HEARTBEAT`/`ACKNACK`/`GAP`/`INFO_TS`/`INFO_DST`、`TRANSIENT_LOCAL` 重放与 `PID_STATUS_INFO` 注销、3 类通用服务端治理页） |
-| 15 | `dhcp` | DHCP | UDP `67` / `68` | RFC 2131 / 2132（DORA、续租/重绑/INIT-REBOOT、释放/冲突/INFORM、地址池与静态保留、Option 52 Overload、支持批量多 DHCP-Client 并发获取地址、3 类通用服务端治理页） |
+| 15 | `dhcp` | DHCP | UDP `67` / `68` | RFC 2131 / 2132（严格广播/单播收发路由与 `SO_BROADCAST`、DORA、续租/重绑/INIT-REBOOT、释放/冲突/INFORM、Option 51 租期协商、地址池与静态保留、Option 52 Overload、支持批量多 DHCP-Client 并发获取地址、3 类通用服务端治理页） |
 | 16 | `profinet-io` | PROFINET-IO | UDP `34964` / RT 模拟 `34965` | DCE/RPC、多块 `AR`/`IOCR`/`AlarmCR`/`ExpectedSubmodule`/`ModuleDiffBlock`、I&M0–I&M4 及诊断记录、告警、GSDML XML 解析、UDP RT 循环 I/O 仿真 |
 | 17 | `snmp` | SNMP | UDP `161` / Trap `162` | v1/v2c/v3（RFC 1157/3414/3415/3416/3430/7860）、TrapV1、HMAC-MD5/SHA1/SHA224/SHA256/SHA384/SHA512、CBC-DES/AES128/192/256、VACM、原子 SET 回滚、SNMP over TCP、SMI `.mib` 解析 |
 | 18 | `sip` | SIP | UDP/TCP `5060` / TLS `5061` | RFC 3261/3262/3311/3515/6665/2976/3550/8866、Digest `401`/`407`、`PRACK`、re-INVITE Hold/Resume、`REFER`/`INFO`/`UPDATE`/`SUBSCRIBE`/`NOTIFY`、SIPS/TLS、PCMU RTP UDP 回显 |
@@ -61,6 +61,7 @@
 - **CoAP DTLS（`coaps://` `5684`）与 HART-IP UDP DTLS**：Go 标准库不包含 DTLS，当前未引入第三方 DTLS 依赖（如 `pion/dtls`）；HART-IP 已支持基于 Go 标准库的 TCP/TLS v2。
 - **HJ 212 国密非对称签名**：已实现纯 Go GB/T 32907-2016 SM4-CBC 对称加解密并通过官方向量校验；暂不包含 SM2 非对称签名。
 - **Oracle TNS/TTC**：二进制 TTC 交互已在内置服务端与客户端之间完成验证，但不等同于官方 `sqlplus` / JDBC Thin 的完整私有协议与全功能 RDBMS。
+- **DHCPv4 用户态 UDP 边界**：服务端与客户端严格按 RFC 2131 执行 `255.255.255.255:67` / `ServerID:67` / `giaddr:67` / `ciaddr:68` / `255.255.255.255:68` 路由并启用 `SO_BROADCAST`（不含回环测试捷径）；因标准用户态 UDP 套接字不支持源 IP `0.0.0.0` 或自定义 L2 目标 MAC 单播，未分配 IP 且 `B=0` 时按 RFC 2131 §4.1（p.25）允许的广播回退至 `255.255.255.255:68`。
 - **纯串口协议无 TCP 透传**：`modbus-rtu`、`dlt645`、`cjt188` 按规范仅支持真实/虚拟串口通信（`go.bug.st/serial`），界面不提供传输层协议下拉或 TCP 透传替代。
 - **部分国内协议的可选加密扩展**：`JT/T 808` RSA、`GB/T 32960` AES128/RSA、`DL/T 698.45` SM1/SM4 与 `YKC` 3DES 当前未实现，按标准明文帧与校验逻辑运行。
 - **扩展能力说明**：上述国际/国内新增协议的进阶扩展均已在 Go 协议引擎与单元/E2E 测试中落地；部分高级帧与 TLS/安全选项尚未单独暴露为桌面 UI 表单控件，核心交互面板已全部可用。

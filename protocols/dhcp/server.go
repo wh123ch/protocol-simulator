@@ -39,7 +39,6 @@ type ServerConfig struct {
 	NextServer    string                `json:"nextServer"`
 	BootFile      string                `json:"bootFile"`
 	Authoritative bool                  `json:"authoritative"`
-	ReplyMode     string                `json:"replyMode"` // auto | unicast_source | broadcast
 	ExcludedIPs   []string              `json:"excludedIps"`
 	Reservations  []Reservation         `json:"reservations"`
 	Governance    core.GovernanceConfig `json:"governance"`
@@ -64,7 +63,6 @@ func DefaultServerConfig() ServerConfig {
 		NextServer:    "0.0.0.0",
 		BootFile:      "",
 		Authoritative: true,
-		ReplyMode:     "auto",
 		ExcludedIPs:   []string{},
 		Reservations:  []Reservation{},
 		Governance:    core.DefaultGovernanceConfig(),
@@ -99,11 +97,6 @@ func (c *ServerConfig) normalize() {
 	}
 	if c.T2Sec <= c.T1Sec || c.T2Sec >= c.LeaseSec {
 		c.T2Sec = (c.LeaseSec * 7) / 8
-	}
-	switch c.ReplyMode {
-	case "auto", "unicast_source", "broadcast":
-	default:
-		c.ReplyMode = "auto"
 	}
 	if c.ExcludedIPs == nil {
 		c.ExcludedIPs = []string{}
@@ -145,6 +138,7 @@ type Server struct {
 	nakCount  atomic.Uint64
 	declines  atomic.Uint64
 	exhausted atomic.Uint64
+	sendHook  func(dst *net.UDPAddr, raw []byte) error
 }
 
 func NewServer(host core.Host) *Server {
@@ -214,6 +208,12 @@ func (s *Server) Start(cfg ServerConfig) error {
 		s.mu.Unlock()
 		s.logSys("ERROR", fmt.Sprintf("UDP 监听 %s 失败: %v", addrStr, err), true)
 		return err
+	}
+	if berr := enableBroadcast(conn); berr != nil {
+		_ = conn.Close()
+		s.mu.Unlock()
+		s.logSys("ERROR", fmt.Sprintf("启用 UDP SO_BROADCAST 失败: %v", berr), true)
+		return berr
 	}
 	s.conn = conn
 	s.running = true
@@ -513,7 +513,7 @@ func (s *Server) handleDiscover(pkt *Packet, raddr *net.UDPAddr, fo core.FaultOu
 		return
 	}
 	now := time.Now()
-	leaseSec := s.cfg.LeaseSec
+	leaseSec := s.effectiveLeaseLocked(pkt)
 	exp := now.Add(time.Duration(leaseSec) * time.Second)
 	if prev, ok := s.leases[ipStr]; !ok || prev.State != "BOUND" {
 		exp = now.Add(60 * time.Second) // temporary offer hold
@@ -532,7 +532,7 @@ func (s *Server) handleDiscover(pkt *Packet, raddr *net.UDPAddr, fo core.FaultOu
 		exp:         exp,
 	}
 	s.clientIP[pkt.ClientKey()] = ipStr
-	offer := s.buildOfferOrAckLocked(pkt, MsgOffer, net.ParseIP(ipStr).To4(), true)
+	offer := s.buildOfferOrAckLocked(pkt, MsgOffer, net.ParseIP(ipStr).To4(), true, uint32(leaseSec))
 	s.mu.Unlock()
 
 	s.logSys("OFFER", fmt.Sprintf("向 %s 提供候选地址 %s (XID=0x%08X)", strings.ToUpper(pkt.MAC().String()), ipStr, pkt.XID), false)
@@ -614,7 +614,7 @@ func (s *Server) handleRequest(pkt *Packet, raddr *net.UDPAddr, fo core.FaultOut
 	}
 
 	now := time.Now()
-	leaseSec := s.cfg.LeaseSec
+	leaseSec := s.effectiveLeaseLocked(pkt)
 	exp := now.Add(time.Duration(leaseSec) * time.Second)
 	s.leases[ipStr] = &LeaseEntry{
 		IP:           ipStr,
@@ -631,7 +631,7 @@ func (s *Server) handleRequest(pkt *Packet, raddr *net.UDPAddr, fo core.FaultOut
 		exp:          exp,
 	}
 	s.clientIP[ck] = ipStr
-	ack := s.buildOfferOrAckLocked(pkt, MsgAck, targetIP, true)
+	ack := s.buildOfferOrAckLocked(pkt, MsgAck, targetIP, true, uint32(leaseSec))
 	s.mu.Unlock()
 
 	s.logSys("LEASE", fmt.Sprintf("已分配/续租 %s → %s (%s, 租期 %ds)", ipStr, mac, mode, leaseSec), false)
@@ -686,15 +686,23 @@ func (s *Server) handleRelease(pkt *Packet) {
 	s.emitSnapshot()
 }
 
+func (s *Server) effectiveLeaseLocked(req *Packet) int {
+	// Per RFC 2131 §4.3.1: honor client-requested Option 51 if acceptable (10s .. configured max).
+	if reqLease, ok := req.GetU32(OptLeaseTime); ok && reqLease >= 10 && int(reqLease) <= s.cfg.LeaseSec {
+		return int(reqLease)
+	}
+	return s.cfg.LeaseSec
+}
+
 func (s *Server) handleInform(pkt *Packet, raddr *net.UDPAddr, fo core.FaultOutcome) {
 	s.mu.RLock()
 	// Per RFC 2131 §4.3.5: ACK to DHCPINFORM MUST NOT include lease time and yiaddr MUST be 0.0.0.0!
-	ack := s.buildOfferOrAckLocked(pkt, MsgAck, net.IPv4zero, false)
+	ack := s.buildOfferOrAckLocked(pkt, MsgAck, net.IPv4zero, false, 0)
 	s.mu.RUnlock()
 	s.sendReply(pkt, raddr, ack, "ACK", fmt.Sprintf("ACK (INFORM 响应，无租期) → %s", pkt.CIAddr.String()), false, fo)
 }
 
-func (s *Server) buildOfferOrAckLocked(req *Packet, msgType byte, yiaddr net.IP, includeLease bool) *Packet {
+func (s *Server) buildOfferOrAckLocked(req *Packet, msgType byte, yiaddr net.IP, includeLease bool, leaseSec uint32) *Packet {
 	resp := &Packet{
 		Op:     OpBootReply,
 		HType:  req.HType,
@@ -716,9 +724,20 @@ func (s *Server) buildOfferOrAckLocked(req *Packet, msgType byte, yiaddr net.IP,
 	resp.AddOption(OptMsgType, []byte{msgType})
 	resp.AddIP(OptServerID, net.ParseIP(s.cfg.ServerID))
 	if includeLease {
-		resp.AddU32(OptLeaseTime, uint32(s.cfg.LeaseSec))
-		resp.AddU32(OptRenewalTimeT1, uint32(s.cfg.T1Sec))
-		resp.AddU32(OptRebindingTimeT2, uint32(s.cfg.T2Sec))
+		if leaseSec == 0 {
+			leaseSec = uint32(s.cfg.LeaseSec)
+		}
+		t1 := uint32(s.cfg.T1Sec)
+		t2 := uint32(s.cfg.T2Sec)
+		if t1 == 0 || t1 >= leaseSec {
+			t1 = leaseSec / 2
+		}
+		if t2 <= t1 || t2 >= leaseSec {
+			t2 = (leaseSec * 7) / 8
+		}
+		resp.AddU32(OptLeaseTime, leaseSec)
+		resp.AddU32(OptRenewalTimeT1, t1)
+		resp.AddU32(OptRebindingTimeT2, t2)
 	}
 	// Standard options honored per PRL (or common defaults if PRL absent)
 	prl := req.GetPRL()
@@ -770,12 +789,17 @@ func (s *Server) buildNAK(req *Packet, reason string) *Packet {
 func (s *Server) buildNAKLocked(req *Packet, reason string) *Packet {
 	s.nakCount.Add(1)
 	// Per RFC 2131 Table 3: NAK MUST set ciaddr/yiaddr/siaddr=0, MUST NOT carry 50/51/55/57.
+	flags := req.Flags
+	if !isZeroIP(req.GIAddr) {
+		// RFC 2131 §4.3.2: MUST set broadcast bit in DHCPNAK when relayed via giaddr.
+		flags |= FlagBroadcast
+	}
 	resp := &Packet{
 		Op:     OpBootReply,
 		HType:  req.HType,
 		HLen:   req.HLen,
 		XID:    req.XID,
-		Flags:  req.Flags,
+		Flags:  flags,
 		CIAddr: net.IPv4zero,
 		YIAddr: net.IPv4zero,
 		SIAddr: net.IPv4zero,
@@ -790,7 +814,24 @@ func (s *Server) buildNAKLocked(req *Packet, reason string) *Packet {
 	return resp
 }
 
-func (s *Server) sendReply(req *Packet, raddr *net.UDPAddr, resp *Packet, fc, summary string, isErr bool, fo core.FaultOutcome) {
+// serverReplyAddr computes the destination UDP address strictly per RFC 2131 §4.1.
+func serverReplyAddr(req, resp *Packet) *net.UDPAddr {
+	if !isZeroIP(req.GIAddr) {
+		return &net.UDPAddr{IP: req.GIAddr.To4(), Port: DefaultPort}
+	}
+	if resp.GetMsgType() == MsgNak {
+		return &net.UDPAddr{IP: net.IPv4bcast, Port: DefaultClientPort}
+	}
+	if !isZeroIP(req.CIAddr) {
+		return &net.UDPAddr{IP: req.CIAddr.To4(), Port: DefaultClientPort}
+	}
+	// When B=1 (broadcast flag set), MUST broadcast to 255.255.255.255:68.
+	// When B=0 and raw L2 unicast to unassigned yiaddr/chaddr is unavailable on
+	// user-space UDP sockets, RFC 2131 §4.1 (p.25) explicitly permits broadcasting.
+	return &net.UDPAddr{IP: net.IPv4bcast, Port: DefaultClientPort}
+}
+
+func (s *Server) sendReply(req *Packet, _ *net.UDPAddr, resp *Packet, fc, summary string, isErr bool, fo core.FaultOutcome) {
 	raw := resp.Encode()
 	if fo.Action == core.FaultCorruptChecksum || fo.Action == core.FaultTruncate {
 		raw = core.ApplyFrameFault(fo.Action, raw, 236) // corrupt magic cookie byte 0
@@ -798,34 +839,26 @@ func (s *Server) sendReply(req *Packet, raddr *net.UDPAddr, resp *Packet, fc, su
 		summary = fmt.Sprintf("异常注入(%s): %s", fo.Action, summary)
 		isErr = true
 	}
+	dst := serverReplyAddr(req, resp)
 	s.mu.RLock()
+	hook := s.sendHook
 	conn := s.conn
-	replyMode := s.cfg.ReplyMode
 	s.mu.RUnlock()
-	if conn == nil {
-		return
-	}
-	dst := raddr
-	if replyMode == "broadcast" && isZeroIP(req.GIAddr) {
-		dst = &net.UDPAddr{IP: net.IPv4bcast, Port: DefaultClientPort}
-	} else if replyMode == "auto" {
-		if !isZeroIP(req.GIAddr) {
-			dst = &net.UDPAddr{IP: req.GIAddr, Port: raddr.Port}
-		} else if !raddr.IP.IsLoopback() && raddr.Port == DefaultClientPort {
-			// RFC 2131 §4.1: unicast to ciaddr when set; broadcast fallback when B=1 or raw L2 unavailable.
-			if !isZeroIP(req.CIAddr) && resp.GetMsgType() != MsgNak {
-				dst = &net.UDPAddr{IP: req.CIAddr, Port: DefaultClientPort}
-			} else {
-				dst = &net.UDPAddr{IP: net.IPv4bcast, Port: DefaultClientPort}
-			}
-		}
-	}
-	if _, err := conn.WriteToUDP(raw, dst); err != nil {
-		// Fall back to source raddr on restricted networks where broadcast fails.
-		if _, err2 := conn.WriteToUDP(raw, raddr); err2 != nil {
+	if hook != nil {
+		if err := hook(dst, raw); err != nil {
+			s.gov.IncError()
+			s.logSys("ERROR", fmt.Sprintf("发送应答到 %s 失败: %v", dst.String(), err), true)
 			return
 		}
-		dst = raddr
+	} else {
+		if conn == nil {
+			return
+		}
+		if _, err := conn.WriteToUDP(raw, dst); err != nil {
+			s.gov.IncError()
+			s.logSys("ERROR", fmt.Sprintf("发送应答到 %s 失败: %v", dst.String(), err), true)
+			return
+		}
 	}
 	s.gov.IncTx(len(raw))
 	s.gov.TouchPeer(dst.String(), 0, len(raw), isErr)

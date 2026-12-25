@@ -66,7 +66,6 @@ const config = reactive({
   nextServer: '0.0.0.0',
   bootFile: '',
   authoritative: true,
-  replyMode: 'auto',
   excludedIps: [],
   reservations: [],
   governance: defaultGovernance(),
@@ -321,14 +320,10 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
             <el-input-number v-model="config.t2Sec" :min="1" :controls="false" style="width: 64px" />
           </el-form-item>
           <el-form-item label="权威模式"><el-switch v-model="config.authoritative" active-text="发 NAK" inactive-text="静默" /></el-form-item>
-          <el-form-item label="应答路由">
-            <el-select v-model="config.replyMode" style="width: 150px">
-              <el-option value="auto" label="自动 (RFC+回环)" />
-              <el-option value="unicast_source" label="单播回源地址" />
-              <el-option value="broadcast" label="强制广播" />
-            </el-select>
-          </el-form-item>
         </el-form>
+        <div class="muted" style="font-size: 12px; margin-bottom: 8px">
+          应答路由严格遵循 RFC 2131 §4.1：中继 <code>giaddr:67</code> → <code>DHCPNAK</code> 广播 <code>255.255.255.255:68</code>（经中继时置 <code>B=1</code>） → <code>ciaddr:68</code> 单播 → 无 L2 原始套接字时广播 <code>255.255.255.255:68</code> 回退（已开启 <code>SO_BROADCAST</code>）。
+        </div>
         <el-button type="primary" @click="saveCfg">保存并应用</el-button>
       </div>
     </el-tab-pane>
