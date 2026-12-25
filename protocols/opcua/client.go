@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -189,7 +190,24 @@ func NewClient(host core.Host) *Client {
 		handleToNode: make(map[uint32]string),
 		lastAck:      make(map[uint32]uint32),
 	}
-	c.cert, _ = GenerateSelfSignedCert("ProtoSim OPC UA Client", "urn:protosim:opcua:client")
+	if host != nil && host.ConfigDir() != "" {
+		certPath := filepath.Join(host.ConfigDir(), "opcua-certs", "client-cert.pem")
+		keyPath := filepath.Join(host.ConfigDir(), "opcua-certs", "client-key.pem")
+		cert, created, err := LoadOrCreateCert(certPath, keyPath, "ProtoSim OPC UA Client", "urn:protosim:opcua:client")
+		if err != nil {
+			c.cert, _ = GenerateSelfSignedCert("ProtoSim OPC UA Client", "urn:protosim:opcua:client")
+			host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf("持久化默认客户端证书失败，已回退内存证书: %v", err), IsError: true})
+		} else {
+			c.cert = cert
+			if created {
+				host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf("已生成默认 OPC UA 客户端证书: %s", certPath)})
+			} else {
+				host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf("已加载默认 OPC UA 客户端证书: %s", certPath)})
+			}
+		}
+	} else {
+		c.cert, _ = GenerateSelfSignedCert("ProtoSim OPC UA Client", "urn:protosim:opcua:client")
+	}
 	return c
 }
 
@@ -397,6 +415,16 @@ func (c *Client) failPending() {
 	}
 }
 
+func formatUACPError(stage string, f UACPFrame) error {
+	if f.MsgType == "ERR" {
+		code, reason, perr := ParseERR(f.Body)
+		if perr == nil {
+			return fmt.Errorf("%s 失败: UACP ERR %s (%s)", stage, StatusCodeName(code), reason)
+		}
+	}
+	return fmt.Errorf("%s 失败: 收到非预期帧 %s (chunk=%c, %d B)", stage, f.MsgType, f.ChunkType, len(f.Raw))
+}
+
 // discoverServerCert fetches the server certificate via a temporary None GetEndpoints channel when Basic256Sha256 is requested.
 func (c *Client) discoverServerCert(cfg ClientConfig) ([]byte, *rsa.PublicKey, error) {
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
@@ -409,8 +437,11 @@ func (c *Client) discoverServerCert(cfg ClientConfig) ([]byte, *rsa.PublicKey, e
 
 	_, _ = conn.Write(BuildHEL(HelloMessage{ProtocolVersion: 0, ReceiveBufferSize: 65536, SendBufferSize: 65536, MaxMessageSize: 16 * 1024 * 1024, EndpointURL: cfg.endpointURL()}))
 	f, err := ReadUACPFrame(conn, 16*1024*1024)
-	if err != nil || f.MsgType != "ACK" {
-		return nil, nil, fmt.Errorf("发现证书时 ACK 失败: %v", err)
+	if err != nil {
+		return nil, nil, fmt.Errorf("发现证书时 ACK 失败: %w", err)
+	}
+	if f.MsgType != "ACK" {
+		return nil, nil, formatUACPError("发现证书时等待 ACK", f)
 	}
 	opn := NewEncoder()
 	opn.NodeID(NumericNodeID(0, IDOpenSecureChannelReq))
@@ -423,8 +454,11 @@ func (c *Client) discoverServerCert(cfg ClientConfig) ([]byte, *rsa.PublicKey, e
 	chunk, _ := BuildOPNChunk(0, 1, 1, SecurityPolicyNone, nil, nil, nil, opn.Bytes())
 	_, _ = conn.Write(chunk)
 	rf, err := ReadUACPFrame(conn, 16*1024*1024)
-	if err != nil || rf.MsgType != "OPN" {
-		return nil, nil, fmt.Errorf("发现证书时 OPN 失败: %v", err)
+	if err != nil {
+		return nil, nil, fmt.Errorf("发现证书时 OPN 失败: %w", err)
+	}
+	if rf.MsgType != "OPN" {
+		return nil, nil, formatUACPError("发现证书时 OPN", rf)
 	}
 	po, err := ParseOPNChunk(rf.Raw, nil)
 	if err != nil {
@@ -446,8 +480,11 @@ func (c *Client) discoverServerCert(cfg ClientConfig) ([]byte, *rsa.PublicKey, e
 	sym, _ := BuildSymChunk("MSG", 'F', chID, tokID, 2, 2, SecurityModeNone, nil, ge.Bytes())
 	_, _ = conn.Write(sym)
 	mf, err := ReadUACPFrame(conn, 16*1024*1024)
-	if err != nil || mf.MsgType != "MSG" {
-		return nil, nil, fmt.Errorf("GetEndpoints 失败: %v", err)
+	if err != nil {
+		return nil, nil, fmt.Errorf("GetEndpoints 失败: %w", err)
+	}
+	if mf.MsgType != "MSG" {
+		return nil, nil, formatUACPError("GetEndpoints", mf)
 	}
 	ps, err := ParseSymChunk(mf.Raw, SecurityModeNone, nil)
 	if err != nil {
@@ -481,6 +518,13 @@ func (c *Client) connectAll() error {
 	if policyURI == SecurityPolicyBasic256Sha256 {
 		var derr error
 		srvCert, srvPub, derr = c.discoverServerCert(cfg)
+		if derr != nil && strings.Contains(derr.Error(), "BadSecurityPolicyRejected") && c.host != nil && c.host.ConfigDir() != "" {
+			defCertPath := filepath.Join(c.host.ConfigDir(), "opcua-certs", "server-cert.pem")
+			if der, pub, _, lerr := loadCertFile(defCertPath); lerr == nil {
+				srvCert, srvPub, derr = der, pub, nil
+				c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf("发现通道被策略拒绝，已回退使用默认服务端证书: %s", defCertPath)})
+			}
+		}
 		if derr != nil {
 			return fmt.Errorf("获取服务端安全证书失败: %w", derr)
 		}

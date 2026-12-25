@@ -36,6 +36,21 @@ func (s *Server) dispatchService(sc *secureChannel, reqID uint32, body []byte) {
 	case IDGetEndpointsReq:
 		s.svcGetEndpoints(sc, reqID, reqHandle)
 		return
+	case IDCancelReq:
+		e := NewEncoder()
+		e.NodeID(NumericNodeID(0, IDCancelRes))
+		e.ResponseHeader(reqHandle, StatusGood)
+		e.Uint32(0)
+		s.sendSym(sc, reqID, IDCancelRes, e.Bytes(), false)
+		return
+	}
+
+	if sc.discoveryOnly {
+		s.sendFault(sc, reqID, reqHandle, StatusBadSecurityPolicyRej)
+		return
+	}
+
+	switch typeID.Num {
 	case IDCreateSessionReq:
 		s.svcCreateSession(sc, reqID, reqHandle, d)
 		return
@@ -44,13 +59,6 @@ func (s *Server) dispatchService(sc *secureChannel, reqID uint32, body []byte) {
 		return
 	case IDCloseSessionReq:
 		s.svcCloseSession(sc, reqID, reqHandle, authToken)
-		return
-	case IDCancelReq:
-		e := NewEncoder()
-		e.NodeID(NumericNodeID(0, IDCancelRes))
-		e.ResponseHeader(reqHandle, StatusGood)
-		e.Uint32(0)
-		s.sendSym(sc, reqID, IDCancelRes, e.Bytes(), false)
 		return
 	}
 
@@ -240,6 +248,11 @@ func (s *Server) svcCreateSession(sc *secureChannel, reqID, reqHandle uint32, d 
 
 	s.mu.Lock()
 	cfg := s.cfg
+	if sc.policyURI == SecurityPolicyNone && !cfg.AllowNone {
+		s.mu.Unlock()
+		s.sendFault(sc, reqID, reqHandle, StatusBadSecurityPolicyRej)
+		return
+	}
 	if len(s.sessions) >= cfg.MaxSessions {
 		s.mu.Unlock()
 		s.sendFault(sc, reqID, reqHandle, StatusBadUnexpectedError)

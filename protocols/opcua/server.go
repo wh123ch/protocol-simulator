@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -114,10 +115,11 @@ type secureChannel struct {
 	recvBufSize  uint32
 	sendBufSize  uint32
 	maxMsgSize   uint32
-	maxChunks    uint32
-	reasmBuf     []byte
-	endpointURL  string
-	sessions     map[string]*uaSession
+	maxChunks     uint32
+	reasmBuf      []byte
+	endpointURL   string
+	discoveryOnly bool
+	sessions      map[string]*uaSession
 }
 
 func (sc *secureChannel) nextSeqNum() uint32 {
@@ -163,7 +165,24 @@ func NewServer(host core.Host) *Server {
 		conns:    make(map[net.Conn]*secureChannel),
 		sessions: make(map[string]*uaSession),
 	}
-	s.cert, _ = GenerateSelfSignedCert("ProtoSim OPC UA Server", cfg.ApplicationURI)
+	if host != nil && host.ConfigDir() != "" {
+		certPath := filepath.Join(host.ConfigDir(), "opcua-certs", "server-cert.pem")
+		keyPath := filepath.Join(host.ConfigDir(), "opcua-certs", "server-key.pem")
+		cert, created, err := LoadOrCreateCert(certPath, keyPath, "ProtoSim OPC UA Server", cfg.ApplicationURI)
+		if err != nil {
+			s.cert, _ = GenerateSelfSignedCert("ProtoSim OPC UA Server", cfg.ApplicationURI)
+			host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf("持久化默认服务端证书失败，已回退内存证书: %v", err), IsError: true})
+		} else {
+			s.cert = cert
+			if created {
+				host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf("已生成默认 OPC UA 服务端证书: %s", certPath)})
+			} else {
+				host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf("已加载默认 OPC UA 服务端证书: %s", certPath)})
+			}
+		}
+	} else {
+		s.cert, _ = GenerateSelfSignedCert("ProtoSim OPC UA Server", cfg.ApplicationURI)
+	}
 	s.as = NewAddressSpace(cfg, s.onNodeChanged)
 	return s
 }
@@ -467,7 +486,7 @@ func (s *Server) handleConn(sc *secureChannel) {
 		case "HEL":
 			hel, err := ParseHEL(frame.Body)
 			if err != nil {
-				_ = sc.writeRaw(BuildERR(StatusBadInvalidArgument, err.Error()), "ERR", err.Error(), true)
+				_ = s.writeRaw(sc, BuildERR(StatusBadInvalidArgument, err.Error()), "ERR", err.Error(), true)
 				return
 			}
 			sc.endpointURL = hel.EndpointURL
@@ -481,8 +500,7 @@ func (s *Server) handleConn(sc *secureChannel) {
 				MaxMessageSize:    16 * 1024 * 1024,
 				MaxChunkCount:     0,
 			})
-			_ = sc.writeRaw(ack, "ACK", fmt.Sprintf("UACP ACK recv=%d send=%d", sc.recvBufSize, sc.sendBufSize), false)
-			if err != nil {
+			if werr := s.writeRaw(sc, ack, "ACK", fmt.Sprintf("UACP ACK recv=%d send=%d", sc.recvBufSize, sc.sendBufSize), false); werr != nil {
 				return
 			}
 
@@ -504,11 +522,11 @@ func (s *Server) handleConn(sc *secureChannel) {
 			if err != nil {
 				s.faults.Add(1)
 				s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: sc.remoteAddr, FC: "MSG ERR", Summary: fmt.Sprintf("对称解密/验签失败: %v", err), RawHex: FormatHex(frame.Raw), Fields: DescribeUACPFields(frame.Raw, "MSG Decrypt Error"), IsError: true})
-				_ = sc.writeRaw(BuildERR(StatusBadSecurityChecksFailed, err.Error()), "ERR", err.Error(), true)
+				_ = s.writeRaw(sc, BuildERR(StatusBadSecurityChecksFailed, err.Error()), "ERR", err.Error(), true)
 				return
 			}
 			if sym.ChannelID != sc.channelID {
-				_ = sc.writeRaw(BuildERR(StatusBadSecureChannelInvalid, "channelId mismatch"), "ERR", "SecureChannelId 不匹配", true)
+				_ = s.writeRaw(sc, BuildERR(StatusBadSecureChannelInvalid, "channelId mismatch"), "ERR", "SecureChannelId 不匹配", true)
 				return
 			}
 			sc.reasmBuf = append(sc.reasmBuf, sym.Body...)
@@ -532,17 +550,28 @@ func (s *Server) handleConn(sc *secureChannel) {
 			s.dispatchService(sc, sym.ReqID, body)
 
 		default:
-			_ = sc.writeRaw(BuildERR(StatusBadUnexpectedError, "Unknown message type"), "ERR", "未知 UACP 类型 "+frame.MsgType, true)
+			_ = s.writeRaw(sc, BuildERR(StatusBadUnexpectedError, "Unknown message type"), "ERR", "未知 UACP 类型 "+frame.MsgType, true)
 			return
 		}
 	}
 }
 
-func (sc *secureChannel) writeRaw(raw []byte, fc, summary string, isErr bool) error {
+func (s *Server) writeRaw(sc *secureChannel, raw []byte, fc, summary string, isErr bool) error {
 	sc.writeMu.Lock()
 	_ = sc.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	_, err := sc.conn.Write(raw)
 	sc.writeMu.Unlock()
+	if summary != "" {
+		s.host.Log(core.FrameLog{
+			Direction: core.DirTX,
+			Peer:      sc.remoteAddr,
+			FC:        fc,
+			Summary:   summary,
+			RawHex:    FormatHex(raw),
+			Fields:    DescribeUACPFields(raw, fc),
+			IsError:   isErr,
+		})
+	}
 	return err
 }
 
@@ -551,7 +580,7 @@ func (s *Server) sendSym(sc *secureChannel, reqID uint32, serviceID uint32, body
 	if err != nil {
 		return
 	}
-	_ = sc.writeRaw(chunk, ServiceName(serviceID), "", isErr)
+	_ = s.writeRaw(sc, chunk, ServiceName(serviceID), "", isErr)
 	s.host.Log(core.FrameLog{
 		Direction: core.DirTX,
 		Peer:      sc.remoteAddr,
@@ -576,7 +605,7 @@ func (s *Server) handleOPN(sc *secureChannel, frame UACPFrame) bool {
 	if err != nil {
 		s.faults.Add(1)
 		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: sc.remoteAddr, FC: "OPN ERR", Summary: err.Error(), RawHex: FormatHex(frame.Raw), Fields: DescribeUACPFields(frame.Raw, "OPN Error"), IsError: true})
-		_ = sc.writeRaw(BuildERR(StatusBadSecurityChecksFailed, err.Error()), "ERR", err.Error(), true)
+		_ = s.writeRaw(sc, BuildERR(StatusBadSecurityChecksFailed, err.Error()), "ERR", err.Error(), true)
 		return false
 	}
 
@@ -585,18 +614,29 @@ func (s *Server) handleOPN(sc *secureChannel, frame UACPFrame) bool {
 	s.mu.RUnlock()
 
 	if opn.PolicyURI == SecurityPolicyNone && !cfg.AllowNone {
-		_ = sc.writeRaw(BuildERR(StatusBadSecurityPolicyRej, "SecurityPolicy#None disabled"), "ERR", "已禁用 None", true)
-		return false
+		// Per OPC 10000-4 discovery practice, allow SecurityPolicy#None strictly for
+		// GetEndpoints/FindServers when a secured policy is enabled; reject CreateSession
+		// and all non-discovery services with BadSecurityPolicyRejected.
+		if !cfg.AllowBasic256Sha256 {
+			s.faults.Add(1)
+			_ = s.writeRaw(sc, BuildERR(StatusBadSecurityPolicyRej, "SecurityPolicy#None disabled"), "ERR", "已禁用 SecurityPolicy#None", true)
+			return false
+		}
+		sc.discoveryOnly = true
+	} else {
+		sc.discoveryOnly = false
 	}
 	if opn.PolicyURI == SecurityPolicyBasic256Sha256 && !cfg.AllowBasic256Sha256 {
-		_ = sc.writeRaw(BuildERR(StatusBadSecurityPolicyRej, "Basic256Sha256 disabled"), "ERR", "已禁用 Basic256Sha256", true)
+		s.faults.Add(1)
+		_ = s.writeRaw(sc, BuildERR(StatusBadSecurityPolicyRej, "Basic256Sha256 disabled"), "ERR", "已禁用 Basic256Sha256", true)
 		return false
 	}
 
 	d := NewDecoder(opn.Body)
 	typeID := d.NodeID()
 	if typeID.Num != IDOpenSecureChannelReq {
-		_ = sc.writeRaw(BuildERR(StatusBadInvalidArgument, "Expected OpenSecureChannelRequest"), "ERR", "非 OPN 请求", true)
+		s.faults.Add(1)
+		_ = s.writeRaw(sc, BuildERR(StatusBadInvalidArgument, "Expected OpenSecureChannelRequest"), "ERR", "非 OPN 请求", true)
 		return false
 	}
 	_, reqHandle, _ := d.RequestHeader()
@@ -606,19 +646,23 @@ func (s *Server) handleOPN(sc *secureChannel, frame UACPFrame) bool {
 	clientNonce := d.ByteString()
 	lifetime := d.Uint32()
 	if d.Err() != nil {
-		_ = sc.writeRaw(BuildERR(StatusBadInvalidArgument, d.Err().Error()), "ERR", d.Err().Error(), true)
+		s.faults.Add(1)
+		_ = s.writeRaw(sc, BuildERR(StatusBadInvalidArgument, d.Err().Error()), "ERR", d.Err().Error(), true)
 		return false
 	}
 	if opn.PolicyURI == SecurityPolicyNone && secMode != SecurityModeNone {
-		_ = sc.writeRaw(BuildERR(StatusBadSecurityModeRejected, "None policy requires mode None"), "ERR", "安全模式不匹配", true)
+		s.faults.Add(1)
+		_ = s.writeRaw(sc, BuildERR(StatusBadSecurityModeRejected, "None policy requires mode None"), "ERR", "安全模式不匹配", true)
 		return false
 	}
 	if opn.PolicyURI == SecurityPolicyBasic256Sha256 && secMode != SecurityModeSign && secMode != SecurityModeSignAndEncrypt {
-		_ = sc.writeRaw(BuildERR(StatusBadSecurityModeRejected, "Basic256Sha256 requires Sign or SignAndEncrypt"), "ERR", "安全模式不匹配", true)
+		s.faults.Add(1)
+		_ = s.writeRaw(sc, BuildERR(StatusBadSecurityModeRejected, "Basic256Sha256 requires Sign or SignAndEncrypt"), "ERR", "安全模式不匹配", true)
 		return false
 	}
 	if opn.PolicyURI == SecurityPolicyBasic256Sha256 && len(clientNonce) < 32 {
-		_ = sc.writeRaw(BuildERR(StatusBadNonceInvalid, "ClientNonce must be >= 32 bytes"), "ERR", "Nonce 长度不足", true)
+		s.faults.Add(1)
+		_ = s.writeRaw(sc, BuildERR(StatusBadNonceInvalid, "ClientNonce must be >= 32 bytes"), "ERR", "Nonce 长度不足", true)
 		return false
 	}
 
@@ -647,11 +691,15 @@ func (s *Server) handleOPN(sc *secureChannel, frame UACPFrame) bool {
 		lifetime = 600000
 	}
 
+	modeTag := ""
+	if sc.discoveryOnly {
+		modeTag = " (仅发现)"
+	}
 	s.host.Log(core.FrameLog{
 		Direction: core.DirRX,
 		Peer:      sc.remoteAddr,
 		FC:        "OPN",
-		Summary:   fmt.Sprintf("OpenSecureChannel reqType=%d mode=%d policy=%s ch=%d tok=%d", reqType, secMode, shortPolicy(opn.PolicyURI), sc.channelID, sc.tokenID),
+		Summary:   fmt.Sprintf("OpenSecureChannel reqType=%d mode=%d policy=%s%s ch=%d tok=%d", reqType, secMode, shortPolicy(opn.PolicyURI), modeTag, sc.channelID, sc.tokenID),
 		RawHex:    FormatHex(frame.Raw),
 		Fields:    DescribeUACPFields(frame.Raw, "OpenSecureChannel"),
 	})
@@ -675,12 +723,12 @@ func (s *Server) handleOPN(sc *secureChannel, frame UACPFrame) bool {
 	if err != nil {
 		return false
 	}
-	_ = sc.writeRaw(respChunk, "OPN", "", false)
+	_ = s.writeRaw(sc, respChunk, "OPN", "", false)
 	s.host.Log(core.FrameLog{
 		Direction: core.DirTX,
 		Peer:      sc.remoteAddr,
 		FC:        "OPN",
-		Summary:   fmt.Sprintf("OpenSecureChannel 应答 ch=%d tok=%d lifetime=%dms", sc.channelID, sc.tokenID, lifetime),
+		Summary:   fmt.Sprintf("OpenSecureChannel 应答%s ch=%d tok=%d lifetime=%dms", modeTag, sc.channelID, sc.tokenID, lifetime),
 		RawHex:    FormatHex(respChunk),
 		Fields:    DescribeUACPFields(respChunk, "OpenSecureChannelResponse"),
 	})

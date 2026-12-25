@@ -12,12 +12,15 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/binary"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"net"
 	"net/url"
+	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -72,6 +75,93 @@ func GenerateSelfSignedCert(commonName, appURI string) (*AppCert, error) {
 func CertThumbprintSHA1(der []byte) []byte {
 	sum := sha1.Sum(der)
 	return sum[:]
+}
+
+// LoadOrCreateCert loads a persisted RSA certificate/key pair from PEM files,
+// or generates and saves a new self-signed default pair when missing/invalid/expired.
+func LoadOrCreateCert(certPath, keyPath, commonName, appURI string) (*AppCert, bool, error) {
+	if ac, err := loadCertPair(certPath, keyPath); err == nil {
+		return ac, false, nil
+	}
+	ac, err := GenerateSelfSignedCert(commonName, appURI)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(certPath), 0o755); err != nil {
+		return ac, true, err
+	}
+	if err := os.MkdirAll(filepath.Dir(keyPath), 0o755); err != nil {
+		return ac, true, err
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ac.CertDER})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(ac.PrivateKey)})
+	if err := os.WriteFile(certPath, certPEM, 0o644); err != nil {
+		return ac, true, err
+	}
+	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
+		return ac, true, err
+	}
+	return ac, true, nil
+}
+
+func loadCertPair(certPath, keyPath string) (*AppCert, error) {
+	certDER, pub, cert, err := loadCertFile(certPath)
+	if err != nil {
+		return nil, err
+	}
+	keyPEM, err := os.ReadFile(keyPath)
+	if err != nil {
+		return nil, err
+	}
+	kb, _ := pem.Decode(keyPEM)
+	if kb == nil {
+		return nil, errors.New("私钥 PEM 解码失败")
+	}
+	var priv *rsa.PrivateKey
+	if k, e := x509.ParsePKCS1PrivateKey(kb.Bytes); e == nil {
+		priv = k
+	} else if pk, e2 := x509.ParsePKCS8PrivateKey(kb.Bytes); e2 == nil {
+		rk, ok := pk.(*rsa.PrivateKey)
+		if !ok {
+			return nil, errors.New("私钥非 RSA 类型")
+		}
+		priv = rk
+	} else {
+		return nil, e
+	}
+	if priv.PublicKey.N.Cmp(pub.N) != 0 || priv.PublicKey.E != pub.E {
+		return nil, errors.New("证书与私钥不匹配")
+	}
+	if time.Now().After(cert.NotAfter) || time.Now().Before(cert.NotBefore) {
+		return nil, errors.New("证书已过期或尚未生效")
+	}
+	sum := sha1.Sum(certDER)
+	return &AppCert{
+		CertDER:    certDER,
+		Cert:       cert,
+		PrivateKey: priv,
+		Thumbprint: sum[:],
+	}, nil
+}
+
+func loadCertFile(certPath string) ([]byte, *rsa.PublicKey, *x509.Certificate, error) {
+	certPEM, err := os.ReadFile(certPath)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cb, _ := pem.Decode(certPEM)
+	if cb == nil || cb.Type != "CERTIFICATE" {
+		return nil, nil, nil, errors.New("证书 PEM 解码失败")
+	}
+	cert, err := x509.ParseCertificate(cb.Bytes)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	pub, ok := cert.PublicKey.(*rsa.PublicKey)
+	if !ok {
+		return nil, nil, nil, errors.New("证书公钥非 RSA 类型")
+	}
+	return cb.Bytes, pub, cert, nil
 }
 
 // ChannelKeys holds symmetric keys derived via P_SHA256 (OPC 10000-6 §6.7.6).

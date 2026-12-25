@@ -394,3 +394,113 @@ func TestOpcuaPollToggleAndDelete(t *testing.T) {
 		t.Fatalf("expected only p2 remaining, got %+v", got)
 	}
 }
+
+func TestOpcuaDefaultCertsAndDiscoveryOnlyWhenNoneDisabled(t *testing.T) {
+	dir := t.TempDir()
+	sh := &testHost{cfgDir: dir}
+	ch := &testHost{cfgDir: dir}
+
+	// 1. Default server/client certs are persisted and reused across restarts.
+	srv1 := NewServer(sh)
+	cli1 := NewClient(ch)
+	srv2 := NewServer(sh)
+	cli2 := NewClient(ch)
+	if string(srv1.cert.Thumbprint) != string(srv2.cert.Thumbprint) {
+		t.Fatal("expected persisted default server cert reused across restarts")
+	}
+	if string(cli1.cert.Thumbprint) != string(cli2.cert.Thumbprint) {
+		t.Fatal("expected persisted default client cert reused across restarts")
+	}
+	for _, rel := range []string{
+		filepath.Join("opcua-certs", "server-cert.pem"),
+		filepath.Join("opcua-certs", "server-key.pem"),
+		filepath.Join("opcua-certs", "client-cert.pem"),
+		filepath.Join("opcua-certs", "client-key.pem"),
+	} {
+		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
+			t.Fatalf("expected default cert file %s: %v", rel, err)
+		}
+	}
+
+	// 2. When AllowNone=false and AllowBasic256Sha256=true:
+	//    - Basic256Sha256 + Sign + username/password connects cleanly
+	//    - CreateSession over None is rejected with BadSecurityPolicyRejected
+	//    - Server logs ACK TX frames with non-empty Fields
+	scfg := DefaultServerConfig()
+	scfg.Host = "127.0.0.1"
+	scfg.Port = 0
+	scfg.AllowNone = false
+	scfg.AllowBasic256Sha256 = true
+	if err := srv1.Start(scfg); err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	defer func() { _ = srv1.Stop() }()
+	host, port := splitHostPort(t, srv1.ListenAddr())
+
+	ccfg := DefaultClientConfig()
+	ccfg.Host = host
+	ccfg.Port = port
+	ccfg.SecurityPolicy = "Basic256Sha256"
+	ccfg.SecurityMode = "Sign"
+	ccfg.AuthMode = "username"
+	ccfg.Username = "admin"
+	ccfg.Password = "admin123"
+	if err := cli1.Start(ccfg); err != nil {
+		t.Fatalf("Basic256Sha256 Sign connect failed with AllowNone=false: %v", err)
+	}
+	_ = cli1.Stop()
+
+	noneCli := NewClient(&testHost{})
+	nc := DefaultClientConfig()
+	nc.Host = host
+	nc.Port = port
+	nc.SecurityPolicy = "None"
+	nc.SecurityMode = "None"
+	if err := noneCli.Start(nc); err == nil || !strings.Contains(err.Error(), "BadSecurityPolicyRejected") {
+		_ = noneCli.Stop()
+		t.Fatalf("expected None CreateSession rejected with BadSecurityPolicyRejected, got %v", err)
+	}
+
+	// Verify server logged TX ACK with non-empty Fields.
+	sh.mu.Lock()
+	foundAck := false
+	for _, l := range sh.logs {
+		if l.Direction == core.DirTX && l.FC == "ACK" {
+			foundAck = true
+			if len(l.Fields) == 0 {
+				sh.mu.Unlock()
+				t.Fatal("server TX ACK had empty Fields")
+			}
+		}
+	}
+	sh.mu.Unlock()
+	if !foundAck {
+		t.Fatal("expected server TX ACK log")
+	}
+
+	// 3. discoverServerCert surfaces real UACP ERR code & reason (never "<nil>").
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		conn, aerr := ln.Accept()
+		if aerr != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = ReadUACPFrame(conn, 16*1024*1024) // HEL
+		_, _ = conn.Write(BuildACK(AckMessage{ReceiveBufferSize: 65536, SendBufferSize: 65536, MaxMessageSize: 16 * 1024 * 1024}))
+		_, _ = ReadUACPFrame(conn, 16*1024*1024) // OPN
+		_, _ = conn.Write(BuildERR(StatusBadSecurityPolicyRej, "SecurityPolicy#None disabled"))
+	}()
+	eh, ep := splitHostPort(t, ln.Addr().String())
+	ecfg := DefaultClientConfig()
+	ecfg.Host = eh
+	ecfg.Port = ep
+	_, _, derr := NewClient(&testHost{}).discoverServerCert(ecfg)
+	if derr == nil || strings.Contains(derr.Error(), "<nil>") || !strings.Contains(derr.Error(), "BadSecurityPolicyRejected") || !strings.Contains(derr.Error(), "SecurityPolicy#None disabled") {
+		t.Fatalf("expected detailed UACP ERR message, got %v", derr)
+	}
+}

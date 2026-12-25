@@ -42,6 +42,9 @@ func DescribeUACPFields(raw []byte, serviceName string) []core.FieldDetail {
 		if len(raw) >= 12 {
 			code := binary.LittleEndian.Uint32(raw[8:12])
 			out = append(out, core.FieldDetail{Name: "StatusCode", Raw: fmt.Sprintf("0x%08X", code), Value: StatusCodeName(code)})
+			if _, reason, err := ParseERR(raw[8:]); err == nil && reason != "" {
+				out = append(out, core.FieldDetail{Name: "Reason", Raw: reason, Value: "错误原因说明"})
+			}
 		}
 	case "OPN", "MSG", "CLO":
 		if len(raw) >= 12 {
