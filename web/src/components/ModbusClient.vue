@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Delete, Promotion, Refresh, Download, Upload } from '@element-plus/icons-vue'
 import { invoke, onEvent, saveTextFile, openTextFile, formatError } from '../api'
+import { mergePollResults } from '../utils/polls'
 import {
   FC_OPTIONS,
   BYTE_ORDERS,
@@ -266,10 +267,6 @@ async function savePolls() {
   }
 }
 
-async function togglePoll(row) {
-  await invoke('toggle_poll_task', { id: row.id, enabled: row.enabled })
-}
-
 async function setAllPolls(enabled) {
   polls.value.forEach((t) => { t.enabled = enabled })
   await savePolls()
@@ -327,7 +324,7 @@ const unsubs = []
 onMounted(async () => {
   await loadSnapshot()
   unsubs.push(onEvent('modbus:client_status', (st) => { if (st) Object.assign(status, st) }))
-  unsubs.push(onEvent('modbus:polls', (list) => { if (list) polls.value = list }))
+  unsubs.push(onEvent('modbus:polls', (list) => mergePollResults(polls.value, list)))
 })
 onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
 </script>
@@ -569,7 +566,7 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
       <div class="table-scroll">
         <el-table :data="polls" height="100%" border stripe empty-text="暂无轮询任务">
           <el-table-column label="启用" width="58" align="center">
-            <template #default="{ row }"><el-switch v-model="row.enabled" @change="togglePoll(row)" /></template>
+            <template #default="{ row }"><el-switch v-model="row.enabled" /></template>
           </el-table-column>
           <el-table-column label="任务名称" width="135">
             <template #default="{ row }"><el-input v-model="row.name" /></template>

@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Delete } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
+import { mergePollResults } from '../utils/polls'
 
 defineProps({ running: Boolean })
 const tab = ref('ua')
@@ -45,7 +46,7 @@ const unsubs = []
 onMounted(async () => {
   await loadSnapshot()
   unsubs.push(onEvent('sip:client_status', (st) => { if (st) Object.assign(status, st) }))
-  unsubs.push(onEvent('sip:polls', (l) => { if (Array.isArray(l)) polls.value = l }))
+  unsubs.push(onEvent('sip:polls', (l) => mergePollResults(polls.value, l)))
 })
 onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 </script>

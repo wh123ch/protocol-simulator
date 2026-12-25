@@ -3,6 +3,7 @@ import { ref, reactive, computed, nextTick, onMounted, onBeforeUnmount } from 'v
 import { ElMessage } from 'element-plus'
 import { Refresh, Delete, Plus, Upload, Download, Promotion } from '@element-plus/icons-vue'
 import { invoke, onEvent, saveTextFile, openTextFile, formatError } from '../api'
+import { mergePollResults } from '../utils/polls'
 
 defineProps({
   running: Boolean,
@@ -232,7 +233,7 @@ onMounted(async () => {
     termOutput.value = typeof text === 'string' ? text : ''
     scrollTermBottom()
   }))
-  unsubs.push(onEvent('telnet:polls', (list) => { if (Array.isArray(list)) polls.value = list }))
+  unsubs.push(onEvent('telnet:polls', (list) => mergePollResults(polls.value, list)))
 })
 onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
 </script>
@@ -364,7 +365,7 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
       <div class="table-scroll">
         <el-table :data="polls" height="100%" border stripe size="small" empty-text="暂无轮询任务，可定时发送 AYT / NOP 保活或周期命令">
           <el-table-column label="启用" width="56" align="center">
-            <template #default="{ row }"><el-switch v-model="row.enabled" @change="savePolls" /></template>
+            <template #default="{ row }"><el-switch v-model="row.enabled" /></template>
           </el-table-column>
           <el-table-column label="任务名" width="110"><template #default="{ row }"><el-input v-model="row.name" /></template></el-table-column>
           <el-table-column label="动作" width="120">

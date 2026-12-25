@@ -6,6 +6,7 @@ import {
   Document, ArrowUp, Delete, Plus, Promotion, InfoFilled,
 } from '@element-plus/icons-vue'
 import { invoke, onEvent, pickOpenFile, pickSaveFile, saveTextFile, openTextFile, formatError } from '../api'
+import { mergePollResults } from '../utils/polls'
 
 const props = defineProps({
   running: Boolean,
@@ -395,9 +396,7 @@ onMounted(async () => {
   unsubs.push(onEvent('ftp:file_progress', (pg) => {
     if (pg) fileProgress.value = pg
   }))
-  unsubs.push(onEvent('ftp:polls', (list) => {
-    if (Array.isArray(list)) polls.value = list
-  }))
+  unsubs.push(onEvent('ftp:polls', (list) => mergePollResults(polls.value, list)))
 })
 onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
 </script>
@@ -608,7 +607,7 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
       <div class="table-scroll">
         <el-table :data="polls" height="100%" border stripe size="small" empty-text="暂无轮询任务，可点击“新增任务”周期执行 NOOP / PWD / LIST / SIZE / MDTM 等">
           <el-table-column label="启用" width="56" align="center">
-            <template #default="{ row }"><el-switch v-model="row.enabled" @change="savePolls" /></template>
+            <template #default="{ row }"><el-switch v-model="row.enabled" /></template>
           </el-table-column>
           <el-table-column label="任务名" width="110">
             <template #default="{ row }"><el-input v-model="row.name" /></template>

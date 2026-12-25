@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Plus, Delete } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
+import { mergePollResults } from '../utils/polls'
 
 defineProps({
   running: Boolean,
@@ -183,28 +184,8 @@ function addPoll() {
     updatedAt: '',
   })
 }
-function mergePollRuntime(list) {
-  if (!Array.isArray(list)) return
-  const byId = new Map(list.map((t) => [t.id, t]))
-  for (const row of polls.value) {
-    const srv = byId.get(row.id)
-    if (!srv) continue
-    row.lastValue = srv.lastValue ?? ''
-    row.lastError = srv.lastError ?? ''
-    row.updatedAt = srv.updatedAt ?? ''
-  }
-}
-async function togglePoll(row, val) {
-  try {
-    await invoke('toggle_poll', { id: row.id, enabled: Boolean(val) })
-  } catch (e) { ElMessage.error(formatError(e)) }
-}
-async function removePoll(i) {
-  const [removed] = polls.value.splice(i, 1)
-  if (!removed?.id) return
-  try {
-    await invoke('delete_poll', { id: removed.id })
-  } catch (e) { ElMessage.error(formatError(e)) }
+function removePoll(i) {
+  polls.value.splice(i, 1)
 }
 async function savePolls() {
   try {
@@ -218,7 +199,7 @@ onMounted(async () => {
   await loadSnapshot()
   unsubs.push(onEvent('opcua:client_status', (st) => { if (st) Object.assign(status, st) }))
   unsubs.push(onEvent('opcua:data_changes', (l) => { if (Array.isArray(l)) dataChanges.value = l }))
-  unsubs.push(onEvent('opcua:polls', (l) => mergePollRuntime(l)))
+  unsubs.push(onEvent('opcua:polls', (l) => mergePollResults(polls.value, l)))
 })
 onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 </script>
@@ -391,7 +372,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 
       <el-tab-pane label="周期轮询" name="poll">
         <div class="toolbar">
-          <span class="muted">定时 Read 指定 NodeId 并完整显示最新值/错误</span>
+          <span class="muted">定时 Read 指定 NodeId，轮询推送仅更新结果列（增删改及启停点击“应用轮询配置”后生效）</span>
           <div class="toolbar-group">
             <el-button size="small" :icon="Plus" @click="addPoll">新增任务</el-button>
             <el-button size="small" type="primary" @click="savePolls">应用轮询配置</el-button>
@@ -399,7 +380,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         </div>
         <div class="table-scroll">
           <el-table :data="polls" border stripe size="small" height="100%">
-            <el-table-column label="启用" width="60" align="center"><template #default="{ row }"><el-checkbox v-model="row.enabled" @change="(v) => togglePoll(row, v)" /></template></el-table-column>
+            <el-table-column label="启用" width="60" align="center"><template #default="{ row }"><el-checkbox v-model="row.enabled" /></template></el-table-column>
             <el-table-column label="NodeId" min-width="210"><template #default="{ row }"><el-input v-model="row.nodeId" size="small" class="mono" /></template></el-table-column>
             <el-table-column label="周期(ms)" width="105"><template #default="{ row }"><el-input-number v-model="row.intervalMs" :min="200" :step="200" size="small" controls-position="right" style="width: 85px" /></template></el-table-column>
             <el-table-column label="最新值 / 错误" min-width="260">

@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Promotion, Search, Delete, Download, Upload, FolderOpened, Plus } from '@element-plus/icons-vue'
 import { invoke, onEvent, pickOpenFile, pickSaveFile, saveTextFile, openTextFile, formatError } from '../api'
+import { mergePollResults } from '../utils/polls'
 
 const props = defineProps({
   running: Boolean,
@@ -510,7 +511,7 @@ onMounted(async () => {
   await loadSnapshot()
   unsubs.push(onEvent('mms:client_status', (st) => { if (st) Object.assign(status, st) }))
   unsubs.push(onEvent('mms:reports', (list) => { if (Array.isArray(list)) reports.value = list }))
-  unsubs.push(onEvent('mms:polls', (list) => { if (Array.isArray(list)) polls.value = list }))
+  unsubs.push(onEvent('mms:polls', (list) => mergePollResults(polls.value, list)))
   unsubs.push(onEvent('mms:file_progress', (p) => { if (p) fileProgress.value = p }))
 })
 onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
@@ -783,7 +784,7 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
       <div class="table-scroll">
         <el-table :data="polls" height="100%" border stripe size="small" empty-text="暂无轮询任务，可点击“新增任务”周期读取变量或数据集">
           <el-table-column label="启用" width="56" align="center">
-            <template #default="{ row }"><el-switch v-model="row.enabled" @change="savePolls" /></template>
+            <template #default="{ row }"><el-switch v-model="row.enabled" /></template>
           </el-table-column>
           <el-table-column label="任务名" width="110">
             <template #default="{ row }"><el-input v-model="row.name" /></template>

@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Plus, Delete } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
+import { mergePollResults } from '../utils/polls'
 
 defineProps({
   running: Boolean,
@@ -225,7 +226,7 @@ const unsubs = []
 onMounted(async () => {
   await loadSnapshot()
   unsubs.push(onEvent('s7:client_status', (st) => { if (st) Object.assign(status, st) }))
-  unsubs.push(onEvent('s7:polls', (list) => { if (Array.isArray(list)) polls.value = list }))
+  unsubs.push(onEvent('s7:polls', (list) => mergePollResults(polls.value, list)))
 })
 onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 </script>

@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search, Delete, Plus, Upload, Download, Promotion } from '@element-plus/icons-vue'
 import { invoke, onEvent, saveTextFile, openTextFile, formatError } from '../api'
+import { mergePollResults } from '../utils/polls'
 
 defineProps({
   running: Boolean,
@@ -231,7 +232,7 @@ onMounted(async () => {
   unsubs.push(onEvent('dnp3:client_status', (st) => { if (st) Object.assign(status, st) }))
   unsubs.push(onEvent('dnp3:client_points', (list) => { if (Array.isArray(list)) points.value = list }))
   unsubs.push(onEvent('dnp3:client_events', (list) => { if (Array.isArray(list)) events.value = list }))
-  unsubs.push(onEvent('dnp3:polls', (list) => { if (Array.isArray(list)) polls.value = list }))
+  unsubs.push(onEvent('dnp3:polls', (list) => mergePollResults(polls.value, list)))
 })
 onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
 </script>
@@ -435,7 +436,7 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
       <div class="table-scroll">
         <el-table :data="polls" height="100%" border stripe size="small" empty-text="暂无轮询任务">
           <el-table-column label="启用" width="56" align="center">
-            <template #default="{ row }"><el-switch v-model="row.enabled" @change="savePolls" /></template>
+            <template #default="{ row }"><el-switch v-model="row.enabled" /></template>
           </el-table-column>
           <el-table-column label="任务名" width="110"><template #default="{ row }"><el-input v-model="row.name" /></template></el-table-column>
           <el-table-column label="动作" width="126">

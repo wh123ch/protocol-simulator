@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Plus, Delete } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
+import { mergePollResults } from '../utils/polls'
 
 defineProps({
   running: Boolean,
@@ -190,7 +191,7 @@ onMounted(async () => {
   unsubs.push(onEvent('mqtt:client_status', (st) => { if (st) Object.assign(status, st) }))
   unsubs.push(onEvent('mqtt:subs', (l) => { if (Array.isArray(l)) subs.value = l }))
   unsubs.push(onEvent('mqtt:messages', (l) => { if (Array.isArray(l)) messages.value = l }))
-  unsubs.push(onEvent('mqtt:polls', (l) => { if (Array.isArray(l)) polls.value = l }))
+  unsubs.push(onEvent('mqtt:polls', (l) => mergePollResults(polls.value, l)))
 })
 onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 </script>

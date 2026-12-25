@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Promotion, Search, Delete, Download, Upload, FolderOpened, Plus } from '@element-plus/icons-vue'
 import { invoke, onEvent, pickOpenFile, pickSaveFile, saveTextFile, openTextFile, formatError } from '../api'
+import { mergePollResults } from '../utils/polls'
 
 const props = defineProps({
   running: Boolean,
@@ -350,7 +351,7 @@ onMounted(async () => {
   unsubs.push(onEvent('iec104:client_status', (st) => { if (st) Object.assign(status, st) }))
   unsubs.push(onEvent('iec104:client_points', (list) => { if (Array.isArray(list)) points.value = list }))
   unsubs.push(onEvent('iec104:client_events', (list) => { if (Array.isArray(list)) events.value = list }))
-  unsubs.push(onEvent('iec104:polls', (list) => { if (Array.isArray(list)) polls.value = list }))
+  unsubs.push(onEvent('iec104:polls', (list) => mergePollResults(polls.value, list)))
   unsubs.push(onEvent('iec104:file_progress', (p) => { if (p) fileProgress.value = p }))
 })
 onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
@@ -660,7 +661,7 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
       <div class="table-scroll">
         <el-table :data="polls" height="100%" border stripe size="small" empty-text="暂无轮询任务，可点击“新增任务”定时执行总召/读点/对时/心跳">
           <el-table-column label="启用" width="56" align="center">
-            <template #default="{ row }"><el-switch v-model="row.enabled" @change="savePolls" /></template>
+            <template #default="{ row }"><el-switch v-model="row.enabled" /></template>
           </el-table-column>
           <el-table-column label="任务名" width="115">
             <template #default="{ row }"><el-input v-model="row.name" /></template>
