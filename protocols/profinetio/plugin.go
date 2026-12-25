@@ -20,7 +20,7 @@ func (f *factory) Info() core.Info {
 	return core.Info{
 		ID:          ProtocolID,
 		Name:        "PROFINET-IO",
-		Description: "PROFINET IO 协议 (DCE/RPC UDP 34964、AR Connect/Release/Control、I&M0~I&M4 读写、UDP RT 循环 I/O/IOxS 仿真)",
+		Description: "PROFINET IO 协议 (DCE/RPC UDP 34964、标准 RT_CLASS_UDP 34962、RTA-PDU 报警、I&M0~I&M4 读写、AR Connect/Control/Release)",
 		Roles:       []core.Role{core.RoleServer, core.RoleClient},
 		Available:   true,
 		Version:     "IEC 61158 / 61784",
@@ -82,20 +82,25 @@ func (si *serverInst) Start(raw json.RawMessage) error {
 
 func (si *serverInst) Stop() error { return si.srv.Stop() }
 
+func (si *serverInst) snapshot() map[string]any {
+	return map[string]any{
+		"config":     si.srv.GetConfig(),
+		"configPath": si.cfgPath,
+		"listenAddr": si.srv.ListenAddr(),
+		"rtAddr":     si.srv.RTListenAddr(),
+		"ars":        si.srv.ListARs(),
+		"slots":      si.srv.ListSlots(),
+		"records":    si.srv.ListRecords(),
+		"alarms":     si.srv.ListAlarms(),
+		"stats":      si.srv.Stats(),
+		"conns":      si.srv.Conns(),
+	}
+}
+
 func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error) {
 	switch method {
 	case "get_snapshot":
-		return map[string]any{
-			"config":     si.srv.GetConfig(),
-			"configPath": si.cfgPath,
-			"listenAddr": si.srv.ListenAddr(),
-			"rtAddr":     si.srv.RTListenAddr(),
-			"ars":        si.srv.ListARs(),
-			"slots":      si.srv.ListSlots(),
-			"records":    si.srv.ListRecords(),
-			"alarms":     si.srv.ListAlarms(),
-			"stats":      si.srv.Stats(),
-		}, nil
+		return si.snapshot(), nil
 	case "update_config":
 		var cfg ServerConfig
 		if err := json.Unmarshal(params, &cfg); err != nil {
@@ -108,6 +113,19 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 			}
 		}
 		return si.srv.GetConfig(), nil
+	case "save_governance":
+		var g core.GovernanceConfig
+		if err := json.Unmarshal(params, &g); err != nil {
+			return nil, err
+		}
+		si.srv.ApplyGovernance(g)
+		if si.cfgPath != "" {
+			_ = saveServerFileConfig(si.cfgPath, ServerFileConfig{Version: 1, Server: si.srv.GetConfig()})
+		}
+		return si.snapshot(), nil
+	case "reset_stats":
+		si.srv.ResetStats()
+		return si.snapshot(), nil
 	case "update_slot":
 		var p struct {
 			API      uint32 `json:"api"`
@@ -134,7 +152,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 			return nil, err
 		}
 		if p.AlarmType == 0 {
-			p.AlarmType = AlarmTypeDiagnostic
+			p.AlarmType = AlarmTypeDiagnosis
 		}
 		return si.srv.RaiseAlarm(p.Slot, p.Subslot, p.AlarmType, p.Message), nil
 	case "ack_alarm":
@@ -186,6 +204,7 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 			"config": ci.cli.GetConfig(),
 			"status": ci.cli.Status(),
 			"polls":  ci.cli.ListPolls(),
+			"alarms": ci.cli.ListAlarms(),
 		}, nil
 	case "connect_ar":
 		return ci.cli.ConnectAR()
@@ -193,6 +212,20 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 		return ci.cli.ControlPrmEnd()
 	case "release_ar":
 		return ci.cli.ReleaseAR()
+	case "ack_alarm":
+		var p struct {
+			Seq       uint16 `json:"seq"`
+			Slot      uint16 `json:"slot"`
+			Subslot   uint16 `json:"subslot"`
+			AlarmType uint16 `json:"alarmType"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := ci.cli.AckAlarm(p.Seq, p.Slot, p.Subslot, p.AlarmType); err != nil {
+			return nil, err
+		}
+		return ci.cli.ListAlarms(), nil
 	case "read_record":
 		var p struct {
 			API      uint32 `json:"api"`

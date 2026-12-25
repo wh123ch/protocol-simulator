@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// DCE/RPC v4 connectionless constants & PROFINET-IO UUIDs/OpNums (packet-dcerpc-pn-io.c).
+// DCE/RPC v4 connectionless constants & PROFINET-IO UUIDs/OpNums (packet-dcerpc-pn-io.c:1341-1359, 20984-20991).
 const (
 	DCERPCVersion      byte   = 4
 	PTypeRequest       byte   = 0
@@ -25,7 +25,9 @@ const (
 	OpControl          uint16 = 4
 	OpReadImplicit     uint16 = 5
 
-	// Block types (packet-dcerpc-pn-io.c).
+	// Block types (packet-dcerpc-pn-io.c:1385-1623).
+	BlkAlarmNotifHigh    uint16 = 0x0001
+	BlkAlarmNotifLow     uint16 = 0x0002
 	BlkIODWriteReqHeader uint16 = 0x0008
 	BlkIODReadReqHeader  uint16 = 0x0009
 	BlkIM0               uint16 = 0x0020
@@ -37,37 +39,116 @@ const (
 	BlkControlPrmEndReq  uint16 = 0x0110
 	BlkControlAppRdyReq  uint16 = 0x0112
 	BlkReleaseReq        uint16 = 0x0114
+	BlkAlarmAckHigh      uint16 = 0x8001
+	BlkAlarmAckLow       uint16 = 0x8002
 	BlkIODWriteResHeader uint16 = 0x8008
 	BlkIODReadResHeader  uint16 = 0x8009
 	BlkARBlockRes        uint16 = 0x8101
+	BlkARServerBlockRes  uint16 = 0x8106
 	BlkControlPrmEndRes  uint16 = 0x8110
 	BlkControlAppRdyRes  uint16 = 0x8112
 	BlkReleaseRes        uint16 = 0x8114
 
-	// Well-known Record Indices.
+	// Well-known Record Indices (packet-dcerpc-pn-io.c:2385-2401).
 	IdxIM0           uint16 = 0xAFF0
 	IdxIM1           uint16 = 0xAFF1
 	IdxIM2           uint16 = 0xAFF2
 	IdxIM3           uint16 = 0xAFF3
 	IdxIM4           uint16 = 0xAFF4
+	IdxIM5           uint16 = 0xAFF5
 	IdxIM0FilterData uint16 = 0xF840
 
-	// PNIOStatus (ErrorCode | ErrorDecode | ErrorCode1 | ErrorCode2).
-	StatusOK              uint32 = 0x00000000
-	StatusInvalidIndex    uint32 = 0xDE80B000
-	StatusWriteLengthErr  uint32 = 0xDE80B100
-	StatusInvalidSlot     uint32 = 0xDE80B200
-	StatusAccessDenied    uint32 = 0xDE80B600
-	StatusInvalidARUUID   uint32 = 0xDE810A00
+	// PNIOStatus ErrorCode (byte 0, packet-pn.c:120-135).
+	ErrCodeOK       byte = 0x00
+	ErrCodePNIO     byte = 0x81
+	ErrCodeRTA      byte = 0xCF
+	ErrCodeAlarmAck byte = 0xDA
+	ErrCodeConnect  byte = 0xDB
+	ErrCodeControl  byte = 0xDD
+	ErrCodeRead     byte = 0xDE
+	ErrCodeWrite    byte = 0xDF
 
-	// Simulated UDP RT magic/frameId.
-	RTFrameID uint16 = 0xC000
+	// PNIOStatus ErrorDecode (byte 1, packet-pn.c:137-144).
+	ErrDecodeOK     byte = 0x00
+	ErrDecodePNIORW byte = 0x80
+	ErrDecodePNIO   byte = 0x81
+
+	// StatusOK and standard read-error aliases (for tests & fault dropdowns).
+	StatusOK             uint32 = 0x00000000
+	StatusInvalidIndex   uint32 = 0xDE80B000
+	StatusWriteLengthErr uint32 = 0xDF80B100
+	StatusInvalidSlot    uint32 = 0xDE80B200
+	StatusAccessDenied   uint32 = 0xDF80B600
+	StatusInvalidARUUID  uint32 = 0xDE814005 // CMRPC: AR UUID unknown (packet-pn.c:893)
+
+	// Standard RT_CLASS_UDP & RTA_CLASS_UDP FrameIDs (packet-pn-rt.c:874-950).
+	RTFrameIDOutput uint16 = 0xC000 // Controller -> Device (unicast RT_CLASS_UDP)
+	RTFrameIDInput  uint16 = 0xC001 // Device -> Controller (unicast RT_CLASS_UDP)
+	RTFrameID       uint16 = RTFrameIDOutput
+	RTAFrameIDHigh  uint16 = 0xFC01 // Alarm High
+	RTAFrameIDLow   uint16 = 0xFE01 // Alarm Low
+
+	// DataStatus bits (packet-pn-rt.c:1221-1292).
+	DataStatusPrimary    byte = 0x01
+	DataStatusRedundancy byte = 0x02
+	DataStatusValid      byte = 0x04
+	DataStatusRun        byte = 0x10
+	DataStatusStationOK  byte = 0x20
+	DataStatusIgnore     byte = 0x80
+	DataStatusGood       byte = DataStatusPrimary | DataStatusValid | DataStatusRun | DataStatusStationOK // 0x35
+
+	// RTA PDUType values (packet-dcerpc-pn-io.c:21902-21911).
+	RTAPDUData byte = 0x11 // Version=1, Type=1 (Data-RTA-PDU)
+	RTAPDUNack byte = 0x12 // Version=1, Type=2 (NACK-RTA-PDU)
+	RTAPDUAck  byte = 0x13 // Version=1, Type=3 (ACK-RTA-PDU)
+	RTAPDUErr  byte = 0x14 // Version=1, Type=4 (ERR-RTA-PDU)
 )
 
 // uuid_pn_io_device = DEA00001-6C97-11D1-8271-00A02442DF7D (big-endian bytes).
 var UUIDPNIODevice = [16]byte{
 	0xDE, 0xA0, 0x00, 0x01, 0x6C, 0x97, 0x11, 0xD1,
 	0x82, 0x71, 0x00, 0xA0, 0x24, 0x42, 0xDF, 0x7D,
+}
+
+func pnioStatus(errCode, errDecode, code1, code2 byte) uint32 {
+	return uint32(errCode)<<24 | uint32(errDecode)<<16 | uint32(code1)<<8 | uint32(code2)
+}
+
+func pnioOpErrCode(op uint16) byte {
+	switch op {
+	case OpConnect:
+		return ErrCodeConnect
+	case OpControl, OpRelease:
+		return ErrCodeControl
+	case OpWrite:
+		return ErrCodeWrite
+	default:
+		return ErrCodeRead
+	}
+}
+
+func statusInvalidARUUID(op uint16) uint32 {
+	return pnioStatus(pnioOpErrCode(op), ErrDecodePNIO, 0x40, 0x05)
+}
+
+func statusInvalidIndex(op uint16) uint32 {
+	return pnioStatus(pnioOpErrCode(op), ErrDecodePNIORW, 0xB0, 0x00)
+}
+
+func statusWriteLengthErr(op uint16) uint32 {
+	return pnioStatus(pnioOpErrCode(op), ErrDecodePNIORW, 0xB1, 0x00)
+}
+
+func statusInvalidSlot(op uint16) uint32 {
+	return pnioStatus(pnioOpErrCode(op), ErrDecodePNIORW, 0xB2, 0x00)
+}
+
+func statusAccessDenied(op uint16) uint32 {
+	return pnioStatus(pnioOpErrCode(op), ErrDecodePNIORW, 0xB6, 0x00)
+}
+
+func statusFaultyBlock(op uint16, code1 byte) uint32 {
+	return pnioStatus(pnioOpErrCode(op), ErrDecodePNIO, code1, 0x00)
 }
 
 func newUUID() [16]byte {
@@ -137,23 +218,91 @@ func opName(op uint16) string {
 	}
 }
 
+// statusText decodes 4-byte PNIOStatus per packet-pn.c:120-260, 880-910.
 func statusText(st uint32) string {
-	switch st {
-	case StatusOK:
+	if st == 0 {
 		return "OK (0x00000000)"
-	case StatusInvalidIndex:
-		return "Invalid Index (0xDE80B000)"
-	case StatusWriteLengthErr:
-		return "Write Length Error (0xDE80B100)"
-	case StatusInvalidSlot:
-		return "Invalid Slot/Subslot (0xDE80B200)"
-	case StatusAccessDenied:
-		return "Access Denied / Read-Only (0xDE80B600)"
-	case StatusInvalidARUUID:
-		return "Invalid ARUUID (0xDE810A00)"
-	default:
-		return fmt.Sprintf("0x%08X", st)
 	}
+	ec := byte(st >> 24)
+	ed := byte(st >> 16)
+	c1 := byte(st >> 8)
+	c2 := byte(st)
+
+	ecName := map[byte]string{
+		ErrCodePNIO:     "PNIO",
+		ErrCodeRTA:      "RTA",
+		ErrCodeAlarmAck: "AlarmAck",
+		ErrCodeConnect:  "IODConnectRsp",
+		ErrCodeControl:  "IODControlRsp",
+		ErrCodeRead:     "IODReadRsp",
+		ErrCodeWrite:    "IODWriteRsp",
+	}[ec]
+	if ecName == "" {
+		ecName = fmt.Sprintf("0x%02X", ec)
+	}
+
+	var detail string
+	switch ed {
+	case ErrDecodePNIORW:
+		rwMap := map[byte]string{
+			0xA0: "读取错误 (read error)",
+			0xA1: "写入错误 (write error)",
+			0xA2: "模块故障 (module failure)",
+			0xA7: "设备忙 (busy)",
+			0xA9: "不支持特性 (feature not supported)",
+			0xB0: "无效索引 (invalid index)",
+			0xB1: "写长度错误 (write length error)",
+			0xB2: "无效槽位/子槽位 (invalid slot/subslot)",
+			0xB3: "类型冲突 (type conflict)",
+			0xB5: "状态冲突 (state conflict)",
+			0xB6: "拒绝访问/只读 (access denied)",
+			0xB7: "范围非法 (invalid range)",
+			0xB8: "参数非法 (invalid parameter)",
+			0xC2: "资源忙 (resource busy)",
+			0xC3: "资源不可用 (resource unavailable)",
+		}
+		if d, ok := rwMap[c1]; ok {
+			detail = "PNIORW " + d
+		} else {
+			detail = fmt.Sprintf("PNIORW Code1=0x%02X Code2=0x%02X", c1, c2)
+		}
+	case ErrDecodePNIO:
+		switch {
+		case c1 == 0x01:
+			detail = "PNIO Faulty ARBlockReq"
+		case c1 == 0x02:
+			detail = "PNIO Faulty IOCRBlockReq"
+		case c1 == 0x03:
+			detail = "PNIO Faulty ExpectedSubmoduleBlockReq"
+		case c1 == 0x04:
+			detail = "PNIO Faulty AlarmCRBlockReq"
+		case c1 == 0x08:
+			detail = "PNIO Faulty Record"
+		case c1 == 0x14:
+			detail = "PNIO Faulty ControlBlockConnect"
+		case c1 == 0x28:
+			detail = "PNIO Faulty ReleaseBlock"
+		case c1 == 0x40 && c2 == 0x00:
+			detail = "CMRPC ArgsLength 无效"
+		case c1 == 0x40 && c2 == 0x01:
+			detail = "CMRPC 未知 Block"
+		case c1 == 0x40 && c2 == 0x02:
+			detail = "CMRPC 缺少 IOCRBlockReq"
+		case c1 == 0x40 && c2 == 0x04:
+			detail = "CMRPC AR 资源耗尽"
+		case c1 == 0x40 && c2 == 0x05:
+			detail = "CMRPC 未知 ARUUID (AR UUID unknown)"
+		case c1 == 0x40 && c2 == 0x06:
+			detail = "CMRPC 状态冲突"
+		case c1 == 0xFD && c2 == 0x01:
+			detail = "RTA 序号错误 (RTA_ERR_CODE_SEQ)"
+		default:
+			detail = fmt.Sprintf("PNIO Code1=0x%02X Code2=0x%02X", c1, c2)
+		}
+	default:
+		detail = fmt.Sprintf("Decode=0x%02X C1=0x%02X C2=0x%02X", ed, c1, c2)
+	}
+	return fmt.Sprintf("%s: %s (0x%08X)", ecName, detail, st)
 }
 
 func encodeDCERPC(p DCERPCPacket) ([]byte, error) {
@@ -222,54 +371,83 @@ func decodeDCERPC(raw []byte) (DCERPCPacket, error) {
 	return p, nil
 }
 
+func stubOrder(le bool) binary.ByteOrder {
+	if le {
+		return binary.LittleEndian
+	}
+	return binary.BigEndian
+}
+
 func encodeReqStub(argsMax uint32, pnioData []byte) []byte {
+	return encodeReqStubOrder(argsMax, pnioData, false)
+}
+
+func encodeReqStubOrder(argsMax uint32, pnioData []byte, le bool) []byte {
+	bo := stubOrder(le)
 	out := make([]byte, 20+len(pnioData))
-	binary.BigEndian.PutUint32(out[0:4], argsMax)
-	binary.BigEndian.PutUint32(out[4:8], uint32(len(pnioData)))
-	binary.BigEndian.PutUint32(out[8:12], argsMax)
-	binary.BigEndian.PutUint32(out[12:16], 0)
-	binary.BigEndian.PutUint32(out[16:20], uint32(len(pnioData)))
+	bo.PutUint32(out[0:4], argsMax)
+	bo.PutUint32(out[4:8], uint32(len(pnioData)))
+	bo.PutUint32(out[8:12], argsMax)
+	bo.PutUint32(out[12:16], 0)
+	bo.PutUint32(out[16:20], uint32(len(pnioData)))
 	copy(out[20:], pnioData)
 	return out
 }
 
 func decodeReqStub(stub []byte) ([]byte, error) {
+	return decodeReqStubOrder(stub, false)
+}
+
+func decodeReqStubOrder(stub []byte, le bool) ([]byte, error) {
 	if len(stub) < 20 {
 		return nil, errors.New("PNIO 请求 Stub 不足 20 字节")
 	}
-	actual := int(binary.BigEndian.Uint32(stub[16:20]))
-	if 20+actual > len(stub) {
+	bo := stubOrder(le)
+	actual := int(bo.Uint32(stub[16:20]))
+	if actual < 0 || 20+actual > len(stub) {
 		return nil, errors.New("PNIO 请求 NDR 数据越界")
 	}
 	return stub[20 : 20+actual], nil
 }
 
 func encodeResStub(status uint32, maxCount uint32, pnioData []byte) []byte {
+	return encodeResStubOrder(status, maxCount, pnioData, false)
+}
+
+func encodeResStubOrder(status uint32, maxCount uint32, pnioData []byte, le bool) []byte {
+	bo := stubOrder(le)
 	if maxCount < uint32(len(pnioData)) {
 		maxCount = uint32(len(pnioData))
 	}
 	out := make([]byte, 20+len(pnioData))
-	binary.BigEndian.PutUint32(out[0:4], status)
-	binary.BigEndian.PutUint32(out[4:8], uint32(len(pnioData)))
-	binary.BigEndian.PutUint32(out[8:12], maxCount)
-	binary.BigEndian.PutUint32(out[12:16], 0)
-	binary.BigEndian.PutUint32(out[16:20], uint32(len(pnioData)))
+	// PNIO_status bytes follow drep byte order as uint32 (packet-pn.c:1508).
+	bo.PutUint32(out[0:4], status)
+	bo.PutUint32(out[4:8], uint32(len(pnioData)))
+	bo.PutUint32(out[8:12], maxCount)
+	bo.PutUint32(out[12:16], 0)
+	bo.PutUint32(out[16:20], uint32(len(pnioData)))
 	copy(out[20:], pnioData)
 	return out
 }
 
 func decodeResStub(stub []byte) (uint32, []byte, error) {
+	return decodeResStubOrder(stub, false)
+}
+
+func decodeResStubOrder(stub []byte, le bool) (uint32, []byte, error) {
 	if len(stub) < 20 {
 		return 0, nil, errors.New("PNIO 应答 Stub 不足 20 字节")
 	}
-	st := binary.BigEndian.Uint32(stub[0:4])
-	actual := int(binary.BigEndian.Uint32(stub[16:20]))
-	if 20+actual > len(stub) {
+	bo := stubOrder(le)
+	st := bo.Uint32(stub[0:4])
+	actual := int(bo.Uint32(stub[16:20]))
+	if actual < 0 || 20+actual > len(stub) {
 		return st, nil, errors.New("PNIO 应答 NDR 数据越界")
 	}
 	return st, stub[20 : 20+actual], nil
 }
 
+// wrapBlock encodes the mandatory 6-byte big-endian PNIO BlockHeader (packet-dcerpc-pn-io.c:18390).
 func wrapBlock(blkType uint16, body []byte) []byte {
 	out := make([]byte, 6+len(body))
 	binary.BigEndian.PutUint16(out[0:2], blkType)
@@ -366,10 +544,12 @@ type rwHeader struct {
 	Subslot uint16
 	Index   uint16
 	DataLen uint32
+	AddVal1 uint16
+	AddVal2 uint16
+	Status  uint32 // Only encoded in IODWriteResHeader (0x8008)
 }
 
-// encodeRWHeader encodes IODReadReqHeader (0x0009), IODReadResHeader (0x8009), IODWriteReqHeader (0x0008), or IODWriteResHeader (0x8008)
-// verified against Wireshark dissect_ReadWrite_header / dissect_IODReadReqHeader_block / dissect_IODWriteReqHeader_block.
+// encodeRWHeader encodes IODRead/Write headers per packet-dcerpc-pn-io.c:8625-8920 (total 64B).
 func encodeRWHeader(blkType uint16, h rwHeader) []byte {
 	var body bytes.Buffer
 	_ = binary.Write(&body, binary.BigEndian, h.SeqNum)
@@ -380,7 +560,22 @@ func encodeRWHeader(blkType uint16, h rwHeader) []byte {
 	body.Write([]byte{0x00, 0x00}) // Padding(2B)
 	_ = binary.Write(&body, binary.BigEndian, h.Index)
 	_ = binary.Write(&body, binary.BigEndian, h.DataLen)
-	body.Write(make([]byte, 24)) // RWPadding (24B)
+	switch blkType {
+	case BlkIODWriteResHeader:
+		// AdditionalValue1(2) + AdditionalValue2(2) + PNIO_status(4 BE) + Padding(16)
+		_ = binary.Write(&body, binary.BigEndian, h.AddVal1)
+		_ = binary.Write(&body, binary.BigEndian, h.AddVal2)
+		_ = binary.Write(&body, binary.BigEndian, h.Status)
+		body.Write(make([]byte, 16))
+	case BlkIODReadResHeader:
+		// AdditionalValue1(2) + AdditionalValue2(2) + Padding(20)
+		_ = binary.Write(&body, binary.BigEndian, h.AddVal1)
+		_ = binary.Write(&body, binary.BigEndian, h.AddVal2)
+		body.Write(make([]byte, 20))
+	default:
+		// IODReadReqHeader / IODWriteReqHeader: TargetARUUID/RWPadding(24)
+		body.Write(make([]byte, 24))
+	}
 	return wrapBlock(blkType, body.Bytes())
 }
 
@@ -396,6 +591,9 @@ func decodeRWHeader(body []byte) (rwHeader, error) {
 	h.Subslot = binary.BigEndian.Uint16(body[24:26])
 	h.Index = binary.BigEndian.Uint16(body[28:30])
 	h.DataLen = binary.BigEndian.Uint32(body[30:34])
+	h.AddVal1 = binary.BigEndian.Uint16(body[34:36])
+	h.AddVal2 = binary.BigEndian.Uint16(body[36:38])
+	h.Status = binary.BigEndian.Uint32(body[38:42])
 	return h, nil
 }
 
@@ -491,57 +689,140 @@ func parseHexBytes(s string) ([]byte, error) {
 	return hex.DecodeString(cleaned)
 }
 
-// UDP RT simulation frame: FrameID(2B) | API(4B) | Slot(2B) | Subslot(2B) | Op(1B: 0=Read/Exchange, 1=WriteOut) | CycleCounter(2B) | DataStatus(1B) | TransferStatus(1B) | IOPS(1B) | IOCS(1B) | DataLen(2B) | Data.
-type RTFrame struct {
+// RTUDPFrame represents a standard PROFINET RT_CLASS_UDP cyclic frame (packet-pn-rt.c:1080-1164):
+// FrameID(2B BE) | C_SDU(IO Data + IOPS/IOCS) | CycleCounter(2B BE) | DataStatus(1B) | TransferStatus(1B).
+type RTUDPFrame struct {
 	FrameID        uint16
-	API            uint32
-	Slot           uint16
-	Subslot        uint16
-	Op             byte
+	CSDU           []byte
 	CycleCounter   uint16
 	DataStatus     byte
 	TransferStatus byte
-	IOPS           byte
-	IOCS           byte
-	Data           []byte
 }
 
-func encodeRTFrame(f RTFrame) []byte {
-	out := make([]byte, 19+len(f.Data))
+func encodeRTUDPFrame(f RTUDPFrame) []byte {
+	out := make([]byte, 2+len(f.CSDU)+4)
 	binary.BigEndian.PutUint16(out[0:2], f.FrameID)
-	binary.BigEndian.PutUint32(out[2:6], f.API)
-	binary.BigEndian.PutUint16(out[6:8], f.Slot)
-	binary.BigEndian.PutUint16(out[8:10], f.Subslot)
-	out[10] = f.Op
-	binary.BigEndian.PutUint16(out[11:13], f.CycleCounter)
-	out[13] = f.DataStatus
-	out[14] = f.TransferStatus
-	out[15] = f.IOPS
-	out[16] = f.IOCS
-	binary.BigEndian.PutUint16(out[17:19], uint16(len(f.Data)))
-	copy(out[19:], f.Data)
+	copy(out[2:], f.CSDU)
+	off := 2 + len(f.CSDU)
+	binary.BigEndian.PutUint16(out[off:off+2], f.CycleCounter)
+	out[off+2] = f.DataStatus
+	out[off+3] = f.TransferStatus
 	return out
 }
 
-func decodeRTFrame(raw []byte) (RTFrame, error) {
-	if len(raw) < 19 {
-		return RTFrame{}, errors.New("RT 仿真帧不足 19 字节")
+func decodeRTUDPFrame(raw []byte) (RTUDPFrame, error) {
+	if len(raw) < 6 {
+		return RTUDPFrame{}, errors.New("RT_CLASS_UDP 帧不足 6 字节")
 	}
-	var f RTFrame
+	var f RTUDPFrame
 	f.FrameID = binary.BigEndian.Uint16(raw[0:2])
-	f.API = binary.BigEndian.Uint32(raw[2:6])
-	f.Slot = binary.BigEndian.Uint16(raw[6:8])
-	f.Subslot = binary.BigEndian.Uint16(raw[8:10])
-	f.Op = raw[10]
-	f.CycleCounter = binary.BigEndian.Uint16(raw[11:13])
-	f.DataStatus = raw[13]
-	f.TransferStatus = raw[14]
-	f.IOPS = raw[15]
-	f.IOCS = raw[16]
-	n := int(binary.BigEndian.Uint16(raw[17:19]))
-	if 19+n > len(raw) {
-		return RTFrame{}, errors.New("RT 仿真帧数据长度越界")
-	}
-	f.Data = append([]byte(nil), raw[19:19+n]...)
+	n := len(raw)
+	f.CSDU = append([]byte(nil), raw[2:n-4]...)
+	f.CycleCounter = binary.BigEndian.Uint16(raw[n-4 : n-2])
+	f.DataStatus = raw[n-2]
+	f.TransferStatus = raw[n-1]
 	return f, nil
+}
+
+// RTAPDU represents a standard PROFINET RTA-PDU acyclic alarm frame (packet-dcerpc-pn-io.c:20400-20499).
+type RTAPDU struct {
+	FrameID          uint16 // 0xFC01 High / 0xFE01 Low
+	AlarmDstEndpoint uint16
+	AlarmSrcEndpoint uint16
+	PDUType          byte // 0x11=Data, 0x12=NACK, 0x13=ACK, 0x14=ERR
+	AddFlags         byte // WindowSize=1 | TACK=0x10
+	SendSeqNum       uint16
+	AckSeqNum        uint16
+	Block            []byte
+	PNIOStatus       uint32 // Only for ERR-RTA-PDU
+}
+
+func encodeRTAPDU(p RTAPDU) []byte {
+	var body []byte
+	if p.PDUType == RTAPDUErr {
+		body = make([]byte, 4)
+		binary.BigEndian.PutUint32(body, p.PNIOStatus)
+	} else if p.PDUType == RTAPDUData {
+		body = p.Block
+	}
+	out := make([]byte, 2+12+len(body))
+	binary.BigEndian.PutUint16(out[0:2], p.FrameID)
+	binary.BigEndian.PutUint16(out[2:4], p.AlarmDstEndpoint)
+	binary.BigEndian.PutUint16(out[4:6], p.AlarmSrcEndpoint)
+	out[6] = p.PDUType
+	out[7] = p.AddFlags
+	binary.BigEndian.PutUint16(out[8:10], p.SendSeqNum)
+	binary.BigEndian.PutUint16(out[10:12], p.AckSeqNum)
+	binary.BigEndian.PutUint16(out[12:14], uint16(len(body)))
+	copy(out[14:], body)
+	return out
+}
+
+func decodeRTAPDU(raw []byte) (RTAPDU, error) {
+	if len(raw) < 14 {
+		return RTAPDU{}, errors.New("RTA-PDU 帧不足 14 字节")
+	}
+	var p RTAPDU
+	p.FrameID = binary.BigEndian.Uint16(raw[0:2])
+	p.AlarmDstEndpoint = binary.BigEndian.Uint16(raw[2:4])
+	p.AlarmSrcEndpoint = binary.BigEndian.Uint16(raw[4:6])
+	p.PDUType = raw[6]
+	p.AddFlags = raw[7]
+	p.SendSeqNum = binary.BigEndian.Uint16(raw[8:10])
+	p.AckSeqNum = binary.BigEndian.Uint16(raw[10:12])
+	vlen := int(binary.BigEndian.Uint16(raw[12:14]))
+	if 14+vlen > len(raw) {
+		return RTAPDU{}, errors.New("RTA-PDU VarPartLen 越界")
+	}
+	if p.PDUType == RTAPDUErr && vlen >= 4 {
+		p.PNIOStatus = binary.BigEndian.Uint32(raw[14:18])
+	} else if vlen > 0 {
+		p.Block = append([]byte(nil), raw[14:14+vlen]...)
+	}
+	return p, nil
+}
+
+func isRTAFrameID(id uint16) bool {
+	return id == RTAFrameIDHigh || id == RTAFrameIDLow
+}
+
+func isCyclicRTFrameID(id uint16) bool {
+	return (id >= 0x8000 && id <= 0xFBFF) || (id >= 0x0100 && id <= 0x3FFF)
+}
+
+func dataStatusText(ds byte) string {
+	var parts []string
+	if ds&DataStatusPrimary != 0 {
+		parts = append(parts, "Primary")
+	} else {
+		parts = append(parts, "Backup")
+	}
+	if ds&DataStatusValid != 0 {
+		parts = append(parts, "Valid")
+	} else {
+		parts = append(parts, "Invalid")
+	}
+	if ds&DataStatusRun != 0 {
+		parts = append(parts, "Run")
+	} else {
+		parts = append(parts, "Stop")
+	}
+	if ds&DataStatusStationOK != 0 {
+		parts = append(parts, "OK")
+	} else {
+		parts = append(parts, "Problem")
+	}
+	if ds&DataStatusIgnore != 0 {
+		parts = append(parts, "Ignore")
+	}
+	return strings.Join(parts, "|")
+}
+
+// buildSlotCSDU packs slot input/output data and 1B IOxS status per slot in deterministic order.
+// Format within C_SDU: concatenated per slot [dataLen_implicit_by_config][IOPS(1B)] (fixed-layout IOCR).
+func packSlotCSDU(slotData []byte, ioxs byte) []byte {
+	out := make([]byte, len(slotData)+1)
+	copy(out, slotData)
+	out[len(slotData)] = ioxs
+	return out
 }

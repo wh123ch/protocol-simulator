@@ -104,7 +104,7 @@ func TestTCPServersStopPromptlyAndLogLifecycle(t *testing.T) {
 	ids := []string{
 		"modbus-tcp", "amqp", "dlms-cosem", "fins", "mc",
 		"hj212", "ocpp", "sparkplug-b", "hart-ip", "secs-gem",
-		"enip", "opcua", "oracle", "ftp", "dnp3", "telnet", "s7", "mqtt", "iec104", "mms",
+		"enip", "ethercat", "opcua", "oracle", "ftp", "dnp3", "telnet", "s7", "mqtt", "iec104", "mms",
 		"coap", "sip", "snmp",
 		"jtt808", "gbt32960", "ykc", "dlt698", "qgdw1376", "qgdw273", "sl651", "szy206", "gbt26875",
 	}

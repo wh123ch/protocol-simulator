@@ -73,22 +73,36 @@ type Client struct {
 	arState   string
 	sessKey   uint16
 	lastError string
+	alarms    []AlarmEntry
 
 	seq      atomic.Uint32
 	rwSeq    atomic.Uint32
+	rtCycle  atomic.Uint32
 	reqCount atomic.Uint64
 
-	pollsMu sync.RWMutex
-	polls   []PollTask
-	stopCh  chan struct{}
-	wg      sync.WaitGroup
+	rtRespCh chan RTUDPFrame
+	pollsMu  sync.RWMutex
+	polls    []PollTask
+	stopCh   chan struct{}
+	wg       sync.WaitGroup
 }
 
 func NewClient(host core.Host) *Client {
-	return &Client{host: host, cfg: DefaultClientConfig(), state: "stopped"}
+	return &Client{
+		host:     host,
+		cfg:      DefaultClientConfig(),
+		state:    "stopped",
+		rtRespCh: make(chan RTUDPFrame, 8),
+	}
 }
 
 func (c *Client) GetConfig() ClientConfig { c.mu.RLock(); defer c.mu.RUnlock(); return c.cfg }
+
+func (c *Client) ListAlarms() []AlarmEntry {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return append([]AlarmEntry(nil), c.alarms...)
+}
 
 func (c *Client) Status() ClientStatus {
 	c.mu.RLock()
@@ -129,7 +143,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.Port <= 0 || cfg.Port > 65535 {
 		cfg.Port = DefaultPort
 	}
-	if cfg.RTPort <= 0 || cfg.RTPort > 65535 {
+	if cfg.RTPort < 0 || cfg.RTPort > 65535 {
 		cfg.RTPort = DefaultRTPort
 	}
 	if cfg.RequestTimeoutMs <= 0 {
@@ -148,17 +162,21 @@ func (c *Client) Start(cfg ClientConfig) error {
 		c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf("连接 PROFINET-IO RPC UDP 失败: %v", err), IsError: true})
 		return err
 	}
-	rtAddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.RTPort)))
-	if err != nil {
-		_ = conn.Close()
-		c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf("解析 PROFINET-IO RT 地址失败: %v", err), IsError: true})
-		return err
-	}
-	rtConn, err := net.DialUDP("udp", nil, rtAddr)
-	if err != nil {
-		_ = conn.Close()
-		c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf("连接 PROFINET-IO RT UDP 失败: %v", err), IsError: true})
-		return err
+	var rtConn *net.UDPConn
+	var rtAddr *net.UDPAddr
+	if cfg.RTPort > 0 {
+		rtAddr, err = net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.RTPort)))
+		if err != nil {
+			_ = conn.Close()
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf("解析 PROFINET-IO RT 地址失败: %v", err), IsError: true})
+			return err
+		}
+		rtConn, err = net.DialUDP("udp", nil, rtAddr)
+		if err != nil {
+			_ = conn.Close()
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf("连接 PROFINET-IO RT UDP 失败: %v", err), IsError: true})
+			return err
+		}
 	}
 
 	c.mu.Lock()
@@ -172,13 +190,23 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.arState = "idle"
 	c.hasAR = false
 	c.lastError = ""
+	c.alarms = nil
 	c.stopCh = make(chan struct{})
+	stopCh := c.stopCh
 	c.mu.Unlock()
 
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: raddr.String(), FC: "START", Summary: fmt.Sprintf("PROFINET-IO 客户端已启动 (RPC %s | RT %s)", raddr, rtAddr)})
+	rtDesc := "未启用"
+	if rtAddr != nil {
+		rtDesc = rtAddr.String()
+	}
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: raddr.String(), FC: "START", Summary: fmt.Sprintf("PROFINET-IO 客户端已启动 (RPC %s | RT_CLASS_UDP %s)", raddr, rtDesc)})
 	c.host.Emit("pnio:client_status", c.Status())
 	c.wg.Add(1)
-	go c.pollLoop()
+	go c.pollLoop(stopCh)
+	if rtConn != nil {
+		c.wg.Add(1)
+		go c.rtReadLoop(rtConn, stopCh)
+	}
 	return nil
 }
 
@@ -208,6 +236,138 @@ func (c *Client) Stop() error {
 	return nil
 }
 
+func (c *Client) rtReadLoop(conn *net.UDPConn, stopCh <-chan struct{}) {
+	defer c.wg.Done()
+	buf := make([]byte, 2048)
+	for {
+		n, err := conn.Read(buf)
+		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+				return
+			}
+		}
+		raw := append([]byte(nil), buf[:n]...)
+		if len(raw) < 2 {
+			continue
+		}
+		peer := ""
+		if conn.RemoteAddr() != nil {
+			peer = conn.RemoteAddr().String()
+		}
+		fid := binary.BigEndian.Uint16(raw[0:2])
+		if isRTAFrameID(fid) {
+			pdu, perr := decodeRTAPDU(raw)
+			if perr != nil {
+				c.host.Log(core.FrameLog{
+					Direction: core.DirRX, Peer: peer, FC: "BAD-RTA", Summary: perr.Error(),
+					RawHex: formatHex(raw), Fields: []core.FieldDetail{{Name: "Error", Raw: formatHex(raw), Value: perr.Error()}}, IsError: true,
+				})
+				continue
+			}
+			c.host.Log(core.FrameLog{
+				Direction: core.DirRX, Peer: peer, FC: "RTA-ALM",
+				Summary: fmt.Sprintf("收到 RTA FrameID=0x%04X PDUType=0x%02X Seq=%d", pdu.FrameID, pdu.PDUType, pdu.SendSeqNum),
+				RawHex:  formatHex(raw), Fields: DescribeRTAPDUFields(pdu), IsError: pdu.PDUType == RTAPDUData,
+			})
+			if pdu.PDUType == RTAPDUData && len(pdu.Block) >= 6 {
+				bt, body, _, berr := parseBlock(pdu.Block)
+				if berr == nil && (bt == BlkAlarmNotifHigh || bt == BlkAlarmNotifLow) && len(body) >= 20 {
+					at := binary.BigEndian.Uint16(body[0:2])
+					slot := binary.BigEndian.Uint16(body[6:8])
+					sub := binary.BigEndian.Uint16(body[8:10])
+					spec := binary.BigEndian.Uint16(body[18:20])
+					msg := ""
+					if len(body) > 22 {
+						msg = string(body[22:])
+					}
+					entry := AlarmEntry{
+						Seq:       spec & 0x07FF,
+						Slot:      slot,
+						Subslot:   sub,
+						AlarmType: at,
+						Message:   msg,
+						Time:      time.Now().Format("15:04:05.000"),
+					}
+					c.mu.Lock()
+					c.alarms = append([]AlarmEntry{entry}, c.alarms...)
+					if len(c.alarms) > 100 {
+						c.alarms = c.alarms[:100]
+					}
+					c.mu.Unlock()
+					c.host.Emit("pnio:client_alarms", c.ListAlarms())
+				}
+			}
+			continue
+		}
+
+		f, derr := decodeRTUDPFrame(raw)
+		if derr != nil {
+			c.host.Log(core.FrameLog{
+				Direction: core.DirRX, Peer: peer, FC: "BAD-RT", Summary: derr.Error(),
+				RawHex: formatHex(raw), Fields: []core.FieldDetail{{Name: "Error", Raw: formatHex(raw), Value: derr.Error()}}, IsError: true,
+			})
+			continue
+		}
+		c.host.Log(core.FrameLog{
+			Direction: core.DirRX, Peer: peer, FC: "RT-IO",
+			Summary: fmt.Sprintf("RT_CLASS_UDP 0x%04X Cycle=%d CSDU=%dB DS=0x%02X", f.FrameID, f.CycleCounter, len(f.CSDU), f.DataStatus),
+			RawHex:  formatHex(raw), Fields: DescribeRTUDPFields(f),
+		})
+		select {
+		case c.rtRespCh <- f:
+		default:
+			<-c.rtRespCh
+			c.rtRespCh <- f
+		}
+	}
+}
+
+func (c *Client) AckAlarm(seq, slot, sub, alarmType uint16) error {
+	c.mu.RLock()
+	conn := c.rtConn
+	c.mu.RUnlock()
+	if conn == nil {
+		return errors.New("RT/RTA 通道未建立")
+	}
+	fid := RTAFrameIDLow
+	blkType := BlkAlarmAckLow
+	if alarmType == AlarmTypeProcess {
+		fid = RTAFrameIDHigh
+		blkType = BlkAlarmAckHigh
+	}
+	pdu := RTAPDU{
+		FrameID:          fid,
+		AlarmDstEndpoint: 1,
+		AlarmSrcEndpoint: 1,
+		PDUType:          RTAPDUData,
+		AddFlags:         0x01,
+		SendSeqNum:       seq,
+		AckSeqNum:        seq,
+		Block:            encodeAlarmAckBlock(blkType, alarmType, slot, sub, seq, StatusOK),
+	}
+	raw := encodeRTAPDU(pdu)
+	if _, err := conn.Write(raw); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	for i := range c.alarms {
+		if c.alarms[i].Seq == seq {
+			c.alarms[i].Acked = true
+		}
+	}
+	c.mu.Unlock()
+	c.host.Emit("pnio:client_alarms", c.ListAlarms())
+	c.host.Log(core.FrameLog{
+		Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: "RTA-ACK",
+		Summary: fmt.Sprintf("确认 Alarm seq=%d Slot=%d/%d", seq, slot, sub),
+		RawHex:  formatHex(raw), Fields: DescribeRTAPDUFields(pdu),
+	})
+	return nil
+}
+
 func (c *Client) callRPC(op uint16, pnioReq []byte) (uint32, []byte, error) {
 	c.mu.RLock()
 	conn := c.conn
@@ -219,11 +379,12 @@ func (c *Client) callRPC(op uint16, pnioReq []byte) (uint32, []byte, error) {
 	seq := c.seq.Add(1)
 	pkt := DCERPCPacket{
 		PType:      PTypeRequest,
+		LittleEnd:  true, // standard x86/Siemens DCE/RPC CL NDR byte order; PNIO blocks inside remain BE
 		IfaceUUID:  UUIDPNIODevice,
 		ActivityID: newUUID(),
 		SeqNum:     seq,
 		OpNum:      op,
-		Stub:       encodeReqStub(4096, pnioReq),
+		Stub:       encodeReqStubOrder(4096, pnioReq, true),
 	}
 	raw, err := encodeDCERPC(pkt)
 	if err != nil {
@@ -255,7 +416,7 @@ func (c *Client) callRPC(op uint16, pnioReq []byte) (uint32, []byte, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	st, pnioRes, err := decodeResStub(resp.Stub)
+	st, pnioRes, err := decodeResStubOrder(resp.Stub, resp.LittleEnd)
 	c.host.Log(core.FrameLog{
 		Direction: core.DirRX,
 		Peer:      conn.RemoteAddr().String(),
@@ -271,6 +432,7 @@ func (c *Client) callRPC(op uint16, pnioReq []byte) (uint32, []byte, error) {
 	return st, pnioRes, nil
 }
 
+// ConnectAR sends complete ARBlockReq + IOCRBlockReq(Out/In) + AlarmCRBlockReq + ExpectedSubmoduleBlockReq.
 func (c *Client) ConnectAR() (map[string]any, error) {
 	arUUID := newUUID()
 	sessKey := uint16(c.rwSeq.Add(1))
@@ -278,8 +440,26 @@ func (c *Client) ConnectAR() (map[string]any, error) {
 	stName := c.cfg.StationName
 	host := c.cfg.Host
 	c.mu.RUnlock()
-	blk := encodeARBlockReq(arUUID, sessKey, stName)
-	st, res, err := c.callRPC(OpConnect, blk)
+
+	defaultSlots := []SlotConfig{
+		{API: 0, Slot: 0, Subslot: 1, Name: "DAP Head"},
+		{API: 0, Slot: 1, Subslot: 1, Name: "DI 8x24VDC"},
+		{API: 0, Slot: 2, Subslot: 1, Name: "DQ 8x24VDC"},
+	}
+	expected := []expSubslot{
+		{API: 0, Slot: 0, Subslot: 1, ModID: 1, SubID: 1},
+		{API: 0, Slot: 1, Subslot: 1, ModID: 2, SubID: 1},
+		{API: 0, Slot: 2, Subslot: 1, ModID: 3, SubID: 1},
+	}
+
+	var req []byte
+	req = append(req, encodeARBlockReq(arUUID, sessKey, stName)...)
+	req = append(req, encodeIOCRBlockReq(1, 1, RTFrameIDInput, 40, defaultSlots)...)
+	req = append(req, encodeIOCRBlockReq(2, 2, RTFrameIDOutput, 40, defaultSlots)...)
+	req = append(req, encodeAlarmCRBlockReq(1)...)
+	req = append(req, encodeExpectedSubmoduleBlockReq(expected)...)
+
+	st, res, err := c.callRPC(OpConnect, req)
 	if err != nil {
 		return nil, err
 	}
@@ -296,19 +476,30 @@ func (c *Client) ConnectAR() (map[string]any, error) {
 	c.sessKey = sessKey
 	c.arState = "Connected"
 	c.lastError = ""
-	if devRTPort > 0 && devRTPort != uint16(c.cfg.RTPort) {
+	needSwitchRT := devRTPort > 0 && int(devRTPort) != c.cfg.RTPort
+	stopCh := c.stopCh
+	c.mu.Unlock()
+
+	if needSwitchRT {
 		if rtAddr, rerr := net.ResolveUDPAddr("udp", net.JoinHostPort(host, strconv.Itoa(int(devRTPort)))); rerr == nil {
 			if rc, derr := net.DialUDP("udp", nil, rtAddr); derr == nil {
-				if c.rtConn != nil {
-					_ = c.rtConn.Close()
-				}
+				c.mu.Lock()
+				oldRT := c.rtConn
 				c.rtConn = rc
 				c.rtRemote = rtAddr
 				c.cfg.RTPort = int(devRTPort)
+				running := c.running
+				c.mu.Unlock()
+				if oldRT != nil {
+					_ = oldRT.Close()
+				}
+				if running {
+					c.wg.Add(1)
+					go c.rtReadLoop(rc, stopCh)
+				}
 			}
 		}
 	}
-	c.mu.Unlock()
 	c.host.Emit("pnio:client_status", c.Status())
 	return map[string]any{"status": statusText(st), "arUuid": formatUUID(arUUID), "rtPort": devRTPort}, nil
 }
@@ -439,50 +630,61 @@ func (c *Client) WriteRecord(api uint32, slot, sub, idx uint16, textVal, dataHex
 	return map[string]any{"status": statusText(st), "error": st != StatusOK, "bytes": len(data)}, nil
 }
 
+// RTExchange exchanges a standard RT_CLASS_UDP frame ([FrameID(2B)][C_SDU][Cycle(2B)][DataStatus(1B)][TransferStatus(1B)]).
 func (c *Client) RTExchange(api uint32, slot, sub uint16, outputHex string) (map[string]any, error) {
 	c.mu.RLock()
 	conn := c.rtConn
 	timeout := time.Duration(c.cfg.RequestTimeoutMs) * time.Millisecond
 	c.mu.RUnlock()
 	if conn == nil {
-		return nil, errors.New("PROFINET-IO 客户端未启动")
+		return nil, errors.New("PROFINET-IO RT_CLASS_UDP 通道未启动")
 	}
 	outData, err := parseHexBytes(outputHex)
 	if err != nil {
 		return nil, err
 	}
-	req := RTFrame{
-		FrameID:    RTFrameID,
-		API:        api,
-		Slot:       slot,
-		Subslot:    sub,
-		Op:         0,
-		DataStatus: 0x35,
-		IOPS:       0x80,
-		IOCS:       0x80,
-		Data:       outData,
+	// Drain stale buffered response
+	select {
+	case <-c.rtRespCh:
+	default:
 	}
-	raw := encodeRTFrame(req)
-	_ = conn.SetDeadline(time.Now().Add(timeout))
+
+	var csdu []byte
+	if len(outData) > 0 {
+		csdu = packSlotCSDU(outData, 0x80)
+	}
+	req := RTUDPFrame{
+		FrameID:        RTFrameIDOutput,
+		CSDU:           csdu,
+		CycleCounter:   uint16(c.rtCycle.Add(1)),
+		DataStatus:     DataStatusGood,
+		TransferStatus: 0x00,
+	}
+	raw := encodeRTUDPFrame(req)
 	if _, err := conn.Write(raw); err != nil {
 		return nil, err
 	}
-	buf := make([]byte, 2048)
-	n, err := conn.Read(buf)
-	if err != nil {
-		return nil, err
+	c.host.Log(core.FrameLog{
+		Direction: core.DirTX,
+		Peer:      conn.RemoteAddr().String(),
+		FC:        "RT-IO",
+		Summary:   fmt.Sprintf("RT_CLASS_UDP 0x%04X Cycle=%d CSDU=%dB DS=0x%02X", req.FrameID, req.CycleCounter, len(req.CSDU), req.DataStatus),
+		RawHex:    formatHex(raw),
+		Fields:    DescribeRTUDPFields(req),
+	})
+
+	select {
+	case resp := <-c.rtRespCh:
+		return map[string]any{
+			"frameId":        fmt.Sprintf("0x%04X", resp.FrameID),
+			"cycle":          resp.CycleCounter,
+			"dataStatus":     fmt.Sprintf("0x%02X (%s)", resp.DataStatus, dataStatusText(resp.DataStatus)),
+			"transferStatus": fmt.Sprintf("0x%02X", resp.TransferStatus),
+			"csduHex":        formatHex(resp.CSDU),
+		}, nil
+	case <-time.After(timeout):
+		return nil, errors.New("RT_CLASS_UDP 交换超时")
 	}
-	resp, err := decodeRTFrame(buf[:n])
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{
-		"cycle":      resp.CycleCounter,
-		"dataStatus": fmt.Sprintf("0x%02X", resp.DataStatus),
-		"iops":       fmt.Sprintf("0x%02X", resp.IOPS),
-		"iocs":       fmt.Sprintf("0x%02X", resp.IOCS),
-		"inputHex":   formatHex(resp.Data),
-	}, nil
 }
 
 func cleanPrintable(b []byte) string {
@@ -497,21 +699,21 @@ func cleanPrintable(b []byte) string {
 	return strings.TrimSpace(sb.String())
 }
 
-func (c *Client) pollLoop() {
+func (c *Client) pollLoop(stopCh <-chan struct{}) {
 	defer c.wg.Done()
 	t := time.NewTicker(250 * time.Millisecond)
 	defer t.Stop()
 	last := make(map[string]time.Time)
 	for {
 		select {
-		case <-c.stopCh:
+		case <-stopCh:
 			return
 		case now := <-t.C:
 			c.pollsMu.RLock()
 			snap := append([]PollTask(nil), c.polls...)
 			c.pollsMu.RUnlock()
 			changed := false
-			for i, task := range snap {
+			for _, task := range snap {
 				if !task.Enabled {
 					continue
 				}
@@ -529,7 +731,7 @@ func (c *Client) pollLoop() {
 					res, rerr := c.RTExchange(0, task.Slot, task.Subslot, "")
 					err = rerr
 					if err == nil {
-						val = fmt.Sprintf("cyc=%v IOPS=%v In=[%v]", res["cycle"], res["iops"], res["inputHex"])
+						val = fmt.Sprintf("cyc=%v DS=%v CSDU=[%v]", res["cycle"], res["dataStatus"], res["csduHex"])
 					}
 				} else {
 					res, rerr := c.ReadRecord(0, task.Slot, task.Subslot, task.Index, task.Mode != "read")
@@ -539,16 +741,19 @@ func (c *Client) pollLoop() {
 					}
 				}
 				c.pollsMu.Lock()
-				if i < len(c.polls) && c.polls[i].ID == task.ID {
-					c.polls[i].UpdatedAt = now.Format("15:04:05.000")
-					if err != nil {
-						c.polls[i].LastError = err.Error()
-						c.polls[i].LastValue = ""
-					} else {
-						c.polls[i].LastError = ""
-						c.polls[i].LastValue = val
+				for j := range c.polls {
+					if c.polls[j].ID == task.ID {
+						c.polls[j].UpdatedAt = now.Format("15:04:05.000")
+						if err != nil {
+							c.polls[j].LastError = err.Error()
+							c.polls[j].LastValue = ""
+						} else {
+							c.polls[j].LastError = ""
+							c.polls[j].LastValue = val
+						}
+						changed = true
+						break
 					}
-					changed = true
 				}
 				c.pollsMu.Unlock()
 			}

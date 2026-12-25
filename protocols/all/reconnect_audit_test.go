@@ -43,7 +43,7 @@ func hasReconnectOKLog(logs []core.FrameLog) bool {
 func TestAllTCPClientsIdleDisconnectAndReconnect(t *testing.T) {
 	ids := []string{
 		"modbus-tcp", "mms", "iec104", "ftp", "dnp3", "telnet", "s7", "mqtt", "http", "opcua",
-		"enip", "oracle", "dlms-cosem", "hart-ip", "secs-gem", "sparkplug-b", "hj212", "ocpp",
+		"enip", "ethercat", "oracle", "dlms-cosem", "hart-ip", "secs-gem", "sparkplug-b", "hj212", "ocpp",
 		"amqp", "fins", "mc", "coap", "sip", "snmp", "trdp",
 		"jtt808", "gbt32960", "ykc", "dlt698", "qgdw1376", "qgdw273", "sl651", "szy206", "gbt26875",
 	}

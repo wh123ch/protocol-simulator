@@ -5,11 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"protosim/core"
 )
 
 const (
-	DefaultPort          = 34964
-	DefaultRTPort        = 34965
+	DefaultPort          = 34964 // DCE/RPC PNIO CM (IANA profinet-cm)
+	DefaultRTPort        = 34962 // RT_CLASS_UDP & RTA_CLASS_UDP (0x8892, packet-pn-rt.c:33)
 	ServerConfigFileName = "profinet-io-server.json"
 )
 
@@ -38,24 +40,26 @@ type RecordConfig struct {
 
 // ServerConfig holds PROFINET IO Device simulator settings persisted in profinet-io-server.json.
 type ServerConfig struct {
-	Host             string         `json:"host"`
-	Port             int            `json:"port"`
-	RTPort           int            `json:"rtPort"`
-	StationName      string         `json:"stationName"`
-	VendorID         uint16         `json:"vendorId"`
-	DeviceID         uint16         `json:"deviceId"`
-	OrderID          string         `json:"orderId"`
-	SerialNumber     string         `json:"serialNumber"`
-	HWRevision       uint16         `json:"hwRevision"`
-	SWRevisionPrefix string         `json:"swRevisionPrefix"`
-	SWRevision       string         `json:"swRevision"`
-	TagFunction      string         `json:"tagFunction"`
-	TagLocation      string         `json:"tagLocation"`
-	IMDate           string         `json:"imDate"`
-	IMDescriptor     string         `json:"imDescriptor"`
-	IMSignature      string         `json:"imSignature"`
-	Slots            []SlotConfig   `json:"slots"`
-	Records          []RecordConfig `json:"records"`
+	Host             string                `json:"host"`
+	Transport        string                `json:"transport"` // Always "udp" (DCE/RPC 34964 + RT_CLASS_UDP 34962)
+	Port             int                   `json:"port"`
+	RTPort           int                   `json:"rtPort"`
+	StationName      string                `json:"stationName"`
+	VendorID         uint16                `json:"vendorId"`
+	DeviceID         uint16                `json:"deviceId"`
+	OrderID          string                `json:"orderId"`
+	SerialNumber     string                `json:"serialNumber"`
+	HWRevision       uint16                `json:"hwRevision"`
+	SWRevisionPrefix string                `json:"swRevisionPrefix"`
+	SWRevision       string                `json:"swRevision"`
+	TagFunction      string                `json:"tagFunction"`
+	TagLocation      string                `json:"tagLocation"`
+	IMDate           string                `json:"imDate"`
+	IMDescriptor     string                `json:"imDescriptor"`
+	IMSignature      string                `json:"imSignature"`
+	Slots            []SlotConfig          `json:"slots"`
+	Records          []RecordConfig        `json:"records"`
+	Governance       core.GovernanceConfig `json:"governance"`
 }
 
 // ServerFileConfig wraps ServerConfig on disk.
@@ -68,6 +72,7 @@ type ServerFileConfig struct {
 func DefaultServerConfig() ServerConfig {
 	return ServerConfig{
 		Host:             "0.0.0.0",
+		Transport:        "udp",
 		Port:             DefaultPort,
 		RTPort:           DefaultRTPort,
 		StationName:      "protosim-pnio-dev1",
@@ -93,6 +98,7 @@ func DefaultServerConfig() ServerConfig {
 			{API: 0, Slot: 1, Subslot: 1, Index: 0x0001, Name: "DI Filter Param", DataHex: "00 04 01 00", Writable: true},
 			{API: 0, Slot: 0, Subslot: 1, Index: 0x8000, Name: "Device Diag Ext", DataHex: "DE AD BE EF 00 01", Writable: false},
 		},
+		Governance: core.DefaultGovernanceConfig(),
 	}
 }
 
@@ -100,6 +106,7 @@ func (c *ServerConfig) normalize() {
 	if strings.TrimSpace(c.Host) == "" {
 		c.Host = "0.0.0.0"
 	}
+	c.Transport = "udp"
 	if c.Port < 0 || c.Port > 65535 {
 		c.Port = DefaultPort
 	}
@@ -118,6 +125,7 @@ func (c *ServerConfig) normalize() {
 	if c.Records == nil {
 		c.Records = []RecordConfig{}
 	}
+	c.Governance = core.NormalizeGovernanceConfig(c.Governance)
 }
 
 func saveServerFileConfig(path string, fc ServerFileConfig) error {

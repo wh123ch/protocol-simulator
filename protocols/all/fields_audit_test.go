@@ -56,7 +56,7 @@ func assertAllTXRXHaveFields(t *testing.T, label string, logs []core.FrameLog, r
 	}
 }
 
-func TestAll39NetworkProtocolsTXRXHaveFields(t *testing.T) {
+func TestAll40NetworkProtocolsTXRXHaveFields(t *testing.T) {
 	// 注：dhcp 严格遵循 RFC 2131 固定广播 255.255.255.255:67 与回复端口 68，
 	// 无法在 127.0.0.1 随机临时端口上做回环测试；其 TX/RX Fields 审计见 protocols/dhcp/dhcp_test.go。
 	type invokeStep struct {
@@ -192,6 +192,20 @@ func TestAll39NetworkProtocolsTXRXHaveFields(t *testing.T) {
 			},
 			steps: []invokeStep{
 				{"read_record", map[string]any{"api": 0, "slot": 0, "subslot": 1, "index": 0xAFF0, "implicit": true}},
+			},
+		},
+		{
+			id:  "ethercat",
+			udp: true,
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp"}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp"}
+			},
+			steps: []invokeStep{
+				{"config_init", map[string]any{"targetState": 0x08}},
+				{"sdo_read", map[string]any{"slaveIdx": 0, "index": 0x1008, "subIndex": 0}},
 			},
 		},
 		{
@@ -359,8 +373,8 @@ func TestAll39NetworkProtocolsTXRXHaveFields(t *testing.T) {
 		},
 	}
 
-	if len(cases) != 39 {
-		t.Fatalf("expected 39 network protocol cases, got %d", len(cases))
+	if len(cases) != 40 {
+		t.Fatalf("expected 40 network protocol cases, got %d", len(cases))
 	}
 
 	for _, tc := range cases {

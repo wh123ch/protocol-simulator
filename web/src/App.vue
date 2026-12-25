@@ -44,8 +44,18 @@ import DdsServer from './components/DdsServer.vue'
 import DdsClient from './components/DdsClient.vue'
 import DhcpServer from './components/DhcpServer.vue'
 import DhcpClient from './components/DhcpClient.vue'
+import ProfibusServer from './components/ProfibusServer.vue'
+import ProfibusClient from './components/ProfibusClient.vue'
 import ProfinetServer from './components/ProfinetServer.vue'
 import ProfinetClient from './components/ProfinetClient.vue'
+import EthercatServer from './components/EthercatServer.vue'
+import EthercatClient from './components/EthercatClient.vue'
+import CanServer from './components/CanServer.vue'
+import CanClient from './components/CanClient.vue'
+import CanopenServer from './components/CanopenServer.vue'
+import CanopenClient from './components/CanopenClient.vue'
+import DevicenetServer from './components/DevicenetServer.vue'
+import DevicenetClient from './components/DevicenetClient.vue'
 import SnmpServer from './components/SnmpServer.vue'
 import SnmpClient from './components/SnmpClient.vue'
 import SipServer from './components/SipServer.vue'
@@ -432,6 +442,16 @@ onBeforeUnmount(() => {
         <DdsClient v-else-if="state.selected === 'dds' && !isServer" ref="panelRef" :running="state.running" />
         <DhcpServer v-else-if="state.selected === 'dhcp' && isServer" ref="panelRef" :running="state.running" />
         <DhcpClient v-else-if="state.selected === 'dhcp' && !isServer" ref="panelRef" :running="state.running" />
+        <ProfibusServer
+          v-else-if="state.selected === 'profibus-dp' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <ProfibusClient
+          v-else-if="state.selected === 'profibus-dp' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
         <ProfinetServer
           v-else-if="state.selected === 'profinet-io' && isServer"
           ref="panelRef"
@@ -439,6 +459,46 @@ onBeforeUnmount(() => {
         />
         <ProfinetClient
           v-else-if="state.selected === 'profinet-io' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <EthercatServer
+          v-else-if="state.selected === 'ethercat' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <EthercatClient
+          v-else-if="state.selected === 'ethercat' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <CanServer
+          v-else-if="state.selected === 'can' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <CanClient
+          v-else-if="state.selected === 'can' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <CanopenServer
+          v-else-if="state.selected === 'canopen' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <CanopenClient
+          v-else-if="state.selected === 'canopen' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <DevicenetServer
+          v-else-if="state.selected === 'devicenet' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <DevicenetClient
+          v-else-if="state.selected === 'devicenet' && !isServer"
           ref="panelRef"
           :running="state.running"
         />
