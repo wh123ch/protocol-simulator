@@ -56,7 +56,7 @@ func assertAllTXRXHaveFields(t *testing.T, label string, logs []core.FrameLog, r
 	}
 }
 
-func TestAll39NetworkProtocolsTXRXHaveFields(t *testing.T) {
+func TestAll40NetworkProtocolsTXRXHaveFields(t *testing.T) {
 	type invokeStep struct {
 		method string
 		params map[string]any
@@ -177,6 +177,19 @@ func TestAll39NetworkProtocolsTXRXHaveFields(t *testing.T) {
 			steps: []invokeStep{
 				{"announce_spdp", nil},
 				{"publish_sample", map[string]any{"topic": "sensors/temperature", "payload": `{"val":25.0}`}},
+			},
+		},
+		{
+			id:  "dhcp",
+			udp: true,
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp"}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp", "clientPort": 0, "autoRenew": false}
+			},
+			steps: []invokeStep{
+				{"acquire_all", nil},
 			},
 		},
 		{
@@ -357,8 +370,8 @@ func TestAll39NetworkProtocolsTXRXHaveFields(t *testing.T) {
 		},
 	}
 
-	if len(cases) != 39 {
-		t.Fatalf("expected 39 network protocol cases, got %d", len(cases))
+	if len(cases) != 40 {
+		t.Fatalf("expected 40 network protocol cases, got %d", len(cases))
 	}
 
 	for _, tc := range cases {

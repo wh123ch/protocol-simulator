@@ -42,6 +42,8 @@ import CoapServer from './components/CoapServer.vue'
 import CoapClient from './components/CoapClient.vue'
 import DdsServer from './components/DdsServer.vue'
 import DdsClient from './components/DdsClient.vue'
+import DhcpServer from './components/DhcpServer.vue'
+import DhcpClient from './components/DhcpClient.vue'
 import ProfinetServer from './components/ProfinetServer.vue'
 import ProfinetClient from './components/ProfinetClient.vue'
 import SnmpServer from './components/SnmpServer.vue'
@@ -428,6 +430,8 @@ onBeforeUnmount(() => {
         />
         <DdsServer v-else-if="state.selected === 'dds' && isServer" ref="panelRef" :running="state.running" />
         <DdsClient v-else-if="state.selected === 'dds' && !isServer" ref="panelRef" :running="state.running" />
+        <DhcpServer v-else-if="state.selected === 'dhcp' && isServer" ref="panelRef" :running="state.running" />
+        <DhcpClient v-else-if="state.selected === 'dhcp' && !isServer" ref="panelRef" :running="state.running" />
         <ProfinetServer
           v-else-if="state.selected === 'profinet-io' && isServer"
           ref="panelRef"

@@ -1,0 +1,160 @@
+<script setup>
+import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Plus, Delete, Promotion, Refresh } from '@element-plus/icons-vue'
+import { invoke, onEvent, formatError } from '../api'
+
+const props = defineProps({ running: Boolean })
+
+const config = reactive({
+  host: '127.0.0.1',
+  port: 67,
+  transport: 'udp',
+  clientPort: 68,
+  autoRenew: true,
+  autoAcquireOnStart: false,
+  broadcastFlag: false,
+  defaultMacPrefix: '02:00:5E:10:00',
+  defaultHostPrefix: 'dhcp-cli-',
+  defaultVendorClass: 'ProtoSim-DHCPv4',
+  defaultCount: 5,
+  staggerMs: 30,
+})
+
+const status = reactive({ state: 'stopped', lastError: '', totalTx: 0, totalRx: 0, totalErr: 0, total: 0, bound: 0, busy: 0, failed: 0, released: 0 })
+const clients = ref([])
+
+const batchForm = reactive({
+  count: 5,
+  macPrefix: '02:00:5E:10:00',
+  hostPrefix: 'dhcp-cli-',
+  vendorClass: 'ProtoSim-DHCPv4',
+  broadcast: false,
+  requestedIp: '',
+})
+const rawHex = ref('')
+
+function buildConfigPayload() {
+  return { ...config, transport: 'udp', port: Number(config.port) || 67, clientPort: Number(config.clientPort) || 0 }
+}
+defineExpose({ buildConfigPayload })
+
+function stateTag(st) {
+  return { BOUND: 'success', SELECTING: 'warning', REQUESTING: 'warning', RENEWING: 'warning', REBINDING: 'warning', NAK: 'danger', DECLINED: 'danger', ERROR: 'danger', RELEASED: 'info', INIT: 'info' }[st] || 'info'
+}
+
+function applySnap(s) {
+  if (!s) return
+  if (s.status) Object.assign(status, s.status)
+  if (Array.isArray(s.clients)) clients.value = s.clients
+}
+
+async function runCmd(method, params, okMsg) {
+  try {
+    applySnap(await invoke(method, params || {}))
+    if (okMsg) ElMessage.success(okMsg)
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+
+const unsubs = []
+onMounted(async () => {
+  try {
+    const s = await invoke('get_snapshot')
+    if (s?.config) Object.assign(config, s.config)
+    applySnap(s)
+  } catch {}
+  unsubs.push(onEvent('dhcp:client', (p) => applySnap(p)))
+})
+onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
+</script>
+
+<template>
+  <div style="display: flex; flex-direction: column; height: 100%; gap: 8px">
+    <div class="section-card" style="margin-bottom: 0; padding: 8px 12px">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+        <span class="status-pill" :class="{ running }"><span class="dot"></span>{{ running ? 'DHCP 客户端引擎运行中' : '已停止' }}</span>
+        <span class="muted mono" style="font-size: 12px">TX={{ status.totalTx }} RX={{ status.totalRx }} ERR={{ status.totalErr }}</span>
+        <span v-if="status.lastError" style="color: var(--el-color-danger); font-size: 12px">{{ status.lastError }}</span>
+      </div>
+      <el-form inline label-width="78px" style="margin-top: 8px">
+        <el-form-item label="服务器地址"><el-input v-model="config.host" :disabled="running" class="mono" style="width: 125px" /></el-form-item>
+        <el-form-item label="目标端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 96px" /></el-form-item>
+        <el-form-item label="传输层">
+          <el-select v-model="config.transport" :disabled="running" style="width: 78px"><el-option value="udp" label="UDP" /></el-select>
+        </el-form-item>
+        <el-form-item label="本地端口">
+          <el-input-number v-model="config.clientPort" :min="0" :max="65535" :disabled="running" style="width: 96px" />
+          <span class="muted" style="margin-left: 4px; font-size: 11px">68/同机填0</span>
+        </el-form-item>
+        <el-form-item label="自动续租"><el-switch v-model="config.autoRenew" /></el-form-item>
+        <el-form-item label="广播标志B"><el-checkbox v-model="config.broadcastFlag" /></el-form-item>
+        <el-form-item label="并发间隔ms"><el-input-number v-model="config.staggerMs" :min="0" :max="5000" style="width: 90px" /></el-form-item>
+      </el-form>
+    </div>
+
+    <div class="stat-grid" style="margin-bottom: 0">
+      <div class="stat-card"><div class="stat-label">虚拟客户端总数</div><div class="stat-val">{{ status.total }}</div></div>
+      <div class="stat-card"><div class="stat-label">已绑定 (BOUND)</div><div class="stat-val ok">{{ status.bound }}</div></div>
+      <div class="stat-card"><div class="stat-label">获取/续租中</div><div class="stat-val warn">{{ status.busy }}</div></div>
+      <div class="stat-card"><div class="stat-label">失败 (NAK/冲突)</div><div class="stat-val err">{{ status.failed }}</div></div>
+      <div class="stat-card"><div class="stat-label">已释放</div><div class="stat-val">{{ status.released }}</div></div>
+    </div>
+
+    <div class="section-card" style="margin-bottom: 0; padding: 8px 12px">
+      <el-form inline label-width="68px">
+        <el-form-item label="批量数量"><el-input-number v-model="batchForm.count" :min="1" :max="200" style="width: 88px" /></el-form-item>
+        <el-form-item label="MAC前缀"><el-input v-model="batchForm.macPrefix" class="mono" style="width: 135px" /></el-form-item>
+        <el-form-item label="主机前缀"><el-input v-model="batchForm.hostPrefix" class="mono" style="width: 110px" /></el-form-item>
+        <el-form-item label="Vendor"><el-input v-model="batchForm.vendorClass" class="mono" style="width: 130px" /></el-form-item>
+        <el-form-item label="请求IP"><el-input v-model="batchForm.requestedIp" class="mono" placeholder="可选" style="width: 120px" /></el-form-item>
+        <el-form-item>
+          <el-button type="primary" :icon="Plus" @click="runCmd('add_clients', { ...batchForm }, `已新增 ${batchForm.count} 个客户端`)">批量新增</el-button>
+          <el-button type="success" :icon="Promotion" :disabled="!running" @click="runCmd('acquire_all', null, '已发起全部 DORA 获取')">全部获取</el-button>
+          <el-button :icon="Refresh" :disabled="!running" @click="runCmd('renew_all', null, '已发起全部续租')">全部续租</el-button>
+          <el-button type="warning" :disabled="!running" @click="runCmd('release_all', null, '已发起全部释放')">全部释放</el-button>
+          <el-button type="danger" plain :icon="Delete" @click="runCmd('clear_clients', null, '已清空虚拟客户端')">清空</el-button>
+        </el-form-item>
+      </el-form>
+    </div>
+
+    <div class="section-card" style="flex: 1; min-height: 0; margin-bottom: 0; display: flex; flex-direction: column">
+      <div class="table-scroll" style="flex: 1">
+        <el-table :data="clients" height="100%" border stripe size="small" empty-text="请先批量新增虚拟 DHCP 客户端">
+          <el-table-column prop="id" label="ID" width="66" class-name="mono" />
+          <el-table-column prop="mac" label="MAC (chaddr)" width="142" class-name="mono" />
+          <el-table-column prop="hostname" label="主机名" width="110" class-name="mono" />
+          <el-table-column prop="state" label="状态" width="102" align="center">
+            <template #default="{ row }"><el-tag :type="stateTag(row.state)" size="small">{{ row.state }}</el-tag></template>
+          </el-table-column>
+          <el-table-column prop="assignedIp" label="分配 IP (yiaddr)" width="128" class-name="mono" />
+          <el-table-column label="掩码 / 网关 / DNS" min-width="200">
+            <template #default="{ row }">
+              <span class="mono" style="white-space: normal; word-break: break-all">{{ row.subnetMask || '—' }} / {{ row.gateway || '—' }} / {{ row.dns || '—' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="serverId" label="Server ID" width="120" class-name="mono" />
+          <el-table-column label="租期/剩余(s)" width="102" align="right" class-name="mono">
+            <template #default="{ row }">{{ row.leaseSec ? `${row.leaseSec}/${row.remainingSec}` : '—' }}</template>
+          </el-table-column>
+          <el-table-column prop="lastError" label="备注/错误" min-width="130">
+            <template #default="{ row }"><span style="white-space: normal; word-break: break-all; color: var(--el-color-danger)">{{ row.lastError || '' }}</span></template>
+          </el-table-column>
+          <el-table-column label="操作" width="235" align="center">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" :disabled="!running" @click="runCmd('acquire', { id: row.id })">获取</el-button>
+              <el-button link type="success" size="small" :disabled="!running || !row.assignedIp" @click="runCmd('renew', { id: row.id, rebind: false })">续租</el-button>
+              <el-button link type="warning" size="small" :disabled="!running || !row.assignedIp" @click="runCmd('release', { id: row.id })">释放</el-button>
+              <el-button link type="danger" size="small" :disabled="!running || !row.assignedIp" @click="runCmd('decline', { id: row.id })">冲突</el-button>
+              <el-button link size="small" :disabled="!running" @click="runCmd('inform', { id: row.id })">INFORM</el-button>
+              <el-button link type="danger" size="small" @click="runCmd('remove_client', { id: row.id })">删</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <div style="display: flex; gap: 8px; margin-top: 8px">
+        <el-input v-model="rawHex" class="mono" placeholder="自定义原始 DHCP 报文 HEX (240B+)" />
+        <el-button :disabled="!running" @click="runCmd('send_raw', { hex: rawHex }, '原始报文已发送')">发送原始帧</el-button>
+      </div>
+    </div>
+  </div>
+</template>

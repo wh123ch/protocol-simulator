@@ -8,6 +8,7 @@ import (
 	_ "protosim/protocols/cjt188"
 	_ "protosim/protocols/coap"
 	_ "protosim/protocols/dds"
+	_ "protosim/protocols/dhcp"
 	_ "protosim/protocols/dlmscosem"
 	_ "protosim/protocols/dlt645"
 	_ "protosim/protocols/dlt698"
@@ -50,7 +51,7 @@ import (
 func init() {
 	core.SetOrder(
 		"modbus-tcp", "modbus-rtu", "mms", "iec104", "ftp", "dnp3", "telnet", "s7", "mqtt", "http", "opcua",
-		"enip", "coap", "dds", "profinet-io", "snmp", "sip", "trdp", "oracle",
+		"enip", "coap", "dds", "dhcp", "profinet-io", "snmp", "sip", "trdp", "oracle",
 		"bacnet-ip", "knxnet-ip", "dlms-cosem", "hart-ip", "secs-gem", "sparkplug-b",
 		"mtconnect", "hj212", "ocpp", "amqp", "fins", "mc",
 		"jtt808", "gbt32960", "dlt645", "dlt698", "qgdw1376", "qgdw273", "sl651", "szy206", "cjt188", "ykc", "gbt26875",
