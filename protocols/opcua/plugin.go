@@ -361,6 +361,25 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 		}
 		return ci.client.SetPolls(tasks), nil
 
+	case "toggle_poll":
+		var p struct {
+			ID      string `json:"id"`
+			Enabled bool   `json:"enabled"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": ci.client.TogglePoll(p.ID, p.Enabled)}, nil
+
+	case "delete_poll":
+		var p struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": ci.client.DeletePoll(p.ID)}, nil
+
 	default:
 		return nil, fmt.Errorf("未知的 OPC UA 客户端指令: %s", method)
 	}

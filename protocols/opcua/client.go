@@ -256,6 +256,40 @@ func (c *Client) SetPolls(tasks []PollTask) []PollTask {
 	return c.ListPolls()
 }
 
+func (c *Client) TogglePoll(id string, enabled bool) bool {
+	if id == "" {
+		return false
+	}
+	c.pollsMu.Lock()
+	found := false
+	for i := range c.polls {
+		if c.polls[i].ID == id {
+			c.polls[i].Enabled = enabled
+			found = true
+			break
+		}
+	}
+	c.pollsMu.Unlock()
+	return found
+}
+
+func (c *Client) DeletePoll(id string) bool {
+	if id == "" {
+		return false
+	}
+	c.pollsMu.Lock()
+	found := false
+	for i := range c.polls {
+		if c.polls[i].ID == id {
+			c.polls = append(c.polls[:i], c.polls[i+1:]...)
+			found = true
+			break
+		}
+	}
+	c.pollsMu.Unlock()
+	return found
+}
+
 func (c *Client) Start(cfg ClientConfig) error {
 	cfg.normalize()
 	c.mu.Lock()
@@ -1395,7 +1429,9 @@ func (c *Client) pollLoop() {
 			copy(snap, c.polls)
 			c.pollsMu.RUnlock()
 			changed := false
-			for idx, task := range snap {
+			activeIDs := make(map[string]struct{}, len(snap))
+			for _, task := range snap {
+				activeIDs[task.ID] = struct{}{}
 				if !task.Enabled {
 					continue
 				}
@@ -1405,18 +1441,28 @@ func (c *Client) pollLoop() {
 				lastRun[task.ID] = now
 				res, err := c.Read(task.NodeID, AttrValue)
 				c.pollsMu.Lock()
-				if idx < len(c.polls) && c.polls[idx].ID == task.ID {
-					c.polls[idx].UpdatedAt = now.Format("15:04:05.000")
-					if err != nil {
-						c.polls[idx].LastError = err.Error()
-						c.polls[idx].LastValue = ""
-					} else {
-						c.polls[idx].LastError = ""
-						c.polls[idx].LastValue = fmt.Sprintf("%v (%v)", res["value"], res["status"])
+				for i := range c.polls {
+					if c.polls[i].ID == task.ID {
+						if c.polls[i].Enabled {
+							c.polls[i].UpdatedAt = now.Format("15:04:05.000")
+							if err != nil {
+								c.polls[i].LastError = err.Error()
+								c.polls[i].LastValue = ""
+							} else {
+								c.polls[i].LastError = ""
+								c.polls[i].LastValue = fmt.Sprintf("%v (%v)", res["value"], res["status"])
+							}
+							changed = true
+						}
+						break
 					}
-					changed = true
 				}
 				c.pollsMu.Unlock()
+			}
+			for id := range lastRun {
+				if _, ok := activeIDs[id]; !ok {
+					delete(lastRun, id)
+				}
 			}
 			if changed {
 				c.host.Emit("opcua:polls", c.ListPolls())

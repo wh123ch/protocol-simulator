@@ -359,3 +359,38 @@ func TestOpcuaSessionFaultAndReconnect(t *testing.T) {
 	}
 	t.Fatalf("expected OPC UA auto-reconnect, got state=%s err=%s", cli.Status().State, cli.Status().LastError)
 }
+
+func TestOpcuaPollToggleAndDelete(t *testing.T) {
+	cli := NewClient(&testHost{})
+	tasks := cli.SetPolls([]PollTask{
+		{ID: "p1", Enabled: true, NodeID: "ns=2;s=Simulation/Temperature", IntervalMs: 500},
+		{ID: "p2", Enabled: true, NodeID: "ns=2;s=Simulation/Setpoint", IntervalMs: 500},
+	})
+	if len(tasks) != 2 {
+		t.Fatalf("expected 2 polls, got %d", len(tasks))
+	}
+	if !cli.TogglePoll("p1", false) {
+		t.Fatal("expected TogglePoll p1 to match")
+	}
+	if cli.TogglePoll("missing", false) {
+		t.Fatal("expected TogglePoll missing to return false")
+	}
+	for _, tk := range cli.ListPolls() {
+		if tk.ID == "p1" && tk.Enabled {
+			t.Fatal("expected p1 disabled")
+		}
+		if tk.ID == "p2" && !tk.Enabled {
+			t.Fatal("expected p2 still enabled")
+		}
+	}
+	if !cli.DeletePoll("p1") {
+		t.Fatal("expected DeletePoll p1 to match")
+	}
+	if cli.DeletePoll("p1") {
+		t.Fatal("expected second DeletePoll p1 to return false")
+	}
+	got := cli.ListPolls()
+	if len(got) != 1 || got[0].ID != "p2" {
+		t.Fatalf("expected only p2 remaining, got %+v", got)
+	}
+}

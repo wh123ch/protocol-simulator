@@ -174,7 +174,7 @@ async function onAddMonItem() {
 
 function addPoll() {
   polls.value.push({
-    id: `uapoll-${Date.now()}`,
+    id: `uapoll-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     enabled: true,
     nodeId: 'ns=2;s=Simulation/Temperature',
     intervalMs: 1000,
@@ -183,7 +183,29 @@ function addPoll() {
     updatedAt: '',
   })
 }
-function removePoll(i) { polls.value.splice(i, 1) }
+function mergePollRuntime(list) {
+  if (!Array.isArray(list)) return
+  const byId = new Map(list.map((t) => [t.id, t]))
+  for (const row of polls.value) {
+    const srv = byId.get(row.id)
+    if (!srv) continue
+    row.lastValue = srv.lastValue ?? ''
+    row.lastError = srv.lastError ?? ''
+    row.updatedAt = srv.updatedAt ?? ''
+  }
+}
+async function togglePoll(row, val) {
+  try {
+    await invoke('toggle_poll', { id: row.id, enabled: Boolean(val) })
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function removePoll(i) {
+  const [removed] = polls.value.splice(i, 1)
+  if (!removed?.id) return
+  try {
+    await invoke('delete_poll', { id: removed.id })
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
 async function savePolls() {
   try {
     polls.value = await invoke('set_polls', polls.value)
@@ -196,7 +218,7 @@ onMounted(async () => {
   await loadSnapshot()
   unsubs.push(onEvent('opcua:client_status', (st) => { if (st) Object.assign(status, st) }))
   unsubs.push(onEvent('opcua:data_changes', (l) => { if (Array.isArray(l)) dataChanges.value = l }))
-  unsubs.push(onEvent('opcua:polls', (l) => { if (Array.isArray(l)) polls.value = l }))
+  unsubs.push(onEvent('opcua:polls', (l) => mergePollRuntime(l)))
 })
 onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 </script>
@@ -377,7 +399,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         </div>
         <div class="table-scroll">
           <el-table :data="polls" border stripe size="small" height="100%">
-            <el-table-column label="启用" width="60" align="center"><template #default="{ row }"><el-checkbox v-model="row.enabled" /></template></el-table-column>
+            <el-table-column label="启用" width="60" align="center"><template #default="{ row }"><el-checkbox v-model="row.enabled" @change="(v) => togglePoll(row, v)" /></template></el-table-column>
             <el-table-column label="NodeId" min-width="210"><template #default="{ row }"><el-input v-model="row.nodeId" size="small" class="mono" /></template></el-table-column>
             <el-table-column label="周期(ms)" width="105"><template #default="{ row }"><el-input-number v-model="row.intervalMs" :min="200" :step="200" size="small" controls-position="right" style="width: 85px" /></template></el-table-column>
             <el-table-column label="最新值 / 错误" min-width="260">
