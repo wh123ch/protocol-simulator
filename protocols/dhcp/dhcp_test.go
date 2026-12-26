@@ -230,6 +230,134 @@ func TestServerStartEnableL2NoDeadlock(t *testing.T) {
 	}
 }
 
+func TestServerFullDuplexL2AllRFC2131Cases(t *testing.T) {
+	sh := &testHost{dir: t.TempDir()}
+	srv := NewServer(sh)
+	cfg := DefaultServerConfig()
+	cfg.Port = DefaultPort
+	cfg.ServerID = "192.168.75.1"
+	cfg.PoolStart = "192.168.75.100"
+	cfg.PoolEnd = "192.168.75.150"
+	cfg.SubnetMask = "255.255.255.0"
+	cfg.Gateway = "192.168.75.1"
+	cfg.EnableL2 = true
+	cfg.L2Adapter = "fake-nic"
+	srvMAC := [6]byte{0x00, 0x50, 0x56, 0xC0, 0x00, 0x08}
+	fl := newFakeL2()
+	stopCh := make(chan struct{})
+	srv.mu.Lock()
+	srv.cfg = cfg
+	srv.l2 = fl
+	srv.l2SrcMAC = srvMAC
+	srv.stopCh = stopCh
+	srv.running = true
+	srv.wg.Add(1)
+	srv.mu.Unlock()
+	go srv.readLoopL2(fl, DefaultPort, srvMAC, stopCh)
+	defer func() {
+		close(stopCh)
+		_ = fl.Close()
+		srv.wg.Wait()
+	}()
+
+	waitReply := func(name string) (core.EthFrame, net.IP, net.IP, uint16, uint16, *Packet) {
+		t.Helper()
+		deadline := time.Now().Add(1 * time.Second)
+		for time.Now().Before(deadline) {
+			fs := fl.popAll()
+			if len(fs) > 0 {
+				ef, sip, dip, sp, dp, pay, ok := parseIPv4UDPDHCP(fs[0], DefaultClientPort)
+				if !ok {
+					// Check relayed replies targeting server port 67.
+					ef, sip, dip, sp, dp, pay, ok = parseIPv4UDPDHCP(fs[0], DefaultPort)
+				}
+				if !ok {
+					t.Fatalf("%s: invalid reply L2/L3/L4 frame len=%d", name, len(fs[0]))
+				}
+				p, err := Decode(pay)
+				if err != nil {
+					t.Fatalf("%s: decode failed: %v", name, err)
+				}
+				return ef, sip, dip, sp, dp, p
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("%s: timed out waiting for L2 reply", name)
+		return core.EthFrame{}, nil, nil, 0, 0, nil
+	}
+
+	// 1. B=0 DISCOVER -> L2 unicast OFFER to chaddr / yiaddr:68.
+	mac1 := [6]byte{0x02, 0x00, 0x5E, 0x20, 0x00, 0x01}
+	p1 := &Packet{Op: OpBootRequest, XID: 0x11110001, Flags: 0}
+	p1.SetMAC(mac1[:])
+	p1.AddOption(OptMsgType, []byte{MsgDiscover})
+	f1, _ := core.BuildEthIPv4UDPFrame(core.BroadcastMAC, mac1, net.IPv4zero, net.IPv4bcast, 68, 67, p1.Encode())
+	fl.rxCh <- f1
+	ef, sip, dip, sp, dp, rp := waitReply("B=0 OFFER")
+	if ef.Src != srvMAC || ef.Dst != mac1 || !sip.Equal(net.IPv4(192, 168, 75, 1)) || !dip.Equal(rp.YIAddr) || sp != 67 || dp != 68 || rp.GetMsgType() != MsgOffer {
+		t.Fatalf("B=0 OFFER mismatch: %s->%s %s:%d->%s:%d type=%d yi=%s", core.FormatMAC(ef.Src), core.FormatMAC(ef.Dst), sip, sp, dip, dp, rp.GetMsgType(), rp.YIAddr)
+	}
+
+	// 2. B=1 DISCOVER -> L2 broadcast OFFER to FF:FF:FF:FF:FF:FF / 255.255.255.255:68.
+	mac2 := [6]byte{0x02, 0x00, 0x5E, 0x20, 0x00, 0x02}
+	p2 := &Packet{Op: OpBootRequest, XID: 0x11110002, Flags: FlagBroadcast}
+	p2.SetMAC(mac2[:])
+	p2.AddOption(OptMsgType, []byte{MsgDiscover})
+	f2, _ := core.BuildEthIPv4UDPFrame(core.BroadcastMAC, mac2, net.IPv4zero, net.IPv4bcast, 68, 67, p2.Encode())
+	fl.rxCh <- f2
+	ef, sip, dip, sp, dp, rp = waitReply("B=1 OFFER")
+	if ef.Src != srvMAC || ef.Dst != core.BroadcastMAC || !sip.Equal(net.IPv4(192, 168, 75, 1)) || !dip.Equal(net.IPv4bcast) || sp != 67 || dp != 68 || rp.GetMsgType() != MsgOffer {
+		t.Fatalf("B=1 OFFER mismatch: %s->%s %s:%d->%s:%d type=%d", core.FormatMAC(ef.Src), core.FormatMAC(ef.Dst), sip, sp, dip, dp, rp.GetMsgType())
+	}
+
+	// 3. Direct INIT-REBOOT out-of-subnet -> L2 broadcast NAK to 255.255.255.255:68.
+	p3 := &Packet{Op: OpBootRequest, XID: 0x11110003, Flags: 0}
+	p3.SetMAC(mac1[:])
+	p3.AddOption(OptMsgType, []byte{MsgRequest})
+	p3.AddIP(OptRequestedIP, net.IPv4(10, 0, 0, 99))
+	f3, _ := core.BuildEthIPv4UDPFrame(core.BroadcastMAC, mac1, net.IPv4zero, net.IPv4bcast, 68, 67, p3.Encode())
+	fl.rxCh <- f3
+	ef, sip, dip, sp, dp, rp = waitReply("Direct NAK")
+	if ef.Dst != core.BroadcastMAC || !dip.Equal(net.IPv4bcast) || dp != 68 || rp.GetMsgType() != MsgNak {
+		t.Fatalf("Direct NAK mismatch: dst=%s dip=%s:%d type=%d", core.FormatMAC(ef.Dst), dip, dp, rp.GetMsgType())
+	}
+
+	// 4. Relayed DISCOVER (giaddr!=0) -> L2 unicast to relay MAC / giaddr:67.
+	relayMAC := [6]byte{0x00, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE}
+	relayIP := net.IPv4(192, 168, 75, 254).To4()
+	p4 := &Packet{Op: OpBootRequest, XID: 0x11110004, GIAddr: relayIP}
+	p4.SetMAC(mac2[:])
+	p4.AddOption(OptMsgType, []byte{MsgDiscover})
+	f4, _ := core.BuildEthIPv4UDPFrame(srvMAC, relayMAC, relayIP, net.IPv4(192, 168, 75, 1), 67, 67, p4.Encode())
+	fl.rxCh <- f4
+	ef, _, dip, _, dp, rp = waitReply("Relayed OFFER")
+	if ef.Dst != relayMAC || !dip.Equal(relayIP) || dp != 67 || rp.GetMsgType() != MsgOffer {
+		t.Fatalf("Relayed OFFER mismatch: dst=%s dip=%s:%d type=%d", core.FormatMAC(ef.Dst), dip, dp, rp.GetMsgType())
+	}
+
+	// 5. Unicast BOOTREQUEST addressed to another server's MAC MUST be ignored.
+	otherMAC := [6]byte{0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01}
+	p5 := &Packet{Op: OpBootRequest, XID: 0x11110005, CIAddr: net.IPv4(192, 168, 75, 100)}
+	p5.SetMAC(mac1[:])
+	p5.AddOption(OptMsgType, []byte{MsgRequest})
+	f5, _ := core.BuildEthIPv4UDPFrame(otherMAC, mac1, net.IPv4(192, 168, 75, 100), net.IPv4(192, 168, 75, 9), 68, 67, p5.Encode())
+	fl.rxCh <- f5
+	time.Sleep(60 * time.Millisecond)
+	if fs := fl.popAll(); len(fs) != 0 {
+		t.Fatalf("expected unicast to other server MAC ignored, got %d frames", len(fs))
+	}
+
+	// 6. All TX/RX logs must include Ethernet L2 field detail.
+	for _, l := range sh.snapshot() {
+		if l.Direction != core.DirTX && l.Direction != core.DirRX {
+			continue
+		}
+		if len(l.Fields) == 0 || l.Fields[0].Name != "Ethernet L2" {
+			t.Fatalf("log %s fc=%s missing leading Ethernet L2 field: %+v", l.Direction, l.FC, l.Fields)
+		}
+	}
+}
+
 func TestMultiClientDORAAndRFC2131Flows(t *testing.T) {
 	f, ok := core.Lookup(ProtocolID)
 	if !ok {

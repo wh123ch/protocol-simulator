@@ -326,11 +326,11 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
           <el-form-item label="权威模式"><el-switch v-model="config.authoritative" active-text="发 NAK" inactive-text="静默" /></el-form-item>
         </el-form>
         <div class="toolbar-group" style="margin-bottom: 8px; flex-wrap: wrap; gap: 6px">
-          <el-checkbox v-model="config.enableL2" :disabled="running" size="small">启用 Npcap L2 单播 OFFER/ACK (B=0, ciaddr=0 时直发客户端 MAC)</el-checkbox>
-          <L2AdapterBar v-if="config.enableL2" v-model:adapter="config.l2Adapter" v-model:mac="config.l2Mac" :disabled="running" label="出口网卡" />
+          <el-checkbox v-model="config.enableL2" :disabled="running" size="small">启用 Npcap L2 全双工收发（绑定选定网卡收请求，单播与 B=1/NAK 广播均经该网卡直发）</el-checkbox>
+          <L2AdapterBar v-if="config.enableL2" v-model:adapter="config.l2Adapter" v-model:mac="config.l2Mac" :disabled="running" label="绑定网卡" />
         </div>
         <div class="muted" style="font-size: 12px; margin-bottom: 8px">
-          应答路由严格遵循 RFC 2131 §4.1：中继 <code>giaddr:67</code> → <code>DHCPNAK</code> 广播 <code>255.255.255.255:68</code>（经中继时置 <code>B=1</code>） → <code>ciaddr:68</code> 单播 → <code>B=0</code> 且启用 Npcap 时二层单播至 <code>chaddr</code>/<code>yiaddr:68</code>（未启用或失败则广播回退，已开启 <code>SO_BROADCAST</code>）。
+          应答路由严格遵循 RFC 2131 §4.1：中继 <code>giaddr:67</code> → <code>DHCPNAK</code> 广播 <code>255.255.255.255:68</code>（经中继时置 <code>B=1</code>） → <code>ciaddr:68</code> 单播 → <code>B=1</code> 广播 <code>255.255.255.255:68</code> → <code>B=0</code> 单播至 <code>chaddr</code>/<code>yiaddr:68</code>。开启 Npcap L2 全双工后，请求抓包与全部单播/广播应答均绑定所选网卡，避免多网卡路由/代理 TUN 或防火墙导致丢包。
         </div>
         <el-button type="primary" @click="saveCfg">保存并应用</el-button>
       </div>
