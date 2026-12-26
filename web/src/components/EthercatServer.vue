@@ -5,6 +5,7 @@ import { Refresh, Plus, Delete } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
 import ServerConnStatsPane from './ServerConnStatsPane.vue'
 import ServerFaultSimPane from './ServerFaultSimPane.vue'
+import L2AdapterBar from './L2AdapterBar.vue'
 
 defineProps({ running: Boolean })
 const tab = ref('slaves')
@@ -29,6 +30,8 @@ const config = reactive({
   host: '0.0.0.0',
   transport: 'udp',
   port: 34980,
+  l2Adapter: '',
+  l2Mac: '',
   fileDir: '',
   slaves: [],
   governance: defaultGovernance(),
@@ -211,7 +214,7 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
         <div class="stat-card"><div class="stat-label">错误 / 丢弃</div><div class="stat-val" :class="stats.totalErrors ? 'err' : ''">{{ stats.totalErrors }} / {{ stats.droppedFrames }}</div></div>
       </div>
       <div class="toolbar">
-        <span class="muted mono">监听: {{ listenAddr || `${config.transport}://${config.host}:${config.port}` }}（二层 EtherType 0x88A4 需 Npcap；本端实现标准 UDP/TCP 34980 帧封装）</span>
+        <span class="muted mono">监听: {{ listenAddr || `${config.transport}://${config.host}:${config.port}` }}（支持 UDP/TCP 34980 与 Npcap 二层 EtherType 0x88A4）</span>
         <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button>
       </div>
       <el-table :data="slaves" border stripe size="small" max-height="320" empty-text="未配置虚拟从站">
@@ -275,15 +278,17 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
         <el-form size="small" :inline="true" label-width="100px">
           <el-form-item label="监听地址"><el-input v-model="config.host" style="width: 130px" /></el-form-item>
           <el-form-item label="传输层协议">
-            <el-select v-model="config.transport" style="width: 125px">
+            <el-select v-model="config.transport" style="width: 155px">
               <el-option value="udp" label="UDP (34980)" />
               <el-option value="tcp" label="TCP (34980)" />
               <el-option value="both" label="UDP + TCP" />
+              <el-option value="l2" label="L2 0x88A4 (Npcap)" />
             </el-select>
           </el-form-item>
-          <el-form-item label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
+          <el-form-item v-if="config.transport !== 'l2'" label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="FoE 文件目录"><el-input v-model="config.fileDir" style="width: 240px" placeholder="默认 protocolSim/ethercat-files" /></el-form-item>
         </el-form>
+        <L2AdapterBar v-if="config.transport === 'l2'" v-model:adapter="config.l2Adapter" v-model:mac="config.l2Mac" :disabled="running" style="margin-top: 6px" />
       </div>
       <div class="toolbar" style="margin-top: 8px">
         <span class="section-title">级联虚拟 ESC 从站列表</span>

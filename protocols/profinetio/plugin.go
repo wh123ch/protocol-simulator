@@ -171,6 +171,8 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 			return nil, err
 		}
 		return ParseGSDML(p.XML)
+	case "dcp_hello":
+		return map[string]any{"ok": true}, si.srv.SendDCPHello()
 	case "reset_config":
 		def := DefaultServerConfig()
 		si.srv.ApplyConfig(def)
@@ -262,6 +264,38 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 			return nil, err
 		}
 		return ci.cli.RTExchange(p.API, p.Slot, p.Subslot, p.OutputHex)
+	case "dcp_identify":
+		var p struct {
+			StationName string `json:"stationName"`
+			TimeoutMs   int    `json:"timeoutMs"`
+		}
+		_ = json.Unmarshal(params, &p)
+		return ci.cli.DCPIdentify(p.StationName, p.TimeoutMs)
+	case "dcp_set":
+		var p struct {
+			DstMAC      string `json:"dstMac"`
+			StationName string `json:"stationName"`
+			IP          string `json:"ip"`
+			Mask        string `json:"mask"`
+			GW          string `json:"gw"`
+			SignalFlash bool   `json:"signalFlash"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.cli.DCPSet(p.DstMAC, p.StationName, p.IP, p.Mask, p.GW, p.SignalFlash)
+	case "l2_rt_exchange":
+		var p struct {
+			DstMAC    string `json:"dstMac"`
+			FrameID   uint16 `json:"frameId"`
+			OutputHex string `json:"outputHex"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return ci.cli.L2RTExchange(p.DstMAC, p.FrameID, p.OutputHex)
+	case "l2_ptcp_announce":
+		return map[string]any{"ok": true}, ci.cli.L2PTCPAnnounce()
 	case "set_polls":
 		var tasks []PollTask
 		if err := json.Unmarshal(params, &tasks); err != nil {

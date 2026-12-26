@@ -39,6 +39,9 @@ type ServerConfig struct {
 	NextServer    string                `json:"nextServer"`
 	BootFile      string                `json:"bootFile"`
 	Authoritative bool                  `json:"authoritative"`
+	EnableL2      bool                  `json:"enableL2"`
+	L2Adapter     string                `json:"l2Adapter"`
+	L2MAC         string                `json:"l2Mac"`
 	ExcludedIPs   []string              `json:"excludedIps"`
 	Reservations  []Reservation         `json:"reservations"`
 	Governance    core.GovernanceConfig `json:"governance"`
@@ -130,6 +133,8 @@ type Server struct {
 	cfg       ServerConfig
 	running   bool
 	conn      *net.UDPConn
+	l2        core.L2Handle
+	l2SrcMAC  [6]byte
 	stopCh    chan struct{}
 	wg        sync.WaitGroup
 	leases    map[string]*LeaseEntry // keyed by IP string
@@ -217,6 +222,20 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.conn = conn
 	s.running = true
+	s.l2 = nil
+	s.l2SrcMAC = [6]byte{}
+	if cfg.EnableL2 && strings.TrimSpace(cfg.L2Adapter) != "" {
+		lh, lerr := core.OpenL2(cfg.L2Adapter, 1600, false, 50, "")
+		if lerr != nil {
+			s.logSys("WARN", fmt.Sprintf("开启 Npcap L2 单播通道失败，回退为 RFC 2131 允许的 UDP 广播: %v", lerr), true)
+		} else {
+			s.l2 = lh
+			if m, merr := core.ParseMAC(cfg.L2MAC); merr == nil {
+				s.l2SrcMAC = m
+			}
+			s.logSys("L2", fmt.Sprintf("已开启 Npcap L2 单播 OFFER/ACK 通道 (%s, SrcMAC=%s)", cfg.L2Adapter, core.FormatMAC(s.l2SrcMAC)), false)
+		}
+	}
 	s.stopCh = make(chan struct{})
 	stopCh := s.stopCh
 	s.gov.MarkStarted()
@@ -240,6 +259,8 @@ func (s *Server) Stop() error {
 	stopCh := s.stopCh
 	conn := s.conn
 	s.conn = nil
+	l2 := s.l2
+	s.l2 = nil
 	s.mu.Unlock()
 
 	if stopCh != nil {
@@ -247,6 +268,9 @@ func (s *Server) Stop() error {
 	}
 	if conn != nil {
 		_ = conn.Close()
+	}
+	if l2 != nil {
+		_ = l2.Close()
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
@@ -843,26 +867,52 @@ func (s *Server) sendReply(req *Packet, _ *net.UDPAddr, resp *Packet, fc, summar
 	s.mu.RLock()
 	hook := s.sendHook
 	conn := s.conn
+	l2 := s.l2
+	srcMAC := s.l2SrcMAC
+	serverID := net.ParseIP(s.cfg.ServerID).To4()
 	s.mu.RUnlock()
-	if hook != nil {
-		if err := hook(dst, raw); err != nil {
-			s.gov.IncError()
-			s.logSys("ERROR", fmt.Sprintf("发送应答到 %s 失败: %v", dst.String(), err), true)
-			return
+
+	// RFC 2131 §4.1: When giaddr==0, ciaddr==0, B==0, and reply is OFFER/ACK (not NAK),
+	// transmit directly via Layer-2 unicast Ethernet+IPv4+UDP to client's chaddr and yiaddr:68.
+	peerLabel := dst.String()
+	sentL2 := false
+	if hook == nil && l2 != nil && isZeroIP(req.GIAddr) && isZeroIP(req.CIAddr) &&
+		resp.GetMsgType() != MsgNak && (req.Flags&FlagBroadcast) == 0 &&
+		len(req.CHAddr) >= 6 && !isZeroIP(resp.YIAddr) && serverID != nil {
+		var dstMAC [6]byte
+		copy(dstMAC[:], req.CHAddr[0:6])
+		if ethFrame, berr := core.BuildEthIPv4UDPFrame(dstMAC, srcMAC, serverID, resp.YIAddr.To4(), DefaultPort, DefaultClientPort, raw); berr == nil {
+			if serr := l2.SendPacket(ethFrame); serr == nil {
+				sentL2 = true
+				peerLabel = fmt.Sprintf("%s:68 (L2 %s)", resp.YIAddr.String(), core.FormatMAC(dstMAC))
+				summary = "[L2单播] " + summary
+			} else {
+				s.logSys("WARN", fmt.Sprintf("L2 单播发送失败，回退 UDP 广播: %v", serr), true)
+			}
 		}
-	} else {
-		if conn == nil {
-			return
-		}
-		if _, err := conn.WriteToUDP(raw, dst); err != nil {
-			s.gov.IncError()
-			s.logSys("ERROR", fmt.Sprintf("发送应答到 %s 失败: %v", dst.String(), err), true)
-			return
+	}
+
+	if !sentL2 {
+		if hook != nil {
+			if err := hook(dst, raw); err != nil {
+				s.gov.IncError()
+				s.logSys("ERROR", fmt.Sprintf("发送应答到 %s 失败: %v", dst.String(), err), true)
+				return
+			}
+		} else {
+			if conn == nil {
+				return
+			}
+			if _, err := conn.WriteToUDP(raw, dst); err != nil {
+				s.gov.IncError()
+				s.logSys("ERROR", fmt.Sprintf("发送应答到 %s 失败: %v", dst.String(), err), true)
+				return
+			}
 		}
 	}
 	s.gov.IncTx(len(raw))
-	s.gov.TouchPeer(dst.String(), 0, len(raw), isErr)
-	s.logFrame(core.DirTX, dst.String(), fc, summary, raw, isErr)
+	s.gov.TouchPeer(peerLabel, 0, len(raw), isErr)
+	s.logFrame(core.DirTX, peerLabel, fc, summary, raw, isErr)
 }
 
 func (s *Server) SnapshotMap() map[string]any {

@@ -17,8 +17,11 @@ import (
 
 type ClientConfig struct {
 	Host                string `json:"host"`
-	Transport           string `json:"transport"` // "udp" (default) | "tcp"
+	Transport           string `json:"transport"` // "udp" (default) | "tcp" | "l2"
 	Port                int    `json:"port"`
+	L2Adapter           string `json:"l2Adapter"`
+	L2MAC               string `json:"l2Mac"`
+	L2DstMAC            string `json:"l2DstMac"`
 	RequestTimeoutMs    int    `json:"requestTimeoutMs"`
 	AutoReconnect       bool   `json:"autoReconnect"`
 	ReconnectIntervalMs int    `json:"reconnectIntervalMs"`
@@ -66,6 +69,9 @@ type Client struct {
 	cfg        ClientConfig
 	running    bool
 	conn       net.Conn
+	l2         core.L2Handle
+	l2SrcMAC   [6]byte
+	l2DstMAC   [6]byte
 	state      string
 	remoteAddr string
 	slaveCount int
@@ -115,9 +121,10 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if strings.TrimSpace(cfg.Host) == "" {
 		cfg.Host = "127.0.0.1"
 	}
-	if strings.ToLower(strings.TrimSpace(cfg.Transport)) == "tcp" {
-		cfg.Transport = "tcp"
-	} else {
+	switch strings.ToLower(strings.TrimSpace(cfg.Transport)) {
+	case "tcp", "l2":
+		cfg.Transport = strings.ToLower(strings.TrimSpace(cfg.Transport))
+	default:
 		cfg.Transport = "udp"
 	}
 	if cfg.Port <= 0 || cfg.Port > 65535 {
@@ -159,6 +166,37 @@ func (c *Client) dial() error {
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	var conn net.Conn
 	var err error
+	if cfg.Transport == "l2" {
+		lh, lerr := core.OpenL2(cfg.L2Adapter, 1600, true, 50, "ether proto 0x88a4")
+		if lerr != nil {
+			c.mu.Lock()
+			c.state = core.ConnStateDisconnected
+			c.lastError = lerr.Error()
+			c.mu.Unlock()
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: "打开 EtherCAT L2 (0x88A4) 失败: " + lerr.Error(), IsError: true})
+			c.host.Emit("ecat:client_status", c.Status())
+			return lerr
+		}
+		srcMAC, _ := core.ParseMAC(cfg.L2MAC)
+		dstMAC := core.BroadcastMAC
+		if m, merr := core.ParseMAC(cfg.L2DstMAC); merr == nil {
+			dstMAC = m
+		}
+		c.mu.Lock()
+		if c.l2 != nil {
+			_ = c.l2.Close()
+		}
+		c.l2 = lh
+		c.l2SrcMAC = srcMAC
+		c.l2DstMAC = dstMAC
+		c.remoteAddr = fmt.Sprintf("l2://%s (0x88A4)", core.FormatMAC(dstMAC))
+		c.state = core.ConnStateConnected
+		c.lastError = ""
+		c.mu.Unlock()
+		c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: c.remoteAddr, FC: "CONNECT", Summary: fmt.Sprintf("已打开 EtherCAT L2 0x88A4 (%s)", cfg.L2Adapter)})
+		c.host.Emit("ecat:client_status", c.Status())
+		return nil
+	}
 	if cfg.Transport == "tcp" {
 		conn, err = net.DialTimeout("tcp", addr, time.Duration(cfg.RequestTimeoutMs)*time.Millisecond)
 	} else {
@@ -280,7 +318,9 @@ func (c *Client) Stop() error {
 	c.running = false
 	stopCh := c.stopCh
 	conn := c.conn
+	l2 := c.l2
 	c.conn = nil
+	c.l2 = nil
 	c.state = core.ConnStateStopped
 	c.mu.Unlock()
 
@@ -289,6 +329,9 @@ func (c *Client) Stop() error {
 	}
 	if conn != nil {
 		_ = conn.Close()
+	}
+	if l2 != nil {
+		_ = l2.Close()
 	}
 	c.wg.Wait()
 	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "EtherCAT 客户端已停止"})
@@ -301,16 +344,25 @@ func (c *Client) Exchange(dgs ...Datagram) (Frame, error) {
 	defer c.reqMu.Unlock()
 	c.mu.RLock()
 	conn := c.conn
+	l2 := c.l2
+	srcMAC, dstMAC := c.l2SrcMAC, c.l2DstMAC
 	timeout := time.Duration(c.cfg.RequestTimeoutMs) * time.Millisecond
 	isTCP := c.cfg.Transport == "tcp"
+	isL2 := c.cfg.Transport == "l2"
 	peer := c.remoteAddr
 	c.mu.RUnlock()
-	if conn == nil {
+	if !isL2 && conn == nil {
 		return Frame{}, errors.New("EtherCAT 客户端未连接")
+	}
+	if isL2 && l2 == nil {
+		return Frame{}, errors.New("EtherCAT L2 通道未打开")
 	}
 	for i := range dgs {
 		if dgs[i].Idx == 0 {
 			dgs[i].Idx = byte(c.idx.Add(1)&0xFF | 1)
+		}
+		if isL2 {
+			dgs[i].Circulating = false
 		}
 	}
 	req := Frame{Type: ECATFrameTypeCmd, Datagrams: dgs}
@@ -318,18 +370,55 @@ func (c *Client) Exchange(dgs ...Datagram) (Frame, error) {
 	if err != nil {
 		return Frame{}, err
 	}
+	op := cmdName(dgs[0].Cmd)
+	var respRaw []byte
+	if isL2 {
+		ethReq := core.EncodeEthFrame(dstMAC, srcMAC, core.EtherTypeEtherCAT, raw)
+		if err := l2.SendPacket(ethReq); err != nil {
+			return Frame{}, err
+		}
+		c.host.Log(core.FrameLog{
+			Direction: core.DirTX, Peer: peer, FC: op,
+			Summary: fmt.Sprintf("EtherCAT L2 0x88A4 %s ADP=0x%04X ADO=0x%04X len=%dB", op, dgs[0].ADP, dgs[0].ADO, len(dgs[0].Data)),
+			RawHex:  formatHex(ethReq), Fields: append([]core.FieldDetail{{Name: "Ethernet L2", Raw: fmt.Sprintf("%s → %s", core.FormatMAC(srcMAC), core.FormatMAC(dstMAC)), Value: "EtherType=0x88A4"}}, DescribeFrameFields(raw)...),
+		})
+		deadline := time.Now().Add(timeout)
+		for time.Now().Before(deadline) {
+			pkt, rerr := l2.ReadPacket()
+			if rerr != nil {
+				return Frame{}, rerr
+			}
+			if len(pkt) == 0 {
+				continue
+			}
+			ef, derr := core.DecodeEthFrame(pkt)
+			if derr != nil || ef.EtherType != core.EtherTypeEtherCAT {
+				continue
+			}
+			f, ferr := DecodeFrame(ef.Payload)
+			if ferr != nil || len(f.Datagrams) == 0 || !f.Datagrams[0].Circulating || f.Datagrams[0].Idx != dgs[0].Idx {
+				continue
+			}
+			respRaw = ef.Payload
+			c.host.Log(core.FrameLog{
+				Direction: core.DirRX, Peer: core.FormatMAC(ef.Src), FC: cmdName(f.Datagrams[0].Cmd),
+				Summary: fmt.Sprintf("EtherCAT L2 %s 应答 WKC=%d", cmdName(f.Datagrams[0].Cmd), f.Datagrams[0].WKC),
+				RawHex:  formatHex(pkt), Fields: append([]core.FieldDetail{{Name: "Ethernet L2", Raw: fmt.Sprintf("%s → %s", core.FormatMAC(ef.Src), core.FormatMAC(ef.Dst)), Value: "EtherType=0x88A4"}}, DescribeFrameFields(respRaw)...),
+			})
+			return f, nil
+		}
+		return Frame{}, fmt.Errorf("EtherCAT L2 %s 等待应答超时", op)
+	}
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	if _, err := conn.Write(raw); err != nil {
 		return Frame{}, err
 	}
-	op := cmdName(dgs[0].Cmd)
 	c.host.Log(core.FrameLog{
 		Direction: core.DirTX, Peer: peer, FC: op,
 		Summary: fmt.Sprintf("EtherCAT %s ADP=0x%04X ADO=0x%04X len=%dB", op, dgs[0].ADP, dgs[0].ADO, len(dgs[0].Data)),
 		RawHex:  formatHex(raw), Fields: DescribeFrameFields(raw),
 	})
 
-	var respRaw []byte
 	if isTCP {
 		var hdr [2]byte
 		if _, err := io.ReadFull(conn, hdr[:]); err != nil {

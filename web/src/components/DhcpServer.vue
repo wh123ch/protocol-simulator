@@ -5,6 +5,7 @@ import { Refresh, DocumentChecked, FolderOpened, Download, Plus, Delete } from '
 import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
 import ServerConnStatsPane from './ServerConnStatsPane.vue'
 import ServerFaultSimPane from './ServerFaultSimPane.vue'
+import L2AdapterBar from './L2AdapterBar.vue'
 
 const props = defineProps({ running: Boolean })
 const tab = ref('leases')
@@ -66,6 +67,9 @@ const config = reactive({
   nextServer: '0.0.0.0',
   bootFile: '',
   authoritative: true,
+  enableL2: false,
+  l2Adapter: '',
+  l2Mac: '',
   excludedIps: [],
   reservations: [],
   governance: defaultGovernance(),
@@ -321,8 +325,12 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
           </el-form-item>
           <el-form-item label="权威模式"><el-switch v-model="config.authoritative" active-text="发 NAK" inactive-text="静默" /></el-form-item>
         </el-form>
+        <div class="toolbar-group" style="margin-bottom: 8px; flex-wrap: wrap; gap: 6px">
+          <el-checkbox v-model="config.enableL2" :disabled="running" size="small">启用 Npcap L2 单播 OFFER/ACK (B=0, ciaddr=0 时直发客户端 MAC)</el-checkbox>
+          <L2AdapterBar v-if="config.enableL2" v-model:adapter="config.l2Adapter" v-model:mac="config.l2Mac" :disabled="running" label="出口网卡" />
+        </div>
         <div class="muted" style="font-size: 12px; margin-bottom: 8px">
-          应答路由严格遵循 RFC 2131 §4.1：中继 <code>giaddr:67</code> → <code>DHCPNAK</code> 广播 <code>255.255.255.255:68</code>（经中继时置 <code>B=1</code>） → <code>ciaddr:68</code> 单播 → 无 L2 原始套接字时广播 <code>255.255.255.255:68</code> 回退（已开启 <code>SO_BROADCAST</code>）。
+          应答路由严格遵循 RFC 2131 §4.1：中继 <code>giaddr:67</code> → <code>DHCPNAK</code> 广播 <code>255.255.255.255:68</code>（经中继时置 <code>B=1</code>） → <code>ciaddr:68</code> 单播 → <code>B=0</code> 且启用 Npcap 时二层单播至 <code>chaddr</code>/<code>yiaddr:68</code>（未启用或失败则广播回退，已开启 <code>SO_BROADCAST</code>）。
         </div>
         <el-button type="primary" @click="saveCfg">保存并应用</el-button>
       </div>

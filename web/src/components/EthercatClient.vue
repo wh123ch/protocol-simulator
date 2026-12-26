@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { Plus, Delete, Refresh } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
 import { mergePollResults } from '../utils/polls'
+import L2AdapterBar from './L2AdapterBar.vue'
 
 defineProps({ running: Boolean })
 const tab = ref('esm')
@@ -11,6 +12,9 @@ const config = reactive({
   host: '127.0.0.1',
   transport: 'udp',
   port: 34980,
+  l2Adapter: '',
+  l2Mac: '',
+  l2DstMac: 'FF:FF:FF:FF:FF:FF',
   requestTimeoutMs: 3000,
   autoReconnect: true,
   reconnectIntervalMs: 3000,
@@ -179,12 +183,15 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
   <div style="display: flex; flex-direction: column; height: 100%; min-height: 0">
     <div class="toolbar" style="padding: 8px 12px 0; margin-bottom: 6px; flex-wrap: wrap; gap: 6px">
       <div class="toolbar-group">
-        <el-input v-model="config.host" :disabled="running" size="small" style="width: 120px" placeholder="主站目标 IP" />
-        <el-select v-model="config.transport" :disabled="running" size="small" style="width: 85px">
+        <el-input v-if="config.transport !== 'l2'" v-model="config.host" :disabled="running" size="small" style="width: 120px" placeholder="主站目标 IP" />
+        <el-select v-model="config.transport" :disabled="running" size="small" style="width: 135px">
           <el-option value="udp" label="UDP" />
           <el-option value="tcp" label="TCP" />
+          <el-option value="l2" label="L2 0x88A4 (Npcap)" />
         </el-select>
-        <el-input-number v-model="config.port" :disabled="running" :min="1" :max="65535" size="small" style="width: 90px" controls-position="right" />
+        <el-input-number v-if="config.transport !== 'l2'" v-model="config.port" :disabled="running" :min="1" :max="65535" size="small" style="width: 90px" controls-position="right" />
+        <L2AdapterBar v-if="config.transport === 'l2'" v-model:adapter="config.l2Adapter" v-model:mac="config.l2Mac" :disabled="running" />
+        <el-input v-if="config.transport === 'l2'" v-model="config.l2DstMac" :disabled="running" size="small" class="mono" style="width: 145px" placeholder="目标 MAC (默认广播)" />
         <el-checkbox v-if="config.transport === 'tcp'" v-model="config.autoReconnect" :disabled="running" size="small">自动重连</el-checkbox>
         <el-input-number v-if="config.transport === 'tcp' && config.autoReconnect" v-model="config.reconnectIntervalMs" :disabled="running" :min="500" :step="500" size="small" style="width: 85px" controls-position="right" />
         <el-button v-if="running && config.transport === 'tcp'" size="small" :icon="Refresh" @click="onReconnect">重连</el-button>

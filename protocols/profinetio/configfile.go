@@ -57,6 +57,12 @@ type ServerConfig struct {
 	IMDate           string                `json:"imDate"`
 	IMDescriptor     string                `json:"imDescriptor"`
 	IMSignature      string                `json:"imSignature"`
+	EnableL2         bool                  `json:"enableL2"`
+	L2Adapter        string                `json:"l2Adapter"`
+	L2MAC            string                `json:"l2Mac"`
+	L2IP             string                `json:"l2Ip"`
+	L2Mask           string                `json:"l2Mask"`
+	L2GW             string                `json:"l2Gw"`
 	Slots            []SlotConfig          `json:"slots"`
 	Records          []RecordConfig        `json:"records"`
 	Governance       core.GovernanceConfig `json:"governance"`
@@ -118,6 +124,15 @@ func (c *ServerConfig) normalize() {
 	}
 	if c.SWRevisionPrefix == "" {
 		c.SWRevisionPrefix = "V"
+	}
+	if strings.TrimSpace(c.L2IP) == "" {
+		c.L2IP = "192.168.0.10"
+	}
+	if strings.TrimSpace(c.L2Mask) == "" {
+		c.L2Mask = "255.255.255.0"
+	}
+	if strings.TrimSpace(c.L2GW) == "" {
+		c.L2GW = "192.168.0.1"
 	}
 	if c.Slots == nil {
 		c.Slots = []SlotConfig{}

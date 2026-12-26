@@ -32,8 +32,10 @@ type SlaveConfig struct {
 // ServerConfig persists EtherCAT simulator server configuration.
 type ServerConfig struct {
 	Host       string                `json:"host"`
-	Transport  string                `json:"transport"` // "udp" (default, 0x88A4=34980) | "tcp" | "both"
+	Transport  string                `json:"transport"` // "udp" (default, 0x88A4=34980) | "tcp" | "both" | "l2"
 	Port       int                   `json:"port"`
+	L2Adapter  string                `json:"l2Adapter"`
+	L2MAC      string                `json:"l2Mac"`
 	FileDir    string                `json:"fileDir"`
 	Slaves     []SlaveConfig         `json:"slaves"`
 	Governance core.GovernanceConfig `json:"governance"`
@@ -79,7 +81,7 @@ func (c *ServerConfig) normalize() {
 		c.Host = "0.0.0.0"
 	}
 	switch strings.ToLower(strings.TrimSpace(c.Transport)) {
-	case "tcp", "both":
+	case "tcp", "both", "l2":
 		c.Transport = strings.ToLower(strings.TrimSpace(c.Transport))
 	default:
 		c.Transport = "udp"

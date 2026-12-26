@@ -57,6 +57,16 @@ func (a *App) ListSerialPorts() ([]core.SerialPortInfo, error) {
 	return core.ListSerialPorts()
 }
 
+// GetNpcapInfo probes Npcap driver availability and version (pure Go wpcap.dll binding).
+func (a *App) GetNpcapInfo() core.NpcapInfo {
+	return core.GetNpcapInfo()
+}
+
+// ListNetworkAdapters enumerates Npcap-accessible L2 network adapters enriched with MAC and friendly name.
+func (a *App) ListNetworkAdapters() ([]core.NetworkAdapter, error) {
+	return core.ListNetworkAdapters()
+}
+
 // GetState returns the engine state snapshot.
 func (a *App) GetState() core.State {
 	return a.engine.GetState()

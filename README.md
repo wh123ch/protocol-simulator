@@ -62,13 +62,13 @@
 
 ## 已知边界与限制
 
-- **PROFINET-IO 与 EtherCAT 二层帧（EtherType `0x8892` / `0x88A4`）**：在 Windows 上需要 Npcap/原始套接字管理员驱动；当前 `profinet-io` 使用标准 `RT_CLASS_UDP`（UDP `34962`）与 `RTA-PDU`，`ethercat` 使用标准 UDP/TCP `34980` (`0x88A4`) 封装。
+- **PROFINET-IO 与 EtherCAT 二层帧（EtherType `0x8892` / `0x88A4`）**：已通过纯 Go 动态绑定 Windows Npcap（`wpcap.dll`，零 CGO，兼容非 WinPcap 兼容模式）实现 `profinet-io` 的 L2 `0x8892`（PN-DCP `Identify/Get/Set/Hello`、RT Class 1 循环帧、PTCP 软帧收发）与 `ethercat` 的 L2 `0x88A4` 主从收发；未安装 Npcap 或 Linux/macOS 环境下自动降级提示，不影响 `RT_CLASS_UDP (34962)` 与 `UDP/TCP 34980`。PTCP 硬件级纳秒时间戳仍需支持 PTP 的专用网卡。
 - **PROFIBUS-DP 物理层边界**：普通 PC USB-RS485 串口仅稳定支持 `9600/19200 bps`，更高波特率（`1.5M~12M`）与硬件级 `33 Tbit` `t_SYN` 静默间隔需专用 CP 卡（如 CP5612）。
 - **CAN / CANopen / DeviceNet 传输边界**：Windows 无原生 `SocketCAN`，三者均复用 Lawicel **SLCAN ASCII 串口适配器**（Classic CAN 2.0A/B，不含 CAN FD 扩展指令）；`devicenet` 中未在公开 Wireshark 源码覆盖的 ODVA Vol.3 细节（`0x03` 扩展属性、Class `0x03` `0x4B/0x4C`、`0x04` Assembly 细节、分片 ACK 状态码与 `0x94` 错误服务）均已在实现与界面明确标明边界。
 - **CoAP DTLS（`coaps://` `5684`）与 HART-IP UDP DTLS**：Go 标准库不包含 DTLS，当前未引入第三方 DTLS 依赖（如 `pion/dtls`）；HART-IP 已支持基于 Go 标准库的 TCP/TLS v2。
 - **HJ 212 国密非对称签名**：已实现纯 Go GB/T 32907-2016 SM4-CBC 对称加解密并通过官方向量校验；暂不包含 SM2 非对称签名。
 - **Oracle TNS/TTC**：二进制 TTC 交互已在内置服务端与客户端之间完成验证，但不等同于官方 `sqlplus` / JDBC Thin 的完整私有协议与全功能 RDBMS。
-- **DHCPv4 用户态 UDP 边界**：服务端与客户端严格按 RFC 2131 执行 `255.255.255.255:67` / `ServerID:67` / `giaddr:67` / `ciaddr:68` / `255.255.255.255:68` 路由并启用 `SO_BROADCAST`（不含回环测试捷径）；因标准用户态 UDP 套接字不支持源 IP `0.0.0.0` 或自定义 L2 目标 MAC 单播，未分配 IP 且 `B=0` 时按 RFC 2131 §4.1（p.25）允许的广播回退至 `255.255.255.255:68`。
+- **DHCPv4 二层单播与 UDP 边界**：服务端严格按 RFC 2131 执行 `giaddr:67` / `DHCPNAK` 广播 / `ciaddr:68` 单播；对于未分配 IP 且 `B=0` 的 `OFFER`/`ACK`，开启 Npcap 选项后通过纯 Go L2 通道直发 Ethernet+IPv4+UDP 单播至客户端 `chaddr` 与 `yiaddr:68`；未开启或无 Npcap 时按 RFC 2131 §4.1（p.25）广播回退至 `255.255.255.255:68`（已开启 `SO_BROADCAST`）。
 - **纯串口协议无 TCP 透传**：`modbus-rtu`、`profibus-dp`、`can`、`canopen`、`devicenet`、`dlt645`、`cjt188` 按规范仅支持真实/虚拟串口通信（`go.bug.st/serial`），界面不提供传输层协议下拉或 TCP 透传替代。
 - **部分国内协议的可选加密扩展**：`JT/T 808` RSA、`GB/T 32960` AES128/RSA、`DL/T 698.45` SM1/SM4 与 `YKC` 3DES 当前未实现，按标准明文帧与校验逻辑运行。
 - **扩展能力说明**：上述国际/国内新增协议的进阶扩展均已在 Go 协议引擎与单元/E2E 测试中落地；部分高级帧与 TLS/安全选项尚未单独暴露为桌面 UI 表单控件，核心交互面板已全部可用。

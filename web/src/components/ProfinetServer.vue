@@ -5,6 +5,7 @@ import { Refresh, Plus, Delete, Bell } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
 import ServerConnStatsPane from './ServerConnStatsPane.vue'
 import ServerFaultSimPane from './ServerFaultSimPane.vue'
+import L2AdapterBar from './L2AdapterBar.vue'
 
 defineProps({ running: Boolean })
 const tab = ref('overview')
@@ -39,7 +40,9 @@ const config = reactive({
   vendorId: 42, deviceId: 769, orderId: '6ES7-155-6AU01-0BN0', serialNumber: 'PS-PNIO-20260001',
   hwRevision: 2, swRevisionPrefix: 'V', swRevision: '4.2.1',
   tagFunction: 'LINE1-IO-STATION', tagLocation: '+CAB01-A01', imDate: '2026-12-20 12:00',
-  imDescriptor: '', imSignature: '', slots: [], records: [], governance: defaultGovernance(),
+  imDescriptor: '', imSignature: '',
+  enableL2: false, l2Adapter: '', l2Mac: '', l2Ip: '192.168.0.10', l2Mask: '255.255.255.0', l2Gw: '192.168.0.1',
+  slots: [], records: [], governance: defaultGovernance(),
 })
 
 const extraStats = computed(() => [
@@ -163,6 +166,10 @@ async function onParseGsdml() {
   try { gsdmlRes.value = await invoke('parse_gsdml', { xml: gsdmlXml.value }) } catch (e) { ElMessage.error(formatError(e)) }
 }
 
+async function onDCPHello() {
+  try { await invoke('dcp_hello'); ElMessage.success('已广播 PN-DCP Hello (0xFEFC)') } catch (e) { ElMessage.error(formatError(e)) }
+}
+
 async function saveGovernance() {
   try {
     const s = await invoke('save_governance', buildGovernancePayload())
@@ -225,7 +232,7 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
         <span class="muted mono">DCE/RPC: {{ listenAddr || `${config.host}:${config.port}` }} | RT_CLASS_UDP/RTA: {{ rtAddr || `${config.host}:${config.rtPort}` }}</span>
         <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button>
       </div>
-      <div class="section-title">槽位 / 子槽位映像（二层 EtherType 0x8892/DCP/PTCP 需 Npcap；本工具提供标准 UDP 34962 RT_CLASS_UDP 与 RTA-PDU）</div>
+      <div class="section-title">槽位 / 子槽位映像（标准 UDP 34962 RT_CLASS_UDP/RTA；可在「服务配置」中开启 Npcap 二层 0x8892 支持 DCP/RT Class 1/PTCP）</div>
       <el-table :data="slots" border stripe size="small" max-height="210">
         <el-table-column prop="slot" label="Slot" width="55" align="center" />
         <el-table-column prop="subslot" label="Sub" width="55" align="center" />
@@ -322,6 +329,17 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
           <el-form-item label="SerialNo"><el-input v-model="config.serialNumber" style="width: 155px" class="mono" /></el-form-item>
           <el-form-item label="TagFunction"><el-input v-model="config.tagFunction" style="width: 165px" class="mono" /></el-form-item>
           <el-form-item label="TagLocation"><el-input v-model="config.tagLocation" style="width: 155px" class="mono" /></el-form-item>
+        </el-form>
+        <div class="section-title" style="margin-top: 8px">二层 EtherType 0x8892 (Npcap: PN-DCP / RT Class 1 / PTCP)</div>
+        <div class="toolbar-group" style="flex-wrap: wrap; gap: 6px">
+          <el-checkbox v-model="config.enableL2" :disabled="running" size="small">启用 Npcap 二层 0x8892</el-checkbox>
+          <L2AdapterBar v-model:adapter="config.l2Adapter" v-model:mac="config.l2Mac" :disabled="running || !config.enableL2" />
+          <el-button size="small" :disabled="!running || !config.enableL2" @click="onDCPHello">广播 DCP Hello</el-button>
+        </div>
+        <el-form v-if="config.enableL2" size="small" :inline="true" label-width="85px" style="margin-top: 6px">
+          <el-form-item label="DCP IP"><el-input v-model="config.l2Ip" style="width: 125px" class="mono" /></el-form-item>
+          <el-form-item label="子网掩码"><el-input v-model="config.l2Mask" style="width: 125px" class="mono" /></el-form-item>
+          <el-form-item label="默认网关"><el-input v-model="config.l2Gw" style="width: 125px" class="mono" /></el-form-item>
         </el-form>
       </div>
       <div class="toolbar"><span class="section-title">槽位定义</span><el-button size="small" :icon="Plus" @click="addSlot">新增槽位</el-button></div>

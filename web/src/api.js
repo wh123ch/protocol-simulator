@@ -72,6 +72,18 @@ export async function listSerialPorts() {
   return (await be.ListSerialPorts()) || []
 }
 
+export async function getNpcapInfo() {
+  const be = getBackend()
+  if (!be?.GetNpcapInfo) return { available: false, error: '当前环境未暴露 Npcap 接口' }
+  return be.GetNpcapInfo()
+}
+
+export async function listNetworkAdapters() {
+  const be = getBackend()
+  if (!be?.ListNetworkAdapters) return []
+  return (await be.ListNetworkAdapters()) || []
+}
+
 export async function saveTextFile(defaultName, content) {
   const be = getBackend()
   if (!be) return ''

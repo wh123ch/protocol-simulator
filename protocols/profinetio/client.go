@@ -19,6 +19,8 @@ type ClientConfig struct {
 	Port             int    `json:"port"`
 	RTPort           int    `json:"rtPort"`
 	StationName      string `json:"stationName"`
+	L2Adapter        string `json:"l2Adapter"`
+	L2MAC            string `json:"l2Mac"`
 	RequestTimeoutMs int    `json:"requestTimeoutMs"`
 	AutoReconnect    bool   `json:"autoReconnect"`
 }

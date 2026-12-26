@@ -45,6 +45,8 @@ type Server struct {
 	running    bool
 	conn       *net.UDPConn
 	rtConn     *net.UDPConn
+	l2         core.L2Handle
+	l2SrcMAC   [6]byte
 	stopCh     chan struct{}
 	listenAddr string
 	rtAddr     string
@@ -275,12 +277,29 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.conn = conn
 	s.rtConn = rtConn
+	s.l2 = nil
+	s.l2SrcMAC = [6]byte{}
 	s.stopCh = make(chan struct{})
 	s.listenAddr = conn.LocalAddr().String()
 	s.rtAddr = rtConn.LocalAddr().String()
 	s.running = true
 	s.gov.MarkStarted()
 	stopCh := s.stopCh
+	extraWG := 0
+	if cfg.EnableL2 && strings.TrimSpace(cfg.L2Adapter) != "" {
+		lh, lerr := core.OpenL2(cfg.L2Adapter, 1600, true, 50, "ether proto 0x8892")
+		if lerr != nil {
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "WARN", Summary: fmt.Sprintf("开启 PROFINET L2 (0x8892) 失败: %v", lerr), IsError: true})
+		} else {
+			s.l2 = lh
+			if m, merr := core.ParseMAC(cfg.L2MAC); merr == nil {
+				s.l2SrcMAC = m
+			}
+			extraWG = 1
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "L2", Summary: fmt.Sprintf("已启动 PROFINET L2 0x8892 (DCP/RT Class 1/PTCP): %s MAC=%s", cfg.L2Adapter, core.FormatMAC(s.l2SrcMAC))})
+		}
+	}
+	l2Handle := s.l2
 	s.mu.Unlock()
 
 	s.host.Log(core.FrameLog{
@@ -288,10 +307,13 @@ func (s *Server) Start(cfg ServerConfig) error {
 		FC:        "START",
 		Summary:   fmt.Sprintf("PROFINET-IO 服务端已启动: DCE/RPC UDP %s, RT_CLASS_UDP/RTA UDP %s", s.listenAddr, s.rtAddr),
 	})
-	s.wg.Add(3)
+	s.wg.Add(3 + extraWG)
 	go s.serveDCERPC(conn)
 	go s.serveRT(rtConn)
 	go s.simLoop(stopCh)
+	if l2Handle != nil {
+		go s.serveL2(l2Handle, stopCh)
+	}
 	return nil
 }
 
@@ -304,7 +326,8 @@ func (s *Server) Stop() error {
 	s.running = false
 	stopCh := s.stopCh
 	conn, rtConn := s.conn, s.rtConn
-	s.conn, s.rtConn = nil, nil
+	l2 := s.l2
+	s.conn, s.rtConn, s.l2 = nil, nil, nil
 	s.ars = make(map[[16]byte]*arEntry)
 	s.rtPeers = nil
 	s.mu.Unlock()
@@ -316,6 +339,9 @@ func (s *Server) Stop() error {
 	}
 	if rtConn != nil {
 		_ = rtConn.Close()
+	}
+	if l2 != nil {
+		_ = l2.Close()
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()

@@ -39,6 +39,8 @@ type Server struct {
 	running    bool
 	udpConn    *net.UDPConn
 	tcpLn      net.Listener
+	l2         core.L2Handle
+	l2SrcMAC   [6]byte
 	rawConns   map[string]net.Conn
 	stopCh     chan struct{}
 	listenAddr string
@@ -206,7 +208,22 @@ func (s *Server) Start(cfg ServerConfig) error {
 	var addrs []string
 	var udpConn *net.UDPConn
 	var tcpLn net.Listener
+	var l2Handle core.L2Handle
 
+	if cfg.Transport == "l2" {
+		lh, err := core.OpenL2(cfg.L2Adapter, 1600, true, 50, "ether proto 0x88a4")
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		l2Handle = lh
+		if m, merr := core.ParseMAC(cfg.L2MAC); merr == nil {
+			s.l2SrcMAC = m
+		} else {
+			s.l2SrcMAC = [6]byte{0x02, 0xEC, 0xA7, 0x00, 0x00, 0x01}
+		}
+		addrs = append(addrs, fmt.Sprintf("l2://%s (0x88A4)", core.FormatMAC(s.l2SrcMAC)))
+	}
 	if cfg.Transport == "udp" || cfg.Transport == "both" {
 		ua, err := net.ResolveUDPAddr("udp", addrStr)
 		if err != nil {
@@ -235,6 +252,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.udpConn = udpConn
 	s.tcpLn = tcpLn
+	s.l2 = l2Handle
 	s.listenAddr = strings.Join(addrs, " | ")
 	s.running = true
 	s.gov.MarkStarted()
@@ -243,6 +261,9 @@ func (s *Server) Start(cfg ServerConfig) error {
 		s.wg.Add(1)
 	}
 	if tcpLn != nil {
+		s.wg.Add(1)
+	}
+	if l2Handle != nil {
 		s.wg.Add(1)
 	}
 	s.mu.Unlock()
@@ -258,6 +279,9 @@ func (s *Server) Start(cfg ServerConfig) error {
 	if tcpLn != nil {
 		go s.acceptTCP(tcpLn, stopCh)
 	}
+	if l2Handle != nil {
+		go s.serveL2(l2Handle, stopCh)
+	}
 	go s.simLoop(stopCh)
 	return nil
 }
@@ -270,8 +294,8 @@ func (s *Server) Stop() error {
 	}
 	s.running = false
 	stopCh := s.stopCh
-	uc, ln := s.udpConn, s.tcpLn
-	s.udpConn, s.tcpLn = nil, nil
+	uc, ln, lh := s.udpConn, s.tcpLn, s.l2
+	s.udpConn, s.tcpLn, s.l2 = nil, nil, nil
 	conns := make([]net.Conn, 0, len(s.rawConns))
 	for _, c := range s.rawConns {
 		conns = append(conns, c)
@@ -288,6 +312,9 @@ func (s *Server) Stop() error {
 	if ln != nil {
 		_ = ln.Close()
 	}
+	if lh != nil {
+		_ = lh.Close()
+	}
 	for _, c := range conns {
 		_ = c.Close()
 	}
@@ -295,6 +322,46 @@ func (s *Server) Stop() error {
 	s.gov.MarkStopped()
 	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "EtherCAT 服务端已停止"})
 	return nil
+}
+
+func (s *Server) serveL2(lh core.L2Handle, stopCh <-chan struct{}) {
+	defer s.wg.Done()
+	for {
+		select {
+		case <-stopCh:
+			return
+		default:
+		}
+		raw, err := lh.ReadPacket()
+		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+				return
+			}
+		}
+		if len(raw) == 0 {
+			continue
+		}
+		eth, derr := core.DecodeEthFrame(raw)
+		if derr != nil || eth.EtherType != core.EtherTypeEtherCAT || len(eth.Payload) < 2 {
+			continue
+		}
+		// Skip already-circulated responses (prevents self-capture echo loops even on 1 NIC).
+		if f, ferr := DecodeFrame(eth.Payload); ferr == nil && len(f.Datagrams) > 0 && f.Datagrams[0].Circulating {
+			continue
+		}
+		peer := core.FormatMAC(eth.Src)
+		out, ok := s.handleRawFrame(peer, eth.Payload, false, "")
+		if ok && len(out) > 0 {
+			s.mu.RLock()
+			srcMAC := s.l2SrcMAC
+			s.mu.RUnlock()
+			respFrame := core.EncodeEthFrame(eth.Src, srcMAC, core.EtherTypeEtherCAT, out)
+			_ = lh.SendPacket(respFrame)
+		}
+	}
 }
 
 func (s *Server) serveUDP(conn *net.UDPConn, stopCh <-chan struct{}) {

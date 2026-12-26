@@ -4,10 +4,14 @@ import { ElMessage } from 'element-plus'
 import { Plus, Delete } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
 import { mergePollResults } from '../utils/polls'
+import L2AdapterBar from './L2AdapterBar.vue'
 
 defineProps({ running: Boolean })
 const tab = ref('cm')
-const config = reactive({ host: '127.0.0.1', port: 34964, rtPort: 34962, stationName: 'protosim-ioc-1', requestTimeoutMs: 4000, autoReconnect: true })
+const config = reactive({ host: '127.0.0.1', port: 34964, rtPort: 34962, stationName: 'protosim-ioc-1', l2Adapter: '', l2Mac: '', requestTimeoutMs: 4000, autoReconnect: true })
+const dcpForm = reactive({ stationName: '', dstMac: '', newName: '', ip: '192.168.0.20', mask: '255.255.255.0', gw: '192.168.0.1', frameIdHex: 'C000', outputHex: 'AA' })
+const dcpDevices = ref([])
+const l2Res = ref(null)
 const status = reactive({ state: 'stopped', remoteAddr: '', arUuid: '', arState: 'idle', rtPort: 34962, lastError: '', requests: 0 })
 
 const rw = reactive({ slot: 0, subslot: 1, indexHex: 'AFF0', implicit: true, text: 'LINE2-UPDATED', dataHex: '' })
@@ -66,6 +70,29 @@ async function onAckAlarm(row) {
 }
 function addPoll() { polls.value.push({ id: `pn-${Date.now()}`, enabled: true, mode: 'rt', slot: 1, subslot: 1, index: 0xAFF0, intervalMs: 1000, lastValue: '', lastError: '', updatedAt: '' }) }
 async function savePolls() { polls.value = await invoke('set_polls', polls.value); ElMessage.success('已应用轮询') }
+async function onDCPIdentify() {
+  try {
+    dcpDevices.value = (await invoke('dcp_identify', { stationName: dcpForm.stationName, timeoutMs: 1000 })) || []
+    if (dcpDevices.value.length && !dcpForm.dstMac) dcpForm.dstMac = dcpDevices.value[0].mac
+    ElMessage.success(`DCP 发现 ${dcpDevices.value.length} 台设备`)
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function onDCPSet(signalFlash = false) {
+  try {
+    l2Res.value = await invoke('dcp_set', { dstMac: dcpForm.dstMac, stationName: signalFlash ? '' : dcpForm.newName, ip: signalFlash ? '' : dcpForm.ip, mask: dcpForm.mask, gw: dcpForm.gw, signalFlash })
+    ElMessage.success(signalFlash ? '已发送 DCP Signal 闪烁指令' : '已发送 DCP SET')
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function onL2RT() {
+  try {
+    const fid = parseInt(String(dcpForm.frameIdHex || 'C000').replace(/^0x/i, ''), 16) || 0xC000
+    l2Res.value = await invoke('l2_rt_exchange', { dstMac: dcpForm.dstMac, frameId: fid, outputHex: dcpForm.outputHex })
+  } catch (e) { ElMessage.error(formatError(e)) }
+}
+async function onPTCP() {
+  try { await invoke('l2_ptcp_announce'); ElMessage.success('已发送 PTCP Announce (0xFF00)') }
+  catch (e) { ElMessage.error(formatError(e)) }
+}
 
 const unsubs = []
 onMounted(async () => {
@@ -146,6 +173,37 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
             </template>
           </el-table-column>
         </el-table>
+      </el-tab-pane>
+      <el-tab-pane label="二层 DCP / RT / PTCP (Npcap)" name="l2">
+        <div class="section-card">
+          <L2AdapterBar v-model:adapter="config.l2Adapter" v-model:mac="config.l2Mac" label="Npcap 网卡" />
+          <div class="toolbar-group" style="margin-top: 8px">
+            <el-input v-model="dcpForm.stationName" size="small" style="width: 170px" placeholder="站名过滤 (空=ALL)" />
+            <el-button size="small" type="primary" @click="onDCPIdentify">DCP Identify 发现 (0xFEFE)</el-button>
+            <el-button size="small" @click="onPTCP">发送 PTCP Announce</el-button>
+          </div>
+          <el-table :data="dcpDevices" border stripe size="small" max-height="130" style="margin-top: 6px" empty-text="暂未发现设备">
+            <el-table-column prop="mac" label="MAC" width="140" class-name="mono" />
+            <el-table-column prop="stationName" label="站名" min-width="140" />
+            <el-table-column prop="vendorId" label="Vendor" width="80" class-name="mono" />
+            <el-table-column prop="deviceId" label="Device" width="80" class-name="mono" />
+            <el-table-column prop="ip" label="IP" width="120" class-name="mono" />
+            <el-table-column label="选定" width="60"><template #default="{ row }"><el-button size="small" link type="primary" @click="dcpForm.dstMac = row.mac">使用</el-button></template></el-table-column>
+          </el-table>
+          <div class="toolbar-group" style="margin-top: 8px; flex-wrap: wrap">
+            <span class="muted">目标 MAC</span><el-input v-model="dcpForm.dstMac" size="small" style="width: 145px" class="mono" placeholder="AA:BB:CC:DD:EE:FF" />
+            <el-input v-model="dcpForm.newName" size="small" style="width: 130px" placeholder="新站名 (可选)" />
+            <el-input v-model="dcpForm.ip" size="small" style="width: 115px" class="mono" placeholder="IP" />
+            <el-button size="small" type="success" @click="onDCPSet(false)">DCP SET</el-button>
+            <el-button size="small" @click="onDCPSet(true)">Signal 闪烁</el-button>
+          </div>
+          <div class="toolbar-group" style="margin-top: 6px">
+            <span class="muted">L2 RT FrameID</span><el-input v-model="dcpForm.frameIdHex" size="small" style="width: 78px" class="mono" />
+            <el-input v-model="dcpForm.outputHex" size="small" style="width: 130px" class="mono" placeholder="Output Hex" />
+            <el-button size="small" type="primary" @click="onL2RT">L2 RT 交换 (0x8892)</el-button>
+          </div>
+          <div v-if="l2Res" class="hex-box" style="margin-top: 6px; white-space: pre-wrap">{{ JSON.stringify(l2Res, null, 2) }}</div>
+        </div>
       </el-tab-pane>
       <el-tab-pane label="周期轮询" name="poll">
         <div class="toolbar"><span class="muted">周期读取 RT_CLASS_UDP 或 Record（配置点应用后生效）</span><div class="toolbar-group"><el-button size="small" :icon="Plus" @click="addPoll">新增</el-button><el-button size="small" type="primary" @click="savePolls">应用</el-button></div></div>
