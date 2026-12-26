@@ -25,6 +25,7 @@ import (
 	_ "protosim/protocols/hartip"
 	_ "protosim/protocols/hj212"
 	_ "protosim/protocols/http"
+	_ "protosim/protocols/iec101"
 	_ "protosim/protocols/iec104"
 	_ "protosim/protocols/ipsec"
 	_ "protosim/protocols/jtt808"
@@ -56,7 +57,7 @@ import (
 
 func init() {
 	core.SetOrder(
-		"modbus-tcp", "modbus-rtu", "mms", "iec104", "ftp", "dnp3", "telnet", "s7", "mqtt", "http", "opcua",
+		"modbus-tcp", "modbus-rtu", "mms", "iec104", "iec101", "ftp", "dnp3", "telnet", "s7", "mqtt", "http", "opcua",
 		"enip", "coap", "dds", "dhcp", "profibus-dp", "profinet-io", "ethercat", "can", "canopen", "devicenet", "snmp", "sip", "trdp", "oracle",
 		"bacnet-ip", "knxnet-ip", "dlms-cosem", "hart-ip", "secs-gem", "sparkplug-b",
 		"mtconnect", "hj212", "ocpp", "amqp", "fins", "mc",

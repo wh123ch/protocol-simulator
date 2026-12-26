@@ -22,6 +22,8 @@ import MmsServer from './components/MmsServer.vue'
 import MmsClient from './components/MmsClient.vue'
 import Iec104Server from './components/Iec104Server.vue'
 import Iec104Client from './components/Iec104Client.vue'
+import Iec101Server from './components/Iec101Server.vue'
+import Iec101Client from './components/Iec101Client.vue'
 import FtpServer from './components/FtpServer.vue'
 import FtpClient from './components/FtpClient.vue'
 import Dnp3Server from './components/Dnp3Server.vue'
@@ -347,6 +349,16 @@ onBeforeUnmount(() => {
         />
         <Iec104Client
           v-else-if="state.selected === 'iec104' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <Iec101Server
+          v-else-if="state.selected === 'iec101' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <Iec101Client
+          v-else-if="state.selected === 'iec101' && !isServer"
           ref="panelRef"
           :running="state.running"
         />
