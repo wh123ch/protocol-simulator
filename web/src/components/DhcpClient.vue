@@ -2,7 +2,8 @@
 import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Delete, Promotion, Refresh } from '@element-plus/icons-vue'
-import { invoke, onEvent, formatError } from '../api'
+import { invoke, onEvent, getNpcapInfo, formatError } from '../api'
+import L2AdapterBar from './L2AdapterBar.vue'
 
 const props = defineProps({ running: Boolean })
 
@@ -11,6 +12,9 @@ const config = reactive({
   port: 67,
   transport: 'udp',
   clientPort: 68,
+  enableL2: false,
+  l2Adapter: '',
+  l2Mac: '',
   autoRenew: true,
   autoAcquireOnStart: false,
   broadcastFlag: false,
@@ -63,6 +67,12 @@ onMounted(async () => {
     const s = await invoke('get_snapshot')
     if (s?.config) Object.assign(config, s.config)
     applySnap(s)
+    // Auto-enable Npcap L2 mode when driver is available and user hasn't picked an adapter yet
+    // so initial DISCOVER/REQUEST/DECLINE packets strictly use srcIP=0.0.0.0 and srcMAC=chaddr.
+    if (!config.l2Adapter) {
+      const info = await getNpcapInfo()
+      if (info?.available) config.enableL2 = true
+    }
   } catch {}
   unsubs.push(onEvent('dhcp:client', (p) => applySnap(p)))
 })
@@ -93,8 +103,12 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         <el-form-item label="广播应答 B"><el-checkbox v-model="config.broadcastFlag" title="设置 flags 最高位 0x8000，通知服务端广播回复 OFFER/ACK（不影响 DISCOVER 广播发送）" /></el-form-item>
         <el-form-item label="并发间隔ms"><el-input-number v-model="config.staggerMs" :min="0" :max="5000" style="width: 90px" /></el-form-item>
       </el-form>
-      <div class="muted" style="font-size: 11px; margin-top: 2px">
-        严格遵循 RFC 2131 §4.1 / 表 4：<code>DISCOVER</code>、<code>SELECTING</code>、<code>INIT-REBOOT</code>、<code>REBINDING</code>、<code>DECLINE</code>、<code>INFORM</code> 固定广播至 <code>255.255.255.255:{{ config.port }}</code>；<code>RENEWING</code> 与 <code>RELEASE</code> 单播至 <code>Option 54 Server ID:{{ config.port }}</code>（已开启 <code>SO_BROADCAST</code>）。
+      <div class="toolbar-group" style="margin-top: 6px; flex-wrap: wrap; gap: 6px">
+        <el-checkbox v-model="config.enableL2" :disabled="running" size="small">启用 Npcap 二层发包（严格 srcIP=0.0.0.0、srcMAC=chaddr，可接收单播 OFFER/ACK）</el-checkbox>
+        <L2AdapterBar v-if="config.enableL2" v-model:adapter="config.l2Adapter" v-model:mac="config.l2Mac" :disabled="running" :show-mac="false" label="出口网卡" />
+      </div>
+      <div class="muted" style="font-size: 11px; margin-top: 4px">
+        RFC 2131 §4.1 / 表 5：开启 <strong>Npcap 二层发包</strong> 后，<code>DISCOVER</code>/<code>SELECTING</code>/<code>INIT-REBOOT</code>/<code>DECLINE</code> 严格发送 <code>0.0.0.0:{{ config.clientPort }} → 255.255.255.255:{{ config.port }}</code>（以太网源 MAC = 虚拟客户端 <code>chaddr</code>）；<code>RENEWING</code>/<code>RELEASE</code> 使用 <code>AssignedIP:{{ config.clientPort }} → ServerID:{{ config.port }}</code> 单播；关闭时退回用户态 UDP（系统会填入本机真实 IP 与网卡 MAC）。
       </div>
     </div>
 

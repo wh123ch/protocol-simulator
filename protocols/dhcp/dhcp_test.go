@@ -2,6 +2,7 @@ package dhcp
 
 import (
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -198,6 +199,34 @@ func TestStartEnableBroadcastAndStop(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("dhcp Stop() hung > 2s")
+	}
+}
+
+func TestServerStartEnableL2NoDeadlock(t *testing.T) {
+	port := freeUDP(t)
+	srv := NewServer(&testHost{dir: t.TempDir()})
+	cfg := DefaultServerConfig()
+	cfg.Host = "127.0.0.1"
+	cfg.Port = port
+	cfg.EnableL2 = true
+	cfg.L2Adapter = `\Device\NPF_{00000000-0000-0000-0000-000000000000}`
+	cfg.L2MAC = "00:50:56:C0:00:08"
+
+	done := make(chan error, 1)
+	go func() { done <- srv.Start(cfg) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("expected graceful broadcast fallback when L2 adapter fails to open, got err: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("dhcp Server.Start with EnableL2 deadlocked > 2s")
+	}
+	if !srv.IsRunning() {
+		t.Fatal("expected server running after L2 fallback")
+	}
+	if err := srv.Stop(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -437,4 +466,294 @@ func TestMultiClientDORAAndRFC2131Flows(t *testing.T) {
 			t.Fatalf("%s missing TX/RX: tx=%d rx=%d", pair.name, tx, rx)
 		}
 	}
+}
+
+type fakeL2 struct {
+	mu      sync.Mutex
+	sent    [][]byte
+	rxCh    chan []byte
+	closed  bool
+	adapter string
+}
+
+func newFakeL2() *fakeL2 {
+	return &fakeL2{rxCh: make(chan []byte, 16), adapter: "fake-nic"}
+}
+func (f *fakeL2) ReadPacket() ([]byte, error) {
+	p, ok := <-f.rxCh
+	if !ok {
+		return nil, io.EOF
+	}
+	return p, nil
+}
+func (f *fakeL2) SendPacket(frame []byte) error {
+	f.mu.Lock()
+	f.sent = append(f.sent, append([]byte(nil), frame...))
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeL2) SetFilter(string) error { return nil }
+func (f *fakeL2) Close() error {
+	f.mu.Lock()
+	if !f.closed {
+		f.closed = true
+		close(f.rxCh)
+	}
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeL2) AdapterName() string { return f.adapter }
+func (f *fakeL2) popAll() [][]byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.sent
+	f.sent = nil
+	return out
+}
+
+func TestClientL2HeadersAndRFC2131Table5(t *testing.T) {
+	ch := &testHost{dir: t.TempDir()}
+	cli := NewClient(ch)
+	cli.ClearClients()
+	added, err := cli.AddClients(1, "02:00:5E:10:00", "node-", "ProtoSim", false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vcID := added[0].ID
+	hwParsed, err := net.ParseMAC(added[0].MAC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliMAC := hwTo6(hwParsed)
+	srvMAC := [6]byte{0x00, 0x50, 0x56, 0xC0, 0x00, 0x08}
+	srvIP := net.IPv4(192, 168, 75, 10).To4()
+	offerIP := net.IPv4(192, 168, 75, 120).To4()
+
+	// EnableL2 with empty adapter MUST fail instead of silently falling back to user-space UDP.
+	badCfg := DefaultClientConfig()
+	badCfg.EnableL2 = true
+	badCfg.L2Adapter = ""
+	if err := cli.Start(badCfg); err == nil {
+		t.Fatal("expected error when EnableL2=true and L2Adapter is empty")
+	}
+
+	fl := newFakeL2()
+	cfg := DefaultClientConfig()
+	cfg.AutoRenew = false
+	cfg.EnableL2 = true
+	cfg.L2Adapter = fl.AdapterName()
+	stopCh := make(chan struct{})
+	cli.mu.Lock()
+	cli.cfg = cfg
+	cli.l2 = fl
+	cli.remote = &net.UDPAddr{IP: net.IPv4bcast, Port: DefaultPort}
+	cli.stopCh = stopCh
+	cli.running = true
+	cli.clients[vcID].ClientID = added[0].MAC // verify RFC 2132 §9.14 MAC ClientID encoding
+	cli.wg.Add(1)
+	cli.mu.Unlock()
+	go cli.readLoopL2(fl, DefaultClientPort, stopCh)
+	defer func() {
+		close(stopCh)
+		_ = fl.Close()
+		cli.wg.Wait()
+	}()
+
+	assertOptAbsent := func(name string, p *Packet, code byte) {
+		t.Helper()
+		if _, ok := p.GetOption(code); ok {
+			t.Fatalf("%s: Option %d MUST NOT be present per RFC 2131 Table 5", name, code)
+		}
+	}
+	assertOptPresent := func(name string, p *Packet, code byte) {
+		t.Helper()
+		if _, ok := p.GetOption(code); !ok {
+			t.Fatalf("%s: Option %d MUST be present per RFC 2131 Table 5", name, code)
+		}
+	}
+	decodeWire := func(name string, raw []byte) (core.EthFrame, net.IP, net.IP, uint16, uint16, *Packet) {
+		t.Helper()
+		ef, srcIP, dstIP, sp, dp, payload, ok := parseIPv4UDPDHCP(raw, DefaultPort)
+		if !ok {
+			t.Fatalf("%s: failed to parse Ethernet+IPv4+UDP+DHCP frame (len=%d)", name, len(raw))
+		}
+		pkt, err := Decode(payload)
+		if err != nil {
+			t.Fatalf("%s: DHCP Decode failed: %v", name, err)
+		}
+		return ef, srcIP, dstIP, sp, dp, pkt
+	}
+
+	// 1. DISCOVER: srcIP=0.0.0.0, dstIP=255.255.255.255, srcMAC=chaddr, dstMAC=FF:FF:FF:FF:FF:FF, no ServerID.
+	if err := cli.Acquire(vcID); err != nil {
+		t.Fatal(err)
+	}
+	frames := fl.popAll()
+	if len(frames) != 1 {
+		t.Fatalf("DISCOVER frame count=%d, want 1", len(frames))
+	}
+	ef, srcIP, dstIP, sp, dp, p := decodeWire("DISCOVER", frames[0])
+	if ef.Src != cliMAC || ef.Dst != core.BroadcastMAC {
+		t.Fatalf("DISCOVER MACs src=%s dst=%s", core.FormatMAC(ef.Src), core.FormatMAC(ef.Dst))
+	}
+	if !srcIP.Equal(net.IPv4zero) || !dstIP.Equal(net.IPv4bcast) || sp != 68 || dp != 67 {
+		t.Fatalf("DISCOVER L3/L4=%s:%d -> %s:%d", srcIP, sp, dstIP, dp)
+	}
+	if p.Op != OpBootRequest || p.Hops != 0 || !isZeroIP(p.CIAddr) || !isZeroIP(p.YIAddr) || !isZeroIP(p.SIAddr) || !isZeroIP(p.GIAddr) {
+		t.Fatalf("DISCOVER header violates Table 5: %+v", p)
+	}
+	if p.Flags != 0 {
+		t.Fatalf("DISCOVER flags=0x%04X, want 0 (L2 mode can receive unicast OFFER)", p.Flags)
+	}
+	assertOptAbsent("DISCOVER", p, OptServerID)
+	cid, ok := p.GetOption(OptClientID)
+	if !ok || len(cid) != 7 || cid[0] != 1 {
+		t.Fatalf("DISCOVER OptClientID=%x, want type=1 + 6B MAC", cid)
+	}
+	discXID := p.XID
+
+	// Inject a stray DHCPACK in SELECTING -> MUST be silently discarded (RFC 2131 §4.4.1).
+	strayAck := &Packet{Op: OpBootReply, XID: discXID, YIAddr: offerIP}
+	strayAck.SetMAC(cliMAC[:])
+	strayAck.AddOption(OptMsgType, []byte{MsgAck})
+	strayAck.AddIP(OptServerID, srvIP)
+	strayAck.AddU32(OptLeaseTime, 120)
+	strayFrame, _ := core.BuildEthIPv4UDPFrame(cliMAC, srvMAC, srvIP, offerIP, 67, 68, strayAck.Encode())
+	fl.rxCh <- strayFrame
+	time.Sleep(50 * time.Millisecond)
+	if st := cli.SnapshotMap()["clients"].([]VirtualClient)[0].State; st != "SELECTING" {
+		t.Fatalf("SELECTING state must discard stray DHCPACK, got state=%s", st)
+	}
+
+	// Inject L2 unicast DHCPOFFER (dstMAC=cliMAC, dstIP=offerIP, trailing padding included).
+	offer := &Packet{Op: OpBootReply, XID: discXID, YIAddr: offerIP}
+	offer.SetMAC(cliMAC[:])
+	offer.AddOption(OptMsgType, []byte{MsgOffer})
+	offer.AddIP(OptServerID, srvIP)
+	offer.AddIP(OptSubnetMask, net.IPv4(255, 255, 255, 0))
+	offer.AddU32(OptLeaseTime, 120)
+	offerFrame, _ := core.BuildEthIPv4UDPFrame(cliMAC, srvMAC, srvIP, offerIP, 67, 68, offer.Encode())
+	offerFrame = append(offerFrame, 0x00, 0x00, 0x00, 0x00) // simulate Ethernet padding
+	fl.rxCh <- offerFrame
+	time.Sleep(80 * time.Millisecond)
+
+	// 2. SELECTING DHCPREQUEST: srcIP=0.0.0.0, broadcast, same XID, RequestedIP + ServerID MUST be present.
+	frames = fl.popAll()
+	if len(frames) != 1 {
+		t.Fatalf("SELECTING REQUEST frame count=%d, want 1", len(frames))
+	}
+	ef, srcIP, dstIP, sp, dp, p = decodeWire("SELECTING REQUEST", frames[0])
+	if ef.Src != cliMAC || ef.Dst != core.BroadcastMAC || !srcIP.Equal(net.IPv4zero) || !dstIP.Equal(net.IPv4bcast) || sp != 68 || dp != 67 {
+		t.Fatalf("SELECTING REQUEST L2/L3/L4=%s->%s %s:%d->%s:%d", core.FormatMAC(ef.Src), core.FormatMAC(ef.Dst), srcIP, sp, dstIP, dp)
+	}
+	if p.XID != discXID || !isZeroIP(p.CIAddr) {
+		t.Fatalf("SELECTING REQUEST XID/ciaddr mismatch: xid=%X want %X ciaddr=%s", p.XID, discXID, p.CIAddr)
+	}
+	assertOptPresent("SELECTING REQUEST", p, OptRequestedIP)
+	assertOptPresent("SELECTING REQUEST", p, OptServerID)
+
+	// Inject L2 unicast DHCPACK -> BOUND.
+	ack := &Packet{Op: OpBootReply, XID: discXID, YIAddr: offerIP}
+	ack.SetMAC(cliMAC[:])
+	ack.AddOption(OptMsgType, []byte{MsgAck})
+	ack.AddIP(OptServerID, srvIP)
+	ack.AddIP(OptSubnetMask, net.IPv4(255, 255, 255, 0))
+	ack.AddU32(OptLeaseTime, 120)
+	ackFrame, _ := core.BuildEthIPv4UDPFrame(cliMAC, srvMAC, srvIP, offerIP, 67, 68, ack.Encode())
+	fl.rxCh <- ackFrame
+	time.Sleep(80 * time.Millisecond)
+	vc := cli.SnapshotMap()["clients"].([]VirtualClient)[0]
+	if vc.State != "BOUND" || vc.AssignedIP != offerIP.String() {
+		t.Fatalf("expected BOUND %s, got %+v", offerIP, vc)
+	}
+
+	// 3. RENEWING REQUEST: srcIP=offerIP, dstIP=srvIP, dstMAC=srvMAC, ciaddr=offerIP, no RequestedIP, no ServerID.
+	if err := cli.Renew(vcID, false); err != nil {
+		t.Fatal(err)
+	}
+	frames = fl.popAll()
+	ef, srcIP, dstIP, _, _, p = decodeWire("RENEWING", frames[0])
+	if ef.Src != cliMAC || ef.Dst != srvMAC || !srcIP.Equal(offerIP) || !dstIP.Equal(srvIP) {
+		t.Fatalf("RENEWING L2/L3 mismatch: %s->%s %s->%s", core.FormatMAC(ef.Src), core.FormatMAC(ef.Dst), srcIP, dstIP)
+	}
+	if !p.CIAddr.Equal(offerIP) {
+		t.Fatalf("RENEWING ciaddr=%s, want %s", p.CIAddr, offerIP)
+	}
+	assertOptAbsent("RENEWING", p, OptRequestedIP)
+	assertOptAbsent("RENEWING", p, OptServerID)
+
+	// 4. REBINDING REQUEST: srcIP=offerIP, dstIP=bcast, dstMAC=bcast, no RequestedIP, no ServerID.
+	if err := cli.Renew(vcID, true); err != nil {
+		t.Fatal(err)
+	}
+	frames = fl.popAll()
+	ef, srcIP, dstIP, _, _, p = decodeWire("REBINDING", frames[0])
+	if ef.Src != cliMAC || ef.Dst != core.BroadcastMAC || !srcIP.Equal(offerIP) || !dstIP.Equal(net.IPv4bcast) {
+		t.Fatalf("REBINDING L2/L3 mismatch: %s->%s %s->%s", core.FormatMAC(ef.Src), core.FormatMAC(ef.Dst), srcIP, dstIP)
+	}
+	assertOptAbsent("REBINDING", p, OptRequestedIP)
+	assertOptAbsent("REBINDING", p, OptServerID)
+
+	// 5. INIT-REBOOT REQUEST: srcIP=0.0.0.0, dstIP=bcast, ciaddr=0, RequestedIP present, no ServerID.
+	if err := cli.InitReboot(vcID, offerIP.String()); err != nil {
+		t.Fatal(err)
+	}
+	frames = fl.popAll()
+	ef, srcIP, dstIP, _, _, p = decodeWire("INIT-REBOOT", frames[0])
+	if ef.Src != cliMAC || ef.Dst != core.BroadcastMAC || !srcIP.Equal(net.IPv4zero) || !dstIP.Equal(net.IPv4bcast) || !isZeroIP(p.CIAddr) {
+		t.Fatalf("INIT-REBOOT L2/L3/ciaddr mismatch: %s->%s %s->%s ciaddr=%s", core.FormatMAC(ef.Src), core.FormatMAC(ef.Dst), srcIP, dstIP, p.CIAddr)
+	}
+	assertOptPresent("INIT-REBOOT", p, OptRequestedIP)
+	assertOptAbsent("INIT-REBOOT", p, OptServerID)
+
+	// 6. DECLINE: srcIP=0.0.0.0, flags=0, ciaddr=0, RequestedIP+ServerID MUST, no PRL/Vendor/MaxMsgSize.
+	if err := cli.Decline(vcID, "dup"); err != nil {
+		t.Fatal(err)
+	}
+	frames = fl.popAll()
+	ef, srcIP, dstIP, _, _, p = decodeWire("DECLINE", frames[0])
+	if ef.Src != cliMAC || ef.Dst != core.BroadcastMAC || !srcIP.Equal(net.IPv4zero) || !dstIP.Equal(net.IPv4bcast) || p.Flags != 0 || !isZeroIP(p.CIAddr) {
+		t.Fatalf("DECLINE header/L2/L3 mismatch: %s->%s %s->%s flags=%X ciaddr=%s", core.FormatMAC(ef.Src), core.FormatMAC(ef.Dst), srcIP, dstIP, p.Flags, p.CIAddr)
+	}
+	assertOptPresent("DECLINE", p, OptRequestedIP)
+	assertOptPresent("DECLINE", p, OptServerID)
+	assertOptAbsent("DECLINE", p, OptParamRequestList)
+	assertOptAbsent("DECLINE", p, OptVendorClassID)
+	assertOptAbsent("DECLINE", p, OptMaxMsgSize)
+
+	// Restore BOUND IP for RELEASE & INFORM checks.
+	cli.mu.Lock()
+	cli.clients[vcID].AssignedIP = offerIP.String()
+	cli.clients[vcID].State = "BOUND"
+	cli.clients[vcID].serverMAC = srvMAC
+	cli.clients[vcID].hasServerMAC = true
+	cli.mu.Unlock()
+
+	// 7. INFORM: srcIP=offerIP, dstIP=bcast, ciaddr=offerIP, no RequestedIP, no LeaseTime, no ServerID.
+	if err := cli.Inform(vcID); err != nil {
+		t.Fatal(err)
+	}
+	frames = fl.popAll()
+	ef, srcIP, dstIP, _, _, p = decodeWire("INFORM", frames[0])
+	if ef.Src != cliMAC || ef.Dst != core.BroadcastMAC || !srcIP.Equal(offerIP) || !dstIP.Equal(net.IPv4bcast) || !p.CIAddr.Equal(offerIP) {
+		t.Fatalf("INFORM L2/L3/ciaddr mismatch: %s->%s %s->%s ciaddr=%s", core.FormatMAC(ef.Src), core.FormatMAC(ef.Dst), srcIP, dstIP, p.CIAddr)
+	}
+	assertOptAbsent("INFORM", p, OptRequestedIP)
+	assertOptAbsent("INFORM", p, OptLeaseTime)
+	assertOptAbsent("INFORM", p, OptServerID)
+
+	// 8. RELEASE: srcIP=offerIP, dstIP=srvIP, dstMAC=srvMAC, flags=0, ciaddr=offerIP, ServerID MUST, no RequestedIP/PRL/Vendor/MaxMsgSize.
+	if err := cli.Release(vcID); err != nil {
+		t.Fatal(err)
+	}
+	frames = fl.popAll()
+	ef, srcIP, dstIP, _, _, p = decodeWire("RELEASE", frames[0])
+	if ef.Src != cliMAC || ef.Dst != srvMAC || !srcIP.Equal(offerIP) || !dstIP.Equal(srvIP) || p.Flags != 0 || !p.CIAddr.Equal(offerIP) {
+		t.Fatalf("RELEASE header/L2/L3 mismatch: %s->%s %s->%s flags=%X ciaddr=%s", core.FormatMAC(ef.Src), core.FormatMAC(ef.Dst), srcIP, dstIP, p.Flags, p.CIAddr)
+	}
+	assertOptPresent("RELEASE", p, OptServerID)
+	assertOptAbsent("RELEASE", p, OptRequestedIP)
+	assertOptAbsent("RELEASE", p, OptParamRequestList)
+	assertOptAbsent("RELEASE", p, OptVendorClassID)
+	assertOptAbsent("RELEASE", p, OptMaxMsgSize)
 }

@@ -9,6 +9,7 @@ const props = defineProps({
   mac: { type: String, default: '' },
   disabled: { type: Boolean, default: false },
   label: { type: String, default: 'Npcap 网卡' },
+  showMac: { type: Boolean, default: true },
 })
 const emit = defineEmits(['update:adapter', 'update:mac'])
 
@@ -73,6 +74,7 @@ defineExpose({ refresh })
     </el-select>
     <el-button size="small" :icon="Refresh" :loading="loading" :disabled="disabled" title="刷新 Npcap 网卡" @click="refresh(true)" />
     <el-input
+      v-if="showMac"
       :model-value="mac"
       :disabled="disabled"
       size="small"

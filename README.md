@@ -25,7 +25,7 @@
 | 12 | `enip` | ENIP | TCP/UDP `44818`、UDP `2222` | EtherNet/IP 与 CIP、UDP `44818` 发现（`ListIdentity`/`Services`/`Interfaces`）、UDP `2222` Class 1 隐式 I/O、Tag 读写/分片、`Forward Open`、`Multiple Service Packet` |
 | 13 | `coap` | CoAP | UDP/TCP `5683` | RFC 7252/6690/7641/7959/8132/8323、重传去重、Separate Response、`ETag`/Observe/Block、`FETCH`/`PATCH`/`iPATCH`、CoAP over TCP |
 | 14 | `dds` | DDS | UDP `7400` / 组播 `239.255.0.1` | OMG DDSI-RTPS v2.5（§9.6.2 端口公式、SPDP/SEDP 自动发现、QoS RxO 兼容校验、`DATA`/`HEARTBEAT`/`ACKNACK`/`GAP`/`INFO_TS`/`INFO_DST`、`TRANSIENT_LOCAL` 重放与 `PID_STATUS_INFO` 注销、3 类通用服务端治理页） |
-| 15 | `dhcp` | DHCP | UDP `67` / `68` | RFC 2131 / 2132（严格广播/单播收发路由与 `SO_BROADCAST`、DORA、续租/重绑/INIT-REBOOT、释放/冲突/INFORM、Option 51 租期协商、地址池与静态保留、Option 52 Overload、支持批量多 DHCP-Client 并发获取地址、3 类通用服务端治理页） |
+| 15 | `dhcp` | DHCP | UDP `67` / `68` | RFC 2131 / 2132（严格广播/单播收发路由与 `SO_BROADCAST`、服务端/客户端均支持纯 Go Npcap L2：客户端首次 `DISCOVER`/`SELECTING`/`INIT-REBOOT`/`DECLINE` 严格 `srcIP=0.0.0.0`、`srcMAC=chaddr` 并可接收单播 `OFFER`/`ACK`；服务端支持 L2 单播 `OFFER`/`ACK`、完整 DORA/续租/重绑/释放/冲突/INFORM、地址池与静态保留、Option 52 Overload、批量多 DHCP-Client、3 类通用服务端治理页） |
 | 16 | `profibus-dp` | PROFIBUS-DP | 纯串口 `9600 8E1` | PROFIBUS FDL/DP-V0 纯串口 RS-485（`SD1~SD4`/`SC`、FCS、DAE/SAE、SAP、DPM1 状态机、`Slave_Diag`/`Set_Prm`/`Chk_Cfg`/`Global_Control`/`Data_Exchange`、`FC_DH` 再诊断、GSD 导入、3 类通用服务端治理页） |
 | 17 | `profinet-io` | PROFINET-IO | UDP `34964` / `RT_CLASS_UDP` `34962` | DCE/RPC（LE/BE `drep`、标准 4B `PNIOStatus` 与 `IODWrite/ReadResHeader`）、完整 `AR`/`IOCR`/`AlarmCR`/`ExpectedSubmodule`/`ModuleDiffBlock`、I&M0–I&M4（含块头剥离）、标准 `RT_CLASS_UDP` 循环 I/O 与 `RTA-PDU` 报警推送确认、GSDML XML 解析、3 类通用服务端治理页 |
 | 18 | `ethercat` | EtherCAT | UDP/TCP `34980` (`0x88A4`) | ETG.1000 主/从模拟（多从站级联虚拟 ESC、15 条命令含 `APRD/APWR/FPRD/FPWR/BRD/BWR/LRD/LWR/LRW/ARMW/FRMW`、严格 ESM 状态机矩阵、`FMMU`/`SM`/`DC`、CoE/SDO 加速+分段+Abort+SDO Info、FoE、SoE、EoE、3 类通用服务端治理页） |
@@ -68,7 +68,7 @@
 - **CoAP DTLS（`coaps://` `5684`）与 HART-IP UDP DTLS**：Go 标准库不包含 DTLS，当前未引入第三方 DTLS 依赖（如 `pion/dtls`）；HART-IP 已支持基于 Go 标准库的 TCP/TLS v2。
 - **HJ 212 国密非对称签名**：已实现纯 Go GB/T 32907-2016 SM4-CBC 对称加解密并通过官方向量校验；暂不包含 SM2 非对称签名。
 - **Oracle TNS/TTC**：二进制 TTC 交互已在内置服务端与客户端之间完成验证，但不等同于官方 `sqlplus` / JDBC Thin 的完整私有协议与全功能 RDBMS。
-- **DHCPv4 二层单播与 UDP 边界**：服务端严格按 RFC 2131 执行 `giaddr:67` / `DHCPNAK` 广播 / `ciaddr:68` 单播；对于未分配 IP 且 `B=0` 的 `OFFER`/`ACK`，开启 Npcap 选项后通过纯 Go L2 通道直发 Ethernet+IPv4+UDP 单播至客户端 `chaddr` 与 `yiaddr:68`；未开启或无 Npcap 时按 RFC 2131 §4.1（p.25）广播回退至 `255.255.255.255:68`（已开启 `SO_BROADCAST`）。
+- **DHCPv4 二层单播与 UDP 边界**：服务端严格按 RFC 2131 执行 `giaddr:67` / `DHCPNAK` 广播 / `ciaddr:68` 单播；对于未分配 IP 且 `B=0` 的 `OFFER`/`ACK`，开启 Npcap 选项后通过纯 Go L2 通道直发 Ethernet+IPv4+UDP 单播至客户端 `chaddr` 与 `yiaddr:68`（未开启或无 Npcap 时按 RFC 2131 §4.1 p.25 广播回退）。客户端开启 Npcap 二层发包后，`DISCOVER`/`SELECTING`/`INIT-REBOOT`/`DECLINE` 严格发送 `srcIP=0.0.0.0`、`srcMAC=chaddr` 并可接收单播 `OFFER`/`ACK`；关闭时退回用户态 UDP（系统会填入本机 IP 与网卡 MAC）。
 - **纯串口协议无 TCP 透传**：`modbus-rtu`、`profibus-dp`、`can`、`canopen`、`devicenet`、`dlt645`、`cjt188` 按规范仅支持真实/虚拟串口通信（`go.bug.st/serial`），界面不提供传输层协议下拉或 TCP 透传替代。
 - **部分国内协议的可选加密扩展**：`JT/T 808` RSA、`GB/T 32960` AES128/RSA、`DL/T 698.45` SM1/SM4 与 `YKC` 3DES 当前未实现，按标准明文帧与校验逻辑运行。
 - **扩展能力说明**：上述国际/国内新增协议的进阶扩展均已在 Go 协议引擎与单元/E2E 测试中落地；部分高级帧与 TLS/安全选项尚未单独暴露为桌面 UI 表单控件，核心交互面板已全部可用。

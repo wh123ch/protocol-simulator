@@ -224,16 +224,21 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.running = true
 	s.l2 = nil
 	s.l2SrcMAC = [6]byte{}
+	var l2LogFC, l2LogMsg string
+	var l2LogErr bool
 	if cfg.EnableL2 && strings.TrimSpace(cfg.L2Adapter) != "" {
 		lh, lerr := core.OpenL2(cfg.L2Adapter, 1600, false, 50, "")
 		if lerr != nil {
-			s.logSys("WARN", fmt.Sprintf("开启 Npcap L2 单播通道失败，回退为 RFC 2131 允许的 UDP 广播: %v", lerr), true)
+			l2LogFC = "WARN"
+			l2LogMsg = fmt.Sprintf("开启 Npcap L2 单播通道失败，回退为 RFC 2131 允许的 UDP 广播: %v", lerr)
+			l2LogErr = true
 		} else {
 			s.l2 = lh
 			if m, merr := core.ParseMAC(cfg.L2MAC); merr == nil {
 				s.l2SrcMAC = m
 			}
-			s.logSys("L2", fmt.Sprintf("已开启 Npcap L2 单播 OFFER/ACK 通道 (%s, SrcMAC=%s)", cfg.L2Adapter, core.FormatMAC(s.l2SrcMAC)), false)
+			l2LogFC = "L2"
+			l2LogMsg = fmt.Sprintf("已开启 Npcap L2 单播 OFFER/ACK 通道 (%s, SrcMAC=%s)", cfg.L2Adapter, core.FormatMAC(s.l2SrcMAC))
 		}
 	}
 	s.stopCh = make(chan struct{})
@@ -242,6 +247,9 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.wg.Add(2)
 	s.mu.Unlock()
 
+	if l2LogMsg != "" {
+		s.logSys(l2LogFC, l2LogMsg, l2LogErr)
+	}
 	s.logSys("START", fmt.Sprintf("DHCPv4 服务启动，监听 udp://%s (Pool=%s~%s, ServerID=%s)", conn.LocalAddr().String(), cfg.PoolStart, cfg.PoolEnd, cfg.ServerID), false)
 	go s.readLoop(conn, stopCh)
 	go s.expireLoop(stopCh)

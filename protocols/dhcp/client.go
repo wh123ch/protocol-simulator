@@ -22,6 +22,9 @@ type ClientConfig struct {
 	Port               int    `json:"port"`       // Server port (default 67)
 	Transport          string `json:"transport"`  // Always "udp" per RFC 2131 §4.1
 	ClientPort         int    `json:"clientPort"` // Standard 68 (bootpc) per RFC 2131 §4.1
+	EnableL2           bool   `json:"enableL2"`   // Use Npcap L2 so srcIP=0.0.0.0 and srcMAC=chaddr per RFC 2131 §4.1
+	L2Adapter          string `json:"l2Adapter"`
+	L2MAC              string `json:"l2Mac"`
 	AutoRenew          bool   `json:"autoRenew"`
 	AutoAcquireOnStart bool   `json:"autoAcquireOnStart"`
 	BroadcastFlag      bool   `json:"broadcastFlag"` // flags bit 15 (0x8000) requests broadcast OFFER/ACK
@@ -102,12 +105,15 @@ type VirtualClient struct {
 	LastError    string `json:"lastError"`
 	UpdatedAt    string `json:"updatedAt"`
 
-	xidVal    uint32
-	hw        net.HardwareAddr
-	boundAt   time.Time
-	expiresAt time.Time
-	t1At      time.Time
-	t2At      time.Time
+	xidVal       uint32
+	hw           net.HardwareAddr
+	serverMAC    [6]byte
+	hasServerMAC bool
+	informing    bool
+	boundAt      time.Time
+	expiresAt    time.Time
+	t1At         time.Time
+	t2At         time.Time
 }
 
 type Client struct {
@@ -117,6 +123,7 @@ type Client struct {
 	cfg       ClientConfig
 	running   bool
 	conn      *net.UDPConn
+	l2        core.L2Handle
 	remote    *net.UDPAddr
 	stopCh    chan struct{}
 	wg        sync.WaitGroup
@@ -213,6 +220,43 @@ func (c *Client) Start(cfg ClientConfig) error {
 		c.mu.Unlock()
 		return err
 	}
+	c.conn = nil
+	c.l2 = nil
+	c.remote = remote
+	c.stopCh = make(chan struct{})
+	stopCh := c.stopCh
+
+	if cfg.EnableL2 {
+		if strings.TrimSpace(cfg.L2Adapter) == "" {
+			err := errors.New("已勾选 Npcap 二层发包，但未选择出口网卡；请选择网卡或取消勾选以使用 UDP 回退")
+			c.lastError = err.Error()
+			c.mu.Unlock()
+			c.logSys("ERROR", err.Error(), true)
+			return err
+		}
+		bpf := fmt.Sprintf("udp and (port %d or port %d)", cfg.Port, cfg.ClientPort)
+		lh, lerr := core.OpenL2(cfg.L2Adapter, 1600, true, 50, bpf)
+		if lerr != nil {
+			c.lastError = lerr.Error()
+			c.mu.Unlock()
+			c.logSys("ERROR", fmt.Sprintf("打开 Npcap L2 网卡 %s 失败: %v（如需纯 UDP 回退请取消勾选「Npcap 二层发包」）", cfg.L2Adapter, lerr), true)
+			return lerr
+		}
+		c.l2 = lh
+		c.running = true
+		c.wg.Add(2)
+		c.mu.Unlock()
+
+		c.logSys("CONNECT", fmt.Sprintf("DHCP 多客户端引擎启动 [Npcap L2 模式] (adapter=%s, 首次报文严格 srcIP=0.0.0.0:%d srcMAC=chaddr → 255.255.255.255:%d)", cfg.L2Adapter, cfg.ClientPort, cfg.Port), false)
+		go c.readLoopL2(lh, cfg.ClientPort, stopCh)
+		go c.renewLoop(stopCh)
+		if cfg.AutoAcquireOnStart {
+			go c.AcquireAll()
+		}
+		c.emitSnapshot()
+		return nil
+	}
+
 	localAddr, err := net.ResolveUDPAddr("udp4", fmt.Sprintf(":%d", cfg.ClientPort))
 	if err != nil {
 		c.mu.Unlock()
@@ -233,14 +277,11 @@ func (c *Client) Start(cfg ClientConfig) error {
 		return berr
 	}
 	c.conn = conn
-	c.remote = remote
 	c.running = true
-	c.stopCh = make(chan struct{})
-	stopCh := c.stopCh
 	c.wg.Add(2)
 	c.mu.Unlock()
 
-	c.logSys("CONNECT", fmt.Sprintf("DHCP 多客户端引擎启动 (local=%s, broadcast=255.255.255.255:%d, fallback=%s)", conn.LocalAddr().String(), cfg.Port, remote.String()), false)
+	c.logSys("CONNECT", fmt.Sprintf("DHCP 多客户端引擎启动 [UDP 模式] (local=%s, broadcast=255.255.255.255:%d；提示：用户态 UDP 无法将源 IP 置 0.0.0.0 或自定义源 MAC，请开启 Npcap L2 模式)", conn.LocalAddr().String(), cfg.Port), false)
 	go c.readLoop(conn, stopCh)
 	go c.renewLoop(stopCh)
 
@@ -260,7 +301,9 @@ func (c *Client) Stop() error {
 	c.running = false
 	stopCh := c.stopCh
 	conn := c.conn
+	l2 := c.l2
 	c.conn = nil
+	c.l2 = nil
 	c.mu.Unlock()
 
 	if stopCh != nil {
@@ -268,6 +311,9 @@ func (c *Client) Stop() error {
 	}
 	if conn != nil {
 		_ = conn.Close()
+	}
+	if l2 != nil {
+		_ = l2.Close()
 	}
 	c.wg.Wait()
 	c.logSys("STOP", "DHCP 多客户端引擎已停止", false)
@@ -307,8 +353,12 @@ func (c *Client) attachCommonOpts(p *Packet, vc *VirtualClient) {
 		p.AddOption(OptVendorClassID, []byte(vc.VendorClass))
 	}
 	if vc.ClientID != "" {
-		cid := append([]byte{1}, []byte(vc.ClientID)...)
-		p.AddOption(OptClientID, cid)
+		// RFC 2132 §9.14: type 1 is a 6-byte hardware Ethernet MAC; type 0 is an opaque non-hardware identifier.
+		if hw, err := net.ParseMAC(strings.TrimSpace(vc.ClientID)); err == nil && len(hw) == 6 {
+			p.AddOption(OptClientID, append([]byte{HTypeEthernet}, hw...))
+		} else {
+			p.AddOption(OptClientID, append([]byte{0x00}, []byte(vc.ClientID)...))
+		}
 	}
 	p.AddOption(OptParamRequestList, []byte{OptSubnetMask, OptRouter, OptDNS, OptDomainName, OptBroadcastAddr, OptNTPServers, OptRenewalTimeT1, OptRebindingTimeT2})
 	p.AddU16(OptMaxMsgSize, 1500)
@@ -355,7 +405,7 @@ func (c *Client) Acquire(id string) error {
 		c.mu.Unlock()
 		return fmt.Errorf("未找到客户端 %s", id)
 	}
-	if c.conn == nil && c.sendHook == nil {
+	if c.conn == nil && c.l2 == nil && c.sendHook == nil {
 		c.mu.Unlock()
 		return errors.New("DHCP 客户端引擎未启动")
 	}
@@ -372,12 +422,14 @@ func (c *Client) Acquire(id string) error {
 	}
 	c.attachCommonOpts(pkt, vc)
 	vc.State = "SELECTING"
+	vc.informing = false
 	vc.LastError = ""
 	vc.UpdatedAt = time.Now().Format("15:04:05")
 	dst := clientDestAddr(MsgDiscover, "SELECTING", nil, c.cfg.Host, c.cfg.Port)
+	meta := l2TxMeta{srcMAC: hwTo6(vc.hw), dstMAC: core.BroadcastMAC, srcIP: net.IPv4zero}
 	c.mu.Unlock()
 
-	err := c.sendPacket(dst, pkt, "DISCOVER", fmt.Sprintf("[%s] DISCOVER XID=0x%08X MAC=%s", vc.ID, xid, vc.MAC))
+	err := c.sendPacketMeta(dst, pkt, meta, "DISCOVER", fmt.Sprintf("[%s] DISCOVER XID=0x%08X MAC=%s", vc.ID, xid, vc.MAC))
 	c.emitSnapshot()
 	return err
 }
@@ -427,11 +479,17 @@ func (c *Client) Renew(id string, rebind bool) error {
 	pkt.AddOption(OptMsgType, []byte{MsgRequest})
 	c.attachCommonOpts(pkt, vc)
 	vc.State = state
+	vc.informing = false
 	vc.LastError = ""
 	vc.UpdatedAt = time.Now().Format("15:04:05")
 	dst := clientDestAddr(MsgRequest, state, net.ParseIP(vc.ServerID).To4(), c.cfg.Host, c.cfg.Port)
+	dstMAC := core.BroadcastMAC
+	if !rebind && vc.hasServerMAC {
+		dstMAC = vc.serverMAC
+	}
+	meta := l2TxMeta{srcMAC: hwTo6(vc.hw), dstMAC: dstMAC, srcIP: net.ParseIP(vc.AssignedIP).To4()}
 	c.mu.Unlock()
-	err := c.sendPacket(dst, pkt, "REQUEST", fmt.Sprintf("[%s] %s %s", vc.ID, state, vc.AssignedIP))
+	err := c.sendPacketMeta(dst, pkt, meta, "REQUEST", fmt.Sprintf("[%s] %s %s", vc.ID, state, vc.AssignedIP))
 	c.emitSnapshot()
 	return err
 }
@@ -478,10 +536,12 @@ func (c *Client) InitReboot(id, ipStr string) error {
 	pkt.AddIP(OptRequestedIP, ip)
 	c.attachCommonOpts(pkt, vc)
 	vc.State = "REQUESTING"
+	vc.informing = false
 	vc.UpdatedAt = time.Now().Format("15:04:05")
 	dst := clientDestAddr(MsgRequest, "INIT-REBOOT", nil, c.cfg.Host, c.cfg.Port)
+	meta := l2TxMeta{srcMAC: hwTo6(vc.hw), dstMAC: core.BroadcastMAC, srcIP: net.IPv4zero}
 	c.mu.Unlock()
-	err := c.sendPacket(dst, pkt, "REQUEST", fmt.Sprintf("[%s] INIT-REBOOT 请求 %s", vc.ID, ip.String()))
+	err := c.sendPacketMeta(dst, pkt, meta, "REQUEST", fmt.Sprintf("[%s] INIT-REBOOT 请求 %s", vc.ID, ip.String()))
 	c.emitSnapshot()
 	return err
 }
@@ -508,14 +568,20 @@ func (c *Client) Release(id string) error {
 		srvIP = srv
 	}
 	vc.State = "RELEASED"
+	vc.informing = false
 	vc.AssignedIP = ""
 	vc.RemainingSec = 0
 	vc.expiresAt = time.Time{}
 	vc.UpdatedAt = time.Now().Format("15:04:05")
 	dst := clientDestAddr(MsgRelease, "RELEASED", srvIP, c.cfg.Host, c.cfg.Port)
+	dstMAC := core.BroadcastMAC
+	if vc.hasServerMAC {
+		dstMAC = vc.serverMAC
+	}
+	meta := l2TxMeta{srcMAC: hwTo6(vc.hw), dstMAC: dstMAC, srcIP: net.ParseIP(ip).To4()}
 	c.mu.Unlock()
 	c.logSys("RELEASE", fmt.Sprintf("[%s] 已释放租约 %s", vc.ID, ip), false)
-	err := c.sendPacket(dst, pkt, "RELEASE", fmt.Sprintf("[%s] RELEASE %s", vc.ID, ip))
+	err := c.sendPacketMeta(dst, pkt, meta, "RELEASE", fmt.Sprintf("[%s] RELEASE %s", vc.ID, ip))
 	c.emitSnapshot()
 	return err
 }
@@ -564,13 +630,15 @@ func (c *Client) Decline(id, reason string) error {
 	}
 	pkt.AddOption(OptMessage, []byte(reason))
 	vc.State = "DECLINED"
+	vc.informing = false
 	vc.AssignedIP = ""
 	vc.RemainingSec = 0
 	vc.LastError = reason
 	vc.UpdatedAt = time.Now().Format("15:04:05")
 	dst := clientDestAddr(MsgDecline, "DECLINED", nil, c.cfg.Host, c.cfg.Port)
+	meta := l2TxMeta{srcMAC: hwTo6(vc.hw), dstMAC: core.BroadcastMAC, srcIP: net.IPv4zero}
 	c.mu.Unlock()
-	err := c.sendPacket(dst, pkt, "DECLINE", fmt.Sprintf("[%s] DECLINE %s (%s)", vc.ID, ip, reason))
+	err := c.sendPacketMeta(dst, pkt, meta, "DECLINE", fmt.Sprintf("[%s] DECLINE %s (%s)", vc.ID, ip, reason))
 	c.emitSnapshot()
 	return err
 }
@@ -595,10 +663,12 @@ func (c *Client) Inform(id string) error {
 	pkt.SetMAC(vc.hw)
 	pkt.AddOption(OptMsgType, []byte{MsgInform})
 	c.attachCommonOpts(pkt, vc)
+	vc.informing = true
 	vc.UpdatedAt = time.Now().Format("15:04:05")
 	dst := clientDestAddr(MsgInform, vc.State, nil, c.cfg.Host, c.cfg.Port)
+	meta := l2TxMeta{srcMAC: hwTo6(vc.hw), dstMAC: core.BroadcastMAC, srcIP: ci}
 	c.mu.Unlock()
-	return c.sendPacket(dst, pkt, "INFORM", fmt.Sprintf("[%s] INFORM ciaddr=%s", vc.ID, ci.String()))
+	return c.sendPacketMeta(dst, pkt, meta, "INFORM", fmt.Sprintf("[%s] INFORM ciaddr=%s", vc.ID, ci.String()))
 }
 
 func (c *Client) SendRawHex(hexStr string) error {
@@ -611,15 +681,47 @@ func (c *Client) SendRawHex(hexStr string) error {
 	c.mu.RLock()
 	hook := c.sendHook
 	conn := c.conn
+	l2 := c.l2
 	remote := c.remote
+	clientPort := c.cfg.ClientPort
 	c.mu.RUnlock()
-	if (conn == nil && hook == nil) || remote == nil {
+	if (conn == nil && l2 == nil && hook == nil) || remote == nil {
 		return errors.New("DHCP 客户端引擎未启动")
 	}
 	if hook != nil {
 		if err := hook(remote, raw); err != nil {
 			return err
 		}
+	} else if l2 != nil {
+		var srcMAC [6]byte
+		srcIP := net.IPv4zero.To4()
+		if pkt, derr := Decode(raw); derr == nil {
+			srcMAC = hwTo6(pkt.MAC())
+			if !isZeroIP(pkt.CIAddr) {
+				srcIP = pkt.CIAddr.To4()
+			}
+		}
+		dstIP := remote.IP.To4()
+		if dstIP == nil {
+			dstIP = net.IPv4bcast.To4()
+		}
+		ethFrame, err := core.BuildEthIPv4UDPFrame(core.BroadcastMAC, srcMAC, srcIP, dstIP, uint16(clientPort), uint16(remote.Port), raw)
+		if err != nil {
+			return err
+		}
+		if err := l2.SendPacket(ethFrame); err != nil {
+			return err
+		}
+		c.totalTx.Add(1)
+		extra := []core.FieldDetail{
+			{Name: "Ethernet L2", Raw: fmt.Sprintf("%s → %s", core.FormatMAC(srcMAC), core.FormatMAC(core.BroadcastMAC)), Value: "EtherType=0x0800 (Npcap L2)"},
+			{Name: "IPv4 L3", Raw: fmt.Sprintf("%s → %s", srcIP, dstIP), Value: "Proto=17 (UDP)"},
+			{Name: "UDP L4", Raw: fmt.Sprintf("%d → %d", clientPort, remote.Port), Value: fmt.Sprintf("%d B", len(raw))},
+		}
+		fields := append(extra, DescribeDHCPFields(raw)...)
+		peerLabel := fmt.Sprintf("%s:%d (src=%s:%d)", dstIP, remote.Port, srcIP, clientPort)
+		c.logFrameFields(core.DirTX, peerLabel, "RAW", fmt.Sprintf("自定义 DHCP 帧 (%d B)", len(raw)), raw, fields, false)
+		return nil
 	} else {
 		if _, err := conn.WriteToUDP(raw, remote); err != nil {
 			return err
@@ -662,7 +764,10 @@ func (c *Client) handleReply(raw []byte, raddr *net.UDPAddr) {
 	c.totalRx.Add(1)
 	mt := pkt.GetMsgType()
 	c.logFrame(core.DirRX, peer, MsgTypeShort(mt), fmt.Sprintf("%s XID=0x%08X YIAddr=%s", MsgTypeShort(mt), pkt.XID, pkt.YIAddr.String()), raw, mt == MsgNak)
+	c.processReplyLocked(pkt, mt)
+}
 
+func (c *Client) processReplyLocked(pkt *Packet, mt byte) {
 	c.mu.Lock()
 	id, ok := c.byXID[pkt.XID]
 	if !ok {
@@ -676,8 +781,10 @@ func (c *Client) handleReply(raw []byte, raddr *net.UDPAddr) {
 	}
 	var nextReq *Packet
 	var nextDst *net.UDPAddr
+	var nextMeta l2TxMeta
 	var logEvFC, logEvMsg string
 	var logEvErr bool
+	vcID := vc.ID
 
 	switch mt {
 	case MsgOffer:
@@ -686,7 +793,7 @@ func (c *Client) handleReply(raw []byte, raddr *net.UDPAddr) {
 			vc.ServerID = ipStrSafe(srvID)
 			vc.State = "REQUESTING"
 			vc.UpdatedAt = time.Now().Format("15:04:05")
-			// Build RFC 2131 SELECTING DHCPREQUEST (MUST broadcast so unchosen servers withdraw offers).
+			// Build RFC 2131 SELECTING DHCPREQUEST (MUST broadcast with srcIP=0.0.0.0 so unchosen servers withdraw offers).
 			flags := uint16(0)
 			if vc.Broadcast || c.cfg.BroadcastFlag {
 				flags = FlagBroadcast
@@ -700,11 +807,21 @@ func (c *Client) handleReply(raw []byte, raddr *net.UDPAddr) {
 			}
 			c.attachCommonOpts(nextReq, vc)
 			nextDst = clientDestAddr(MsgRequest, "SELECTING", srvID, c.cfg.Host, c.cfg.Port)
+			nextMeta = l2TxMeta{srcMAC: hwTo6(vc.hw), dstMAC: core.BroadcastMAC, srcIP: net.IPv4zero}
 		}
 
 	case MsgAck:
+		// RFC 2131 §4.4.1: in SELECTING (or INIT/RELEASED/DECLINED/NAK), silently discard DHCPACK.
+		// Allow yiaddr==0.0.0.0 ACK when awaiting DHCPINFORM response or refreshing parameters in BOUND.
+		inInform := vc.informing && isZeroIP(pkt.YIAddr)
+		inLeaseWait := vc.State == "REQUESTING" || vc.State == "RENEWING" || vc.State == "REBINDING"
+		if !inLeaseWait && !inInform {
+			c.mu.Unlock()
+			return
+		}
 		now := time.Now()
-		if !isZeroIP(pkt.YIAddr) {
+		vc.informing = false
+		if inLeaseWait && !isZeroIP(pkt.YIAddr) {
 			vc.AssignedIP = pkt.YIAddr.String()
 			vc.State = "BOUND"
 		}
@@ -723,7 +840,7 @@ func (c *Client) handleReply(raw []byte, raddr *net.UDPAddr) {
 		if srv := pkt.GetIP(OptServerID); srv != nil {
 			vc.ServerID = srv.String()
 		}
-		if lease, ok := pkt.GetU32(OptLeaseTime); ok {
+		if lease, ok := pkt.GetU32(OptLeaseTime); ok && inLeaseWait {
 			vc.LeaseSec = lease
 			t1, ok1 := pkt.GetU32(OptRenewalTimeT1)
 			if !ok1 || t1 == 0 {
@@ -743,21 +860,31 @@ func (c *Client) handleReply(raw []byte, raddr *net.UDPAddr) {
 		vc.LastError = ""
 		vc.UpdatedAt = now.Format("15:04:05")
 		logEvFC = "BOUND"
-		logEvMsg = fmt.Sprintf("[%s] 获取/更新成功: IP=%s 掩码=%s 网关=%s 租期=%ds", vc.ID, vc.AssignedIP, vc.SubnetMask, vc.Gateway, vc.LeaseSec)
+		if inInform {
+			logEvMsg = fmt.Sprintf("[%s] INFORM 应答成功: 掩码=%s 网关=%s DNS=%s", vcID, vc.SubnetMask, vc.Gateway, vc.DNS)
+		} else {
+			logEvMsg = fmt.Sprintf("[%s] 获取/更新成功: IP=%s 掩码=%s 网关=%s 租期=%ds", vcID, vc.AssignedIP, vc.SubnetMask, vc.Gateway, vc.LeaseSec)
+		}
 
 	case MsgNak:
+		// RFC 2131 Figure 5: DHCPNAK is only valid in REQUESTING, RENEWING, or REBINDING.
+		if vc.State != "REQUESTING" && vc.State != "RENEWING" && vc.State != "REBINDING" {
+			c.mu.Unlock()
+			return
+		}
 		reason := pkt.GetString(OptMessage)
 		if reason == "" {
 			reason = "服务器返回 DHCPNAK"
 		}
 		vc.State = "NAK"
+		vc.informing = false
 		vc.AssignedIP = ""
 		vc.RemainingSec = 0
 		vc.expiresAt = time.Time{}
 		vc.LastError = reason
 		vc.UpdatedAt = time.Now().Format("15:04:05")
 		logEvFC = "NAK"
-		logEvMsg = fmt.Sprintf("[%s] 收到 DHCPNAK: %s", vc.ID, reason)
+		logEvMsg = fmt.Sprintf("[%s] 收到 DHCPNAK: %s", vcID, reason)
 		logEvErr = true
 	}
 	c.mu.Unlock()
@@ -766,7 +893,7 @@ func (c *Client) handleReply(raw []byte, raddr *net.UDPAddr) {
 		c.logSys(logEvFC, logEvMsg, logEvErr)
 	}
 	if nextReq != nil {
-		_ = c.sendPacket(nextDst, nextReq, "REQUEST", fmt.Sprintf("[%s] REQUEST (SELECTING) %s", vc.ID, pkt.YIAddr.String()))
+		_ = c.sendPacketMeta(nextDst, nextReq, nextMeta, "REQUEST", fmt.Sprintf("[%s] REQUEST (SELECTING) %s", vcID, pkt.YIAddr.String()))
 	}
 	c.emitSnapshot()
 }
@@ -805,12 +932,143 @@ func (c *Client) renewLoop(stopCh <-chan struct{}) {
 	}
 }
 
+type l2TxMeta struct {
+	srcMAC [6]byte
+	dstMAC [6]byte
+	srcIP  net.IP
+}
+
+func hwTo6(hw net.HardwareAddr) [6]byte {
+	var out [6]byte
+	copy(out[:], hw)
+	return out
+}
+
+func parseIPv4UDPDHCP(raw []byte, wantDstPort int) (eth core.EthFrame, srcIP, dstIP net.IP, srcPort, dstPort uint16, payload []byte, ok bool) {
+	ef, err := core.DecodeEthFrame(raw)
+	if err != nil || ef.EtherType != core.EtherTypeIPv4 || len(ef.Payload) < 28 {
+		return ef, nil, nil, 0, 0, nil, false
+	}
+	ip := ef.Payload
+	if ip[0]>>4 != 4 || ip[9] != 17 {
+		return ef, nil, nil, 0, 0, nil, false
+	}
+	ihl := int(ip[0]&0x0F) * 4
+	if ihl < 20 || len(ip) < ihl+8 {
+		return ef, nil, nil, 0, 0, nil, false
+	}
+	srcIP = net.IPv4(ip[12], ip[13], ip[14], ip[15]).To4()
+	dstIP = net.IPv4(ip[16], ip[17], ip[18], ip[19]).To4()
+	udp := ip[ihl:]
+	srcPort = binary.BigEndian.Uint16(udp[0:2])
+	dstPort = binary.BigEndian.Uint16(udp[2:4])
+	udpLen := int(binary.BigEndian.Uint16(udp[4:6]))
+	if dstPort != uint16(wantDstPort) || udpLen < 8 || len(udp) < udpLen {
+		return ef, nil, nil, 0, 0, nil, false
+	}
+	return ef, srcIP, dstIP, srcPort, dstPort, udp[8:udpLen], true
+}
+
+func (c *Client) readLoopL2(lh core.L2Handle, clientPort int, stopCh <-chan struct{}) {
+	defer c.wg.Done()
+	for {
+		select {
+		case <-stopCh:
+			return
+		default:
+		}
+		raw, err := lh.ReadPacket()
+		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+				return
+			}
+		}
+		if len(raw) == 0 {
+			continue
+		}
+		ef, srcIP, dstIP, srcPort, dstPort, dhcpRaw, ok := parseIPv4UDPDHCP(raw, clientPort)
+		if !ok || len(dhcpRaw) < MinPacketLen || dhcpRaw[0] != OpBootReply {
+			continue
+		}
+		// Ignore unrelated unicast DHCP replies addressed to other hosts on the LAN,
+		// while still logging broadcast replies or unicasts targeting any virtual client MAC / active XID.
+		pkt, derr := Decode(dhcpRaw)
+		relevant := ef.Dst == core.BroadcastMAC
+		if !relevant {
+			c.mu.Lock()
+			if derr == nil {
+				if id, exists := c.byXID[pkt.XID]; exists {
+					relevant = true
+					if vc, vOk := c.clients[id]; vOk {
+						vc.serverMAC = ef.Src
+						vc.hasServerMAC = true
+					}
+				}
+			}
+			if !relevant {
+				for _, vc := range c.clients {
+					if hwTo6(vc.hw) == ef.Dst {
+						relevant = true
+						break
+					}
+				}
+			}
+			c.mu.Unlock()
+		} else if derr == nil {
+			c.mu.Lock()
+			if id, exists := c.byXID[pkt.XID]; exists {
+				if vc, vOk := c.clients[id]; vOk {
+					vc.serverMAC = ef.Src
+					vc.hasServerMAC = true
+				}
+			}
+			c.mu.Unlock()
+		}
+		if !relevant {
+			continue
+		}
+		extra := []core.FieldDetail{
+			{Name: "Ethernet L2", Raw: fmt.Sprintf("%s → %s", core.FormatMAC(ef.Src), core.FormatMAC(ef.Dst)), Value: "EtherType=0x0800"},
+			{Name: "IPv4 L3", Raw: fmt.Sprintf("%s → %s", srcIP, dstIP), Value: "Proto=17 (UDP)"},
+			{Name: "UDP L4", Raw: fmt.Sprintf("%d → %d", srcPort, dstPort), Value: fmt.Sprintf("%d B", len(dhcpRaw))},
+		}
+		c.handleReplyWithExtra(dhcpRaw, &net.UDPAddr{IP: srcIP, Port: int(srcPort)}, extra)
+	}
+}
+
+func (c *Client) handleReplyWithExtra(raw []byte, raddr *net.UDPAddr, extra []core.FieldDetail) {
+	peer := ""
+	if raddr != nil {
+		peer = raddr.String()
+	}
+	pkt, err := Decode(raw)
+	if err != nil {
+		c.totalErr.Add(1)
+		c.logFrame(core.DirRX, peer, "BAD", err.Error(), raw, true)
+		return
+	}
+	c.totalRx.Add(1)
+	mt := pkt.GetMsgType()
+	fields := append(extra, DescribeDHCPFields(raw)...)
+	c.logFrameFields(core.DirRX, peer, MsgTypeShort(mt), fmt.Sprintf("%s XID=0x%08X YIAddr=%s", MsgTypeShort(mt), pkt.XID, pkt.YIAddr.String()), raw, fields, mt == MsgNak)
+	c.processReplyLocked(pkt, mt)
+}
+
 func (c *Client) sendPacket(dst *net.UDPAddr, pkt *Packet, fc, summary string) error {
+	return c.sendPacketMeta(dst, pkt, l2TxMeta{srcMAC: hwTo6(pkt.MAC()), dstMAC: core.BroadcastMAC, srcIP: net.IPv4zero}, fc, summary)
+}
+
+func (c *Client) sendPacketMeta(dst *net.UDPAddr, pkt *Packet, meta l2TxMeta, fc, summary string) error {
 	c.mu.RLock()
 	hook := c.sendHook
 	conn := c.conn
+	l2 := c.l2
+	clientPort := c.cfg.ClientPort
 	c.mu.RUnlock()
-	if (conn == nil && hook == nil) || dst == nil {
+	if (conn == nil && l2 == nil && hook == nil) || dst == nil {
 		return errors.New("DHCP 客户端引擎未启动")
 	}
 	raw := pkt.Encode()
@@ -819,15 +1077,61 @@ func (c *Client) sendPacket(dst *net.UDPAddr, pkt *Packet, fc, summary string) e
 			c.totalErr.Add(1)
 			return err
 		}
-	} else {
-		if _, err := conn.WriteToUDP(raw, dst); err != nil {
+		c.totalTx.Add(1)
+		c.logFrame(core.DirTX, dst.String(), fc, summary, raw, false)
+		return nil
+	}
+	if l2 != nil {
+		srcIP := meta.srcIP.To4()
+		if srcIP == nil {
+			srcIP = net.IPv4zero.To4()
+		}
+		dstIP := dst.IP.To4()
+		if dstIP == nil {
+			dstIP = net.IPv4bcast.To4()
+		}
+		ethFrame, err := core.BuildEthIPv4UDPFrame(meta.dstMAC, meta.srcMAC, srcIP, dstIP, uint16(clientPort), uint16(dst.Port), raw)
+		if err != nil {
 			c.totalErr.Add(1)
 			return err
 		}
+		if err := l2.SendPacket(ethFrame); err != nil {
+			c.totalErr.Add(1)
+			return err
+		}
+		c.totalTx.Add(1)
+		extra := []core.FieldDetail{
+			{Name: "Ethernet L2", Raw: fmt.Sprintf("%s → %s", core.FormatMAC(meta.srcMAC), core.FormatMAC(meta.dstMAC)), Value: "EtherType=0x0800 (Npcap L2)"},
+			{Name: "IPv4 L3", Raw: fmt.Sprintf("%s → %s", srcIP, dstIP), Value: "Proto=17 (UDP)"},
+			{Name: "UDP L4", Raw: fmt.Sprintf("%d → %d", clientPort, dst.Port), Value: fmt.Sprintf("%d B", len(raw))},
+		}
+		fields := append(extra, DescribeDHCPFields(raw)...)
+		peerLabel := fmt.Sprintf("%s:%d (src=%s:%d)", dstIP, dst.Port, srcIP, clientPort)
+		c.logFrameFields(core.DirTX, peerLabel, fc, summary, raw, fields, false)
+		return nil
+	}
+	if _, err := conn.WriteToUDP(raw, dst); err != nil {
+		c.totalErr.Add(1)
+		return err
 	}
 	c.totalTx.Add(1)
 	c.logFrame(core.DirTX, dst.String(), fc, summary, raw, false)
 	return nil
+}
+
+func (c *Client) logFrameFields(dir core.Direction, peer, fc, summary string, raw []byte, fields []core.FieldDetail, isErr bool) {
+	if c.host == nil {
+		return
+	}
+	c.host.Log(core.FrameLog{
+		Direction: dir,
+		Peer:      peer,
+		FC:        fc,
+		Summary:   summary,
+		RawHex:    strings.ToUpper(hex.EncodeToString(raw)),
+		Fields:    fields,
+		IsError:   isErr,
+	})
 }
 
 func (c *Client) SnapshotMap() map[string]any {
