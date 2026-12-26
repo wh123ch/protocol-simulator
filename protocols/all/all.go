@@ -26,6 +26,7 @@ import (
 	_ "protosim/protocols/hj212"
 	_ "protosim/protocols/http"
 	_ "protosim/protocols/iec104"
+	_ "protosim/protocols/ipsec"
 	_ "protosim/protocols/jtt808"
 	_ "protosim/protocols/knxnetip"
 	_ "protosim/protocols/mc"
@@ -59,6 +60,6 @@ func init() {
 		"enip", "coap", "dds", "dhcp", "profibus-dp", "profinet-io", "ethercat", "can", "canopen", "devicenet", "snmp", "sip", "trdp", "oracle",
 		"bacnet-ip", "knxnet-ip", "dlms-cosem", "hart-ip", "secs-gem", "sparkplug-b",
 		"mtconnect", "hj212", "ocpp", "amqp", "fins", "mc",
-		"jtt808", "gbt32960", "dlt645", "dlt698", "qgdw1376", "qgdw273", "sl651", "szy206", "cjt188", "ykc", "gbt26875",
+		"jtt808", "gbt32960", "dlt645", "dlt698", "qgdw1376", "qgdw273", "sl651", "szy206", "cjt188", "ykc", "gbt26875", "ipsec",
 	)
 }

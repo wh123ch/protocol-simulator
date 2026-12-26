@@ -110,6 +110,8 @@ import YkcServer from './components/YkcServer.vue'
 import YkcClient from './components/YkcClient.vue'
 import Gbt26875Server from './components/Gbt26875Server.vue'
 import Gbt26875Client from './components/Gbt26875Client.vue'
+import IpsecServer from './components/IpsecServer.vue'
+import IpsecClient from './components/IpsecClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -588,6 +590,8 @@ onBeforeUnmount(() => {
         <YkcClient v-else-if="state.selected === 'ykc' && !isServer" ref="panelRef" :running="state.running" />
         <Gbt26875Server v-else-if="state.selected === 'gbt26875' && isServer" ref="panelRef" :running="state.running" />
         <Gbt26875Client v-else-if="state.selected === 'gbt26875' && !isServer" ref="panelRef" :running="state.running" />
+        <IpsecServer v-else-if="state.selected === 'ipsec' && isServer" ref="panelRef" :running="state.running" />
+        <IpsecClient v-else-if="state.selected === 'ipsec' && !isServer" ref="panelRef" :running="state.running" />
         <div v-else class="placeholder-panel">
           <strong>{{ state.selected }} 尚未实现</strong>
           <span class="muted">请选择 Modbus-TCP 开始模拟</span>

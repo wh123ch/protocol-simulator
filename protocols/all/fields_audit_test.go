@@ -371,10 +371,13 @@ func TestAll40NetworkProtocolsTXRXHaveFields(t *testing.T) {
 			id:    "gbt26875",
 			steps: []invokeStep{{"send_alarm", map[string]any{}}},
 		},
+		{
+			id: "ipsec",
+		},
 	}
 
-	if len(cases) != 40 {
-		t.Fatalf("expected 40 network protocol cases, got %d", len(cases))
+	if len(cases) != 41 {
+		t.Fatalf("expected 41 network protocol cases, got %d", len(cases))
 	}
 
 	for _, tc := range cases {

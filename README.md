@@ -7,7 +7,7 @@
 
 两个程序均内置统一的协议插件注册表，支持多协议搜索与动态切换、可拖拽缩放/折叠的报文与事件日志面板、统一 TX/RX 逐字段解析、TCP 协议自动重连，以及基于真实/虚拟串口（`go.bug.st/serial`）的串口参数配置；**模拟运行期间锁定协议切换，停止模拟后方可切换**（前后端双重校验）。
 
-## 支持的协议（48 种）
+## 支持的协议（49 种）
 
 | 顺序 | 协议 ID | 显示名称 | 默认端口 / 传输 | 核心能力概述 |
 |---:|---|---|---|---|
@@ -59,6 +59,7 @@
 | 46 | `cjt188` | CJ/T 188 | 纯串口 `2400 8E1` | 户用计量仪表协议（水表/热表/气表，2004/2018，无 TCP 透传）、`FE` 前导符、类型/地址过滤、DI `901F`/`810A`/`A017`/`A018`/`A016`、CS 校验 |
 | 47 | `ykc` | 云快充 (YKC) | TCP `8768` | 国内主流充电桩接入协议 V1.5/V1.6、`0x68` 帧/奇偶类型/CRC-16/MODBUS 小端、30B 登录/心跳/90B 计费模型/60B 单向监测/158B 交易记录 |
 | 48 | `gbt26875` | GB/T 26875.3 | TCP/UDP `7799` | 城市消防远程监控报警传输协议、`@@...##` 帧、`appLen≤1024`、地址校验、`Cmd 0x01~0x06`（含 `0x05` 应答与 `0x06` 否认） |
+| 49 | `ipsec` | IPsec | UDP `500`/`4500` / TCP `4500` | RFC 7296/2409/4302/4303/3947/3948/9329/4555/7383/8019/8784/9242/9370：IKEv2（`IKE_SA_INIT`/`IKE_AUTH`/`CREATE_CHILD_SA`/`INFORMATIONAL`）与 IKEv1（主模式+快速模式）、PSK 与可选 PPK（无证书/EAP）、隧道/传输模式、RFC 9329 `IKETCP` 流帧、SKF 分片、MOBIKE、Cookie/Puzzle、多 KE/`ML-KEM-768`/`1024`、完整 ESP/AH 编解码与 ESN 防重放，服务端与客户端均支持多条独立配置 |
 
 ## 已知边界与限制
 
@@ -71,6 +72,7 @@
 - **DHCPv4 二层全双工与 UDP 边界**：开启 Npcap L2 后，服务端直接绑定所选网卡收 `BOOTREQUEST` 并将单播（`B=0`/`ciaddr`/`giaddr`）与广播（`B=1`/`DHCPNAK`）应答均经该网卡二层直发，避开 Windows 多网卡/代理 TUN 广播路由与防火墙；未开启或打开失败时回退至用户态 UDP（已开启 `SO_BROADCAST`）。客户端开启 Npcap 二层发包后，`DISCOVER`/`SELECTING`/`INIT-REBOOT`/`DECLINE` 严格发送 `srcIP=0.0.0.0`、`srcMAC=chaddr` 并可接收单播 `OFFER`/`ACK`；关闭时退回用户态 UDP。
 - **纯串口协议无 TCP 透传**：`modbus-rtu`、`profibus-dp`、`can`、`canopen`、`devicenet`、`dlt645`、`cjt188` 按规范仅支持真实/虚拟串口通信（`go.bug.st/serial`），界面不提供传输层协议下拉或 TCP 透传替代。
 - **部分国内协议的可选加密扩展**：`JT/T 808` RSA、`GB/T 32960` AES128/RSA、`DL/T 698.45` SM1/SM4 与 `YKC` 3DES 当前未实现，按标准明文帧与校验逻辑运行。
+- **IPsec 协议边界**：采用纯 Go 零新增依赖实现 Tier 1 算法集（AES-GCM/CCM/GMAC/CBC/CTR、ChaCha20-Poly1305、3DES/DES/Blowfish/CAST128、HMAC-MD5/SHA1/SHA2、AES-XCBC/CMAC、MODP 768~8192/5114、ECP 224~521、Curve25519、`ML-KEM-768/1024`），仅支持 PSK 与可选 RFC 8784 PPK（不支持 X.509 证书与 EAP；RFC 7427 仅作为边界识别）；传输层专注 UDP `500`/`4500`（RFC 3947/3948）与 TCP `4500`（RFC 9329 `IKETCP`），RFC 4302 AH 已内置完整编解码与单测（不在 UDP/TCP `4500` 封装）。注意：**主模式（Main Mode）与快速模式（Quick Mode）仅存在于 IKEv1**，IKEv2 不存在主模式与快速模式。
 - **扩展能力说明**：上述国际/国内新增协议的进阶扩展均已在 Go 协议引擎与单元/E2E 测试中落地；部分高级帧与 TLS/安全选项尚未单独暴露为桌面 UI 表单控件，核心交互面板已全部可用。
 
 ## 目录结构
@@ -83,7 +85,7 @@
 │   └── client/               # Wails 客户端工程 (ProtocolSim-Client.exe)
 ├── core/                     # 协议无关核心框架（插件接口、状态机、日志总线、串口公共层、编解码工具、Wails bridge）
 ├── protocols/
-│   ├── all/all.go            # 统一注册 48 个协议并设定显示顺序
+│   ├── all/all.go            # 统一注册 49 个协议并设定显示顺序
 │   └── <protocol>/           # 各协议独立实现、配置管理、编解码与测试
 ├── web/                      # Vue 3 + Element Plus 共用前端源码
 ├── CONTRIBUTING.md           # 贡献、提交流程与新增协议指南
@@ -103,7 +105,7 @@
 2. **服务配置**：独立配置文件与监听/串口参数管理。
 3. **仿真 / 异常注入**（公共组件：`core/servergov.go` + `web/src/components/ServerFaultSimPane.vue`）：全局应答延时、禁用命令/功能码、异常注入规则（静默丢包、损坏校验码、截断帧、额外延时、规范错误码、TCP 断开、概率与剩余次数）；数值/点表/仪表/PLC/监测类协议配套自动数据仿真，文件/CLI/SQL/路由类协议仅做异常注入与连接统计。
 
-当前已在 3 个代表协议完成试点打样：`iec104`（TCP）、`sl651`（TCP/UDP 双模）、`dlt645`（纯串口），新开发/升级的 `qgdw273`、`dds`、`dhcp`、`profinet-io`、`ethercat`、`profibus-dp`、`can`、`canopen`、`devicenet` 也已按本规范原生接入；其余旧协议待验收后分批推广。
+当前已在 3 个代表协议完成试点打样：`iec104`（TCP）、`sl651`（TCP/UDP 双模）、`dlt645`（纯串口），新开发/升级的 `qgdw273`、`dds`、`dhcp`、`profinet-io`、`ethercat`、`profibus-dp`、`can`、`canopen`、`devicenet`、`ipsec` 也已按本规范原生接入；其余旧协议待验收后分批推广。
 
 ## 环境要求
 

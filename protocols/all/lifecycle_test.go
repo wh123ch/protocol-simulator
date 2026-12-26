@@ -106,7 +106,7 @@ func TestTCPServersStopPromptlyAndLogLifecycle(t *testing.T) {
 		"hj212", "ocpp", "sparkplug-b", "hart-ip", "secs-gem",
 		"enip", "ethercat", "opcua", "oracle", "ftp", "dnp3", "telnet", "s7", "mqtt", "iec104", "mms",
 		"coap", "sip", "snmp",
-		"jtt808", "gbt32960", "ykc", "dlt698", "qgdw1376", "qgdw273", "sl651", "szy206", "gbt26875",
+		"jtt808", "gbt32960", "ykc", "dlt698", "qgdw1376", "qgdw273", "sl651", "szy206", "gbt26875", "ipsec",
 	}
 	for _, id := range ids {
 		f, ok := core.Lookup(id)
@@ -329,6 +329,7 @@ func TestKeyClientsLogTXRXAndSYS(t *testing.T) {
 		}{
 			{"send_alarm", map[string]any{}},
 		}},
+		{"ipsec", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.id, func(t *testing.T) {

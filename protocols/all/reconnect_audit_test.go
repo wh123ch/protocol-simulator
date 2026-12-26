@@ -45,7 +45,7 @@ func TestAllTCPClientsIdleDisconnectAndReconnect(t *testing.T) {
 		"modbus-tcp", "mms", "iec104", "ftp", "dnp3", "telnet", "s7", "mqtt", "http", "opcua",
 		"enip", "ethercat", "oracle", "dlms-cosem", "hart-ip", "secs-gem", "sparkplug-b", "hj212", "ocpp",
 		"amqp", "fins", "mc", "coap", "sip", "snmp", "trdp",
-		"jtt808", "gbt32960", "ykc", "dlt698", "qgdw1376", "qgdw273", "sl651", "szy206", "gbt26875",
+		"jtt808", "gbt32960", "ykc", "dlt698", "qgdw1376", "qgdw273", "sl651", "szy206", "gbt26875", "ipsec",
 	}
 
 	for _, id := range ids {
