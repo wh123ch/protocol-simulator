@@ -18,6 +18,8 @@ import ModbusServer from './components/ModbusServer.vue'
 import ModbusClient from './components/ModbusClient.vue'
 import ModbusRtuServer from './components/ModbusRtuServer.vue'
 import ModbusRtuClient from './components/ModbusRtuClient.vue'
+import ModbusAsciiServer from './components/ModbusAsciiServer.vue'
+import ModbusAsciiClient from './components/ModbusAsciiClient.vue'
 import MmsServer from './components/MmsServer.vue'
 import MmsClient from './components/MmsClient.vue'
 import Iec104Server from './components/Iec104Server.vue'
@@ -26,6 +28,8 @@ import Iec101Server from './components/Iec101Server.vue'
 import Iec101Client from './components/Iec101Client.vue'
 import FtpServer from './components/FtpServer.vue'
 import FtpClient from './components/FtpClient.vue'
+import TftpServer from './components/TftpServer.vue'
+import TftpClient from './components/TftpClient.vue'
 import Dnp3Server from './components/Dnp3Server.vue'
 import Dnp3Client from './components/Dnp3Client.vue'
 import TelnetServer from './components/TelnetServer.vue'
@@ -36,6 +40,8 @@ import MqttServer from './components/MqttServer.vue'
 import MqttClient from './components/MqttClient.vue'
 import HttpServer from './components/HttpServer.vue'
 import HttpClient from './components/HttpClient.vue'
+import Http2Server from './components/Http2Server.vue'
+import Http2Client from './components/Http2Client.vue'
 import OpcuaServer from './components/OpcuaServer.vue'
 import OpcuaClient from './components/OpcuaClient.vue'
 import EnipServer from './components/EnipServer.vue'
@@ -114,6 +120,20 @@ import Gbt26875Server from './components/Gbt26875Server.vue'
 import Gbt26875Client from './components/Gbt26875Client.vue'
 import IpsecServer from './components/IpsecServer.vue'
 import IpsecClient from './components/IpsecClient.vue'
+import RadiusServer from './components/RadiusServer.vue'
+import RadiusClient from './components/RadiusClient.vue'
+import Socks5Server from './components/Socks5Server.vue'
+import Socks5Client from './components/Socks5Client.vue'
+import NtpServer from './components/NtpServer.vue'
+import NtpClient from './components/NtpClient.vue'
+import LdapServer from './components/LdapServer.vue'
+import LdapClient from './components/LdapClient.vue'
+import XmppServer from './components/XmppServer.vue'
+import XmppClient from './components/XmppClient.vue'
+import NfsServer from './components/NfsServer.vue'
+import NfsClient from './components/NfsClient.vue'
+import QuicServer from './components/QuicServer.vue'
+import QuicClient from './components/QuicClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -332,6 +352,16 @@ onBeforeUnmount(() => {
           ref="panelRef"
           :running="state.running"
         />
+        <ModbusAsciiServer
+          v-else-if="state.selected === 'modbus-ascii' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <ModbusAsciiClient
+          v-else-if="state.selected === 'modbus-ascii' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
         <MmsServer
           v-else-if="state.selected === 'mms' && isServer"
           ref="panelRef"
@@ -369,6 +399,16 @@ onBeforeUnmount(() => {
         />
         <FtpClient
           v-else-if="state.selected === 'ftp' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <TftpServer
+          v-else-if="state.selected === 'tftp' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <TftpClient
+          v-else-if="state.selected === 'tftp' && !isServer"
           ref="panelRef"
           :running="state.running"
         />
@@ -419,6 +459,16 @@ onBeforeUnmount(() => {
         />
         <HttpClient
           v-else-if="state.selected === 'http' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <Http2Server
+          v-else-if="state.selected === 'http2' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <Http2Client
+          v-else-if="state.selected === 'http2' && !isServer"
           ref="panelRef"
           :running="state.running"
         />
@@ -604,6 +654,20 @@ onBeforeUnmount(() => {
         <Gbt26875Client v-else-if="state.selected === 'gbt26875' && !isServer" ref="panelRef" :running="state.running" />
         <IpsecServer v-else-if="state.selected === 'ipsec' && isServer" ref="panelRef" :running="state.running" />
         <IpsecClient v-else-if="state.selected === 'ipsec' && !isServer" ref="panelRef" :running="state.running" />
+        <RadiusServer v-else-if="state.selected === 'radius' && isServer" ref="panelRef" :running="state.running" />
+        <RadiusClient v-else-if="state.selected === 'radius' && !isServer" ref="panelRef" :running="state.running" />
+        <Socks5Server v-else-if="state.selected === 'socks5' && isServer" ref="panelRef" :running="state.running" />
+        <Socks5Client v-else-if="state.selected === 'socks5' && !isServer" ref="panelRef" :running="state.running" />
+        <NtpServer v-else-if="state.selected === 'ntp' && isServer" ref="panelRef" :running="state.running" />
+        <NtpClient v-else-if="state.selected === 'ntp' && !isServer" ref="panelRef" :running="state.running" />
+        <LdapServer v-else-if="state.selected === 'ldap' && isServer" ref="panelRef" :running="state.running" />
+        <LdapClient v-else-if="state.selected === 'ldap' && !isServer" ref="panelRef" :running="state.running" />
+        <XmppServer v-else-if="state.selected === 'xmpp' && isServer" ref="panelRef" :running="state.running" />
+        <XmppClient v-else-if="state.selected === 'xmpp' && !isServer" ref="panelRef" :running="state.running" />
+        <NfsServer v-else-if="state.selected === 'nfs' && isServer" ref="panelRef" :running="state.running" />
+        <NfsClient v-else-if="state.selected === 'nfs' && !isServer" ref="panelRef" :running="state.running" />
+        <QuicServer v-else-if="state.selected === 'quic' && isServer" ref="panelRef" :running="state.running" />
+        <QuicClient v-else-if="state.selected === 'quic' && !isServer" ref="panelRef" :running="state.running" />
         <div v-else class="placeholder-panel">
           <strong>{{ state.selected }} 尚未实现</strong>
           <span class="muted">请选择 Modbus-TCP 开始模拟</span>

@@ -374,10 +374,90 @@ func TestAll40NetworkProtocolsTXRXHaveFields(t *testing.T) {
 		{
 			id: "ipsec",
 		},
+		{
+			id:  "tftp",
+			udp: true,
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp", "rootDir": dir}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp", "timeoutSec": 1}
+			},
+			steps: []invokeStep{
+				{"get", map[string]any{"remoteName": "README.txt", "mode": "octet"}},
+			},
+		},
+		{
+			id:  "radius",
+			udp: true,
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp", "acctPort": 0, "coaPort": 0}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp"}
+			},
+			steps: []invokeStep{
+				{"auth_pap", map[string]any{"username": "alice", "password": "alicepass"}},
+			},
+		},
+		{
+			id: "socks5",
+		},
+		{
+			id:  "ntp",
+			udp: true,
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp"}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp", "mode": 3}
+			},
+			steps: []invokeStep{
+				{"query", nil},
+			},
+		},
+		{
+			id: "ldap",
+			steps: []invokeStep{
+				{"root_dse", nil},
+			},
+		},
+		{
+			id: "xmpp",
+			steps: []invokeStep{
+				{"ping", nil},
+			},
+		},
+		{
+			id: "http2",
+			steps: []invokeStep{
+				{"ping", nil},
+				{"request", map[string]any{"method": "GET", "path": "/api/status"}},
+			},
+		},
+		{
+			id: "nfs",
+			steps: []invokeStep{
+				{"null_ping", nil},
+			},
+		},
+		{
+			id:  "quic",
+			udp: true,
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp"}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp"}
+			},
+			steps: []invokeStep{
+				{"ping", nil},
+			},
+		},
 	}
 
-	if len(cases) != 41 {
-		t.Fatalf("expected 41 network protocol cases, got %d", len(cases))
+	if len(cases) != 50 {
+		t.Fatalf("expected 50 network protocol cases, got %d", len(cases))
 	}
 
 	for _, tc := range cases {
