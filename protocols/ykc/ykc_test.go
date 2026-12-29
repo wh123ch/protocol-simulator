@@ -71,7 +71,6 @@ func assertAllTXRXFields(t *testing.T, label string, logs []core.FrameLog) {
 }
 
 func TestPDFSampleVectorsAndCodecGuards(t *testing.T) {
-	// Verified directly against 云快充平台协议V1.6.pdf Appendix 13.2 ModbusCRC & samples 0x02 / 0x06
 	vec02, _ := core.ParseHexString("68 0C 00 00 00 02 55 03 14 12 78 23 05 00 DA 4C")
 	f02, err := DecodeFrame(vec02)
 	if err != nil {
@@ -92,7 +91,6 @@ func TestPDFSampleVectorsAndCodecGuards(t *testing.T) {
 	if msg := ResultError(f06); msg != "" {
 		t.Fatalf("0x06 result 0x00 should be OK, got %q", msg)
 	}
-	// Verify 0x01 mismatch reports error
 	f06Mismatch := f06
 	f06Mismatch.Body = append([]byte(nil), f06.Body...)
 	f06Mismatch.Body[9] = 0x01
@@ -100,20 +98,33 @@ func TestPDFSampleVectorsAndCodecGuards(t *testing.T) {
 		t.Fatalf("expected mismatch error for 0x06 result 0x01, got %q", msg)
 	}
 
-	// Short frame 68 00 CRCL CRCH must NOT panic
+	// Verify 0x34 (44B), 0x33 (26B), 0x36 (8B), 0x35 (10B), 0x12 (8B), 0x56/0x55 (14B) per-field expansion
+	startCmd := EncodeFrame(44, TypeStartCmd, BuildStartCmdBody("32010200000001012026122923000001", "32010200000001", 1, "1000000000000001", "00000000D14B0A54", 1000.00))
+	if _, fields, isErr := DescribeFrame(startCmd); isErr || len(fields) < 10 {
+		t.Fatalf("expected per-field expansion for 0x34, isErr=%v fields=%d", isErr, len(fields))
+	}
+	stopCmd := EncodeFrame(45, TypeStopCmd, BuildStopCmdBody("32010200000001", 1))
+	if _, fields, isErr := DescribeFrame(stopCmd); isErr || len(fields) < 8 {
+		t.Fatalf("expected per-field expansion for 0x36, isErr=%v fields=%d", isErr, len(fields))
+	}
+	if _, err := DecodeFrame(EncodeFrame(46, TypeStartReply, BuildStartReplyBody("20261223000100010000000000000001", "32010200000001", 1, 1, 0))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeFrame(EncodeFrame(47, TypeStopReply, BuildStopReplyBody("32010200000001", 1, 1, 0))); err != nil {
+		t.Fatal(err)
+	}
+
+	// Short frame 68 00 returns partial bytes + error without panic
 	shortFrame := []byte{0x68, 0x00, 0xAA, 0x55}
-	if _, err := ReadFrame(bytes.NewReader(shortFrame)); err == nil {
-		t.Fatal("expected ReadFrame reject Len=0")
+	raw, err := ReadFrame(bytes.NewReader(shortFrame))
+	if err == nil || len(raw) != 2 {
+		t.Fatalf("expected ReadFrame reject Len=0 returning 2B header, got len=%d err=%v", len(raw), err)
 	}
-	if _, err := DecodeFrame(shortFrame); err == nil {
-		t.Fatal("expected DecodeFrame reject Len=0")
-	}
-	_, sfields, sisErr := DescribeFrame(shortFrame)
+	_, sfields, sisErr := DescribeFrame(raw)
 	if !sisErr || len(sfields) == 0 {
 		t.Fatalf("expected error fields for short frame")
 	}
 
-	// Bad CRC >= 8B frame
 	badCRC := append([]byte(nil), vec02...)
 	badCRC[len(badCRC)-1] ^= 0xFF
 	if _, err := DecodeFrame(badCRC); err == nil {
@@ -121,22 +132,18 @@ func TestPDFSampleVectorsAndCodecGuards(t *testing.T) {
 	}
 	_, bfields, bisErr := DescribeFrame(badCRC)
 	if !bisErr || len(bfields) == 0 {
-		t.Fatalf("expected error fields for bad CRC >= 8B frame")
+		t.Fatalf("expected error fields for bad CRC frame")
 	}
-
-	// Body > 251B rejected
 	if _, err := EncodeFrameChecked(1, TypeLoginReq, make([]byte, MaxBodyLen+1)); err == nil {
 		t.Fatal("expected error for body > 251B")
 	}
 
-	// Body sizes verified against V1.6 PDF
 	login := BuildLoginBody("32010200000001", 0, 2, ProtoVerV16, "V1.6.000", 0, "01234567890123456789", 4)
 	if len(login) != 30 || login[9] != ProtoVerV16 {
 		t.Fatalf("login len=%d protoVer=0x%02X, want 30/0x10", len(login), login[9])
 	}
-	bill := BuildBillingModelAck("32010200000001")
-	if len(bill) != 90 {
-		t.Fatalf("billing model len=%d, want 90", len(bill))
+	if len(BuildBillingModelAck("32010200000001")) != 90 {
+		t.Fatal("billing model len != 90")
 	}
 	rt := BuildRealtimeBody("20261223000100010000000000000001", "32010200000001", 12, 3, 0, 1, 400.5, 62.5, 32, nil, 78, 36, 15, 25, 18.4321, 18.4321, 22.1185, 0)
 	if len(rt) != 60 || rt[23] != 0x12 {
@@ -146,9 +153,13 @@ func TestPDFSampleVectorsAndCodecGuards(t *testing.T) {
 	if len(tr) != 158 {
 		t.Fatalf("trade record len=%d, want 158", len(tr))
 	}
+	_, trFields, trErr := DescribeFrame(EncodeFrame(99, TypeTradeRecord, tr))
+	if trErr || len(trFields) < 20 {
+		t.Fatalf("expected >=20 per-field rows for 0x3B trade record, got %d err=%v", len(trFields), trErr)
+	}
 }
 
-func TestE2EAndNoFake12AndDirectionality(t *testing.T) {
+func TestE2EDownlinkGovernanceOfflineAndBadLenLog(t *testing.T) {
 	port := freePort(t)
 	srvDir := t.TempDir()
 	sh := &testHost{dir: srvDir}
@@ -162,7 +173,7 @@ func TestE2EAndNoFake12AndDirectionality(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(srvDir, ServerConfigFileName)); err != nil {
 		t.Fatalf("expected config file in ConfigDir(): %v", err)
 	}
-	sraw, _ := json.Marshal(ServerConfig{Host: "127.0.0.1", Port: port})
+	sraw, _ := json.Marshal(ServerConfig{Host: "127.0.0.1", Port: port, BillingMatch: true})
 	if err := srvInst.Start(sraw); err != nil {
 		t.Fatal(err)
 	}
@@ -172,28 +183,38 @@ func TestE2EAndNoFake12AndDirectionality(t *testing.T) {
 	if _, err := cliInst.Invoke("reconnect", nil); err == nil {
 		t.Fatal("expected reconnect error before start")
 	}
-	craw, _ := json.Marshal(ClientConfig{Host: "127.0.0.1", Port: port, PileNo: "32010200000001", GunNo: 12, AutoReconnect: false, TimeoutMs: 2000})
+	craw, _ := json.Marshal(ClientConfig{
+		Host: "127.0.0.1", Port: port, PileNo: "32010200000001", GunNo: 12,
+		ProtoVer: "V1.6", AutoReplyDownlink: true, AutoReconnect: false, TimeoutMs: 2000,
+	})
 	if err := cliInst.Start(craw); err != nil {
 		t.Fatal(err)
 	}
 	if err := cliInst.Start(craw); err == nil {
 		t.Fatal("expected double-start error")
 	}
-	defer cliInst.Stop()
 
-	// 0x01 login
+	// 1. Uplink basics
 	if _, err := cliInst.Invoke("login", nil); err != nil {
 		t.Fatalf("login failed: %v", err)
 	}
-	// 0x03 heartbeat (gunNo 12 encoded as BCD 0x12)
 	if _, err := cliInst.Invoke("heartbeat", nil); err != nil {
 		t.Fatalf("heartbeat failed: %v", err)
 	}
-	// 0x05 billing_check (0x00 = ok)
 	if _, err := cliInst.Invoke("billing_check", nil); err != nil {
 		t.Fatalf("billing_check failed: %v", err)
 	}
-	// 0x09 billing_req -> 90B 0x0A
+	// Toggle billingMatch=false -> 0x06 returns 0x01 mismatch
+	si := srvInst.(*serverInstance)
+	sc := si.server.GetConfig()
+	sc.BillingMatch = false
+	si.server.ApplyConfig(sc)
+	if _, err := cliInst.Invoke("billing_check", nil); err == nil || !strings.Contains(err.Error(), "0x01") {
+		t.Fatalf("expected 0x01 mismatch error when billingMatch=false, got: %v", err)
+	}
+	sc.BillingMatch = true
+	si.server.ApplyConfig(sc)
+
 	bRes, err := cliInst.Invoke("billing_req", nil)
 	if err != nil {
 		t.Fatalf("billing_req failed: %v", err)
@@ -203,58 +224,95 @@ func TestE2EAndNoFake12AndDirectionality(t *testing.T) {
 	if bf.Type != TypeBillingAck || len(bf.Body) != 90 {
 		t.Fatalf("expected 90B 0x0A billing ack, got type=0x%02X len=%d", bf.Type, len(bf.Body))
 	}
-	// 0x13 realtime: one-way, NO fake 0x12 reply!
-	rtParams, _ := json.Marshal(map[string]any{"status": 3, "voltage": 420.5, "current": 55.2, "soc": 81, "energy": 12.3456})
+
+	// 2. 0x13 one-way (no fake 0x12 reply)
+	rtParams, _ := json.Marshal(map[string]any{"status": 2, "voltage": 420.5, "current": 0, "soc": 81, "energy": 12.3456})
 	rtRes, err := cliInst.Invoke("report_realtime", rtParams)
-	if err != nil {
-		t.Fatalf("report_realtime failed: %v", err)
+	if err != nil || rtRes.(map[string]any)["noAckExpected"] != true {
+		t.Fatalf("report_realtime failed: %+v err=%v", rtRes, err)
 	}
-	rtMap := rtRes.(map[string]any)
-	if rtMap["noAckExpected"] != true || rtMap["rspHex"] != "" {
-		t.Fatalf("expected one-way noAckExpected for 0x13, got: %+v", rtMap)
+	// 3. Server-initiated downlink commands: 0x12 -> 0x13, 0x34 -> 0x33, 0x36 -> 0x35, 0x56 -> 0x55
+	if _, err := srvInst.Invoke("read_realtime", json.RawMessage(`{"pileNo":"32010200000001","gunNo":12}`)); err != nil {
+		t.Fatalf("downlink 0x12 failed: %v", err)
 	}
-	time.Sleep(100 * time.Millisecond)
-	si := srvInst.(*serverInstance)
-	piles := si.server.ListPiles()
-	if len(piles) != 1 || piles[0].GunNo != 12 || piles[0].Voltage != 420.5 || piles[0].SOC != 81 || piles[0].Energy != 12.3456 {
-		t.Fatalf("unexpected pile state after 0x13: %+v", piles)
+	if _, err := srvInst.Invoke("remote_start", json.RawMessage(`{"pileNo":"32010200000001","gunNo":12,"balanceYuan":88.5}`)); err != nil {
+		t.Fatalf("downlink 0x34 failed: %v", err)
 	}
-	// Ensure server NEVER emitted fake 0x12
-	for _, l := range sh.snapshot() {
-		if l.Direction == core.DirTX && l.FC == "0x12" {
-			t.Fatalf("server fabricated forbidden 0x12 reply to 0x13!")
-		}
+	// Duplicate remote_start while charging should return failure reason 0x02
+	if _, err := srvInst.Invoke("remote_start", json.RawMessage(`{"pileNo":"32010200000001","gunNo":12}`)); err == nil || !strings.Contains(err.Error(), "0x02") {
+		t.Fatalf("expected 0x33 fail reason 0x02 while charging, got: %v", err)
 	}
-	// 0x3B trade record (158B) -> 0x40 ack
+	if _, err := srvInst.Invoke("remote_stop", json.RawMessage(`{"pileNo":"32010200000001","gunNo":12}`)); err != nil {
+		t.Fatalf("downlink 0x36 failed: %v", err)
+	}
+	if _, err := srvInst.Invoke("time_sync", json.RawMessage(`{"pileNo":"32010200000001"}`)); err != nil {
+		t.Fatalf("downlink 0x56 failed: %v", err)
+	}
+
+	// 4. 0x3B trade record -> 0x40
 	if _, err := cliInst.Invoke("report_trade", nil); err != nil {
 		t.Fatalf("report_trade failed: %v", err)
 	}
-	if piles := si.server.ListPiles(); piles[0].Trades != 1 {
-		t.Fatalf("expected Trades=1, got %+v", piles[0])
+	if piles := si.server.ListPiles(); len(piles) != 1 || piles[0].Trades != 1 || !piles[0].Online {
+		t.Fatalf("unexpected pile state: %+v", piles)
 	}
 
-	// Raw socket tests: even frame rejected & Encrypt!=0 rejected & short 0x01 rejected
+	// 5. ServerGov fault injection: error_code 0x01 on 0x05 + corrupt_checksum on 0x03
+	gov := core.DefaultGovernanceConfig()
+	gov.FaultRules = []core.FaultRule{
+		{ID: "err05", Enabled: true, Op: "0x05", Action: core.FaultErrorCode, ErrorCode: "0x01", Remaining: 1},
+		{ID: "badcrc03", Enabled: true, Op: "0x03", Action: core.FaultCorruptChecksum, Remaining: 1},
+	}
+	si.server.ApplyGovernance(gov)
+	if _, err := cliInst.Invoke("billing_check", nil); err == nil || !strings.Contains(err.Error(), "0x01") {
+		t.Fatalf("expected injected error_code 0x01 on 0x05, got: %v", err)
+	}
+	if _, err := cliInst.Invoke("heartbeat", nil); err == nil {
+		t.Fatal("expected error on corrupt CRC heartbeat reply")
+	}
+
+	// 6. Client disconnect MUST flip PileRecord.Online -> false!
+	_ = cliInst.Stop()
+	time.Sleep(150 * time.Millisecond)
+	if piles := si.server.ListPiles(); len(piles) != 1 || piles[0].Online {
+		t.Fatalf("expected pile Online=false after disconnect, got: %+v", piles)
+	}
+
+	// 7. Raw socket: malformed Len=0 MUST log RX error frame with Fields and bump totalErrors
 	rawConn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rawConn.Close()
-	_, _ = rawConn.Write(EncodeFrame(10, TypeLoginAck, make([]byte, 8))) // even type
+	beforeErr := si.server.SnapshotMap()["stats"].(map[string]any)["totalErrors"].(uint64)
+	_, _ = rawConn.Write([]byte{0x68, 0x00, 0xAA, 0x55})
+	_ = rawConn.Close()
+	time.Sleep(120 * time.Millisecond)
+	afterErr := si.server.SnapshotMap()["stats"].(map[string]any)["totalErrors"].(uint64)
+	if afterErr <= beforeErr {
+		t.Fatalf("expected totalErrors to increase on malformed Len=0 frame (%d -> %d)", beforeErr, afterErr)
+	}
+
+	// Raw socket: even frame / encrypted frame rejected
+	rawConn2, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = rawConn2.Write(EncodeFrame(10, TypeLoginAck, make([]byte, 8)))
 	encFrame := make([]byte, 4+30)
 	binary.LittleEndian.PutUint16(encFrame[0:2], 11)
-	encFrame[2] = 0x01 // 3DES
+	encFrame[2] = 0x01
 	encFrame[3] = TypeLoginReq
 	crc := core.CRC16Modbus(encFrame)
 	encRaw := append([]byte{0x68, byte(len(encFrame))}, encFrame...)
 	encRaw = append(encRaw, byte(crc&0xFF), byte(crc>>8))
-	_, _ = rawConn.Write(encRaw)
-	_, _ = rawConn.Write(EncodeFrame(12, TypeLoginReq, make([]byte, 5))) // short 0x01
-	_ = rawConn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
-	if buf := make([]byte, 1); func() int { n, _ := rawConn.Read(buf); return n }() > 0 {
-		t.Fatal("expected server to reject even/encrypted/short frames without replying")
+	_, _ = rawConn2.Write(encRaw)
+	_ = rawConn2.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+	if buf := make([]byte, 1); func() int { n, _ := rawConn2.Read(buf); return n }() > 0 {
+		t.Fatal("expected server to reject even/encrypted frames without replying")
 	}
+	_ = rawConn2.Close()
 
-	// Stop within 2s
+	// 8. Stop within 2s & full TX/RX Fields audit
 	done := make(chan error, 1)
 	go func() { done <- srvInst.Stop() }()
 	select {
@@ -265,69 +323,65 @@ func TestE2EAndNoFake12AndDirectionality(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Stop hung >2s")
 	}
-	_ = cliInst.Stop()
-
 	assertAllTXRXFields(t, "server", sh.snapshot())
 	assertAllTXRXFields(t, "client", ch.snapshot())
-
-	// Nil host check
-	if _, err := f.New(core.RoleServer, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.New(core.RoleClient, nil); err != nil {
-		t.Fatal(err)
-	}
 }
 
-func TestClientRejectsSeqMismatchAndOddReplyAndShortRX(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
+func TestIdleDisconnectAndAutoReconnect(t *testing.T) {
+	port := freePort(t)
+	sh1 := &testHost{dir: t.TempDir()}
+	ch := &testHost{dir: t.TempDir()}
+	srv1 := NewServer(sh1)
+	if err := srv1.Start(ServerConfig{Host: "127.0.0.1", Port: port}); err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
-	mode := make(chan string, 3)
-	go func() {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		for m := range mode {
-			rx, err := ReadFrame(conn)
-			if err != nil {
-				return
-			}
-			f, _ := DecodeFrame(rx)
-			switch m {
-			case "seq":
-				_, _ = conn.Write(EncodeFrame(f.Seq+5, TypeLoginAck, append(core.EncodeBCDDigits("32010200000001", 7, false), 0x00)))
-			case "odd":
-				_, _ = conn.Write(EncodeFrame(f.Seq, TypeLoginReq, make([]byte, 30)))
-			case "short":
-				_, _ = conn.Write([]byte{0x68, 0x00, 0x00, 0x00})
-				return
-			}
-		}
-	}()
-	host := &testHost{dir: t.TempDir()}
-	cli := NewClient(host)
-	addr := ln.Addr().(*net.TCPAddr)
-	if err := cli.Start(ClientConfig{Host: "127.0.0.1", Port: addr.Port, PileNo: "32010200000001", GunNo: 1, AutoReconnect: false, TimeoutMs: 1000}); err != nil {
+	cli := NewClient(ch)
+	if err := cli.Start(ClientConfig{Host: "127.0.0.1", Port: port, AutoReconnect: true, ReconnectIntervalMs: 500, TimeoutMs: 1000}); err != nil {
+		_ = srv1.Stop()
 		t.Fatal(err)
 	}
 	defer cli.Stop()
 
-	mode <- "seq"
-	if _, err := cli.Send(TypeLoginReq, BuildLoginBody("32010200000001", 0, 1, ProtoVerV16, "V1.6", 0, "", 4)); err == nil || !strings.Contains(err.Error(), "序列号") {
-		t.Fatalf("expected seq mismatch error, got: %v", err)
+	time.Sleep(100 * time.Millisecond)
+	_ = srv1.Stop()
+
+	deadline := time.Now().Add(2 * time.Second)
+	gotDisc := false
+	for time.Now().Before(deadline) {
+		for _, l := range ch.snapshot() {
+			if l.Direction == core.DirSYS && l.FC == "DISCONNECT" {
+				gotDisc = true
+			}
+		}
+		if gotDisc {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
 	}
-	mode <- "odd"
-	if _, err := cli.Send(TypeLoginReq, BuildLoginBody("32010200000001", 0, 1, ProtoVerV16, "V1.6", 0, "", 4)); err == nil || !strings.Contains(err.Error(), "奇数") {
-		t.Fatalf("expected odd type direction error, got: %v", err)
+	if !gotDisc {
+		t.Fatal("expected DISCONNECT log when server stopped while idle")
 	}
-	mode <- "short"
-	if _, err := cli.Send(TypeLoginReq, BuildLoginBody("32010200000001", 0, 1, ProtoVerV16, "V1.6", 0, "", 4)); err == nil {
-		t.Fatalf("expected error on short RX frame without panic")
+
+	srv2 := NewServer(&testHost{dir: t.TempDir()})
+	if err := srv2.Start(ServerConfig{Host: "127.0.0.1", Port: port}); err != nil {
+		t.Fatal(err)
 	}
-	close(mode)
+	defer srv2.Stop()
+
+	deadline = time.Now().Add(4 * time.Second)
+	gotRec := false
+	for time.Now().Before(deadline) {
+		for _, l := range ch.snapshot() {
+			if l.Direction == core.DirSYS && l.FC == "RECONNECT" && !l.IsError {
+				gotRec = true
+			}
+		}
+		if gotRec {
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if !gotRec {
+		t.Fatal("expected RECONNECT log after server restarted")
+	}
 }

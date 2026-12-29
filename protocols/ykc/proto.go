@@ -2,10 +2,12 @@ package ykc
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"strings"
 	"time"
 
 	"protosim/core"
@@ -99,12 +101,66 @@ func DecodeCP56Time2a(b []byte) string {
 	return fmt.Sprintf("20%02d-%02d-%02d %02d:%02d:%02d", yr, mon, day, hour, min, sec)
 }
 
+// DecodeCP56Time2aDetail includes IV (invalid), SU (DST), weekday, and milliseconds.
+func DecodeCP56Time2aDetail(b []byte) string {
+	if len(b) < 7 {
+		return ""
+	}
+	ms := binary.LittleEndian.Uint16(b[0:2])
+	sec := ms / 1000
+	subMs := ms % 1000
+	min := b[2] & 0x3F
+	iv := (b[2] & 0x80) != 0
+	hour := b[3] & 0x1F
+	su := (b[3] & 0x80) != 0
+	day := b[4] & 0x1F
+	dow := (b[4] >> 5) & 0x07
+	mon := b[5] & 0x0F
+	yr := int(b[6] & 0x7F)
+	s := fmt.Sprintf("20%02d-%02d-%02d %02d:%02d:%02d.%03d", yr, mon, day, hour, min, sec, subMs)
+	var flags []string
+	if dow > 0 {
+		flags = append(flags, fmt.Sprintf("星期=%d", dow))
+	}
+	if su {
+		flags = append(flags, "SU=夏令时")
+	}
+	if iv {
+		flags = append(flags, "IV=无效")
+	}
+	if len(flags) > 0 {
+		s += " (" + strings.Join(flags, ", ") + ")"
+	}
+	return s
+}
+
 func putUint40LE(dst []byte, v uint64) {
 	dst[0] = byte(v)
 	dst[1] = byte(v >> 8)
 	dst[2] = byte(v >> 16)
 	dst[3] = byte(v >> 24)
 	dst[4] = byte(v >> 32)
+}
+
+// EncodePhysCard8 encodes an up-to-8-byte binary physical card number right-aligned (zero-padded left).
+func EncodePhysCard8(hexStr string) []byte {
+	out := make([]byte, 8)
+	clean := strings.ReplaceAll(strings.TrimSpace(hexStr), " ", "")
+	if clean == "" {
+		return out
+	}
+	if len(clean)%2 == 1 {
+		clean = "0" + clean
+	}
+	raw, err := hex.DecodeString(clean)
+	if err != nil || len(raw) == 0 {
+		return out
+	}
+	if len(raw) > 8 {
+		raw = raw[len(raw)-8:]
+	}
+	copy(out[8-len(raw):], raw)
+	return out
 }
 
 // EncodeFrameChecked builds a YKC frame using CRC-16/MODBUS (Little-Endian)
@@ -161,6 +217,7 @@ func DecodeFrame(raw []byte) (Frame, error) {
 	return f, nil
 }
 
+// ReadFrame reads one YKC frame from r; on invalid length bytes it also returns the partial header bytes.
 func ReadFrame(r io.Reader) ([]byte, error) {
 	var h [2]byte
 	for {
@@ -172,15 +229,15 @@ func ReadFrame(r io.Reader) ([]byte, error) {
 		}
 	}
 	if _, err := io.ReadFull(r, h[1:2]); err != nil {
-		return nil, err
+		return append([]byte(nil), h[:1]...), err
 	}
 	dlen := int(h[1])
 	if dlen < MinPayloadLen || dlen > MaxPayloadLen {
-		return nil, fmt.Errorf("YKC 非法长度字节: %d (合法范围 %d..%d)", dlen, MinPayloadLen, MaxPayloadLen)
+		return append([]byte(nil), h[:]...), fmt.Errorf("YKC 非法长度字节: %d (合法范围 %d..%d)", dlen, MinPayloadLen, MaxPayloadLen)
 	}
 	rest := make([]byte, dlen+2)
 	if _, err := io.ReadFull(r, rest); err != nil {
-		return nil, err
+		return append(append([]byte(nil), h[:]...), rest...), err
 	}
 	return append(h[:], rest...), nil
 }
@@ -214,7 +271,6 @@ func BuildBillingModelAck(pileNo string) []byte {
 		binary.LittleEndian.PutUint32(b[9+i*4:13+i*4], r)
 	}
 	b[41] = 0x00 // 计损比例 0
-	// 48 half-hour period tariff indices (0=尖 1=峰 2=平 3=谷)
 	for i := 0; i < 48; i++ {
 		switch {
 		case i < 14:
@@ -233,6 +289,14 @@ func BuildBillingModelAck(pileNo string) []byte {
 			b[42+i] = 3 // 21:00-24:00 谷
 		}
 	}
+	return b
+}
+
+// BuildReadRealtimeBody builds the 8-byte YKC 0x12 platform-to-pile read realtime request (V1.6 p.16).
+func BuildReadRealtimeBody(pileNo string, gunNo uint8) []byte {
+	b := make([]byte, 8)
+	copy(b[0:7], core.EncodeBCDDigits(pileNo, 7, false))
+	b[7] = uint8ToBCD(gunNo)
 	return b
 }
 
@@ -272,6 +336,59 @@ func BuildRealtimeBody(tradeNo, pileNo string, gunNo uint8, status, gunReturn, p
 	return b
 }
 
+// BuildStartCmdBody builds the 44-byte YKC 0x34 remote start charging command (V1.6 p.26, Len=0x30).
+func BuildStartCmdBody(tradeNo, pileNo string, gunNo uint8, logicCard, physCardHex string, balanceYuan float64) []byte {
+	b := make([]byte, 44)
+	copy(b[0:16], core.EncodeBCDDigits(tradeNo, 16, false))
+	copy(b[16:23], core.EncodeBCDDigits(pileNo, 7, false))
+	b[23] = uint8ToBCD(gunNo)
+	copy(b[24:32], core.EncodeBCDDigits(logicCard, 8, false))
+	copy(b[32:40], EncodePhysCard8(physCardHex))
+	balRaw := int64(math.Round(balanceYuan * 100))
+	if balRaw < 0 {
+		balRaw = 0
+	}
+	binary.LittleEndian.PutUint32(b[40:44], uint32(balRaw))
+	return b
+}
+
+// BuildStartReplyBody builds the 26-byte YKC 0x33 remote start reply (V1.6 p.27, Len=0x1E).
+func BuildStartReplyBody(tradeNo, pileNo string, gunNo uint8, result, reason byte) []byte {
+	b := make([]byte, 26)
+	copy(b[0:16], core.EncodeBCDDigits(tradeNo, 16, false))
+	copy(b[16:23], core.EncodeBCDDigits(pileNo, 7, false))
+	b[23] = uint8ToBCD(gunNo)
+	b[24] = result
+	b[25] = reason
+	return b
+}
+
+// BuildStopCmdBody builds the 8-byte YKC 0x36 remote stop command (V1.6 p.27, Len=0x0C).
+func BuildStopCmdBody(pileNo string, gunNo uint8) []byte {
+	b := make([]byte, 8)
+	copy(b[0:7], core.EncodeBCDDigits(pileNo, 7, false))
+	b[7] = uint8ToBCD(gunNo)
+	return b
+}
+
+// BuildStopReplyBody builds the 10-byte YKC 0x35 remote stop reply (V1.6 p.28, Len=0x0E).
+func BuildStopReplyBody(pileNo string, gunNo uint8, result, reason byte) []byte {
+	b := make([]byte, 10)
+	copy(b[0:7], core.EncodeBCDDigits(pileNo, 7, false))
+	b[7] = uint8ToBCD(gunNo)
+	b[8] = result
+	b[9] = reason
+	return b
+}
+
+// BuildTimeSyncBody builds the 14-byte YKC 0x56 / 0x55 time sync payload (V1.6 p.34, Len=0x12).
+func BuildTimeSyncBody(pileNo string, t time.Time) []byte {
+	b := make([]byte, 14)
+	copy(b[0:7], core.EncodeBCDDigits(pileNo, 7, false))
+	copy(b[7:14], EncodeCP56Time2a(t))
+	return b
+}
+
 // BuildTradeRecordBody builds the 158-byte YKC 0x3B trade record payload (V1.6 p.28-29, Len=0xA2).
 func BuildTradeRecordBody(tradeNo, pileNo string, gunNo uint8, startTime, endTime time.Time, totalEnergyKwh, totalAmtYuan float64, vin string, tradeType, stopReason byte, cardNoHex string) []byte {
 	b := make([]byte, 158)
@@ -280,7 +397,6 @@ func BuildTradeRecordBody(tradeNo, pileNo string, gunNo uint8, startTime, endTim
 	b[23] = uint8ToBCD(gunNo)
 	copy(b[24:31], EncodeCP56Time2a(startTime))
 	copy(b[31:38], EncodeCP56Time2a(endTime))
-	// 4 tier blocks (sharp, peak, flat, valley), 16B each: price(5 dec), energy(4 dec), lossEnergy(4 dec), amt(4 dec)
 	tierPrices := [4]uint32{160000, 140000, 120000, 80000}
 	for i, p := range tierPrices {
 		off := 38 + i*16
@@ -288,7 +404,6 @@ func BuildTradeRecordBody(tradeNo, pileNo string, gunNo uint8, startTime, endTim
 	}
 	eRaw := uint32(math.Round(totalEnergyKwh * 10000))
 	aRaw := uint32(math.Round(totalAmtYuan * 10000))
-	// Assign flat tier as sample breakdown matching totals
 	binary.LittleEndian.PutUint32(b[70+4:70+8], eRaw)
 	binary.LittleEndian.PutUint32(b[70+8:70+12], eRaw)
 	binary.LittleEndian.PutUint32(b[70+12:70+16], aRaw)
@@ -302,6 +417,6 @@ func BuildTradeRecordBody(tradeNo, pileNo string, gunNo uint8, startTime, endTim
 	b[141] = tradeType
 	copy(b[142:149], EncodeCP56Time2a(endTime))
 	b[149] = stopReason
-	copy(b[150:158], core.EncodeBCDDigits(cardNoHex, 8, false))
+	copy(b[150:158], EncodePhysCard8(cardNoHex))
 	return b
 }

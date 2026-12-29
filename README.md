@@ -61,7 +61,7 @@
 | 48 | `sl651` | SL 651-2014 | TCP/UDP `6510` | 水文监测数据通信规约、`7E7E` 帧/`STX`/`SYN`/`ETX`/`ETB`、CRC-16/MODBUS（大端）、密码脱敏、站址/密码校验、心跳/定时/加报/召测 |
 | 49 | `szy206` | SZY 206-2016 | TCP/UDP `6060` | 水资源监测数据传输规约、`0x68 L 0x68` 帧、`DIV`/`PW`/`Tp`、CRC-8（`0xE5`）、`AFN 0x02/0x10~0x12/0xB0/0xB1/0xC0` 与 BCD 监测 |
 | 50 | `cjt188` | CJ/T 188 | 纯串口 `2400 8E1` | 户用计量仪表协议（水表/热表/气表，2004/2018，无 TCP 透传）、`FE` 前导符、类型/地址过滤、DI `901F`/`810A`/`A017`/`A018`/`A016`、CS 校验 |
-| 51 | `ykc` | 云快充 (YKC) | TCP `8768` | 国内主流充电桩接入协议 V1.5/V1.6、`0x68` 帧/奇偶类型/CRC-16/MODBUS 小端、30B 登录/心跳/90B 计费模型/60B 单向监测/158B 交易记录 |
+| 51 | `ykc` | 云快充 (YKC) | TCP `8768` | 国内主流充电桩接入协议 V1.5/V1.6、`0x68` 帧/奇偶类型/CRC-16/MODBUS 小端、30B 登录/心跳/90B 计费模型/60B 单向监测/158B 交易记录、平台主动下行（`0x12`/`0x34`/`0x36`/`0x56`）与桩自动应答、3 类通用服务端治理页 |
 | 52 | `gbt26875` | GB/T 26875.3 | TCP/UDP `7799` | 城市消防远程监控报警传输协议、`@@...##` 帧、`appLen≤1024`、地址校验、`Cmd 0x01~0x06`（含 `0x05` 应答与 `0x06` 否认） |
 | 53 | `ipsec` | IPsec | UDP `500`/`4500` / TCP `4500` | RFC 7296/2409/4302/4303/3947/3948/9329/4555/7383/8019/8784/9242/9370：IKEv2（`IKE_SA_INIT`/`IKE_AUTH`/`CREATE_CHILD_SA`/`INFORMATIONAL`）与 IKEv1（主模式+快速模式）、PSK 与可选 PPK（无证书/EAP）、隧道/传输模式、RFC 9329 `IKETCP` 流帧、SKF 分片、MOBIKE、Cookie/Puzzle、多 KE/`ML-KEM-768`/`1024`、完整 ESP/AH 编解码与 ESN 防重放，服务端与客户端均支持多条独立配置 |
 | 54 | `radius` | RADIUS | UDP `1812` / `1813` / `3799` | RFC 2865/2866/2869/5176：PAP 多块 XOR、CHAP MD5、`Access-Challenge`、`Message-Authenticator (80)` HMAC-MD5、VSA `26`、Accounting Start/Interim/Stop、CoA/Disconnect、密码与密钥全链路脱敏、3 类通用服务端治理页 |
@@ -116,7 +116,7 @@
 2. **服务配置**：独立配置文件与监听/串口参数管理。
 3. **仿真 / 异常注入**（公共组件：`core/servergov.go` + `web/src/components/ServerFaultSimPane.vue`）：全局应答延时、禁用命令/功能码、异常注入规则（静默丢包、损坏校验码、截断帧、额外延时、规范错误码、TCP 断开、概率与剩余次数）；数值/点表/仪表/PLC/监测类协议配套自动数据仿真，文件/CLI/SQL/路由类协议仅做异常注入与连接统计。
 
-当前已在 3 个代表协议完成试点打样：`iec104`（TCP）、`sl651`（TCP/UDP 双模）、`dlt645`（纯串口），新开发/升级的 `qgdw273`、`dds`、`dhcp`、`profinet-io`、`ethercat`、`profibus-dp`、`can`、`canopen`、`devicenet`、`ipsec`、`iec101`、`tftp`、`modbus-ascii`、`radius`、`socks5`、`ntp`、`ldap`、`xmpp`、`http2`、`nfs`、`quic` 也已按本规范原生接入；其余旧协议待验收后分批推广。
+当前已在 3 个代表协议完成试点打样：`iec104`（TCP）、`sl651`（TCP/UDP 双模）、`dlt645`（纯串口），新开发/升级的 `qgdw273`、`dds`、`dhcp`、`profinet-io`、`ethercat`、`profibus-dp`、`can`、`canopen`、`devicenet`、`ipsec`、`iec101`、`tftp`、`modbus-ascii`、`radius`、`socks5`、`ntp`、`ldap`、`xmpp`、`http2`、`nfs`、`quic`、`ykc` 也已按本规范原生接入；其余旧协议待验收后分批推广。
 
 ## 环境要求
 
