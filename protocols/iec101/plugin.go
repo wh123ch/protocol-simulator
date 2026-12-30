@@ -57,13 +57,13 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 				if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
 					fc := ServerFileConfig{Version: 1, Server: cfg, Points: store.Snapshot()}
 					if werr := core.WriteJSONFileAtomic(p, fc); werr != nil {
-						s.logSys("ERROR", "创建默认配置失败: "+werr.Error(), true)
+						s.logSys("ERROR", core.Tr("创建默认配置失败: ", "Failed to create default config: ")+werr.Error(), true)
 					}
 					s.ApplyConfig(cfg)
 				} else if err == nil {
 					var fc ServerFileConfig
 					if rerr := core.ReadJSONFile(p, &fc); rerr != nil {
-						s.logSys("ERROR", "读取配置文件失败: "+rerr.Error(), true)
+						s.logSys("ERROR", core.Tr("读取配置文件失败: ", "Failed to read config file: ")+rerr.Error(), true)
 					} else {
 						fc.normalize()
 						if fc.Server.FileDir == "" {
@@ -254,7 +254,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		}
 		return si.snapshot(), nil
 	default:
-		return nil, fmt.Errorf("未知 IEC101 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 IEC101 服务端指令: %s", "Unknown IEC101 server command: %s"), method)
 	}
 }
 
@@ -452,6 +452,6 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 		ci.client.SetPolls(p.Polls)
 		return ci.client.SnapshotMap(), nil
 	default:
-		return nil, fmt.Errorf("未知 IEC101 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 IEC101 客户端指令: %s", "Unknown IEC101 client command: %s"), method)
 	}
 }

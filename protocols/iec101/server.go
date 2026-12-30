@@ -92,7 +92,7 @@ func (s *Server) ApplyConfig(cfg ServerConfig) {
 	s.mu.Unlock()
 	if strings.TrimSpace(cfg.FileDir) != "" {
 		if err := s.fileStore.SetRootDir(cfg.FileDir); err != nil {
-			s.logSys("ERROR", "设置 IEC101 文件目录失败: "+err.Error(), true)
+			s.logSys("ERROR", core.Tr("设置 IEC101 文件目录失败: ", "Failed to set IEC101 file directory: ")+err.Error(), true)
 		}
 	}
 	s.emitData(true)
@@ -125,7 +125,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("IEC101 服务端已在运行")
+		return errors.New(core.Tr("IEC101 服务端已在运行", "IEC101 server is already running"))
 	}
 	openFn := s.openSerial
 	s.mu.Unlock()
@@ -160,7 +160,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		_ = s.fileStore.EnsureDemoFiles()
 	}
 
-	s.logSys("START", fmt.Sprintf("IEC101 串口服务启动: %s (%s, %s, 链路地址=%d/%dB, COT=%dB CA=%dB IOA=%dB)",
+	s.logSys("START", fmt.Sprintf(core.Tr("IEC101 串口服务启动: %s (%s, %s, 链路地址=%d/%dB, COT=%dB CA=%dB IOA=%dB)", "IEC101 serial server started: %s (%s, %s, link addr=%d/%dB, COT=%dB CA=%dB IOA=%dB)"),
 		cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig), cfg.LinkMode,
 		cfg.LinkAddr, cfg.LinkAddrLen, cfg.AppParams.SizeCOT, cfg.AppParams.SizeCA, cfg.AppParams.SizeIOA), false)
 
@@ -190,7 +190,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.logSys("STOP", "IEC101 串口服务已停止", false)
+	s.logSys("STOP", core.Tr("IEC101 串口服务已停止", "IEC101 serial server stopped"), false)
 	s.emitData(true)
 	return nil
 }
@@ -381,7 +381,7 @@ func (s *Server) stepBalancedPrimary() {
 			s.balSentAt = now
 			s.balRetry++
 			s.mu.Unlock()
-			s.writeFrame(retry, fmt.Sprintf("平衡重发 #%d", s.balRetry))
+			s.writeFrame(retry, fmt.Sprintf(core.Tr("平衡重发 #%d", "Balanced retry #%d"), s.balRetry))
 			return
 		}
 		s.mu.Unlock()
@@ -453,7 +453,7 @@ func (s *Server) handleFrame(f FT12Frame) {
 		if f.FC != FCUserDataNoReply {
 			s.gov.IncError()
 			s.mu.Unlock()
-			s.logSys("WARN", fmt.Sprintf("广播帧仅允许 FC=4 (无回答)，忽略 FC=%d", f.FC), true)
+			s.logSys("WARN", fmt.Sprintf(core.Tr("广播帧仅允许 FC=4 (无回答)，忽略 FC=%d", "Broadcast only allows FC=4 (no reply); ignoring FC=%d"), f.FC), true)
 			return
 		}
 	} else if cfg.LinkAddrLen > 0 && f.LinkAddr != cfg.LinkAddr {
@@ -535,7 +535,7 @@ func (s *Server) handleFrame(f FT12Frame) {
 				s.enqueueClass1(ei)
 			}
 		}
-		s.logSys("LINK", "收到复位远方链路 (FC=0)，链路已就绪并重置 FCB", false)
+		s.logSys("LINK", core.Tr("收到复位远方链路 (FC=0)，链路已就绪并重置 FCB", "Received reset remote link (FC=0); link ready and FCB reset"), false)
 		s.emitData(true)
 
 	case FCResetFCB: // FC=7
@@ -606,7 +606,7 @@ func (s *Server) handlePollClass(cfg ServerConfig, f FT12Frame, class1 bool) {
 		cached := append([]byte(nil), s.lastResp...)
 		s.mu.RUnlock()
 		if len(cached) > 0 {
-			s.writeFrame(cached, "FCB 重发上次响应")
+			s.writeFrame(cached, core.Tr("FCB 重发上次响应", "FCB retransmit last response"))
 			return
 		}
 		s.sendAckOrFixed(cfg, FCRespNoData, false, false, "")
@@ -682,7 +682,7 @@ func (s *Server) writeFrame(raw []byte, note string) {
 	s.writeMu.Unlock()
 	if err != nil {
 		s.gov.IncError()
-		s.logSys("ERROR", "串口发送失败: "+err.Error(), true)
+		s.logSys("ERROR", core.Tr("串口发送失败: ", "Serial write failed: ")+err.Error(), true)
 		return
 	}
 	s.gov.IncTx(len(raw))
@@ -715,7 +715,7 @@ func (s *Server) logRaw(dir core.Direction, raw []byte, fc, summary string, isEr
 		Summary:   summary,
 		RawHex:    strings.ToUpper(hex.EncodeToString(raw)),
 		Fields: []core.FieldDetail{
-			{Name: "FT1.2.Raw", Raw: iec104.FormatHex(raw), Value: fmt.Sprintf("%d 字节", len(raw))},
+			{Name: "FT1.2.Raw", Raw: iec104.FormatHex(raw), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(raw))},
 			{Name: "FT1.2.Error", Raw: fc, Value: summary},
 		},
 		IsError: isErr,
@@ -1049,7 +1049,7 @@ func (s *Server) handleASDU(cfg ServerConfig, raw []byte, isBroadcast bool) {
 	case iec104.F_AF_NA_1:
 		// File/Section ACK from master — accepted
 		if len(a.Objects) > 0 {
-			s.logSys("FILE", fmt.Sprintf("收到文件确认 F_AF_NA_1 (NOF=%d)", a.Objects[0].NOF), false)
+			s.logSys("FILE", fmt.Sprintf(core.Tr("收到文件确认 F_AF_NA_1 (NOF=%d)", "Received file ACK F_AF_NA_1 (NOF=%d)"), a.Objects[0].NOF), false)
 		}
 
 	default:

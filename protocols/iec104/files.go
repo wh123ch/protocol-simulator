@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"protosim/core"
 )
 
 const (
@@ -55,7 +57,7 @@ func (s *FileStore) RootDir() string {
 func sanitizeBaseName(name string) (string, error) {
 	cleaned := strings.TrimSpace(filepath.Base(strings.ReplaceAll(name, "\\", "/")))
 	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.ContainsAny(cleaned, ":\x00") || cleaned == fileIndexName {
-		return "", fmt.Errorf("非法文件名: %q", name)
+		return "", fmt.Errorf(core.Tr("非法文件名: %q", "Invalid file name: %q"), name)
 	}
 	return cleaned, nil
 }
@@ -63,7 +65,7 @@ func sanitizeBaseName(name string) (string, error) {
 func (s *FileStore) SetRootDir(dir string) error {
 	cleaned := strings.TrimSpace(dir)
 	if cleaned == "" {
-		return errors.New("文件目录不能为空")
+		return errors.New(core.Tr("文件目录不能为空", "File directory cannot be empty"))
 	}
 	abs, err := filepath.Abs(cleaned)
 	if err != nil {
@@ -198,7 +200,7 @@ func (s *FileStore) List() ([]FileEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.rootDir == "" {
-		return nil, errors.New("未配置 IEC 104 文件目录")
+		return nil, errors.New(core.Tr("未配置 IEC 104 文件目录", "IEC 104 file directory not configured"))
 	}
 	s.syncDirLocked()
 	out := make([]FileEntry, 0, len(s.items))
@@ -223,11 +225,11 @@ func (s *FileStore) ReadBytes(nof uint16) ([]byte, FileEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.rootDir == "" {
-		return nil, FileEntry{}, errors.New("未配置 IEC 104 文件目录")
+		return nil, FileEntry{}, errors.New(core.Tr("未配置 IEC 104 文件目录", "IEC 104 file directory not configured"))
 	}
 	name, ok := s.items[nof]
 	if !ok {
-		return nil, FileEntry{}, fmt.Errorf("NOF=%d 文件不存在", nof)
+		return nil, FileEntry{}, fmt.Errorf(core.Tr("NOF=%d 文件不存在", "File NOF=%d not found"), nof)
 	}
 	full := filepath.Join(s.rootDir, name)
 	data, err := os.ReadFile(full)
@@ -249,17 +251,17 @@ func (s *FileStore) ReadBytes(nof uint16) ([]byte, FileEntry, error) {
 
 func (s *FileStore) SaveBytes(nof uint16, name string, data []byte) error {
 	if len(data) > maxIEC104FileSize {
-		return fmt.Errorf("文件超出 IEC 104 LOF(3B) 上限 16MB: %d", len(data))
+		return fmt.Errorf(core.Tr("文件超出 IEC 104 LOF(3B) 上限 16MB: %d", "File exceeds IEC 104 LOF(3B) 16MB limit: %d"), len(data))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.rootDir == "" {
-		return errors.New("未配置 IEC 104 文件目录")
+		return errors.New(core.Tr("未配置 IEC 104 文件目录", "IEC 104 file directory not configured"))
 	}
 	if nof == 0 {
 		nof = s.allocNOFLocked()
 		if nof == 0 {
-			return errors.New("NOF 编号空间已满")
+			return errors.New(core.Tr("NOF 编号空间已满", "NOF ID space exhausted"))
 		}
 	}
 	if name == "" {
@@ -305,7 +307,7 @@ func (s *FileStore) Delete(nof uint16) error {
 	defer s.mu.Unlock()
 	name, ok := s.items[nof]
 	if !ok {
-		return fmt.Errorf("NOF=%d 文件不存在", nof)
+		return fmt.Errorf(core.Tr("NOF=%d 文件不存在", "File NOF=%d not found"), nof)
 	}
 	_ = os.Remove(filepath.Join(s.rootDir, name))
 	delete(s.items, nof)

@@ -160,7 +160,7 @@ func (c *Client) AddClients(count int, macPrefix, hostPrefix, vendorClass string
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.clients)+count > 500 {
-		return nil, errors.New("虚拟 DHCP 客户端总数上限为 500")
+		return nil, errors.New(core.Tr("虚拟 DHCP 客户端总数上限为 500", "Maximum virtual DHCP client count is 500"))
 	}
 	var added []VirtualClient
 	for i := 0; i < count; i++ {
@@ -211,7 +211,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("DHCP 客户端已在运行")
+		return errors.New(core.Tr("DHCP 客户端已在运行", "DHCP client is already running"))
 	}
 	c.cfg = cfg
 	c.lastError = ""
@@ -228,7 +228,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 
 	if cfg.EnableL2 {
 		if strings.TrimSpace(cfg.L2Adapter) == "" {
-			err := errors.New("已勾选 Npcap 二层发包，但未选择出口网卡；请选择网卡或取消勾选以使用 UDP 回退")
+			err := errors.New(core.Tr("已勾选 Npcap 二层发包，但未选择出口网卡；请选择网卡或取消勾选以使用 UDP 回退", "Npcap L2 injection is enabled but no adapter is selected; select an adapter or disable it to fall back to UDP"))
 			c.lastError = err.Error()
 			c.mu.Unlock()
 			c.logSys("ERROR", err.Error(), true)
@@ -239,7 +239,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		if lerr != nil {
 			c.lastError = lerr.Error()
 			c.mu.Unlock()
-			c.logSys("ERROR", fmt.Sprintf("打开 Npcap L2 网卡 %s 失败: %v（如需纯 UDP 回退请取消勾选「Npcap 二层发包」）", cfg.L2Adapter, lerr), true)
+			c.logSys("ERROR", fmt.Sprintf(core.Tr("打开 Npcap L2 网卡 %s 失败: %v（如需纯 UDP 回退请取消勾选「Npcap 二层发包」）", "Failed to open Npcap L2 adapter %s: %v (uncheck \"Npcap L2 Injection\" to fall back to UDP)"), cfg.L2Adapter, lerr), true)
 			return lerr
 		}
 		c.l2 = lh
@@ -247,7 +247,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		c.wg.Add(2)
 		c.mu.Unlock()
 
-		c.logSys("CONNECT", fmt.Sprintf("DHCP 多客户端引擎启动 [Npcap L2 模式] (adapter=%s, 首次报文严格 srcIP=0.0.0.0:%d srcMAC=chaddr → 255.255.255.255:%d)", cfg.L2Adapter, cfg.ClientPort, cfg.Port), false)
+		c.logSys("CONNECT", fmt.Sprintf(core.Tr("DHCP 多客户端引擎启动 [Npcap L2 模式] (adapter=%s, 首次报文严格 srcIP=0.0.0.0:%d srcMAC=chaddr → 255.255.255.255:%d)", "DHCP multi-client engine started [Npcap L2 mode] (adapter=%s, initial frame srcIP=0.0.0.0:%d srcMAC=chaddr → 255.255.255.255:%d)"), cfg.L2Adapter, cfg.ClientPort, cfg.Port), false)
 		go c.readLoopL2(lh, cfg.ClientPort, stopCh)
 		go c.renewLoop(stopCh)
 		if cfg.AutoAcquireOnStart {
@@ -266,14 +266,14 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if err != nil {
 		c.lastError = err.Error()
 		c.mu.Unlock()
-		c.logSys("ERROR", fmt.Sprintf("绑定客户端 UDP 端口 %d 失败: %v（RFC 2131 标准端口为 68，若被占用或无权限请检查环境）", cfg.ClientPort, err), true)
+		c.logSys("ERROR", fmt.Sprintf(core.Tr("绑定客户端 UDP 端口 %d 失败: %v（RFC 2131 标准端口为 68，若被占用或无权限请检查环境）", "Failed to bind client UDP port %d: %v (RFC 2131 standard port is 68; check port conflicts or privileges)"), cfg.ClientPort, err), true)
 		return err
 	}
 	if berr := enableBroadcast(conn); berr != nil {
 		_ = conn.Close()
 		c.lastError = berr.Error()
 		c.mu.Unlock()
-		c.logSys("ERROR", fmt.Sprintf("启用客户端 UDP SO_BROADCAST 失败: %v", berr), true)
+		c.logSys("ERROR", fmt.Sprintf(core.Tr("启用客户端 UDP SO_BROADCAST 失败: %v", "Failed to enable client UDP SO_BROADCAST: %v"), berr), true)
 		return berr
 	}
 	c.conn = conn
@@ -281,7 +281,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.wg.Add(2)
 	c.mu.Unlock()
 
-	c.logSys("CONNECT", fmt.Sprintf("DHCP 多客户端引擎启动 [UDP 模式] (local=%s, broadcast=255.255.255.255:%d；提示：用户态 UDP 无法将源 IP 置 0.0.0.0 或自定义源 MAC，请开启 Npcap L2 模式)", conn.LocalAddr().String(), cfg.Port), false)
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("DHCP 多客户端引擎启动 [UDP 模式] (local=%s, broadcast=255.255.255.255:%d；提示：用户态 UDP 无法将源 IP 置 0.0.0.0 或自定义源 MAC，请开启 Npcap L2 模式)", "DHCP multi-client engine started [UDP mode] (local=%s, broadcast=255.255.255.255:%d; hint: user-space UDP cannot set srcIP=0.0.0.0 or custom srcMAC; enable Npcap L2 mode)"), conn.LocalAddr().String(), cfg.Port), false)
 	go c.readLoop(conn, stopCh)
 	go c.renewLoop(stopCh)
 
@@ -316,7 +316,7 @@ func (c *Client) Stop() error {
 		_ = l2.Close()
 	}
 	c.wg.Wait()
-	c.logSys("STOP", "DHCP 多客户端引擎已停止", false)
+	c.logSys("STOP", core.Tr("DHCP 多客户端引擎已停止", "DHCP multi-client engine stopped"), false)
 	c.emitSnapshot()
 	return nil
 }
@@ -403,11 +403,11 @@ func (c *Client) Acquire(id string) error {
 	vc, ok := c.clients[id]
 	if !ok {
 		c.mu.Unlock()
-		return fmt.Errorf("未找到客户端 %s", id)
+		return fmt.Errorf(core.Tr("未找到客户端 %s", "client not found: %s"), id)
 	}
 	if c.conn == nil && c.l2 == nil && c.sendHook == nil {
 		c.mu.Unlock()
-		return errors.New("DHCP 客户端引擎未启动")
+		return errors.New(core.Tr("DHCP 客户端引擎未启动", "DHCP client engine is not started"))
 	}
 	xid := c.assignXIDLocked(vc)
 	flags := uint16(0)
@@ -460,11 +460,11 @@ func (c *Client) Renew(id string, rebind bool) error {
 	vc, ok := c.clients[id]
 	if !ok {
 		c.mu.Unlock()
-		return fmt.Errorf("未找到客户端 %s", id)
+		return fmt.Errorf(core.Tr("未找到客户端 %s", "client not found: %s"), id)
 	}
 	if vc.AssignedIP == "" {
 		c.mu.Unlock()
-		return errors.New("该客户端尚未获取 IP 地址")
+		return errors.New(core.Tr("该客户端尚未获取 IP 地址", "This client has not acquired an IP address yet"))
 	}
 	xid := c.assignXIDLocked(vc)
 	flags := uint16(0)
@@ -518,7 +518,7 @@ func (c *Client) InitReboot(id, ipStr string) error {
 	vc, ok := c.clients[id]
 	if !ok {
 		c.mu.Unlock()
-		return fmt.Errorf("未找到客户端 %s", id)
+		return fmt.Errorf(core.Tr("未找到客户端 %s", "client not found: %s"), id)
 	}
 	ip := net.ParseIP(strings.TrimSpace(ipStr)).To4()
 	if ip == nil {
@@ -526,7 +526,7 @@ func (c *Client) InitReboot(id, ipStr string) error {
 	}
 	if ip == nil {
 		c.mu.Unlock()
-		return errors.New("请指定要验证的 IP 地址")
+		return errors.New(core.Tr("请指定要验证的 IP 地址", "Please specify an IP address to verify"))
 	}
 	xid := c.assignXIDLocked(vc)
 	// RFC 2131 Table 4: INIT-REBOOT MUST set requestedIP, MUST NOT set serverId, ciaddr=0.
@@ -541,7 +541,7 @@ func (c *Client) InitReboot(id, ipStr string) error {
 	dst := clientDestAddr(MsgRequest, "INIT-REBOOT", nil, c.cfg.Host, c.cfg.Port)
 	meta := l2TxMeta{srcMAC: hwTo6(vc.hw), dstMAC: core.BroadcastMAC, srcIP: net.IPv4zero}
 	c.mu.Unlock()
-	err := c.sendPacketMeta(dst, pkt, meta, "REQUEST", fmt.Sprintf("[%s] INIT-REBOOT 请求 %s", vc.ID, ip.String()))
+	err := c.sendPacketMeta(dst, pkt, meta, "REQUEST", fmt.Sprintf(core.Tr("[%s] INIT-REBOOT 请求 %s", "[%s] INIT-REBOOT requesting %s"), vc.ID, ip.String()))
 	c.emitSnapshot()
 	return err
 }
@@ -551,11 +551,11 @@ func (c *Client) Release(id string) error {
 	vc, ok := c.clients[id]
 	if !ok {
 		c.mu.Unlock()
-		return fmt.Errorf("未找到客户端 %s", id)
+		return fmt.Errorf(core.Tr("未找到客户端 %s", "client not found: %s"), id)
 	}
 	if vc.AssignedIP == "" {
 		c.mu.Unlock()
-		return errors.New("该客户端无活动租约")
+		return errors.New(core.Tr("该客户端无活动租约", "This client has no active lease"))
 	}
 	ip := vc.AssignedIP
 	xid := c.assignXIDLocked(vc)
@@ -580,7 +580,7 @@ func (c *Client) Release(id string) error {
 	}
 	meta := l2TxMeta{srcMAC: hwTo6(vc.hw), dstMAC: dstMAC, srcIP: net.ParseIP(ip).To4()}
 	c.mu.Unlock()
-	c.logSys("RELEASE", fmt.Sprintf("[%s] 已释放租约 %s", vc.ID, ip), false)
+	c.logSys("RELEASE", fmt.Sprintf(core.Tr("[%s] 已释放租约 %s", "[%s] Released lease %s"), vc.ID, ip), false)
 	err := c.sendPacketMeta(dst, pkt, meta, "RELEASE", fmt.Sprintf("[%s] RELEASE %s", vc.ID, ip))
 	c.emitSnapshot()
 	return err
@@ -610,12 +610,12 @@ func (c *Client) Decline(id, reason string) error {
 	vc, ok := c.clients[id]
 	if !ok {
 		c.mu.Unlock()
-		return fmt.Errorf("未找到客户端 %s", id)
+		return fmt.Errorf(core.Tr("未找到客户端 %s", "client not found: %s"), id)
 	}
 	ip := vc.AssignedIP
 	if ip == "" {
 		c.mu.Unlock()
-		return errors.New("该客户端无 IP 可拒绝")
+		return errors.New(core.Tr("该客户端无 IP 可拒绝", "This client has no IP to decline"))
 	}
 	xid := c.assignXIDLocked(vc)
 	pkt := &Packet{Op: OpBootRequest, XID: xid}
@@ -648,7 +648,7 @@ func (c *Client) Inform(id string) error {
 	vc, ok := c.clients[id]
 	if !ok {
 		c.mu.Unlock()
-		return fmt.Errorf("未找到客户端 %s", id)
+		return fmt.Errorf(core.Tr("未找到客户端 %s", "client not found: %s"), id)
 	}
 	ci := net.ParseIP(vc.AssignedIP).To4()
 	if ci == nil {
@@ -656,7 +656,7 @@ func (c *Client) Inform(id string) error {
 	}
 	if ci == nil || isZeroIP(ci) {
 		c.mu.Unlock()
-		return errors.New("RFC 2131 §4.4.3 要求 DHCPINFORM 携带非零 ciaddr：请先获取 IP 或在 RequestedIP 中填写本地 IP")
+		return errors.New(core.Tr("RFC 2131 §4.4.3 要求 DHCPINFORM 携带非零 ciaddr：请先获取 IP 或在 RequestedIP 中填写本地 IP", "RFC 2131 §4.4.3 requires non-zero ciaddr for DHCPINFORM: acquire an IP first or fill RequestedIP"))
 	}
 	xid := c.assignXIDLocked(vc)
 	pkt := &Packet{Op: OpBootRequest, XID: xid, CIAddr: ci}
@@ -676,7 +676,7 @@ func (c *Client) SendRawHex(hexStr string) error {
 	clean = strings.TrimPrefix(strings.TrimPrefix(clean, "0x"), "0X")
 	raw, err := hex.DecodeString(clean)
 	if err != nil {
-		return fmt.Errorf("十六进制解析失败: %w", err)
+		return fmt.Errorf(core.Tr("十六进制解析失败: %w", "Failed to parse hex: %w"), err)
 	}
 	c.mu.RLock()
 	hook := c.sendHook
@@ -686,7 +686,7 @@ func (c *Client) SendRawHex(hexStr string) error {
 	clientPort := c.cfg.ClientPort
 	c.mu.RUnlock()
 	if (conn == nil && l2 == nil && hook == nil) || remote == nil {
-		return errors.New("DHCP 客户端引擎未启动")
+		return errors.New(core.Tr("DHCP 客户端引擎未启动", "DHCP client engine is not started"))
 	}
 	if hook != nil {
 		if err := hook(remote, raw); err != nil {
@@ -720,7 +720,7 @@ func (c *Client) SendRawHex(hexStr string) error {
 		}
 		fields := append(extra, DescribeDHCPFields(raw)...)
 		peerLabel := fmt.Sprintf("%s:%d (src=%s:%d)", dstIP, remote.Port, srcIP, clientPort)
-		c.logFrameFields(core.DirTX, peerLabel, "RAW", fmt.Sprintf("自定义 DHCP 帧 (%d B)", len(raw)), raw, fields, false)
+		c.logFrameFields(core.DirTX, peerLabel, "RAW", fmt.Sprintf(core.Tr("自定义 DHCP 帧 (%d B)", "Custom DHCP frame (%d B)"), len(raw)), raw, fields, false)
 		return nil
 	} else {
 		if _, err := conn.WriteToUDP(raw, remote); err != nil {
@@ -728,7 +728,7 @@ func (c *Client) SendRawHex(hexStr string) error {
 		}
 	}
 	c.totalTx.Add(1)
-	c.logFrame(core.DirTX, remote.String(), "RAW", fmt.Sprintf("自定义 DHCP 帧 (%d B)", len(raw)), raw, false)
+	c.logFrame(core.DirTX, remote.String(), "RAW", fmt.Sprintf(core.Tr("自定义 DHCP 帧 (%d B)", "Custom DHCP frame (%d B)"), len(raw)), raw, false)
 	return nil
 }
 
@@ -861,9 +861,9 @@ func (c *Client) processReplyLocked(pkt *Packet, mt byte) {
 		vc.UpdatedAt = now.Format("15:04:05")
 		logEvFC = "BOUND"
 		if inInform {
-			logEvMsg = fmt.Sprintf("[%s] INFORM 应答成功: 掩码=%s 网关=%s DNS=%s", vcID, vc.SubnetMask, vc.Gateway, vc.DNS)
+			logEvMsg = fmt.Sprintf(core.Tr("[%s] INFORM 应答成功: 掩码=%s 网关=%s DNS=%s", "[%s] INFORM reply OK: mask=%s gw=%s DNS=%s"), vcID, vc.SubnetMask, vc.Gateway, vc.DNS)
 		} else {
-			logEvMsg = fmt.Sprintf("[%s] 获取/更新成功: IP=%s 掩码=%s 网关=%s 租期=%ds", vcID, vc.AssignedIP, vc.SubnetMask, vc.Gateway, vc.LeaseSec)
+			logEvMsg = fmt.Sprintf(core.Tr("[%s] 获取/更新成功: IP=%s 掩码=%s 网关=%s 租期=%ds", "[%s] Lease acquired/renewed: IP=%s mask=%s gw=%s lease=%ds"), vcID, vc.AssignedIP, vc.SubnetMask, vc.Gateway, vc.LeaseSec)
 		}
 
 	case MsgNak:
@@ -874,7 +874,7 @@ func (c *Client) processReplyLocked(pkt *Packet, mt byte) {
 		}
 		reason := pkt.GetString(OptMessage)
 		if reason == "" {
-			reason = "服务器返回 DHCPNAK"
+			reason = core.Tr("服务器返回 DHCPNAK", "Server returned DHCPNAK")
 		}
 		vc.State = "NAK"
 		vc.informing = false
@@ -884,7 +884,7 @@ func (c *Client) processReplyLocked(pkt *Packet, mt byte) {
 		vc.LastError = reason
 		vc.UpdatedAt = time.Now().Format("15:04:05")
 		logEvFC = "NAK"
-		logEvMsg = fmt.Sprintf("[%s] 收到 DHCPNAK: %s", vcID, reason)
+		logEvMsg = fmt.Sprintf(core.Tr("[%s] 收到 DHCPNAK: %s", "[%s] Received DHCPNAK: %s"), vcID, reason)
 		logEvErr = true
 	}
 	c.mu.Unlock()
@@ -1069,7 +1069,7 @@ func (c *Client) sendPacketMeta(dst *net.UDPAddr, pkt *Packet, meta l2TxMeta, fc
 	clientPort := c.cfg.ClientPort
 	c.mu.RUnlock()
 	if (conn == nil && l2 == nil && hook == nil) || dst == nil {
-		return errors.New("DHCP 客户端引擎未启动")
+		return errors.New(core.Tr("DHCP 客户端引擎未启动", "DHCP client engine is not started"))
 	}
 	raw := pkt.Encode()
 	if hook != nil {

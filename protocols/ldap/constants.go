@@ -1,6 +1,10 @@
 package ldap
 
-import "fmt"
+import (
+	"fmt"
+
+	"protosim/core"
+)
 
 const (
 	ProtocolID           = "ldap"
@@ -137,48 +141,49 @@ const (
 )
 
 var resultCodeMap = map[int]struct {
-	name string
-	desc string
+	name   string
+	desc   string
+	descEn string
 }{
-	ResultSuccess:                      {"success", "成功"},
-	ResultOperationsError:              {"operationsError", "操作顺序错误"},
-	ResultProtocolError:                {"protocolError", "协议/编码错误"},
-	ResultTimeLimitExceeded:            {"timeLimitExceeded", "超过时间限制"},
-	ResultSizeLimitExceeded:            {"sizeLimitExceeded", "超过条目数量限制"},
-	ResultCompareFalse:                 {"compareFalse", "比较结果为假"},
-	ResultCompareTrue:                  {"compareTrue", "比较结果为真"},
-	ResultAuthMethodNotSupported:       {"authMethodNotSupported", "不支持的认证方式"},
-	ResultStrongerAuthRequired:         {"strongerAuthRequired", "需要更强认证"},
-	ResultReferral:                     {"referral", "引荐到其他服务器"},
-	ResultAdminLimitExceeded:           {"adminLimitExceeded", "超过管理限制"},
-	ResultUnavailableCriticalExtension: {"unavailableCriticalExtension", "不支持关键扩展控件"},
-	ResultConfidentialityRequired:      {"confidentialityRequired", "需要传输加密 (TLS)"},
-	ResultSASLBindInProgress:           {"saslBindInProgress", "SASL 认证进行中"},
-	ResultNoSuchAttribute:              {"noSuchAttribute", "属性或属性值不存在"},
-	ResultUndefinedAttributeType:       {"undefinedAttributeType", "未定义的属性类型"},
-	ResultInappropriateMatching:        {"inappropriateMatching", "不匹配的规则"},
-	ResultConstraintViolation:          {"constraintViolation", "违反约束"},
-	ResultAttributeOrValueExists:       {"attributeOrValueExists", "属性或值已存在"},
-	ResultInvalidAttributeSyntax:       {"invalidAttributeSyntax", "属性值语法非法"},
-	ResultNoSuchObject:                 {"noSuchObject", "目标条目或父条目不存在"},
-	ResultAliasProblem:                 {"aliasProblem", "别名问题"},
-	ResultInvalidDNSyntax:              {"invalidDNSyntax", "DN 语法非法"},
-	ResultAliasDereferencingProblem:    {"aliasDereferencingProblem", "别名解引用失败"},
-	ResultInappropriateAuthentication:  {"inappropriateAuthentication", "不适当的认证"},
-	ResultInvalidCredentials:           {"invalidCredentials", "凭证无效 (DN/密码错误)"},
-	ResultInsufficientAccessRights:     {"insufficientAccessRights", "权限不足"},
-	ResultBusy:                         {"busy", "服务繁忙"},
-	ResultUnavailable:                  {"unavailable", "服务不可用"},
-	ResultUnwillingToPerform:           {"unwillingToPerform", "拒绝执行"},
-	ResultLoopDetect:                   {"loopDetect", "检测到循环"},
-	ResultNamingViolation:              {"namingViolation", "违反命名约束"},
-	ResultObjectClassViolation:         {"objectClassViolation", "违反 objectClass 约束"},
-	ResultNotAllowedOnNonLeaf:          {"notAllowedOnNonLeaf", "非叶节点不允许删除"},
-	ResultNotAllowedOnRDN:              {"notAllowedOnRDN", "不允许删除 RDN 属性值"},
-	ResultEntryAlreadyExists:           {"entryAlreadyExists", "条目已存在"},
-	ResultObjectClassModsProhibited:    {"objectClassModsProhibited", "禁止破坏 objectClass"},
-	ResultAffectsMultipleDSAs:          {"affectsMultipleDSAs", "跨多个 DSA"},
-	ResultOther:                        {"other", "内部错误"},
+	ResultSuccess:                      {"success", "成功", "success"},
+	ResultOperationsError:              {"operationsError", "操作顺序错误", "operations error"},
+	ResultProtocolError:                {"protocolError", "协议/编码错误", "protocol/encoding error"},
+	ResultTimeLimitExceeded:            {"timeLimitExceeded", "超过时间限制", "time limit exceeded"},
+	ResultSizeLimitExceeded:            {"sizeLimitExceeded", "超过条目数量限制", "size limit exceeded"},
+	ResultCompareFalse:                 {"compareFalse", "比较结果为假", "compare false"},
+	ResultCompareTrue:                  {"compareTrue", "比较结果为真", "compare true"},
+	ResultAuthMethodNotSupported:       {"authMethodNotSupported", "不支持的认证方式", "auth method not supported"},
+	ResultStrongerAuthRequired:         {"strongerAuthRequired", "需要更强认证", "stronger auth required"},
+	ResultReferral:                     {"referral", "引荐到其他服务器", "referral"},
+	ResultAdminLimitExceeded:           {"adminLimitExceeded", "超过管理限制", "admin limit exceeded"},
+	ResultUnavailableCriticalExtension: {"unavailableCriticalExtension", "不支持关键扩展控件", "unavailable critical extension"},
+	ResultConfidentialityRequired:      {"confidentialityRequired", "需要传输加密 (TLS)", "confidentiality required (TLS)"},
+	ResultSASLBindInProgress:           {"saslBindInProgress", "SASL 认证进行中", "SASL bind in progress"},
+	ResultNoSuchAttribute:              {"noSuchAttribute", "属性或属性值不存在", "no such attribute or value"},
+	ResultUndefinedAttributeType:       {"undefinedAttributeType", "未定义的属性类型", "undefined attribute type"},
+	ResultInappropriateMatching:        {"inappropriateMatching", "不匹配的规则", "inappropriate matching"},
+	ResultConstraintViolation:          {"constraintViolation", "违反约束", "constraint violation"},
+	ResultAttributeOrValueExists:       {"attributeOrValueExists", "属性或值已存在", "attribute or value exists"},
+	ResultInvalidAttributeSyntax:       {"invalidAttributeSyntax", "属性值语法非法", "invalid attribute syntax"},
+	ResultNoSuchObject:                 {"noSuchObject", "目标条目或父条目不存在", "target or parent entry does not exist"},
+	ResultAliasProblem:                 {"aliasProblem", "别名问题", "alias problem"},
+	ResultInvalidDNSyntax:              {"invalidDNSyntax", "DN 语法非法", "invalid DN syntax"},
+	ResultAliasDereferencingProblem:    {"aliasDereferencingProblem", "别名解引用失败", "alias dereferencing problem"},
+	ResultInappropriateAuthentication:  {"inappropriateAuthentication", "不适当的认证", "inappropriate authentication"},
+	ResultInvalidCredentials:           {"invalidCredentials", "凭证无效 (DN/密码错误)", "invalid credentials"},
+	ResultInsufficientAccessRights:     {"insufficientAccessRights", "权限不足", "insufficient access rights"},
+	ResultBusy:                         {"busy", "服务繁忙", "server busy"},
+	ResultUnavailable:                  {"unavailable", "服务不可用", "service unavailable"},
+	ResultUnwillingToPerform:           {"unwillingToPerform", "拒绝执行", "unwilling to perform"},
+	ResultLoopDetect:                   {"loopDetect", "检测到循环", "loop detected"},
+	ResultNamingViolation:              {"namingViolation", "违反命名约束", "naming violation"},
+	ResultObjectClassViolation:         {"objectClassViolation", "违反 objectClass 约束", "objectClass violation"},
+	ResultNotAllowedOnNonLeaf:          {"notAllowedOnNonLeaf", "非叶节点不允许删除", "not allowed on non-leaf"},
+	ResultNotAllowedOnRDN:              {"notAllowedOnRDN", "不允许删除 RDN 属性值", "not allowed on RDN"},
+	ResultEntryAlreadyExists:           {"entryAlreadyExists", "条目已存在", "entry already exists"},
+	ResultObjectClassModsProhibited:    {"objectClassModsProhibited", "禁止破坏 objectClass", "objectClass mods prohibited"},
+	ResultAffectsMultipleDSAs:          {"affectsMultipleDSAs", "跨多个 DSA", "affects multiple DSAs"},
+	ResultOther:                        {"other", "内部错误", "internal error"},
 }
 
 // ResultCodeName returns the RFC 4511 symbolic name for code.
@@ -192,9 +197,9 @@ func ResultCodeName(code int) string {
 // ResultCodeText returns a readable "code name (中文说明)" description.
 func ResultCodeText(code int) string {
 	if info, ok := resultCodeMap[code]; ok {
-		return fmt.Sprintf("%d %s (%s)", code, info.name, info.desc)
+		return fmt.Sprintf("%d %s (%s)", code, info.name, core.Tr(info.desc, info.descEn))
 	}
-	return fmt.Sprintf("%d unknown (未知结果码)", code)
+	return fmt.Sprintf(core.Tr("%d unknown (未知结果码)", "%d unknown (unknown result code)"), code)
 }
 
 // IsNonErrorResult reports whether code is a non-error result per RFC 4511 Appendix A.1.

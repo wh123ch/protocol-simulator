@@ -152,7 +152,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("Oracle TNS 服务端已在运行中")
+		return errors.New(core.Tr("Oracle TNS 服务端已在运行中", "Oracle TNS server is already running"))
 	}
 	s.cfg = cfg
 	s.loadStateLocked(cfg)
@@ -177,7 +177,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.running = true
 	s.mu.Unlock()
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("Oracle TNS 监听器已启动: TCP %s | TCPS %s (二进制 TTC)", s.listenAddr, s.tlsAddr)})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf(core.Tr("Oracle TNS 监听器已启动: TCP %s | TCPS %s (二进制 TTC)", "Oracle TNS listener started: TCP %s | TCPS %s (binary TTC)"), s.listenAddr, s.tlsAddr)})
 	s.wg.Add(1)
 	go s.acceptLoop(ln)
 	return nil
@@ -207,7 +207,7 @@ func (s *Server) Stop() error {
 		_ = c.Close()
 	}
 	s.wg.Wait()
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "Oracle TNS 监听器已停止"})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("Oracle TNS 监听器已停止", "Oracle TNS listener stopped")})
 	return nil
 }
 
@@ -230,7 +230,7 @@ func (s *Server) acceptLoop(ln net.Listener) {
 		s.sessions[sid] = &SessionInfo{ID: sid, Remote: c.RemoteAddr().String(), State: "Connecting", ConnectedAt: time.Now().Format("15:04:05")}
 		s.mu.Unlock()
 		s.host.Emit("oracle:sessions", s.ListSessions())
-		s.logSys("CONNECT", fmt.Sprintf("Oracle 客户端已连接: %s (sid=%d)", c.RemoteAddr().String(), sid))
+		s.logSys("CONNECT", fmt.Sprintf(core.Tr("Oracle 客户端已连接: %s (sid=%d)", "Oracle client connected: %s (sid=%d)"), c.RemoteAddr().String(), sid))
 		s.wg.Add(1)
 		go s.handleConn(sid, c)
 	}
@@ -258,7 +258,7 @@ func (s *Server) handleConn(sid uint64, conn net.Conn) {
 		delete(s.conns, sid)
 		delete(s.sessions, sid)
 		s.mu.Unlock()
-		s.logSys("DISCONNECT", fmt.Sprintf("Oracle 客户端已断开: %s (sid=%d)", peer, sid))
+		s.logSys("DISCONNECT", fmt.Sprintf(core.Tr("Oracle 客户端已断开: %s (sid=%d)", "Oracle client disconnected: %s (sid=%d)"), peer, sid))
 		s.host.Emit("oracle:sessions", s.ListSessions())
 	}()
 

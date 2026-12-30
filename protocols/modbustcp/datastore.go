@@ -1,9 +1,12 @@
 package modbustcp
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
+
+	"protosim/core"
 )
 
 // TableType identifies one of the four primary Modbus data tables (AP V1.1b3 §4.3).
@@ -83,7 +86,7 @@ func (s *SlaveData) checkRangeLocked(table TableType, start uint16, qty int) boo
 
 func (s *SlaveData) SetRange(table TableType, start, end uint16) error {
 	if start > end {
-		return fmt.Errorf("起始地址 %d 不能大于结束地址 %d", start, end)
+		return fmt.Errorf(core.Tr("起始地址 %d 不能大于结束地址 %d", "Start address %d cannot exceed end address %d"), start, end)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -454,18 +457,18 @@ func SeedDemoSlave(s *SlaveData) {
 	s.SetCellDirect(TableCoils, 0, 1)
 	s.SetCellDirect(TableCoils, 2, 1)
 	s.SetCellDirect(TableCoils, 5, 1)
-	s.SetLabel(TableCoils, 0, "运行指示灯")
-	s.SetLabel(TableCoils, 1, "远程启停")
-	s.SetLabel(TableCoils, 2, "冷却风扇")
-	s.SetLabel(TableCoils, 5, "故障复位")
+	s.SetLabel(TableCoils, 0, core.Tr("运行指示灯", "Run Indicator"))
+	s.SetLabel(TableCoils, 1, core.Tr("远程启停", "Remote Start/Stop"))
+	s.SetLabel(TableCoils, 2, core.Tr("冷却风扇", "Cooling Fan"))
+	s.SetLabel(TableCoils, 5, core.Tr("故障复位", "Fault Reset"))
 
 	s.SetCellDirect(TableDiscreteInputs, 0, 1)
 	s.SetCellDirect(TableDiscreteInputs, 1, 1)
 	s.SetCellDirect(TableDiscreteInputs, 3, 1)
-	s.SetLabel(TableDiscreteInputs, 0, "电源正常")
-	s.SetLabel(TableDiscreteInputs, 1, "门禁闭合")
-	s.SetLabel(TableDiscreteInputs, 2, "急停触发")
-	s.SetLabel(TableDiscreteInputs, 3, "远程就绪")
+	s.SetLabel(TableDiscreteInputs, 0, core.Tr("电源正常", "Power OK"))
+	s.SetLabel(TableDiscreteInputs, 1, core.Tr("门禁闭合", "Door Closed"))
+	s.SetLabel(TableDiscreteInputs, 2, core.Tr("急停触发", "E-Stop Active"))
+	s.SetLabel(TableDiscreteInputs, 3, core.Tr("远程就绪", "Remote Ready"))
 
 	s.SetCellDirect(TableHoldingRegs, 0, 250)  // 25.0 °C
 	s.SetCellDirect(TableHoldingRegs, 1, 5000) // 50.00 Hz
@@ -477,24 +480,24 @@ func SeedDemoSlave(s *SlaveData) {
 	s.SetCellDirect(TableHoldingRegs, 11, 100)
 	s.SetCellDirect(TableHoldingRegs, 12, 200)
 	s.SetCellDirect(TableHoldingRegs, 13, 300)
-	s.SetLabel(TableHoldingRegs, 0, "温度设定(×0.1℃)")
-	s.SetLabel(TableHoldingRegs, 1, "频率设定(×0.01Hz)")
-	s.SetLabel(TableHoldingRegs, 2, "电压目标(×0.1V)")
-	s.SetLabel(TableHoldingRegs, 3, "测试字H")
-	s.SetLabel(TableHoldingRegs, 4, "测试字L")
-	s.SetLabel(TableHoldingRegs, 10, "FIFO队列长度")
-	s.SetLabel(TableHoldingRegs, 11, "FIFO元素0")
-	s.SetLabel(TableHoldingRegs, 12, "FIFO元素1")
-	s.SetLabel(TableHoldingRegs, 13, "FIFO元素2")
+	s.SetLabel(TableHoldingRegs, 0, core.Tr("温度设定(×0.1℃)", "Temp Setpoint (×0.1°C)"))
+	s.SetLabel(TableHoldingRegs, 1, core.Tr("频率设定(×0.01Hz)", "Freq Setpoint (×0.01Hz)"))
+	s.SetLabel(TableHoldingRegs, 2, core.Tr("电压目标(×0.1V)", "Voltage Target (×0.1V)"))
+	s.SetLabel(TableHoldingRegs, 3, core.Tr("测试字H", "Test Word H"))
+	s.SetLabel(TableHoldingRegs, 4, core.Tr("测试字L", "Test Word L"))
+	s.SetLabel(TableHoldingRegs, 10, core.Tr("FIFO队列长度", "FIFO Queue Count"))
+	s.SetLabel(TableHoldingRegs, 11, core.Tr("FIFO元素0", "FIFO Item 0"))
+	s.SetLabel(TableHoldingRegs, 12, core.Tr("FIFO元素1", "FIFO Item 1"))
+	s.SetLabel(TableHoldingRegs, 13, core.Tr("FIFO元素2", "FIFO Item 2"))
 
 	s.SetCellDirect(TableInputRegs, 0, 238)  // 23.8 °C
 	s.SetCellDirect(TableInputRegs, 1, 4998) // 49.98 Hz
 	s.SetCellDirect(TableInputRegs, 2, 2205) // 220.5 V
 	s.SetCellDirect(TableInputRegs, 3, 152)  // 15.2 A
-	s.SetLabel(TableInputRegs, 0, "实测温度(×0.1℃)")
-	s.SetLabel(TableInputRegs, 1, "实测频率(×0.01Hz)")
-	s.SetLabel(TableInputRegs, 2, "实测电压(×0.1V)")
-	s.SetLabel(TableInputRegs, 3, "实测电流(×0.1A)")
+	s.SetLabel(TableInputRegs, 0, core.Tr("实测温度(×0.1℃)", "Measured Temp (×0.1°C)"))
+	s.SetLabel(TableInputRegs, 1, core.Tr("实测频率(×0.01Hz)", "Measured Freq (×0.01Hz)"))
+	s.SetLabel(TableInputRegs, 2, core.Tr("实测电压(×0.1V)", "Measured Voltage (×0.1V)"))
+	s.SetLabel(TableInputRegs, 3, core.Tr("实测电流(×0.1A)", "Measured Current (×0.1A)"))
 }
 
 func (d *DataStore) GetOrCreate(unitID uint8) *SlaveData {
@@ -556,7 +559,7 @@ func (d *DataStore) Remove(unitID uint8) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if len(d.slaves) <= 1 {
-		return fmt.Errorf("至少需要保留一个从站")
+		return errors.New(core.Tr("至少需要保留一个从站", "At least one slave must be kept"))
 	}
 	delete(d.slaves, unitID)
 	return nil
@@ -586,7 +589,7 @@ func (d *DataStore) ExportAll() []SlaveSnapshot {
 
 func (d *DataStore) ImportAll(snaps []SlaveSnapshot) error {
 	if len(snaps) == 0 {
-		return fmt.Errorf("导入数据为空")
+		return errors.New(core.Tr("导入数据为空", "Import data is empty"))
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()

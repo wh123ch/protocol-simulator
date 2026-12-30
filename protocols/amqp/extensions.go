@@ -13,6 +13,8 @@ import (
 	"math/big"
 	"net"
 	"time"
+
+	"protosim/core"
 )
 
 // AMQP10Header is the OASIS AMQP 1.0 protocol header (AMQP, id=0, 1.0.0).
@@ -134,7 +136,7 @@ func ReadAMQP10Frame(r io.Reader) (ch uint16, perfCode byte, body []byte, err er
 	sz := binary.BigEndian.Uint32(hdr[0:4])
 	doff := int(hdr[4]) * 4
 	if sz < 8 || doff < 8 || int(sz) < doff || sz > 16*1024*1024 {
-		return 0, 0, nil, errors.New("无效 AMQP 1.0 帧头")
+		return 0, 0, nil, errors.New(core.Tr("无效 AMQP 1.0 帧头", "Invalid AMQP 1.0 frame header"))
 	}
 	ch = binary.BigEndian.Uint16(hdr[6:8])
 	skip := doff - 8
@@ -197,7 +199,7 @@ func (c *Client) BasicAck(deliveryTag uint64, multiple bool) error {
 	conn := c.conn
 	c.mu.Unlock()
 	if conn == nil {
-		return errors.New("AMQP 客户端未连接")
+		return errors.New(core.Tr("AMQP 客户端未连接", "AMQP client is not connected"))
 	}
 	var args [9]byte
 	binary.BigEndian.PutUint64(args[0:8], deliveryTag)
@@ -212,7 +214,7 @@ func (c *Client) BasicReject(deliveryTag uint64, requeue bool) error {
 	conn := c.conn
 	c.mu.Unlock()
 	if conn == nil {
-		return errors.New("AMQP 客户端未连接")
+		return errors.New(core.Tr("AMQP 客户端未连接", "AMQP client is not connected"))
 	}
 	var args [9]byte
 	binary.BigEndian.PutUint64(args[0:8], deliveryTag)
@@ -227,7 +229,7 @@ func (c *Client) BasicNack(deliveryTag uint64, multiple, requeue bool) error {
 	conn := c.conn
 	c.mu.Unlock()
 	if conn == nil {
-		return errors.New("AMQP 客户端未连接")
+		return errors.New(core.Tr("AMQP 客户端未连接", "AMQP client is not connected"))
 	}
 	var args [9]byte
 	binary.BigEndian.PutUint64(args[0:8], deliveryTag)
@@ -247,7 +249,7 @@ func (c *Client) BasicGet(queue string, noAck bool) error {
 	conn := c.conn
 	c.mu.Unlock()
 	if conn == nil {
-		return errors.New("AMQP 客户端未连接")
+		return errors.New(core.Tr("AMQP 客户端未连接", "AMQP client is not connected"))
 	}
 	args := append([]byte{0, 0}, putShortStr(nil, queue)...)
 	if noAck {
@@ -263,7 +265,7 @@ func (c *Client) ConfirmSelect() error {
 	conn := c.conn
 	c.mu.Unlock()
 	if conn == nil {
-		return errors.New("AMQP 客户端未连接")
+		return errors.New(core.Tr("AMQP 客户端未连接", "AMQP client is not connected"))
 	}
 	return writeFrame(conn, FrameMethod, 1, putMethod(85, 10, []byte{0}))
 }

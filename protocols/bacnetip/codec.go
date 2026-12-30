@@ -8,6 +8,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"protosim/core"
 )
 
 const (
@@ -246,7 +248,7 @@ func ParseObjectType(s string) (uint16, error) {
 	case "msv", "multi-state-value", "multi_state_value", "19":
 		return ObjMultiStateValue, nil
 	default:
-		return 0, fmt.Errorf("未知对象类型: %s", s)
+		return 0, fmt.Errorf(core.Tr("未知对象类型: %s", "Unknown object type: %s"), s)
 	}
 }
 
@@ -425,20 +427,20 @@ func EncodeForwardedNPDU(ip net.IP, port uint16, npdu []byte) []byte {
 
 func DecodeBVLC(raw []byte) (BVLCFrame, error) {
 	if len(raw) < 4 {
-		return BVLCFrame{}, errors.New("BVLC 报文过短")
+		return BVLCFrame{}, errors.New(core.Tr("BVLC 报文过短", "BVLC packet too short"))
 	}
 	if raw[0] != BVLCTypeIP {
-		return BVLCFrame{}, fmt.Errorf("无效 BVLC Type: 0x%02X", raw[0])
+		return BVLCFrame{}, fmt.Errorf(core.Tr("无效 BVLC Type: 0x%02X", "Invalid BVLC Type: 0x%02X"), raw[0])
 	}
 	length := int(binary.BigEndian.Uint16(raw[2:4]))
 	if length < 4 || length > len(raw) {
-		return BVLCFrame{}, fmt.Errorf("BVLC 长度异常: %d (实际 %d)", length, len(raw))
+		return BVLCFrame{}, fmt.Errorf(core.Tr("BVLC 长度异常: %d (实际 %d)", "Invalid BVLC length: %d (actual %d)"), length, len(raw))
 	}
 	f := BVLCFrame{Function: raw[1]}
 	body := raw[4:length]
 	if f.Function == BVLCForwardedNPDU {
 		if len(body) < 6 {
-			return BVLCFrame{}, errors.New("Forwarded-NPDU 缺少源地址")
+			return BVLCFrame{}, errors.New(core.Tr("Forwarded-NPDU 缺少源地址", "Forwarded-NPDU missing source address"))
 		}
 		f.OrigIP = net.IPv4(body[0], body[1], body[2], body[3])
 		f.OrigPort = binary.BigEndian.Uint16(body[4:6])
@@ -528,10 +530,10 @@ func EncodeNPDUFull(n NPDU) []byte {
 
 func DecodeNPDU(raw []byte) (NPDU, error) {
 	if len(raw) < 2 {
-		return NPDU{}, errors.New("NPDU 过短")
+		return NPDU{}, errors.New(core.Tr("NPDU 过短", "NPDU too short"))
 	}
 	if raw[0] != NPDUVersion {
-		return NPDU{}, fmt.Errorf("不支持的 NPDU 版本: 0x%02X", raw[0])
+		return NPDU{}, fmt.Errorf(core.Tr("不支持的 NPDU 版本: 0x%02X", "Unsupported NPDU version: 0x%02X"), raw[0])
 	}
 	ctrl := raw[1]
 	n := NPDU{
@@ -544,46 +546,46 @@ func DecodeNPDU(raw []byte) (NPDU, error) {
 	pos := 2
 	if n.HasDest {
 		if pos+3 > len(raw) {
-			return NPDU{}, errors.New("NPDU DNET 截断")
+			return NPDU{}, errors.New(core.Tr("NPDU DNET 截断", "NPDU DNET truncated"))
 		}
 		n.DNET = binary.BigEndian.Uint16(raw[pos : pos+2])
 		dlen := int(raw[pos+2])
 		pos += 3
 		if pos+dlen > len(raw) {
-			return NPDU{}, errors.New("NPDU DADR 截断")
+			return NPDU{}, errors.New(core.Tr("NPDU DADR 截断", "NPDU DADR truncated"))
 		}
 		n.DADR = append([]byte(nil), raw[pos:pos+dlen]...)
 		pos += dlen
 	}
 	if n.HasSrc {
 		if pos+3 > len(raw) {
-			return NPDU{}, errors.New("NPDU SNET 截断")
+			return NPDU{}, errors.New(core.Tr("NPDU SNET 截断", "NPDU SNET truncated"))
 		}
 		n.SNET = binary.BigEndian.Uint16(raw[pos : pos+2])
 		slen := int(raw[pos+2])
 		pos += 3
 		if pos+slen > len(raw) {
-			return NPDU{}, errors.New("NPDU SADR 截断")
+			return NPDU{}, errors.New(core.Tr("NPDU SADR 截断", "NPDU SADR truncated"))
 		}
 		n.SADR = append([]byte(nil), raw[pos:pos+slen]...)
 		pos += slen
 	}
 	if n.HasDest {
 		if pos+1 > len(raw) {
-			return NPDU{}, errors.New("NPDU HopCount 截断")
+			return NPDU{}, errors.New(core.Tr("NPDU HopCount 截断", "NPDU HopCount truncated"))
 		}
 		n.HopCount = raw[pos]
 		pos++
 	}
 	if n.IsNetworkMsg {
 		if pos+1 > len(raw) {
-			return NPDU{}, errors.New("NPDU NetMsgType 截断")
+			return NPDU{}, errors.New(core.Tr("NPDU NetMsgType 截断", "NPDU NetMsgType truncated"))
 		}
 		n.NetMsgType = raw[pos]
 		pos++
 		if n.NetMsgType >= 0x80 {
 			if pos+2 > len(raw) {
-				return NPDU{}, errors.New("NPDU VendorID 截断")
+				return NPDU{}, errors.New(core.Tr("NPDU VendorID 截断", "NPDU VendorID truncated"))
 			}
 			n.VendorID = binary.BigEndian.Uint16(raw[pos : pos+2])
 			pos += 2
@@ -664,7 +666,7 @@ func AppendClosingTag(dst []byte, ctxNum byte) []byte {
 
 func DecodeTag(b []byte) (Tag, error) {
 	if len(b) < 1 {
-		return Tag{}, errors.New("标签越界")
+		return Tag{}, errors.New(core.Tr("标签越界", "Tag out of bounds"))
 	}
 	first := b[0]
 	pos := 1
@@ -673,7 +675,7 @@ func DecodeTag(b []byte) (Tag, error) {
 	lvt := first & 0x07
 	if num == 0x0F {
 		if pos >= len(b) {
-			return Tag{}, errors.New("扩展标签号截断")
+			return Tag{}, errors.New(core.Tr("扩展标签号截断", "Extended tag number truncated"))
 		}
 		num = b[pos]
 		pos++
@@ -699,20 +701,20 @@ func DecodeTag(b []byte) (Tag, error) {
 		t.Length = uint32(lvt)
 	case 5:
 		if pos >= len(b) {
-			return Tag{}, errors.New("扩展长度截断")
+			return Tag{}, errors.New(core.Tr("扩展长度截断", "Extended length truncated"))
 		}
 		lv := b[pos]
 		pos++
 		switch lv {
 		case 254:
 			if pos+2 > len(b) {
-				return Tag{}, errors.New("16位扩展长度截断")
+				return Tag{}, errors.New(core.Tr("16位扩展长度截断", "16-bit extended length truncated"))
 			}
 			t.Length = uint32(binary.BigEndian.Uint16(b[pos : pos+2]))
 			pos += 2
 		case 255:
 			if pos+4 > len(b) {
-				return Tag{}, errors.New("32位扩展长度截断")
+				return Tag{}, errors.New(core.Tr("32位扩展长度截断", "32-bit extended length truncated"))
 			}
 			t.Length = binary.BigEndian.Uint32(b[pos : pos+4])
 			pos += 4
@@ -720,7 +722,7 @@ func DecodeTag(b []byte) (Tag, error) {
 			t.Length = uint32(lv)
 		}
 	default:
-		return Tag{}, fmt.Errorf("无效 LVT: %d", lvt)
+		return Tag{}, fmt.Errorf(core.Tr("无效 LVT: %d", "Invalid LVT: %d"), lvt)
 	}
 	t.HeaderLen = pos
 	return t, nil
@@ -973,11 +975,11 @@ func DecodeValue(b []byte) (Value, int, error) {
 		return Value{}, 0, err
 	}
 	if t.Context || t.Opening || t.Closing {
-		return Value{}, 0, fmt.Errorf("期望应用标签，收到 context=%v open=%v close=%v", t.Context, t.Opening, t.Closing)
+		return Value{}, 0, fmt.Errorf(core.Tr("期望应用标签，收到 context=%v open=%v close=%v", "Expected application tag, got context=%v open=%v close=%v"), t.Context, t.Opening, t.Closing)
 	}
 	end := t.HeaderLen + int(t.Length)
 	if t.Number != TagBoolean && end > len(b) {
-		return Value{}, 0, errors.New("属性值数据截断")
+		return Value{}, 0, errors.New(core.Tr("属性值数据截断", "Property value data truncated"))
 	}
 	data := b[t.HeaderLen:end]
 	switch t.Number {
@@ -991,12 +993,12 @@ func DecodeValue(b []byte) (Value, int, error) {
 		return Value{Kind: "signed", Int: decodeSigned(data)}, end, nil
 	case TagReal:
 		if len(data) != 4 {
-			return Value{}, 0, errors.New("Real 长度必须为 4")
+			return Value{}, 0, errors.New(core.Tr("Real 长度必须为 4", "Real length must be 4"))
 		}
 		return Value{Kind: "real", Float: float64(math.Float32frombits(binary.BigEndian.Uint32(data)))}, end, nil
 	case TagDouble:
 		if len(data) != 8 {
-			return Value{}, 0, errors.New("Double 长度必须为 8")
+			return Value{}, 0, errors.New(core.Tr("Double 长度必须为 8", "Double length must be 8"))
 		}
 		return Value{Kind: "double", Float: math.Float64frombits(binary.BigEndian.Uint64(data))}, end, nil
 	case TagOctetString:
@@ -1025,17 +1027,17 @@ func DecodeValue(b []byte) (Value, int, error) {
 		return Value{Kind: "enum", Uint: decodeUnsigned(data)}, end, nil
 	case TagObjectID:
 		if len(data) != 4 {
-			return Value{}, 0, errors.New("ObjectID 长度必须为 4")
+			return Value{}, 0, errors.New(core.Tr("ObjectID 长度必须为 4", "ObjectID length must be 4"))
 		}
 		return Value{Kind: "objectId", ObjID: DecodeObjectID(binary.BigEndian.Uint32(data))}, end, nil
 	case TagDate:
 		if len(data) != 4 {
-			return Value{}, 0, errors.New("Date 长度必须为 4")
+			return Value{}, 0, errors.New(core.Tr("Date 长度必须为 4", "Date length must be 4"))
 		}
 		return Value{Kind: "string", Str: fmt.Sprintf("%04d-%02d-%02d", int(data[0])+1900, data[1], data[2])}, end, nil
 	case TagTime:
 		if len(data) != 4 {
-			return Value{}, 0, errors.New("Time 长度必须为 4")
+			return Value{}, 0, errors.New(core.Tr("Time 长度必须为 4", "Time length must be 4"))
 		}
 		return Value{Kind: "string", Str: fmt.Sprintf("%02d:%02d:%02d.%02d", data[0], data[1], data[2], data[3])}, end, nil
 	default:
@@ -1061,7 +1063,7 @@ func DecodeValueList(b []byte, closeTag byte) ([]Value, int, error) {
 		out = append(out, v)
 		pos += n
 	}
-	return nil, 0, fmt.Errorf("未找到闭合标签 %d", closeTag)
+	return nil, 0, fmt.Errorf(core.Tr("未找到闭合标签 %d", "Closing tag %d not found"), closeTag)
 }
 
 func EncodeErrorAPDU(invokeID, serviceChoice byte, errClass, errCode uint32) []byte {

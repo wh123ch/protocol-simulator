@@ -236,13 +236,13 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("Telnet 服务端已在运行")
+		return errors.New(core.Tr("Telnet 服务端已在运行", "Telnet server is already running"))
 	}
 	addr := net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		s.mu.Unlock()
-		return fmt.Errorf("监听 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("监听 %s 失败: %w", "Failed to listen on %s: %w"), addr, err)
 	}
 	s.listener = ln
 	s.listenAddr = ln.Addr().String()
@@ -257,7 +257,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	stopCh := s.stopCh
 	s.mu.Unlock()
 
-	s.logSys(fmt.Sprintf("Telnet 服务端启动，监听 %s (模拟设备: %s)", s.listenAddr, cfg.Hostname), false)
+	s.logSys(fmt.Sprintf(core.Tr("Telnet 服务端启动，监听 %s (模拟设备: %s)", "Telnet server started, listening on %s (device: %s)"), s.listenAddr, cfg.Hostname), false)
 	s.wg.Add(2)
 	go s.acceptLoop(ln, stopCh)
 	go s.notifyLoop(stopCh)
@@ -287,7 +287,7 @@ func (s *Server) Stop() error {
 		_ = sess.conn.Close()
 	}
 	s.wg.Wait()
-	s.logSys("Telnet 服务端已停止", false)
+	s.logSys(core.Tr("Telnet 服务端已停止", "Telnet server stopped"), false)
 	s.emitConns()
 	return nil
 }
@@ -335,13 +335,13 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 			s.mu.Lock()
 			s.running = false
 			s.mu.Unlock()
-			s.host.NotifyStopped("Telnet 监听异常: " + err.Error())
+			s.host.NotifyStopped(core.Tr("Telnet 监听异常: ", "Telnet listener error: ") + err.Error())
 			return
 		}
 		remote := conn.RemoteAddr().String()
 		if !s.isIPAllowed(remote) {
 			s.rejected.Add(1)
-			s.logSys("拒绝未授权 IP: "+remote, true)
+			s.logSys(core.Tr("拒绝未授权 IP: ", "Rejected unauthorized IP: ")+remote, true)
 			_, _ = conn.Write([]byte("Access denied.\r\n"))
 			_ = conn.Close()
 			continue
@@ -351,7 +351,7 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 		if len(s.sessions) >= cfg.MaxConnections {
 			s.mu.Unlock()
 			s.rejected.Add(1)
-			s.logSys(fmt.Sprintf("连接数达上限(%d)，拒绝 %s", cfg.MaxConnections, remote), true)
+			s.logSys(fmt.Sprintf(core.Tr("连接数达上限(%d)，拒绝 %s", "Max connections (%d) reached, rejected %s"), cfg.MaxConnections, remote), true)
 			_, _ = conn.Write([]byte("Too many connections.\r\n"))
 			_ = conn.Close()
 			continue
@@ -379,7 +379,7 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 		s.sessions[sess.id] = sess
 		s.mu.Unlock()
 
-		s.logSys(fmt.Sprintf("Telnet 客户端已连接: %s (ID=%d)", remote, sess.id), false)
+		s.logSys(fmt.Sprintf(core.Tr("Telnet 客户端已连接: %s (ID=%d)", "Telnet client connected: %s (ID=%d)"), remote, sess.id), false)
 		s.connDirty.Store(true)
 		s.wg.Add(1)
 		go s.serveSession(sess)
@@ -393,7 +393,7 @@ func (s *Server) serveSession(sess *session) {
 		delete(s.sessions, sess.id)
 		s.mu.Unlock()
 		s.connDirty.Store(true)
-		s.logSys(fmt.Sprintf("Telnet 客户端已断开: %s (ID=%d)", sess.remoteAddr, sess.id), false)
+		s.logSys(fmt.Sprintf(core.Tr("Telnet 客户端已断开: %s (ID=%d)", "Telnet client disconnected: %s (ID=%d)"), sess.remoteAddr, sess.id), false)
 		s.wg.Done()
 	}()
 
@@ -620,7 +620,7 @@ func (s *Server) handleData(sess *session, data []byte, cfg ServerConfig) bool {
 			Direction: core.DirRX,
 			Peer:      sess.remoteAddr,
 			FC:        "DATA",
-			Summary:   "****** (密码输入已脱敏)",
+			Summary:   core.Tr("****** (密码输入已脱敏)", "****** (password input redacted)"),
 			Fields:    DescribeDataFields(nil, true),
 		})
 	} else {

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+
+	"protosim/core"
 )
 
 // --- Extended Search (KNXnet/IP Core v2: 0x020B / 0x020C) ---
@@ -40,7 +42,7 @@ const secureHdrLen = 6 + 2 + 6 + 6 + 2 // 6B KNX hdr + 2B sessionID + 6B seq + 6
 // SealSecureFrame wraps a plain KNXnet/IP frame inside a 0x0950 SECURE_WRAPPER frame using AES-128-CTR+MAC.
 func SealSecureFrame(key16 []byte, sessionID uint16, seq6, serial6 []byte, plainFrame []byte) ([]byte, error) {
 	if len(key16) != 16 {
-		return nil, errors.New("KNX IP Secure 密钥必须为 16 字节 (AES-128)")
+		return nil, errors.New(core.Tr("KNX IP Secure 密钥必须为 16 字节 (AES-128)", "KNX IP Secure key must be 16 bytes (AES-128)"))
 	}
 	blk, err := aes.NewCipher(key16)
 	if err != nil {
@@ -80,14 +82,14 @@ func SealSecureFrame(key16 []byte, sessionID uint16, seq6, serial6 []byte, plain
 // OpenSecureFrame decrypts and verifies a 0x0950 SECURE_WRAPPER frame.
 func OpenSecureFrame(key16, raw []byte) (sessionID uint16, plainFrame []byte, err error) {
 	if len(key16) != 16 {
-		return 0, nil, errors.New("KNX IP Secure 密钥必须为 16 字节")
+		return 0, nil, errors.New(core.Tr("KNX IP Secure 密钥必须为 16 字节", "KNX IP Secure key must be 16 bytes"))
 	}
 	svc, body, err := DecodeFrame(raw)
 	if err != nil || svc != SvcSecureWrap {
-		return 0, nil, fmt.Errorf("非 SECURE_WRAPPER 帧: svc=0x%04X err=%v", svc, err)
+		return 0, nil, fmt.Errorf(core.Tr("非 SECURE_WRAPPER 帧: svc=0x%04X err=%v", "Not a SECURE_WRAPPER frame: svc=0x%04X err=%v"), svc, err)
 	}
 	if len(body) < 16+16 {
-		return 0, nil, errors.New("SECURE_WRAPPER 长度不足")
+		return 0, nil, errors.New(core.Tr("SECURE_WRAPPER 长度不足", "SECURE_WRAPPER too short"))
 	}
 	sessionID = binary.BigEndian.Uint16(body[0:2])
 	s6 := body[2:8]
@@ -110,7 +112,7 @@ func OpenSecureFrame(key16, raw []byte) (sessionID uint16, plainFrame []byte, er
 	wantMAC := computeCBCMAC(blk, iv, plain)
 	for i := 0; i < 16; i++ {
 		if gotMAC[i] != wantMAC[i] {
-			return 0, nil, errors.New("KNX IP Secure MAC 校验失败")
+			return 0, nil, errors.New(core.Tr("KNX IP Secure MAC 校验失败", "KNX IP Secure MAC verification failed"))
 		}
 	}
 	return sessionID, plain, nil
@@ -145,7 +147,7 @@ func ReadTCPFrame(r io.Reader) ([]byte, error) {
 	}
 	total := int(binary.BigEndian.Uint16(hdr[4:6]))
 	if total < 6 || total > 65535 {
-		return nil, fmt.Errorf("无效 TCP KNXnet/IP 长度: %d", total)
+		return nil, fmt.Errorf(core.Tr("无效 TCP KNXnet/IP 长度: %d", "Invalid TCP KNXnet/IP length: %d"), total)
 	}
 	full := make([]byte, total)
 	copy(full[:6], hdr[:])

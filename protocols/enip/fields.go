@@ -12,7 +12,7 @@ import (
 // DescribeEncapFields decodes an EtherNet/IP Encapsulation packet (24B header + CPF data).
 func DescribeEncapFields(raw []byte) []core.FieldDetail {
 	if len(raw) < 24 {
-		return []core.FieldDetail{{Name: "ENIP", Raw: FormatHex(raw), Value: fmt.Sprintf("长度不足 (%d B)", len(raw))}}
+		return []core.FieldDetail{{Name: "ENIP", Raw: FormatHex(raw), Value: fmt.Sprintf(core.Tr("长度不足 (%d B)", "Too short (%d B)"), len(raw))}}
 	}
 	cmd := binary.LittleEndian.Uint16(raw[0:2])
 	length := binary.LittleEndian.Uint16(raw[2:4])
@@ -22,10 +22,10 @@ func DescribeEncapFields(raw []byte) []core.FieldDetail {
 	opts := binary.LittleEndian.Uint32(raw[20:24])
 	out := []core.FieldDetail{
 		{Name: "Command", Raw: fmt.Sprintf("0x%04X", cmd), Value: CmdName(cmd)},
-		{Name: "Length", Raw: fmt.Sprintf("0x%04X", length), Value: fmt.Sprintf("%d 字节", length)},
+		{Name: "Length", Raw: fmt.Sprintf("0x%04X", length), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), length)},
 		{Name: "SessionHandle", Raw: fmt.Sprintf("0x%08X", sess), Value: fmt.Sprintf("%d", sess)},
 		{Name: "Status", Raw: fmt.Sprintf("0x%08X", status), Value: fmt.Sprintf("0x%04X", status)},
-		{Name: "SenderContext", Raw: ctx, Value: "8 字节上下文"},
+		{Name: "SenderContext", Raw: ctx, Value: core.Tr("8 字节上下文", "8-byte context")},
 		{Name: "Options", Raw: fmt.Sprintf("0x%08X", opts), Value: "Encap Options"},
 	}
 	if len(raw) > 24 {
@@ -43,7 +43,7 @@ func DescribeEncapFields(raw []byte) []core.FieldDetail {
 						out = append(out, core.FieldDetail{
 							Name:  fmt.Sprintf("CPF[%d]", i),
 							Raw:   fmt.Sprintf("0x%04X", it.TypeID),
-							Value: fmt.Sprintf("%d 字节: %s", len(it.Data), FormatHex(it.Data[:min(len(it.Data), 16)])),
+							Value: fmt.Sprintf(core.Tr("%d 字节: %s", "%d bytes: %s"), len(it.Data), FormatHex(it.Data[:min(len(it.Data), 16)])),
 						})
 					}
 				}
@@ -53,7 +53,7 @@ func DescribeEncapFields(raw []byte) []core.FieldDetail {
 				out = append(out, core.FieldDetail{
 					Name:  fmt.Sprintf("CPF[%d]", i),
 					Raw:   fmt.Sprintf("0x%04X", it.TypeID),
-					Value: fmt.Sprintf("%d 字节", len(it.Data)),
+					Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(it.Data)),
 				})
 			}
 		} else {
@@ -66,7 +66,7 @@ func DescribeEncapFields(raw []byte) []core.FieldDetail {
 // DescribeIOUDPFields decodes a UDP 2222 Class 1 Implicit I/O CPF frame.
 func DescribeIOUDPFields(raw []byte, connID uint32, dir string) []core.FieldDetail {
 	out := []core.FieldDetail{
-		{Name: "Transport", Raw: "UDP:2222", Value: "Class 1 隐式 I/O (" + dir + ")"},
+		{Name: "Transport", Raw: "UDP:2222", Value: core.Tr("Class 1 隐式 I/O (", "Class 1 Implicit I/O (") + dir + ")"},
 		{Name: "ConnectionID", Raw: fmt.Sprintf("0x%08X", connID), Value: fmt.Sprintf("%d", connID)},
 	}
 	if items, err := DecodeCPF(raw); err == nil {
@@ -74,7 +74,7 @@ func DescribeIOUDPFields(raw []byte, connID uint32, dir string) []core.FieldDeta
 			out = append(out, core.FieldDetail{
 				Name:  fmt.Sprintf("CPF[%d]", i),
 				Raw:   fmt.Sprintf("0x%04X", it.TypeID),
-				Value: fmt.Sprintf("%d 字节: %s", len(it.Data), FormatHex(it.Data[:min(len(it.Data), 16)])),
+				Value: fmt.Sprintf(core.Tr("%d 字节: %s", "%d bytes: %s"), len(it.Data), FormatHex(it.Data[:min(len(it.Data), 16)])),
 			})
 		}
 	}

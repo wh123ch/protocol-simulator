@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { Refresh, Plus, Delete } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
 import { mergePollResults } from '../utils/polls'
+import { tr } from '../i18n'
 
 defineProps({
   running: Boolean,
@@ -64,10 +65,10 @@ const polls = ref([])
 
 const statusLabel = computed(() => {
   switch (status.state) {
-    case 'connected': return '已连接'
-    case 'reconnecting': return '重连中'
-    case 'disconnected': return '已断开'
-    default: return '未连接'
+    case 'connected': return tr('已连接', 'Connected')
+    case 'reconnecting': return tr('重连中', 'Reconnecting')
+    case 'disconnected': return tr('已断开', 'Disconnected')
+    default: return tr('未连接', 'Not Connected')
   }
 })
 
@@ -78,7 +79,7 @@ defineExpose({ buildConfigPayload })
 
 function requireConnected() {
   if (status.state !== 'connected') {
-    ElMessage.warning('请先点击右上角“启动连接”连接 MQTT Broker')
+    ElMessage.warning(tr('请先点击右上角“启动连接”连接 MQTT Broker', 'Please click "Start" at the top-right to connect to the MQTT Broker first'))
     return false
   }
   return true
@@ -94,7 +95,7 @@ async function loadSnapshot() {
     messages.value = Array.isArray(snap.messages) ? snap.messages : []
     polls.value = Array.isArray(snap.polls) ? snap.polls : []
   } catch (e) {
-    ElMessage.error(`加载 MQTT 客户端状态失败: ${formatError(e)}`)
+    ElMessage.error(tr(`加载 MQTT 客户端状态失败: ${formatError(e)}`, `Failed to load MQTT client status: ${formatError(e)}`))
   }
 }
 
@@ -113,7 +114,7 @@ async function onPublish() {
       contentType: pubContentType.value,
       responseTopic: pubResponseTopic.value,
     })
-    ElMessage.success(res.qos === 0 ? '已发布 (QoS 0)' : `发布完成: ${res.reasonCode || 'OK'}`)
+    ElMessage.success(res.qos === 0 ? tr('已发布 (QoS 0)', 'Published (QoS 0)') : tr(`发布完成: ${res.reasonCode || 'OK'}`, `Published: ${res.reasonCode || 'OK'}`))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -129,7 +130,7 @@ async function onSubscribe() {
       retainAsPublished: subRAP.value,
       retainHandling: Number(subRH.value),
     })
-    ElMessage.success(`订阅成功: ${res.granted}`)
+    ElMessage.success(tr(`订阅成功: ${res.granted}`, `Subscribed: ${res.granted}`))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -139,7 +140,7 @@ async function onUnsub(filter) {
   if (!requireConnected()) return
   try {
     await invoke('unsubscribe', { filter })
-    ElMessage.success(`已取消订阅 ${filter}`)
+    ElMessage.success(tr(`已取消订阅 ${filter}`, `Unsubscribed from ${filter}`))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -179,7 +180,7 @@ function removePoll(i) {
 async function savePolls() {
   try {
     polls.value = await invoke('set_polls', polls.value)
-    ElMessage.success('周期发布任务已更新')
+    ElMessage.success(tr('周期发布任务已更新', 'Periodic publish tasks updated'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -207,16 +208,16 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
           <el-option value="3.1.1" label="v3.1.1" />
         </el-select>
         <el-input v-model="config.clientId" :disabled="running" size="small" style="width: 150px" placeholder="ClientID" />
-        <el-checkbox v-model="config.autoReconnect" size="small">自动重连</el-checkbox>
-        <el-button size="small" link @click="showAdv = !showAdv">{{ showAdv ? '收起参数' : '高级参数/遗嘱' }}</el-button>
+        <el-checkbox v-model="config.autoReconnect" size="small">{{ tr('自动重连', 'Auto Reconnect') }}</el-checkbox>
+        <el-button size="small" link @click="showAdv = !showAdv">{{ showAdv ? tr('收起参数', 'Hide Options') : tr('高级参数/遗嘱', 'Advanced / Will') }}</el-button>
       </div>
       <div class="toolbar-group">
         <span class="status-pill" :class="{ running: status.state === 'connected', reconnecting: status.state === 'reconnecting', disconnected: status.state === 'disconnected' }">
           <span class="dot"></span>{{ statusLabel }}
         </span>
-        <el-button v-if="running && status.state !== 'connected'" size="small" :icon="Refresh" @click="onReconnect">重连</el-button>
+        <el-button v-if="running && status.state !== 'connected'" size="small" :icon="Refresh" @click="onReconnect">{{ tr('重连', 'Reconnect') }}</el-button>
         <el-button v-if="status.state === 'connected'" size="small" @click="onPing">PING</el-button>
-        <el-button v-if="status.state === 'connected' && config.protocolVersion === '5.0'" size="small" type="warning" @click="onDisconnectWithWill">遗嘱断开</el-button>
+        <el-button v-if="status.state === 'connected' && config.protocolVersion === '5.0'" size="small" type="warning" @click="onDisconnectWithWill">{{ tr('遗嘱断开', 'Disconnect w/ Will') }}</el-button>
       </div>
     </div>
 
@@ -226,23 +227,23 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 
     <div v-if="showAdv" class="section-card" style="margin: 0 12px 6px; padding: 8px 12px">
       <el-form size="small" :inline="true">
-        <el-form-item label="用户名"><el-input v-model="config.username" :disabled="running" style="width: 110px" /></el-form-item>
-        <el-form-item label="密码"><el-input v-model="config.password" :disabled="running" show-password style="width: 110px" /></el-form-item>
+        <el-form-item :label="tr('用户名', 'Username')"><el-input v-model="config.username" :disabled="running" style="width: 110px" /></el-form-item>
+        <el-form-item :label="tr('密码', 'Password')"><el-input v-model="config.password" :disabled="running" show-password style="width: 110px" /></el-form-item>
         <el-form-item label="CleanStart"><el-switch v-model="config.cleanSession" :disabled="running" /></el-form-item>
         <el-form-item label="KeepAlive(s)"><el-input-number v-model="config.keepAliveSec" :disabled="running" :min="0" :max="65535" /></el-form-item>
-        <el-form-item label="重连间隔(ms)"><el-input-number v-model="config.reconnectIntervalMs" :min="500" :max="60000" :step="500" /></el-form-item>
-        <el-form-item label="启用遗嘱"><el-switch v-model="config.willEnabled" :disabled="running" /></el-form-item>
-        <el-form-item v-if="config.willEnabled" label="遗嘱主题"><el-input v-model="config.willTopic" :disabled="running" style="width: 150px" /></el-form-item>
-        <el-form-item v-if="config.willEnabled" label="遗嘱载荷"><el-input v-model="config.willPayload" :disabled="running" style="width: 130px" /></el-form-item>
-        <el-form-item v-if="config.willEnabled" label="延迟(s)"><el-input-number v-model="config.willDelaySec" :disabled="running" :min="0" :max="3600" /></el-form-item>
+        <el-form-item :label="tr('重连间隔(ms)', 'Reconnect (ms)')"><el-input-number v-model="config.reconnectIntervalMs" :min="500" :max="60000" :step="500" /></el-form-item>
+        <el-form-item :label="tr('启用遗嘱', 'Enable Will')"><el-switch v-model="config.willEnabled" :disabled="running" /></el-form-item>
+        <el-form-item v-if="config.willEnabled" :label="tr('遗嘱主题', 'Will Topic')"><el-input v-model="config.willTopic" :disabled="running" style="width: 150px" /></el-form-item>
+        <el-form-item v-if="config.willEnabled" :label="tr('遗嘱载荷', 'Will Payload')"><el-input v-model="config.willPayload" :disabled="running" style="width: 130px" /></el-form-item>
+        <el-form-item v-if="config.willEnabled" :label="tr('延迟(s)', 'Delay (s)')"><el-input-number v-model="config.willDelaySec" :disabled="running" :min="0" :max="3600" /></el-form-item>
       </el-form>
     </div>
 
     <el-tabs v-model="tab" class="pane-tabs" style="flex: 1; min-height: 0">
-      <el-tab-pane label="发布 / 订阅与消息" name="pubsub">
+      <el-tab-pane :label="tr('发布 / 订阅与消息', 'Pub / Sub & Messages')" name="pubsub">
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px">
           <div class="section-card" style="margin-bottom: 0">
-            <div class="section-title">发布消息 (PUBLISH)</div>
+            <div class="section-title">{{ tr('发布消息 (PUBLISH)', 'Publish (PUBLISH)') }}</div>
             <div class="toolbar-group" style="margin-bottom: 6px">
               <el-input v-model="pubTopic" size="small" style="width: 180px" placeholder="Topic" class="mono" />
               <el-select v-model="pubQoS" size="small" style="width: 85px">
@@ -254,7 +255,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
             </div>
             <div style="display: flex; gap: 8px; margin-bottom: 6px">
               <el-input v-model="pubPayload" size="small" placeholder="Payload" class="mono" />
-              <el-button size="small" type="primary" @click="onPublish">发布</el-button>
+              <el-button size="small" type="primary" @click="onPublish">{{ tr('发布', 'Publish') }}</el-button>
             </div>
             <div v-if="config.protocolVersion === '5.0'" class="toolbar-group">
               <el-input v-model="pubContentType" size="small" style="width: 140px" placeholder="Content-Type" />
@@ -263,15 +264,15 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
           </div>
 
           <div class="section-card" style="margin-bottom: 0">
-            <div class="section-title">订阅主题 (SUBSCRIBE)</div>
+            <div class="section-title">{{ tr('订阅主题 (SUBSCRIBE)', 'Subscribe (SUBSCRIBE)') }}</div>
             <div class="toolbar-group" style="margin-bottom: 6px">
-              <el-input v-model="subFilter" size="small" style="width: 180px" placeholder="sensor/# 或 $share/g1/..." class="mono" />
+              <el-input v-model="subFilter" size="small" style="width: 180px" :placeholder="tr('sensor/# 或 $share/g1/...', 'sensor/# or $share/g1/...')" class="mono" />
               <el-select v-model="subQoS" size="small" style="width: 85px">
                 <el-option :value="0" label="QoS 0" />
                 <el-option :value="1" label="QoS 1" />
                 <el-option :value="2" label="QoS 2" />
               </el-select>
-              <el-button size="small" type="success" @click="onSubscribe">订阅</el-button>
+              <el-button size="small" type="success" @click="onSubscribe">{{ tr('订阅', 'Subscribe') }}</el-button>
             </div>
             <div v-if="config.protocolVersion === '5.0'" class="toolbar-group" style="margin-bottom: 6px">
               <el-checkbox v-model="subNoLocal" size="small">NoLocal</el-checkbox>
@@ -292,38 +293,38 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         </div>
 
         <div class="toolbar" style="margin-bottom: 6px">
-          <span class="muted">接收消息 ({{ messages.length }}) — 发: {{ status.sentCount }} / 收: {{ status.recvCount }} / 心跳: {{ status.pingCount }}</span>
-          <el-button size="small" @click="onClearMessages">清空消息</el-button>
+          <span class="muted">{{ tr('接收消息', 'Received Messages') }} ({{ messages.length }}) — {{ tr('发:', 'TX:') }} {{ status.sentCount }} / {{ tr('收:', 'RX:') }} {{ status.recvCount }} / {{ tr('心跳:', 'PING:') }} {{ status.pingCount }}</span>
+          <el-button size="small" @click="onClearMessages">{{ tr('清空消息', 'Clear') }}</el-button>
         </div>
         <div class="table-scroll">
-          <el-table :data="messages" border stripe size="small" height="100%" empty-text="暂无接收消息">
-            <el-table-column prop="time" label="时间" width="100" class-name="mono" />
-            <el-table-column prop="topic" label="主题" width="180" class-name="mono" />
+          <el-table :data="messages" border stripe size="small" height="100%" :empty-text="tr('暂无接收消息', 'No messages received yet')">
+            <el-table-column prop="time" :label="tr('时间', 'Time')" width="100" class-name="mono" />
+            <el-table-column prop="topic" :label="tr('主题', 'Topic')" width="180" class-name="mono" />
             <el-table-column prop="qos" label="QoS" width="55" align="center" />
             <el-table-column label="R" width="45" align="center"><template #default="{ row }">{{ row.retain ? '✓' : '' }}</template></el-table-column>
-            <el-table-column label="载荷" min-width="240">
+            <el-table-column :label="tr('载荷', 'Payload')" min-width="240">
               <template #default="{ row }"><div class="mono" style="white-space: normal; word-break: break-all">{{ row.payload }}</div></template>
             </el-table-column>
           </el-table>
         </div>
       </el-tab-pane>
 
-      <el-tab-pane label="周期发布" name="poll">
+      <el-tab-pane :label="tr('周期发布', 'Periodic Publish')" name="poll">
         <div class="toolbar">
-          <span class="muted">定时发布 MQTT 消息并完整展示状态/错误</span>
+          <span class="muted">{{ tr('定时发布 MQTT 消息并完整展示状态/错误', 'Publish MQTT messages periodically with full status/error feedback') }}</span>
           <div class="toolbar-group">
-            <el-button size="small" :icon="Plus" @click="addPoll">新增任务</el-button>
-            <el-button size="small" type="primary" @click="savePolls">应用配置</el-button>
+            <el-button size="small" :icon="Plus" @click="addPoll">{{ tr('新增任务', 'Add Task') }}</el-button>
+            <el-button size="small" type="primary" @click="savePolls">{{ tr('应用配置', 'Apply') }}</el-button>
           </div>
         </div>
         <div class="table-scroll">
           <el-table :data="polls" border stripe size="small" height="100%">
-            <el-table-column label="启用" width="60" align="center"><template #default="{ row }"><el-checkbox v-model="row.enabled" /></template></el-table-column>
-            <el-table-column label="主题" width="160"><template #default="{ row }"><el-input v-model="row.topic" size="small" class="mono" /></template></el-table-column>
-            <el-table-column label="载荷" min-width="160"><template #default="{ row }"><el-input v-model="row.payload" size="small" class="mono" /></template></el-table-column>
+            <el-table-column :label="tr('启用', 'Enabled')" width="74" align="center"><template #default="{ row }"><el-checkbox v-model="row.enabled" /></template></el-table-column>
+            <el-table-column :label="tr('主题', 'Topic')" width="160"><template #default="{ row }"><el-input v-model="row.topic" size="small" class="mono" /></template></el-table-column>
+            <el-table-column :label="tr('载荷', 'Payload')" min-width="160"><template #default="{ row }"><el-input v-model="row.payload" size="small" class="mono" /></template></el-table-column>
             <el-table-column label="QoS" width="75"><template #default="{ row }"><el-select v-model="row.qos" size="small"><el-option :value="0" label="0" /><el-option :value="1" label="1" /><el-option :value="2" label="2" /></el-select></template></el-table-column>
-            <el-table-column label="周期(ms)" width="105"><template #default="{ row }"><el-input-number v-model="row.intervalMs" :min="200" :step="500" size="small" controls-position="right" style="width: 85px" /></template></el-table-column>
-            <el-table-column label="最新值 / 错误" min-width="240">
+            <el-table-column :label="tr('周期(ms)', 'Interval(ms)')" width="114"><template #default="{ row }"><el-input-number v-model="row.intervalMs" :min="200" :step="500" size="small" controls-position="right" style="width: 92px" /></template></el-table-column>
+            <el-table-column :label="tr('最新值 / 错误', 'Latest Value / Error')" min-width="240">
               <template #default="{ row }">
                 <div style="white-space: normal; word-break: break-all; line-height: 1.4" class="mono">
                   <span v-if="row.lastError" style="color: var(--err)">{{ row.lastError }}</span>
@@ -331,8 +332,8 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
                 </div>
               </template>
             </el-table-column>
-            <el-table-column prop="updatedAt" label="更新时间" width="100" class-name="mono" />
-            <el-table-column label="操作" width="60" fixed="right"><template #default="{ $index }"><el-button size="small" type="danger" link :icon="Delete" @click="removePoll($index)" /></template></el-table-column>
+            <el-table-column prop="updatedAt" :label="tr('更新时间', 'Updated')" width="104" class-name="mono" />
+            <el-table-column :label="tr('操作', 'Action')" width="72" fixed="right"><template #default="{ $index }"><el-button size="small" type="danger" link :icon="Delete" @click="removePoll($index)" /></template></el-table-column>
           </el-table>
         </div>
       </el-tab-pane>

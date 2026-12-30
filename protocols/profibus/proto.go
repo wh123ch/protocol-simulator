@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"protosim/core"
 )
 
 // FDL Frame delimiters (fdl.py:143-150).
@@ -189,7 +191,7 @@ func EncodeFDL(f FDLFrame) ([]byte, error) {
 		body = append(body, f.SAE...)
 		body = append(body, f.DU...)
 		if len(body) < 3 || len(body) > 249 {
-			return nil, fmt.Errorf("FDL SD2 长度 LE=%d 越界 (须为 3..249)", len(body))
+			return nil, fmt.Errorf(core.Tr("FDL SD2 长度 LE=%d 越界 (须为 3..249)", "FDL SD2 length LE=%d out of range (must be 3..249)"), len(body))
 		}
 		le := byte(len(body))
 		out := make([]byte, 0, len(body)+6)
@@ -211,7 +213,7 @@ func EncodeFDL(f FDLFrame) ([]byte, error) {
 		payload = append(payload, f.SAE...)
 		payload = append(payload, f.DU...)
 		if len(payload) != 8 {
-			return nil, fmt.Errorf("FDL SD3 固定载荷长度须为 8B, 实际 %dB", len(payload))
+			return nil, fmt.Errorf(core.Tr("FDL SD3 固定载荷长度须为 8B, 实际 %dB", "FDL SD3 fixed payload must be 8B, got %dB"), len(payload))
 		}
 		body := append([]byte{da, sa, f.FC}, payload...)
 		out := make([]byte, 0, 14)
@@ -220,7 +222,7 @@ func EncodeFDL(f FDLFrame) ([]byte, error) {
 		out = append(out, calcFCS(body), ED)
 		return out, nil
 	default:
-		return nil, fmt.Errorf("不支持的 FDL SD 定界符: 0x%02X", f.SD)
+		return nil, fmt.Errorf(core.Tr("不支持的 FDL SD 定界符: 0x%02X", "Unsupported FDL SD delimiter: 0x%02X"), f.SD)
 	}
 }
 
@@ -244,7 +246,7 @@ func ExtractFDLFrame(buf []byte) (FDLFrame, int, bool, error) {
 	return FDLFrame{}, start, true, nil
 found:
 	if start > 0 {
-		return FDLFrame{}, start, false, fmt.Errorf("丢弃 %d 字节前导噪声", start)
+		return FDLFrame{}, start, false, fmt.Errorf(core.Tr("丢弃 %d 字节前导噪声", "Discarded %d leading noise bytes"), start)
 	}
 	sd := buf[0]
 	switch sd {
@@ -260,10 +262,10 @@ found:
 			return FDLFrame{}, 0, true, nil
 		}
 		if buf[5] != ED {
-			return FDLFrame{}, 1, false, errors.New("FDL SD1 缺少结束符 0x16")
+			return FDLFrame{}, 1, false, errors.New(core.Tr("FDL SD1 缺少结束符 0x16", "FDL SD1 missing end delimiter 0x16"))
 		}
 		if got, want := buf[4], calcFCS(buf[1:4]); got != want {
-			return FDLFrame{}, 6, false, fmt.Errorf("FDL SD1 FCS 校验错: got=0x%02X want=0x%02X", got, want)
+			return FDLFrame{}, 6, false, fmt.Errorf(core.Tr("FDL SD1 FCS 校验错: got=0x%02X want=0x%02X", "FDL SD1 FCS checksum error: got=0x%02X want=0x%02X"), got, want)
 		}
 		return FDLFrame{SD: SD1, DA: buf[1] & AddrMask, SA: buf[2] & AddrMask, FC: buf[3]}, 6, false, nil
 	case SD2:
@@ -272,18 +274,18 @@ found:
 		}
 		le, ler := int(buf[1]), int(buf[2])
 		if le != ler || le < 3 || le > 249 || buf[3] != SD2 {
-			return FDLFrame{}, 1, false, fmt.Errorf("FDL SD2 头非法: LE=%d LEr=%d SD2'=0x%02X", le, ler, buf[3])
+			return FDLFrame{}, 1, false, fmt.Errorf(core.Tr("FDL SD2 头非法: LE=%d LEr=%d SD2'=0x%02X", "Invalid FDL SD2 header: LE=%d LEr=%d SD2'=0x%02X"), le, ler, buf[3])
 		}
 		total := le + 6
 		if len(buf) < total {
 			return FDLFrame{}, 0, true, nil
 		}
 		if buf[total-1] != ED {
-			return FDLFrame{}, 1, false, errors.New("FDL SD2 缺少结束符 0x16")
+			return FDLFrame{}, 1, false, errors.New(core.Tr("FDL SD2 缺少结束符 0x16", "FDL SD2 missing end delimiter 0x16"))
 		}
 		body := buf[4 : 4+le]
 		if got, want := buf[4+le], calcFCS(body); got != want {
-			return FDLFrame{}, total, false, fmt.Errorf("FDL SD2 FCS 校验错: got=0x%02X want=0x%02X", got, want)
+			return FDLFrame{}, total, false, fmt.Errorf(core.Tr("FDL SD2 FCS 校验错: got=0x%02X want=0x%02X", "FDL SD2 FCS checksum error: got=0x%02X want=0x%02X"), got, want)
 		}
 		return parseBody(SD2, body), total, false, nil
 	case SD3:
@@ -291,15 +293,15 @@ found:
 			return FDLFrame{}, 0, true, nil
 		}
 		if buf[13] != ED {
-			return FDLFrame{}, 1, false, errors.New("FDL SD3 缺少结束符 0x16")
+			return FDLFrame{}, 1, false, errors.New(core.Tr("FDL SD3 缺少结束符 0x16", "FDL SD3 missing end delimiter 0x16"))
 		}
 		body := buf[1:12]
 		if got, want := buf[12], calcFCS(body); got != want {
-			return FDLFrame{}, 14, false, fmt.Errorf("FDL SD3 FCS 校验错: got=0x%02X want=0x%02X", got, want)
+			return FDLFrame{}, 14, false, fmt.Errorf(core.Tr("FDL SD3 FCS 校验错: got=0x%02X want=0x%02X", "FDL SD3 FCS checksum error: got=0x%02X want=0x%02X"), got, want)
 		}
 		return parseBody(SD3, body), 14, false, nil
 	}
-	return FDLFrame{}, 1, false, errors.New("未知 FDL 定界符")
+	return FDLFrame{}, 1, false, errors.New(core.Tr("未知 FDL 定界符", "Unknown FDL delimiter"))
 }
 
 func parseBody(sd byte, body []byte) FDLFrame {
@@ -362,7 +364,7 @@ func EncodeSlaveDiag(d SlaveDiag) []byte {
 
 func DecodeSlaveDiag(du []byte) (SlaveDiag, error) {
 	if len(du) < 6 {
-		return SlaveDiag{}, fmt.Errorf("Slave_Diag 长度不足 6B: %d", len(du))
+		return SlaveDiag{}, fmt.Errorf(core.Tr("Slave_Diag 长度不足 6B: %d", "Slave_Diag shorter than 6B: %d"), len(du))
 	}
 	return SlaveDiag{
 		B0:          du[0],
@@ -403,7 +405,7 @@ func EncodeSetPrm(p SetPrm) []byte {
 
 func DecodeSetPrm(du []byte) (SetPrm, error) {
 	if len(du) < 7 {
-		return SetPrm{}, fmt.Errorf("Set_Prm 长度不足 7B: %d", len(du))
+		return SetPrm{}, fmt.Errorf(core.Tr("Set_Prm 长度不足 7B: %d", "Set_Prm shorter than 7B: %d"), len(du))
 	}
 	return SetPrm{
 		StationStatus: du[0],
@@ -420,7 +422,7 @@ func DecodeSetPrm(du []byte) (SetPrm, error) {
 // and standard IEC 61158 special format rules (0x40=In, 0x80=Out, 0xC0=Out+In).
 func CalcChkCfgSizes(cfg []byte) (inBytes, outBytes int, err error) {
 	if len(cfg) == 0 {
-		return 0, 0, errors.New("Chk_Cfg 载荷为空")
+		return 0, 0, errors.New(core.Tr("Chk_Cfg 载荷为空", "Chk_Cfg payload is empty"))
 	}
 	i := 0
 	for i < len(cfg) {
@@ -452,7 +454,7 @@ func CalcChkCfgSizes(cfg []byte) (inBytes, outBytes int, err error) {
 			// Empty placeholder
 		case 0x40: // Input length byte follows
 			if i >= len(cfg) {
-				return 0, 0, errors.New("Chk_Cfg 特殊格式缺少 Input 长度字节")
+				return 0, 0, errors.New(core.Tr("Chk_Cfg 特殊格式缺少 Input 长度字节", "Chk_Cfg special format missing Input length byte"))
 			}
 			lb := cfg[i]
 			i++
@@ -463,7 +465,7 @@ func CalcChkCfgSizes(cfg []byte) (inBytes, outBytes int, err error) {
 			inBytes += (int(lb&0x3F) + 1) * unit
 		case 0x80: // Output length byte follows
 			if i >= len(cfg) {
-				return 0, 0, errors.New("Chk_Cfg 特殊格式缺少 Output 长度字节")
+				return 0, 0, errors.New(core.Tr("Chk_Cfg 特殊格式缺少 Output 长度字节", "Chk_Cfg special format missing Output length byte"))
 			}
 			lb := cfg[i]
 			i++
@@ -474,7 +476,7 @@ func CalcChkCfgSizes(cfg []byte) (inBytes, outBytes int, err error) {
 			outBytes += (int(lb&0x3F) + 1) * unit
 		case 0xC0: // Output then Input length bytes follow
 			if i+1 >= len(cfg) {
-				return 0, 0, errors.New("Chk_Cfg 特殊格式缺少 Out/In 长度字节")
+				return 0, 0, errors.New(core.Tr("Chk_Cfg 特殊格式缺少 Out/In 长度字节", "Chk_Cfg special format missing Out/In length bytes"))
 			}
 			lbOut, lbIn := cfg[i], cfg[i+1]
 			i += 2
@@ -489,7 +491,7 @@ func CalcChkCfgSizes(cfg []byte) (inBytes, outBytes int, err error) {
 			inBytes += (int(lbIn&0x3F) + 1) * uIn
 		}
 		if i+nrVendor > len(cfg) {
-			return 0, 0, errors.New("Chk_Cfg 厂商专用字节越界")
+			return 0, 0, errors.New(core.Tr("Chk_Cfg 厂商专用字节越界", "Chk_Cfg vendor-specific bytes out of bounds"))
 		}
 		i += nrVendor
 	}
@@ -565,7 +567,7 @@ func parseHex(s string) ([]byte, error) {
 		return nil, nil
 	}
 	if len(cleaned)%2 != 0 {
-		return nil, errors.New("十六进制长度必须为偶数")
+		return nil, errors.New(core.Tr("十六进制长度必须为偶数", "Hex string length must be even"))
 	}
 	return hex.DecodeString(cleaned)
 }

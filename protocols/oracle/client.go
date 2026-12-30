@@ -146,7 +146,7 @@ func (c *Client) dialAndLogin(cfg ClientConfig) (net.Conn, error) {
 	}
 	if resp.Type != TNSTypeAccept {
 		_ = conn.Close()
-		return nil, fmt.Errorf("预期 TNS Accept(2)，实际 %s(%d)", tnsTypeName(resp.Type), resp.Type)
+		return nil, fmt.Errorf(core.Tr("预期 TNS Accept(2)，实际 %s(%d)", "Expected TNS Accept(2), got %s(%d)"), tnsTypeName(resp.Type), resp.Type)
 	}
 
 	if err := c.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncPRO, encodeTTCKV([][2]string{{"TTC_PROTO", "6"}})), "TTC_PRO", "TTC Protocol Negotiation"); err != nil {
@@ -184,7 +184,7 @@ func (c *Client) dialAndLogin(cfg ClientConfig) (net.Conn, error) {
 	skKV, err := decodeTTCKV(skPay)
 	if err != nil || skKV["AUTH_SESSKEY_NONCE"] == "" {
 		_ = conn.Close()
-		return nil, errors.New("TTC OSESSKEY 应答缺少 nonce")
+		return nil, errors.New(core.Tr("TTC OSESSKEY 应答缺少 nonce", "TTC OSESSKEY response missing nonce"))
 	}
 	proof := computeAuthProof(userUp, cfg.Password, skKV["AUTH_SESSKEY_NONCE"])
 	if err := c.writePkt(conn, encodeData(TNSFlagNormal, TTCFuncOAuth, encodeTTCKV([][2]string{{"AUTH_USER", userUp}, {"AUTH_PASSWORD", proof}})), "OAUTH", "OAUTH user="+userUp); err != nil {
@@ -228,7 +228,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	}
 	conn, err := c.dialAndLogin(cfg)
 	if err != nil {
-		c.logSys("ERROR", fmt.Sprintf("连接/登录 Oracle %s/%s 失败: %v", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), cfg.ServiceName, err), true)
+		c.logSys("ERROR", fmt.Sprintf(core.Tr("连接/登录 Oracle %s/%s 失败: %v", "Failed to connect/login Oracle %s/%s: %v"), net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), cfg.ServiceName, err), true)
 		return err
 	}
 	stopCh := make(chan struct{})
@@ -241,7 +241,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.stopCh = stopCh
 	c.reconnectCh = make(chan struct{}, 1)
 	c.mu.Unlock()
-	c.logSys("CONNECT", fmt.Sprintf("已连接并登录 Oracle %s/%s (%s)", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), cfg.ServiceName, cfg.UserName), false)
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("已连接并登录 Oracle %s/%s (%s)", "Connected and logged into Oracle %s/%s (%s)"), net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), cfg.ServiceName, cfg.UserName), false)
 	c.host.Emit("oracle:client_status", c.Status())
 	c.wg.Add(3)
 	go c.readLoop(conn, stopCh)
@@ -262,14 +262,14 @@ func (c *Client) Stop() error {
 	c.conn = nil
 	c.state = "stopped"
 	c.mu.Unlock()
-	c.failPending(errors.New("客户端已停止"))
+	c.failPending(errors.New(core.Tr("客户端已停止", "Client stopped")))
 	if conn != nil {
 		_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
 		_ = c.writePkt(conn, encodeData(TNSFlagEOF, TTCFuncLogoff, nil), "LOGOFF", "TTC LOGOFF")
 		_ = conn.Close()
 	}
 	c.wg.Wait()
-	c.logSys("STOP", "Oracle 客户端已断开并停止", false)
+	c.logSys("STOP", core.Tr("Oracle 客户端已断开并停止", "Oracle client disconnected and stopped"), false)
 	c.host.Emit("oracle:client_status", c.Status())
 	return nil
 }
@@ -323,7 +323,7 @@ func (c *Client) ReconnectNow() error {
 	running, rch := c.running, c.reconnectCh
 	c.mu.RUnlock()
 	if !running {
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "Client is not started"))
 	}
 	select {
 	case rch <- struct{}{}:
@@ -351,7 +351,7 @@ func (c *Client) markDisconnected(conn net.Conn, err error) {
 	c.mu.Unlock()
 	_ = old.Close()
 	c.failPending(err)
-	c.logSys("DISCONNECT", fmt.Sprintf("与 Oracle 服务端连接已断开: %v", err), true)
+	c.logSys("DISCONNECT", fmt.Sprintf(core.Tr("与 Oracle 服务端连接已断开: %v", "Disconnected from Oracle server: %v"), err), true)
 	c.host.Emit("oracle:client_status", c.Status())
 	if autoRec {
 		select {
@@ -425,7 +425,7 @@ func (c *Client) tryReconnect(stopCh chan struct{}) bool {
 		c.lastError = err.Error()
 		c.state = "reconnecting"
 		c.mu.Unlock()
-		c.logSys("RECONNECT", fmt.Sprintf("重连 Oracle 失败: %v", err), true)
+		c.logSys("RECONNECT", fmt.Sprintf(core.Tr("重连 Oracle 失败: %v", "Failed to reconnect Oracle: %v"), err), true)
 		c.host.Emit("oracle:client_status", c.Status())
 		return false
 	}
@@ -441,7 +441,7 @@ func (c *Client) tryReconnect(stopCh chan struct{}) bool {
 	c.wg.Add(1)
 	go c.readLoop(conn, stopCh)
 	c.mu.Unlock()
-	c.logSys("RECONNECT", fmt.Sprintf("重新连接 Oracle 成功: %s/%s", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), cfg.ServiceName), false)
+	c.logSys("RECONNECT", fmt.Sprintf(core.Tr("重新连接 Oracle 成功: %s/%s", "Reconnected to Oracle: %s/%s"), net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), cfg.ServiceName), false)
 	c.host.Emit("oracle:client_status", c.Status())
 	return true
 }
@@ -455,7 +455,7 @@ func (c *Client) roundTrip(raw []byte, fc, sum string) (TNSPacket, error) {
 	timeout := time.Duration(c.cfg.RequestTimeoutMs) * time.Millisecond
 	c.mu.RUnlock()
 	if conn == nil {
-		return TNSPacket{}, errors.New("未连接到 Oracle 服务端")
+		return TNSPacket{}, errors.New(core.Tr("未连接到 Oracle 服务端", "Not connected to Oracle server"))
 	}
 	ch := make(chan respEvent, 1)
 	c.respMu.Lock()
@@ -489,7 +489,7 @@ func (c *Client) roundTrip(raw []byte, fc, sum string) (TNSPacket, error) {
 			c.pendingFC = ""
 		}
 		c.respMu.Unlock()
-		terr := fmt.Errorf("等待 Oracle 应答超时 (%s)", timeout)
+		terr := fmt.Errorf(core.Tr("等待 Oracle 应答超时 (%s)", "Timed out waiting for Oracle response (%s)"), timeout)
 		c.markDisconnected(conn, terr)
 		return TNSPacket{}, terr
 	case <-stopCh:
@@ -499,7 +499,7 @@ func (c *Client) roundTrip(raw []byte, fc, sum string) (TNSPacket, error) {
 			c.pendingFC = ""
 		}
 		c.respMu.Unlock()
-		return TNSPacket{}, errors.New("客户端已停止")
+		return TNSPacket{}, errors.New(core.Tr("客户端已停止", "Client stopped"))
 	}
 }
 

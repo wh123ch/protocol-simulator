@@ -114,7 +114,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("IPsec 服务端已在运行")
+		return errors.New(core.Tr("IPsec 服务端已在运行", "IPsec server is already running"))
 	}
 	s.cfg = cfg
 	s.gov.SetConfig(cfg.Governance)
@@ -129,7 +129,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {
-			s.logSys("ERROR", fmt.Sprintf("TCP 监听 %s 失败: %v", addr, err), true)
+			s.logSys("ERROR", fmt.Sprintf(core.Tr("TCP 监听 %s 失败: %v", "TCP listen on %s failed: %v"), addr, err), true)
 			return err
 		}
 		s.mu.Lock()
@@ -139,7 +139,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		s.wg.Add(1)
 		s.mu.Unlock()
 
-		s.logSys("START", fmt.Sprintf("IPsec 服务启动 (RFC 9329 TCP/IKETCP): %s, 配置对端=%d", ln.Addr().String(), len(cfg.Profiles)), false)
+		s.logSys("START", fmt.Sprintf(core.Tr("IPsec 服务启动 (RFC 9329 TCP/IKETCP): %s, 配置对端=%d", "IPsec server started (RFC 9329 TCP/IKETCP): %s, peers=%d"), ln.Addr().String(), len(cfg.Profiles)), false)
 		go s.acceptTCP(ln, stopCh)
 		s.emitSnapshot()
 		return nil
@@ -151,7 +151,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	ikeConn, err := net.ListenUDP("udp4", ikeAddr)
 	if err != nil {
-		s.logSys("ERROR", fmt.Sprintf("UDP IKE 监听 %s 失败: %v", ikeAddr.String(), err), true)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("UDP IKE 监听 %s 失败: %v", "UDP IKE listen on %s failed: %v"), ikeAddr.String(), err), true)
 		return err
 	}
 	var nattConn *net.UDPConn
@@ -161,7 +161,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 			if nc, lerr := net.ListenUDP("udp4", nattAddr); lerr == nil {
 				nattConn = nc
 			} else {
-				s.logSys("WARN", fmt.Sprintf("NAT-T UDP %d 监听失败（将仅使用 %d）: %v", cfg.NATTPort, cfg.Port, lerr), true)
+				s.logSys("WARN", fmt.Sprintf(core.Tr("NAT-T UDP %d 监听失败（将仅使用 %d）: %v", "NAT-T UDP %d listen failed (using %d only): %v"), cfg.NATTPort, cfg.Port, lerr), true)
 			}
 		}
 	}
@@ -177,7 +177,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.mu.Unlock()
 
-	s.logSys("START", fmt.Sprintf("IPsec 服务启动: %s, NAT-T=%v, 配置对端=%d", ikeConn.LocalAddr().String(), nattConn != nil, len(cfg.Profiles)), false)
+	s.logSys("START", fmt.Sprintf(core.Tr("IPsec 服务启动: %s, NAT-T=%v, 配置对端=%d", "IPsec server started: %s, NAT-T=%v, peers=%d"), ikeConn.LocalAddr().String(), nattConn != nil, len(cfg.Profiles)), false)
 	go s.readUDP(ikeConn, false, stopCh)
 	if nattConn != nil {
 		go s.readUDP(nattConn, true, stopCh)
@@ -224,7 +224,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.logSys("STOP", "IPsec 服务已停止", false)
+	s.logSys("STOP", core.Tr("IPsec 服务已停止", "IPsec server stopped"), false)
 	s.emitSnapshot()
 	return nil
 }
@@ -292,7 +292,7 @@ func (s *Server) acceptTCP(ln net.Listener, stopCh <-chan struct{}) {
 		s.mu.Unlock()
 
 		s.gov.RegisterConn(peer, peer, "IKETCP", func() { _ = c.Close() })
-		s.logSys("CONNECT", fmt.Sprintf("IPsec TCP 连接已建立: %s (等待 RFC 9329 IKETCP)", peer), false)
+		s.logSys("CONNECT", fmt.Sprintf(core.Tr("IPsec TCP 连接已建立: %s (等待 RFC 9329 IKETCP)", "IPsec TCP connection established: %s (waiting for RFC 9329 IKETCP)"), peer), false)
 		go s.serveTCP(c, stopCh)
 	}
 }
@@ -305,7 +305,7 @@ func (s *Server) serveTCP(c net.Conn, stopCh <-chan struct{}) {
 		s.mu.Unlock()
 		_ = c.Close()
 		s.gov.UnregisterConn(peer)
-		s.logSys("DISCONNECT", fmt.Sprintf("IPsec TCP 连接已断开: %s", peer), false)
+		s.logSys("DISCONNECT", fmt.Sprintf(core.Tr("IPsec TCP 连接已断开: %s", "IPsec TCP connection disconnected: %s"), peer), false)
 		s.wg.Done()
 	}()
 
@@ -314,7 +314,7 @@ func (s *Server) serveTCP(c net.Conn, stopCh <-chan struct{}) {
 		s.logSys("ERROR", fmt.Sprintf("[%s] %v", peer, err), true)
 		return
 	}
-	s.logFrame(core.DirRX, peer, "IKETCP", `收到 RFC 9329 流前缀 "IKETCP" (不回显)`, []byte(TCPMagicText), false)
+	s.logFrame(core.DirRX, peer, "IKETCP", core.Tr(`收到 RFC 9329 流前缀 "IKETCP" (不回显)`, `Received RFC 9329 stream prefix "IKETCP" (no echo)`), []byte(TCPMagicText), false)
 
 	raddr, _ := c.RemoteAddr().(*net.TCPAddr)
 	uaddr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1).To4(), Port: DefaultTCPPort}
@@ -334,9 +334,9 @@ func (s *Server) serveTCP(c net.Conn, stopCh <-chan struct{}) {
 		}
 		switch kind {
 		case KindEmpty:
-			s.logFrame(core.DirRX, peer, "TCP-EMPTY", "RFC 9329 Length=2 空帧忽略", rawFrame, false)
+			s.logFrame(core.DirRX, peer, "TCP-EMPTY", core.Tr("RFC 9329 Length=2 空帧忽略", "RFC 9329 Length=2 empty frame ignored"), rawFrame, false)
 		case KindKeepalive:
-			s.logFrame(core.DirRX, peer, "KEEPALIVE", "RFC 9329 Keepalive (忽略)", rawFrame, false)
+			s.logFrame(core.DirRX, peer, "KEEPALIVE", core.Tr("RFC 9329 Keepalive (忽略)", "RFC 9329 keepalive (ignored)"), rawFrame, false)
 		case KindESP:
 			s.handleESP(payload, uaddr, nil, c)
 		case KindIKE:
@@ -384,7 +384,7 @@ func (s *Server) sendIKEFragments(sa *ikeSA, unenc []V2Payload, inner []V2Payloa
 	msgs, err := SealV2MaybeFragmented(h, unenc, inner, sa.encr, encKey, sa.integ, intKey, maxFrag > 0, maxFrag)
 	if err != nil {
 		s.gov.IncError()
-		s.logSys("ERROR", "封装 IKEv2 SK/SKF 失败: "+err.Error(), true)
+		s.logSys("ERROR", core.Tr("封装 IKEv2 SK/SKF 失败: ", "Failed to seal IKEv2 SK/SKF: ")+err.Error(), true)
 		return
 	}
 	for i, m := range msgs {
@@ -402,7 +402,7 @@ func (s *Server) handleIKE(ike []byte, rawLog []byte, peer *net.UDPAddr, uconn *
 	s.gov.TouchPeer(peerStr, len(rawLog), 0, false)
 	if len(ike) < HeaderLen {
 		s.gov.IncError()
-		s.logFrame(core.DirRX, peerStr, "BAD", "IKE 报文不足 28B", rawLog, true)
+		s.logFrame(core.DirRX, peerStr, "BAD", core.Tr("IKE 报文不足 28B", "IKE packet shorter than 28B"), rawLog, true)
 		return
 	}
 	ver := ike[17] >> 4
@@ -464,7 +464,7 @@ func (s *Server) handleIKE(ike []byte, rawLog []byte, peer *net.UDPAddr, uconn *
 	}
 	// Major version > 2 -> INVALID_MAJOR_VERSION (5)
 	s.gov.IncError()
-	s.logFrame(core.DirRX, peerStr, "BAD", fmt.Sprintf("不支持的 IKE 主版本 %d", ver), rawLog, true)
+	s.logFrame(core.DirRX, peerStr, "BAD", fmt.Sprintf(core.Tr("不支持的 IKE 主版本 %d", "Unsupported IKE major version %d"), ver), rawLog, true)
 }
 
 func (s *Server) handleESP(esp []byte, peer *net.UDPAddr, uconn *net.UDPConn, tconn net.Conn) {
@@ -486,19 +486,19 @@ func (s *Server) handleESP(esp []byte, peer *net.UDPAddr, uconn *net.UDPConn, tc
 	s.mu.RUnlock()
 	if child == nil {
 		s.gov.IncError()
-		s.logSys("WARN", fmt.Sprintf("未知入向 ESP SPI=0x%08X", spi), true)
+		s.logSys("WARN", fmt.Sprintf(core.Tr("未知入向 ESP SPI=0x%08X", "Unknown inbound ESP SPI=0x%08X"), spi), true)
 		return
 	}
 	fullSeq, ok := child.InReplay.Check(seqLow)
 	if !ok {
 		child.ReplayDrops++
-		s.logSys("REPLAY", fmt.Sprintf("ESP SPI=0x%08X Seq=%d 命中防重放丢弃", spi, seqLow), true)
+		s.logSys("REPLAY", fmt.Sprintf(core.Tr("ESP SPI=0x%08X Seq=%d 命中防重放丢弃", "ESP SPI=0x%08X Seq=%d dropped by anti-replay"), spi, seqLow), true)
 		return
 	}
 	_, nh, _, err := DecapsulateESP(esp, fullSeq, child.ESN, child.Encr, child.EncKeyIn, child.Integ, child.IntKeyIn)
 	if err != nil {
 		s.gov.IncError()
-		s.logSys("ERROR", fmt.Sprintf("ESP 解密/验签失败 SPI=0x%08X: %v", spi, err), true)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("ESP 解密/验签失败 SPI=0x%08X: %v", "ESP decrypt/verify failed SPI=0x%08X: %v"), spi, err), true)
 		return
 	}
 	child.InReplay.Commit(fullSeq)
@@ -570,7 +570,7 @@ func (s *Server) dispatchV2(raw []byte, h V2Header, peer *net.UDPAddr, uconn *ne
 	case V2ExchInformational:
 		s.handleV2Informational(raw, h, peer, uconn, tconn, is4500)
 	default:
-		s.logSys("WARN", fmt.Sprintf("未知 IKEv2 交换类型: %d", h.ExchType), true)
+		s.logSys("WARN", fmt.Sprintf(core.Tr("未知 IKEv2 交换类型: %d", "Unknown IKEv2 exchange type: %d"), h.ExchType), true)
 	}
 }
 
@@ -626,14 +626,14 @@ func (s *Server) handleV2Init(raw []byte, h V2Header, peer *net.UDPAddr, uconn *
 				respNotifies = append(respNotifies, V2Payload{Type: V2PayloadNotify, Data: EncodeV2Notify(V2Notify{Type: NPuzzle, Data: pd[:]})})
 			}
 			respH := V2Header{SPIi: h.SPIi, ExchType: V2ExchIKESAInit, Flags: V2FlagResponse, MsgID: 0}
-			s.sendIKE(nil, EncodeV2Message(respH, respNotifies), peer, uconn, tconn, is4500, "IKE_SA_INIT", "COOKIE/PUZZLE 质询")
+			s.sendIKE(nil, EncodeV2Message(respH, respNotifies), peer, uconn, tconn, is4500, "IKE_SA_INIT", core.Tr("COOKIE/PUZZLE 质询", "COOKIE/PUZZLE challenge"))
 			return
 		}
 		if needPuzzle {
 			psP, hasPS := msg.Find(V2PayloadPS)
 			prf256, _ := LookupPRFByID(PRFHMACSHA256)
 			if !hasPS || !VerifyPuzzle(prf256, clientCookie, psP.Data, cfg.PuzzleDifficulty) {
-				s.logSys("DROP", fmt.Sprintf("RFC 8019 Puzzle 校验失败 (%s)，静默丢弃", peer), true)
+				s.logSys("DROP", fmt.Sprintf(core.Tr("RFC 8019 Puzzle 校验失败 (%s)，静默丢弃", "RFC 8019 puzzle check failed (%s), silently dropped"), peer), true)
 				return
 			}
 			puzzleSolved = true
@@ -758,7 +758,7 @@ func (s *Server) handleV2Init(raw []byte, h V2Header, peer *net.UDPAddr, uconn *
 	s.sasBySPIr[spir] = sa
 	s.mu.Unlock()
 
-	s.sendIKE(sa, respBytes, peer, uconn, tconn, is4500, "IKE_SA_INIT", fmt.Sprintf("SA 选定 %s/%s/%s", chosen.Encr.Name, chosen.PRF.Name, chosen.KE.Name))
+	s.sendIKE(sa, respBytes, peer, uconn, tconn, is4500, "IKE_SA_INIT", fmt.Sprintf(core.Tr("SA 选定 %s/%s/%s", "SA selected %s/%s/%s"), chosen.Encr.Name, chosen.PRF.Name, chosen.KE.Name))
 }
 
 func (s *Server) lookupV2SA(h V2Header) *ikeSA {
@@ -797,7 +797,7 @@ func (s *Server) openOrReassembleV2(sa *ikeSA, raw []byte, h V2Header) (inner []
 	fb.plainLen += len(plain)
 	if fb.plainLen > 65536 {
 		delete(sa.frags, h.MsgID)
-		return nil, nil, false, errors.New("RFC 7383 分片重组超过 64KB 上限")
+		return nil, nil, false, errors.New(core.Tr("RFC 7383 分片重组超过 64KB 上限", "RFC 7383 fragment reassembly exceeds 64KB limit"))
 	}
 	fb.received[fNum] = plain
 	if fNum == 1 {
@@ -855,7 +855,7 @@ func (s *Server) handleV2Intermediate(raw []byte, h V2Header, peer *net.UDPAddr,
 	respInner := []V2Payload{{Type: V2PayloadKE, Data: EncodeV2KE(method, respKE)}}
 	respH := V2Header{SPIi: h.SPIi, SPIr: h.SPIr, ExchType: V2ExchIntermediate, Flags: V2FlagResponse, MsgID: h.MsgID}
 	// Encrypt response using CURRENT keys BEFORE advancing.
-	s.sendIKEFragments(sa, nil, respInner, respH, peer, uconn, tconn, is4500 || sa.using4500, "IKE_INTERMEDIATE", fmt.Sprintf("ADDKE1 %s 完成", sa.addKE1.Name))
+	s.sendIKEFragments(sa, nil, respInner, respH, peer, uconn, tconn, is4500 || sa.using4500, "IKE_INTERMEDIATE", fmt.Sprintf(core.Tr("ADDKE1 %s 完成", "ADDKE1 %s complete"), sa.addKE1.Name))
 
 	firstR, bodyR := EncodeV2Payloads(respInner)
 	hdrR := EncodeV2Header(V2Header{SPIi: h.SPIi, SPIr: h.SPIr, NextPayload: firstR, MjVer: 2, ExchType: V2ExchIntermediate, Flags: V2FlagResponse, MsgID: h.MsgID, Length: uint32(HeaderLen + len(bodyR))})
@@ -885,7 +885,7 @@ func (s *Server) handleV2Auth(raw []byte, h V2Header, peer *net.UDPAddr, uconn *
 	inner, _, ready, err := s.openOrReassembleV2(sa, raw, h)
 	if err != nil {
 		s.gov.IncError()
-		s.logSys("ERROR", fmt.Sprintf("IKE_AUTH SK 解密失败: %v", err), true)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("IKE_AUTH SK 解密失败: %v", "IKE_AUTH SK decryption failed: %v"), err), true)
 		return
 	}
 	if !ready {
@@ -942,7 +942,7 @@ func (s *Server) handleV2Auth(raw []byte, h V2Header, peer *net.UDPAddr, uconn *
 	if err != nil || authObj.Method != AuthPSK {
 		s.sendIKEFragments(sa, nil, []V2Payload{{Type: V2PayloadNotify, Data: EncodeV2Notify(V2Notify{Type: NAuthenticationFailed})}},
 			V2Header{SPIi: h.SPIi, SPIr: h.SPIr, ExchType: V2ExchIKEAuth, Flags: V2FlagResponse, MsgID: h.MsgID},
-			peer, uconn, tconn, is4500 || sa.using4500, "IKE_AUTH", "AUTHENTICATION_FAILED (仅支持 PSK)")
+			peer, uconn, tconn, is4500 || sa.using4500, "IKE_AUTH", core.Tr("AUTHENTICATION_FAILED (仅支持 PSK)", "AUTHENTICATION_FAILED (PSK only)"))
 		return
 	}
 
@@ -965,7 +965,7 @@ func (s *Server) handleV2Auth(raw []byte, h V2Header, peer *net.UDPAddr, uconn *
 	if sa.profile.PPKRequired && !usePPK {
 		s.sendIKEFragments(sa, nil, []V2Payload{{Type: V2PayloadNotify, Data: EncodeV2Notify(V2Notify{Type: NAuthenticationFailed})}},
 			V2Header{SPIi: h.SPIi, SPIr: h.SPIr, ExchType: V2ExchIKEAuth, Flags: V2FlagResponse, MsgID: h.MsgID},
-			peer, uconn, tconn, is4500 || sa.using4500, "IKE_AUTH", "AUTHENTICATION_FAILED (缺少 PPK)")
+			peer, uconn, tconn, is4500 || sa.using4500, "IKE_AUTH", core.Tr("AUTHENTICATION_FAILED (缺少 PPK)", "AUTHENTICATION_FAILED (missing PPK)"))
 		return
 	}
 
@@ -991,7 +991,7 @@ func (s *Server) handleV2Auth(raw []byte, h V2Header, peer *net.UDPAddr, uconn *
 		} else {
 			s.sendIKEFragments(sa, nil, []V2Payload{{Type: V2PayloadNotify, Data: EncodeV2Notify(V2Notify{Type: NAuthenticationFailed})}},
 				V2Header{SPIi: h.SPIi, SPIr: h.SPIr, ExchType: V2ExchIKEAuth, Flags: V2FlagResponse, MsgID: h.MsgID},
-				peer, uconn, tconn, is4500 || sa.using4500, "IKE_AUTH", "AUTHENTICATION_FAILED (PSK 不匹配)")
+				peer, uconn, tconn, is4500 || sa.using4500, "IKE_AUTH", core.Tr("AUTHENTICATION_FAILED (PSK 不匹配)", "AUTHENTICATION_FAILED (PSK mismatch)"))
 			return
 		}
 	}
@@ -1102,12 +1102,12 @@ sendResp:
 	sa.expiresAt = now.Add(time.Duration(sa.ikeLifetimeS) * time.Second)
 	sa.lastActivity = now
 	respH := V2Header{SPIi: h.SPIi, SPIr: h.SPIr, ExchType: V2ExchIKEAuth, Flags: V2FlagResponse, MsgID: h.MsgID}
-	s.sendIKEFragments(sa, nil, respPayloads, respH, peer, uconn, tconn, is4500 || sa.using4500, "IKE_AUTH", fmt.Sprintf("对端 %s 认证成功 (PPK=%v MOBIKE=%v)", remoteIDStr, sa.ppkActive, sa.mobikeSupp))
+	s.sendIKEFragments(sa, nil, respPayloads, respH, peer, uconn, tconn, is4500 || sa.using4500, "IKE_AUTH", fmt.Sprintf(core.Tr("对端 %s 认证成功 (PPK=%v MOBIKE=%v)", "Peer %s authenticated (PPK=%v MOBIKE=%v)"), remoteIDStr, sa.ppkActive, sa.mobikeSupp))
 	s.gov.SetPeerIdentity(peer.String(), remoteIDStr)
 	if tconn != nil {
 		s.gov.SetConnIdentity(tconn.RemoteAddr().String(), remoteIDStr)
 	}
-	s.logSys("CONNECT", fmt.Sprintf("IKEv2 SA 建立成功: %s (ID=%s, %s, Child=%d)", sa.id, remoteIDStr, sa.encr.Name, len(sa.children)), false)
+	s.logSys("CONNECT", fmt.Sprintf(core.Tr("IKEv2 SA 建立成功: %s (ID=%s, %s, Child=%d)", "IKEv2 SA established: %s (ID=%s, %s, Child=%d)"), sa.id, remoteIDStr, sa.encr.Name, len(sa.children)), false)
 	s.emitSnapshot()
 }
 
@@ -1154,7 +1154,7 @@ func (s *Server) handleV2CreateChild(raw []byte, h V2Header, peer *net.UDPAddr, 
 	// Case 1: Rekey IKE SA (ProtoIKE, no TS).
 	if props[0].ProtoID == ProtoIKE && tsiP == nil {
 		if keP == nil || len(props[0].SPI) != 8 {
-			s.sendIKEFragments(sa, nil, []V2Payload{{Type: V2PayloadNotify, Data: EncodeV2Notify(V2Notify{Type: NInvalidSyntax})}}, respH, peer, uconn, tconn, is4500 || sa.using4500, "CREATE_CHILD_SA", "Rekey IKE 缺少 KE/SPI")
+			s.sendIKEFragments(sa, nil, []V2Payload{{Type: V2PayloadNotify, Data: EncodeV2Notify(V2Notify{Type: NInvalidSyntax})}}, respH, peer, uconn, tconn, is4500 || sa.using4500, "CREATE_CHILD_SA", core.Tr("Rekey IKE 缺少 KE/SPI", "Rekey IKE missing KE/SPI"))
 			return
 		}
 		var newSPIi [8]byte
@@ -1201,7 +1201,7 @@ func (s *Server) handleV2CreateChild(raw []byte, h V2Header, peer *net.UDPAddr, 
 			{Type: V2PayloadNonce, Data: nr},
 			{Type: V2PayloadKE, Data: EncodeV2KE(m, keResp)},
 		}
-		s.sendIKEFragments(sa, nil, respPayloads, respH, peer, uconn, tconn, is4500 || sa.using4500, "CREATE_CHILD_SA", fmt.Sprintf("IKE SA Rekey 完成 -> %s", newSA.id))
+		s.sendIKEFragments(sa, nil, respPayloads, respH, peer, uconn, tconn, is4500 || sa.using4500, "CREATE_CHILD_SA", fmt.Sprintf(core.Tr("IKE SA Rekey 完成 -> %s", "IKE SA Rekey complete -> %s"), newSA.id))
 		s.emitSnapshot()
 		return
 	}
@@ -1265,7 +1265,7 @@ func (s *Server) handleV2CreateChild(raw []byte, h V2Header, peer *net.UDPAddr, 
 		InReplay: NewReplayWindow(chosenC.ESN, 64), CreatedAt: now, ExpiresAt: now.Add(time.Duration(sa.profile.ChildLifetimeS) * time.Second),
 	}
 	sa.children[inSPI] = child
-	s.sendIKEFragments(sa, nil, respPayloads, respH, peer, uconn, tconn, is4500 || sa.using4500, "CREATE_CHILD_SA", fmt.Sprintf("Child SA 协商/Rekey 完成 SPI=0x%08X", inSPI))
+	s.sendIKEFragments(sa, nil, respPayloads, respH, peer, uconn, tconn, is4500 || sa.using4500, "CREATE_CHILD_SA", fmt.Sprintf(core.Tr("Child SA 协商/Rekey 完成 SPI=0x%08X", "Child SA negotiated/rekeyed SPI=0x%08X"), inSPI))
 	s.emitSnapshot()
 }
 
@@ -1289,7 +1289,7 @@ func (s *Server) handleV2Informational(raw []byte, h V2Header, peer *net.UDPAddr
 	}
 	sa.lastActivity = time.Now()
 	var respPayloads []V2Payload
-	summary := "DPD 活性应答"
+	summary := core.Tr("DPD 活性应答", "DPD liveness reply")
 	delIKE := false
 	for _, p := range inner {
 		switch p.Type {
@@ -1300,7 +1300,7 @@ func (s *Server) handleV2Informational(raw []byte, h V2Header, peer *net.UDPAddr
 			}
 			if d.ProtoID == ProtoIKE {
 				delIKE = true
-				summary = "删除 IKE SA"
+				summary = core.Tr("删除 IKE SA", "Delete IKE SA")
 			} else if d.ProtoID == ProtoESP {
 				var ackSPIs [][]byte
 				for _, sb := range d.SPIs {
@@ -1320,7 +1320,7 @@ func (s *Server) handleV2Informational(raw []byte, h V2Header, peer *net.UDPAddr
 				if len(ackSPIs) > 0 {
 					respPayloads = append(respPayloads, V2Payload{Type: V2PayloadDelete, Data: EncodeV2Delete(V2Delete{ProtoID: ProtoESP, SPIs: ackSPIs})})
 				}
-				summary = fmt.Sprintf("删除 ESP Child SA (%d 条)", len(ackSPIs))
+				summary = fmt.Sprintf(core.Tr("删除 ESP Child SA (%d 条)", "Delete ESP Child SA (%d)"), len(ackSPIs))
 			}
 		case V2PayloadNotify:
 			n, nerr := DecodeV2Notify(p.Data)
@@ -1331,7 +1331,7 @@ func (s *Server) handleV2Informational(raw []byte, h V2Header, peer *net.UDPAddr
 			case NUpdateSAAddresses:
 				// RFC 4555 §3.5: update peer IP/port.
 				sa.peerIP, sa.peerPort = peer.IP, peer.Port
-				summary = fmt.Sprintf("MOBIKE 地址更新 → %s", peer.String())
+				summary = fmt.Sprintf(core.Tr("MOBIKE 地址更新 → %s", "MOBIKE address update → %s"), peer.String())
 			case NCookie2:
 				// RFC 4555 §3.7: echo COOKIE2 verbatim.
 				respPayloads = append(respPayloads, V2Payload{Type: V2PayloadNotify, Data: EncodeV2Notify(V2Notify{Type: NCookie2, Data: n.Data})})
@@ -1346,7 +1346,7 @@ func (s *Server) handleV2Informational(raw []byte, h V2Header, peer *net.UDPAddr
 		delete(s.sasBySPIr, sa.spir)
 		s.mu.Unlock()
 		sa.state = "DELETED"
-		s.logSys("DISCONNECT", fmt.Sprintf("IKEv2 SA 已删除: %s", sa.id), false)
+		s.logSys("DISCONNECT", fmt.Sprintf(core.Tr("IKEv2 SA 已删除: %s", "IKEv2 SA deleted: %s"), sa.id), false)
 	}
 	s.emitSnapshot()
 }
@@ -1389,7 +1389,7 @@ func (s *Server) handleV1MainMode(raw []byte, h V1Header, peer *net.UDPAddr, uco
 		}
 		prof, ok := s.findMatchingProfile("ikev1", peer.IP, "")
 		if !ok {
-			s.logSys("WARN", "IKEv1 未找到匹配的对端策略", true)
+			s.logSys("WARN", core.Tr("IKEv1 未找到匹配的对端策略", "No matching IKEv1 peer profile found"), true)
 			return
 		}
 		chosen, err := selectV1P1SA(saObj, prof)
@@ -1422,7 +1422,7 @@ func (s *Server) handleV1MainMode(raw []byte, h V1Header, peer *net.UDPAddr, uco
 		s.v1ByCookies[v1CookieKey(h.CKYI, ckyr)] = sa
 		s.mu.Unlock()
 		resp := EncodeV1Message(V1Header{CKYI: h.CKYI, CKYR: ckyr, ExchType: V1ExchIdentityProt}, respPs)
-		s.sendIKE(sa, resp, peer, uconn, tconn, is4500, "MainMode", fmt.Sprintf("MM Msg2 选定 %s/%s/DH%d", chosen.Encr.Name, chosen.PRF.Name, chosen.Group))
+		s.sendIKE(sa, resp, peer, uconn, tconn, is4500, "MainMode", fmt.Sprintf(core.Tr("MM Msg2 选定 %s/%s/DH%d", "MM Msg2 selected %s/%s/DH%d"), chosen.Encr.Name, chosen.PRF.Name, chosen.Group))
 		return
 	}
 
@@ -1488,7 +1488,7 @@ func (s *Server) handleV1MainMode(raw []byte, h V1Header, peer *net.UDPAddr, uco
 	msg, nextIV, err := OpenV1Encrypted(raw, sa.encr, sa.keysV1.Ka, sa.p1IV)
 	if err != nil {
 		s.gov.IncError()
-		s.logSys("ERROR", "IKEv1 MM Msg5 解密失败: "+err.Error(), true)
+		s.logSys("ERROR", core.Tr("IKEv1 MM Msg5 解密失败: ", "IKEv1 MM Msg5 decryption failed: ")+err.Error(), true)
 		return
 	}
 	idP, okID := msg.Find(V1PayloadID)
@@ -1498,7 +1498,7 @@ func (s *Server) handleV1MainMode(raw []byte, h V1Header, peer *net.UDPAddr, uco
 	}
 	wantI, err := ComputeV1HashI(sa.prf, sa.keysV1.SKEYID, sa.gxi, sa.gxr, sa.spii, sa.spir, sa.saiBody, idP.Data)
 	if err != nil || !ctEqual(wantI, hashP.Data) {
-		s.logSys("ERROR", "IKEv1 MM Msg5 HASH_I 验证失败 (PSK 不匹配)", true)
+		s.logSys("ERROR", core.Tr("IKEv1 MM Msg5 HASH_I 验证失败 (PSK 不匹配)", "IKEv1 MM Msg5 HASH_I verification failed (PSK mismatch)"), true)
 		return
 	}
 	// Commit IV ONLY after authentication succeeds (RFC 2409 §10).
@@ -1532,8 +1532,8 @@ func (s *Server) handleV1MainMode(raw []byte, h V1Header, peer *net.UDPAddr, uco
 	sa.state = "ESTABLISHED"
 	sa.establishedAt = time.Now()
 	sa.expiresAt = sa.establishedAt.Add(time.Duration(sa.ikeLifetimeS) * time.Second)
-	s.sendIKE(sa, wire6, peer, uconn, tconn, is4500 || sa.using4500, "MainMode", "MM Msg6 IDir+HASH_R (Phase1 建立)")
-	s.logSys("CONNECT", fmt.Sprintf("IKEv1 Main Mode 完成: %s (%s/%s)", sa.id, sa.encr.Name, sa.prf.Name), false)
+	s.sendIKE(sa, wire6, peer, uconn, tconn, is4500 || sa.using4500, "MainMode", core.Tr("MM Msg6 IDir+HASH_R (Phase1 建立)", "MM Msg6 IDir+HASH_R (Phase 1 established)"))
+	s.logSys("CONNECT", fmt.Sprintf(core.Tr("IKEv1 Main Mode 完成: %s (%s/%s)", "IKEv1 Main Mode complete: %s (%s/%s)"), sa.id, sa.encr.Name, sa.prf.Name), false)
 	s.emitSnapshot()
 }
 
@@ -1561,7 +1561,7 @@ func (s *Server) handleV1QuickMode(raw []byte, h V1Header, peer *net.UDPAddr, uc
 		}
 		wantH1, err := ComputeV1QMHash1(sa.prf, sa.keysV1.SKEYIDa, h.MsgID, afterHash)
 		if err != nil || !ctEqual(wantH1, msg.Payloads[0].Data) {
-			s.logSys("ERROR", "IKEv1 QM Msg1 HASH(1) 校验失败", true)
+			s.logSys("ERROR", core.Tr("IKEv1 QM Msg1 HASH(1) 校验失败", "IKEv1 QM Msg1 HASH(1) verification failed"), true)
 			return
 		}
 		saP, okSA := msg.Find(V1PayloadSA)
@@ -1649,7 +1649,7 @@ func (s *Server) handleV1QuickMode(raw []byte, h V1Header, peer *net.UDPAddr, uc
 	}
 	wantH3, err := ComputeV1QMHash3(sa.prf, sa.keysV1.SKEYIDa, h.MsgID, qm.ni, qm.nr)
 	if err != nil || !ctEqual(wantH3, hP.Data) {
-		s.logSys("ERROR", "IKEv1 QM Msg3 HASH(3) 校验失败", true)
+		s.logSys("ERROR", core.Tr("IKEv1 QM Msg3 HASH(3) 校验失败", "IKEv1 QM Msg3 HASH(3) verification failed"), true)
 		return
 	}
 	// Derive directional KEYMAT: spi_r (inSPI) = initiator->responder (our inbound); spi_i (outSPI) = our outbound.
@@ -1671,7 +1671,7 @@ func (s *Server) handleV1QuickMode(raw []byte, h V1Header, peer *net.UDPAddr, uc
 	}
 	sa.children[qm.inSPI] = child
 	delete(sa.qms, h.MsgID)
-	s.logSys("CONNECT", fmt.Sprintf("IKEv1 Quick Mode 完成: %s SPI=0x%08X (%s/%s)", sa.id, qm.inSPI, qm.chosen.Mode, qm.chosen.Encr.Name), false)
+	s.logSys("CONNECT", fmt.Sprintf(core.Tr("IKEv1 Quick Mode 完成: %s SPI=0x%08X (%s/%s)", "IKEv1 Quick Mode complete: %s SPI=0x%08X (%s/%s)"), sa.id, qm.inSPI, qm.chosen.Mode, qm.chosen.Encr.Name), false)
 	s.emitSnapshot()
 }
 
@@ -1718,7 +1718,7 @@ func (s *Server) handleV1Informational(raw []byte, h V1Header, peer *net.UDPAddr
 					delete(s.v1ByCookies, v1CookieKey(h.CKYI, h.CKYR))
 					s.mu.Unlock()
 					sa.state = "DELETED"
-					s.logSys("DISCONNECT", fmt.Sprintf("IKEv1 SA 已删除: %s", sa.id), false)
+					s.logSys("DISCONNECT", fmt.Sprintf(core.Tr("IKEv1 SA 已删除: %s", "IKEv1 SA deleted: %s"), sa.id), false)
 					s.emitSnapshot()
 				}
 			}
@@ -1742,7 +1742,7 @@ func (s *Server) DeleteSA(id string) {
 		}
 	}
 	s.mu.Unlock()
-	s.logSys("DELETE", fmt.Sprintf("管理员删除 SA %s", id), false)
+	s.logSys("DELETE", fmt.Sprintf(core.Tr("管理员删除 SA %s", "Admin deleted SA %s"), id), false)
 	s.emitSnapshot()
 }
 

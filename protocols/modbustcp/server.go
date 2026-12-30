@@ -286,13 +286,13 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("Modbus-TCP 服务端已在运行")
+		return errors.New(core.Tr("Modbus-TCP 服务端已在运行", "Modbus-TCP server is already running"))
 	}
 	addr := net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		s.mu.Unlock()
-		return fmt.Errorf("监听 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("监听 %s 失败: %w", "Failed to listen on %s: %w"), addr, err)
 	}
 	s.listener = ln
 	s.listenAddr = ln.Addr().String()
@@ -306,7 +306,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	stopCh := s.stopCh
 	s.mu.Unlock()
 
-	s.logSys(fmt.Sprintf("Modbus-TCP 服务端启动，监听 %s", s.listenAddr), false)
+	s.logSys(fmt.Sprintf(core.Tr("Modbus-TCP 服务端启动，监听 %s", "Modbus-TCP server started, listening on %s"), s.listenAddr), false)
 
 	s.wg.Add(3)
 	go s.acceptLoop(ln, stopCh)
@@ -338,7 +338,7 @@ func (s *Server) Stop() error {
 		_ = cc.conn.Close()
 	}
 	s.wg.Wait()
-	s.logSys("Modbus-TCP 服务端已停止", false)
+	s.logSys(core.Tr("Modbus-TCP 服务端已停止", "Modbus-TCP server stopped"), false)
 	s.emitConns()
 	return nil
 }
@@ -386,14 +386,14 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 			s.mu.Lock()
 			s.running = false
 			s.mu.Unlock()
-			s.host.NotifyStopped("监听异常: " + err.Error())
+			s.host.NotifyStopped(core.Tr("监听异常: ", "Listen error: ") + err.Error())
 			return
 		}
 
 		remote := conn.RemoteAddr().String()
 		if !s.isIPAllowed(remote) {
 			s.statsRejected.Add(1)
-			s.logSys(fmt.Sprintf("拒绝未授权 IP 连接: %s (IP 白名单)", remote), true)
+			s.logSys(fmt.Sprintf(core.Tr("拒绝未授权 IP 连接: %s (IP 白名单)", "Rejected unauthorized IP connection: %s (IP allowlist)"), remote), true)
 			_ = conn.Close()
 			continue
 		}
@@ -451,11 +451,11 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 		s.mu.Unlock()
 
 		if evicted != nil {
-			s.logSys(fmt.Sprintf("连接数已达上限(%d)，关闭最久未活动连接: %s", maxConns, evicted.remoteAddr), false)
+			s.logSys(fmt.Sprintf(core.Tr("连接数已达上限(%d)，关闭最久未活动连接: %s", "Max connections (%d) reached; closing idle connection: %s"), maxConns, evicted.remoteAddr), false)
 			_ = evicted.conn.Close()
 		}
 
-		s.logSys(fmt.Sprintf("客户端已连接: %s (ID=%d)", remote, cc.id), false)
+		s.logSys(fmt.Sprintf(core.Tr("客户端已连接: %s (ID=%d)", "Client connected: %s (ID=%d)"), remote, cc.id), false)
 		s.connsDirty.Store(true)
 
 		s.wg.Add(1)
@@ -474,7 +474,7 @@ func (s *Server) serveConn(cc *clientConn, stopCh chan struct{}) {
 		}
 		s.mu.Unlock()
 		s.connsDirty.Store(true)
-		s.logSys(fmt.Sprintf("客户端已断开: %s (ID=%d)", cc.remoteAddr, cc.id), false)
+		s.logSys(fmt.Sprintf(core.Tr("客户端已断开: %s (ID=%d)", "Client disconnected: %s (ID=%d)"), cc.remoteAddr, cc.id), false)
 		s.wg.Done()
 	}()
 
@@ -491,7 +491,7 @@ func (s *Server) serveConn(cc *clientConn, stopCh chan struct{}) {
 					Peer:      cc.remoteAddr,
 					UnitID:    &uid,
 					TxID:      &tx,
-					Summary:   "非 Modbus 协议 (ProtocolID≠0)，按规范丢弃且不应答",
+					Summary:   core.Tr("非 Modbus 协议 (ProtocolID≠0)，按规范丢弃且不应答", "Non-Modbus protocol (ProtocolID≠0); discarded per spec without reply"),
 					RawHex:    FormatHex(raw),
 					Fields:    DescribeMBAPFields(raw),
 					IsError:   true,
@@ -503,7 +503,7 @@ func (s *Server) serveConn(cc *clientConn, stopCh chan struct{}) {
 				s.host.Log(core.FrameLog{
 					Direction: core.DirRX,
 					Peer:      cc.remoteAddr,
-					Summary:   err.Error() + "，关闭连接",
+					Summary:   err.Error() + core.Tr("，关闭连接", ", closing connection"),
 					RawHex:    FormatHex(raw),
 					Fields:    DescribeMBAPFields(raw),
 					IsError:   true,
@@ -516,7 +516,7 @@ func (s *Server) serveConn(cc *clientConn, stopCh chan struct{}) {
 			default:
 			}
 			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-				s.logSys(fmt.Sprintf("读取错误 (%s): %v", cc.remoteAddr, err), true)
+				s.logSys(fmt.Sprintf(core.Tr("读取错误 (%s): %v", "Read error (%s): %v"), cc.remoteAddr, err), true)
 			}
 			return
 		}
@@ -599,7 +599,7 @@ func (s *Server) processRequest(cc *clientConn, adu ADU, stopCh chan struct{}) {
 		}
 		if rule.Mode == "no_response" {
 			s.statsDropped.Add(1)
-			s.logSys(fmt.Sprintf("异常注入: 对 FC=0x%02X Unit=%d 静默丢弃(不应答)", reqFC, adu.UnitID), true)
+			s.logSys(fmt.Sprintf(core.Tr("异常注入: 对 FC=0x%02X Unit=%d 静默丢弃(不应答)", "Fault injection: silently dropped FC=0x%02X Unit=%d (no response)"), reqFC, adu.UnitID), true)
 			return
 		}
 		if rule.Mode == "exception" {
@@ -626,7 +626,7 @@ func (s *Server) processRequest(cc *clientConn, adu ADU, stopCh chan struct{}) {
 		if !ok {
 			if cfg.UnknownUnitPolicy == "ignore" {
 				s.statsDropped.Add(1)
-				s.logSys(fmt.Sprintf("未配置的 UnitID=%d，按策略忽略且不应答", adu.UnitID), false)
+				s.logSys(fmt.Sprintf(core.Tr("未配置的 UnitID=%d，按策略忽略且不应答", "Unconfigured UnitID=%d; ignored per policy without reply"), adu.UnitID), false)
 				return
 			}
 			s.sendException(cc, adu, &ModbusError{FC: reqFC, Code: ExcGatewayTargetNoResponse})
@@ -661,11 +661,11 @@ func (s *Server) sendException(cc *clientConn, req ADU, mbErr *ModbusError) {
 func (s *Server) sendPDU(cc *clientConn, txID uint16, unitID uint8, pdu []byte, isExc bool) {
 	raw, err := EncodeADU(txID, unitID, pdu)
 	if err != nil {
-		s.logSys("编码应答失败: "+err.Error(), true)
+		s.logSys(core.Tr("编码应答失败: ", "Failed to encode response: ")+err.Error(), true)
 		return
 	}
 	if err := cc.writeFrame(raw); err != nil {
-		s.logSys(fmt.Sprintf("发送应答失败 (%s): %v", cc.remoteAddr, err), true)
+		s.logSys(fmt.Sprintf(core.Tr("发送应答失败 (%s): %v", "Failed to send response (%s): %v"), cc.remoteAddr, err), true)
 		return
 	}
 	s.statsTotalRsp.Add(1)

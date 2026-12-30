@@ -11,32 +11,32 @@ import (
 func DescribeCOTP(rawTPKT []byte, pkt COTPPacket) (string, []core.FieldDetail) {
 	fields := []core.FieldDetail{
 		{Name: "TPKT.Version", Raw: fmt.Sprintf("%02X", rawTPKT[0]), Value: "3 (RFC 1006)"},
-		{Name: "TPKT.Length", Raw: FormatHex(rawTPKT[2:4]), Value: fmt.Sprintf("%d 字节", len(rawTPKT))},
+		{Name: "TPKT.Length", Raw: FormatHex(rawTPKT[2:4]), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(rawTPKT))},
 	}
 	switch pkt.Code {
 	case COTPCodeCR:
 		fields = append(fields,
 			core.FieldDetail{Name: "COTP.TPDU", Raw: "E0", Value: "CR (Connect Request)"},
 			core.FieldDetail{Name: "COTP.SrcRef", Raw: fmt.Sprintf("%04X", pkt.SrcRef), Value: fmt.Sprintf("%d", pkt.SrcRef)},
-			core.FieldDetail{Name: "COTP.TPDUSize", Raw: fmt.Sprintf("%02X", TPDUSizeToCode(pkt.TPDUSize)), Value: fmt.Sprintf("%d 字节", pkt.TPDUSize)},
+			core.FieldDetail{Name: "COTP.TPDUSize", Raw: fmt.Sprintf("%02X", TPDUSizeToCode(pkt.TPDUSize)), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), pkt.TPDUSize)},
 			core.FieldDetail{Name: "COTP.CallingTSAP", Raw: FormatHex(pkt.CallingSel), Value: fmt.Sprintf("%dB", len(pkt.CallingSel))},
 			core.FieldDetail{Name: "COTP.CalledTSAP", Raw: FormatHex(pkt.CalledSel), Value: fmt.Sprintf("%dB", len(pkt.CalledSel))},
 		)
-		return "COTP CR 连接请求", fields
+		return core.Tr("COTP CR 连接请求", "COTP CR Connect Request"), fields
 	case COTPCodeCC:
 		fields = append(fields,
 			core.FieldDetail{Name: "COTP.TPDU", Raw: "D0", Value: "CC (Connect Confirm)"},
 			core.FieldDetail{Name: "COTP.DstRef", Raw: fmt.Sprintf("%04X", pkt.DstRef), Value: fmt.Sprintf("%d", pkt.DstRef)},
 			core.FieldDetail{Name: "COTP.SrcRef", Raw: fmt.Sprintf("%04X", pkt.SrcRef), Value: fmt.Sprintf("%d", pkt.SrcRef)},
-			core.FieldDetail{Name: "COTP.TPDUSize", Raw: fmt.Sprintf("%02X", TPDUSizeToCode(pkt.TPDUSize)), Value: fmt.Sprintf("%d 字节", pkt.TPDUSize)},
+			core.FieldDetail{Name: "COTP.TPDUSize", Raw: fmt.Sprintf("%02X", TPDUSizeToCode(pkt.TPDUSize)), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), pkt.TPDUSize)},
 		)
-		return "COTP CC 连接确认", fields
+		return core.Tr("COTP CC 连接确认", "COTP CC Connect Confirm"), fields
 	case COTPCodeDR:
 		fields = append(fields,
 			core.FieldDetail{Name: "COTP.TPDU", Raw: "80", Value: "DR (Disconnect Request)"},
 			core.FieldDetail{Name: "COTP.Reason", Raw: fmt.Sprintf("%02X", pkt.Reason), Value: fmt.Sprintf("%d", pkt.Reason)},
 		)
-		return "COTP DR 断开请求", fields
+		return core.Tr("COTP DR 断开请求", "COTP DR Disconnect Request"), fields
 	default:
 		fields = append(fields, core.FieldDetail{Name: "COTP.TPDU", Raw: fmt.Sprintf("%02X", pkt.Code), Value: fmt.Sprintf("DT (EOT=%v)", pkt.EOT)})
 		return "COTP DT", fields
@@ -50,7 +50,7 @@ func DescribeMMS(mmsPDU []byte, layerNote string) (summary string, invID *uint32
 	}
 	tlv, _, err := DecodeTLV(mmsPDU)
 	if err != nil {
-		return "MMS BER 解析失败: " + err.Error(), nil, "", fields, true
+		return core.Tr("MMS BER 解析失败: ", "MMS BER decode failed: ") + err.Error(), nil, "", fields, true
 	}
 	fields = append(fields, core.FieldDetail{
 		Name:  "MMS.PDU",
@@ -67,7 +67,7 @@ func DescribeMMS(mmsPDU []byte, layerNote string) (summary string, invID *uint32
 			core.FieldDetail{Name: "MaxOutstanding", Raw: "-", Value: fmt.Sprintf("%d / %d", p.MaxOutstandingCall, p.MaxOutstandingCalled)},
 			core.FieldDetail{Name: "Version", Raw: "-", Value: fmt.Sprintf("%d", p.Version)},
 		)
-		return "ACSE AARQ + MMS Initiate 请求", nil, "INIT", fields, false
+		return core.Tr("ACSE AARQ + MMS Initiate 请求", "ACSE AARQ + MMS Initiate Request"), nil, "INIT", fields, false
 
 	case PDUInitiateResponse:
 		p, _ := ParseInitiatePDU(tlv)
@@ -76,24 +76,24 @@ func DescribeMMS(mmsPDU []byte, layerNote string) (summary string, invID *uint32
 			core.FieldDetail{Name: "MaxOutstanding", Raw: "-", Value: fmt.Sprintf("%d / %d", p.MaxOutstandingCall, p.MaxOutstandingCalled)},
 			core.FieldDetail{Name: "Version", Raw: "-", Value: fmt.Sprintf("%d", p.Version)},
 		)
-		return "ACSE AARE + MMS Initiate 应答", nil, "INIT", fields, false
+		return core.Tr("ACSE AARE + MMS Initiate 应答", "ACSE AARE + MMS Initiate Response"), nil, "INIT", fields, false
 
 	case PDUConcludeRequest:
-		return "MMS Conclude 请求", nil, "CONC", fields, false
+		return core.Tr("MMS Conclude 请求", "MMS Conclude Request"), nil, "CONC", fields, false
 	case PDUConcludeResponse:
-		return "MMS Conclude 应答", nil, "CONC", fields, false
+		return core.Tr("MMS Conclude 应答", "MMS Conclude Response"), nil, "CONC", fields, false
 
 	case PDUConfirmedRequest, PDUConfirmedResponse:
 		dec, err := DecodeConfirmedPDU(tlv)
 		if err != nil {
-			return "MMS Confirmed PDU 解析失败", nil, fc, fields, true
+			return core.Tr("MMS Confirmed PDU 解析失败", "MMS Confirmed PDU decode failed"), nil, fc, fields, true
 		}
 		id := dec.InvokeID
 		invID = &id
 		sName := ServiceName(dec.ServiceTag)
-		kind := "请求"
+		kind := core.Tr("请求", "Request")
 		if tlv.Number == PDUConfirmedResponse {
-			kind = "应答"
+			kind = core.Tr("应答", "Response")
 		}
 		fc = fmt.Sprintf("%02d", dec.ServiceTag)
 		fields = append(fields,
@@ -136,8 +136,8 @@ func DescribeMMS(mmsPDU []byte, layerNote string) (summary string, invID *uint32
 				label = strings.Join(parts, ", ")
 			}
 			fields = append(fields, core.FieldDetail{Name: "ReportTarget", Raw: "-", Value: label})
-			fields = append(fields, core.FieldDetail{Name: "ItemCount", Raw: "-", Value: fmt.Sprintf("%d 项", len(ir.Results))})
-			return fmt.Sprintf("InformationReport 主动报告 (%s, %d 项)", label, len(ir.Results)), nil, "RPT", fields, false
+			fields = append(fields, core.FieldDetail{Name: "ItemCount", Raw: "-", Value: fmt.Sprintf(core.Tr("%d 项", "%d items"), len(ir.Results))})
+			return fmt.Sprintf(core.Tr("InformationReport 主动报告 (%s, %d 项)", "InformationReport (%s, %d items)"), label, len(ir.Results)), nil, "RPT", fields, false
 		}
 		return "MMS Unconfirmed PDU", nil, "UNC", fields, false
 
@@ -185,7 +185,7 @@ func summarizeService(tag uint32, svcTLV TLV, isResp bool, fields *[]core.FieldD
 			core.FieldDetail{Name: "Count", Raw: "-", Value: fmt.Sprintf("%d", cnt)},
 			core.FieldDetail{Name: "MoreFollows", Raw: "-", Value: fmt.Sprintf("%v", more)},
 		)
-		return fmt.Sprintf("%d 项, more=%v", cnt, more)
+		return fmt.Sprintf(core.Tr("%d 项, more=%v", "%d items, more=%v"), cnt, more)
 
 	case SvcRead:
 		if !isResp {
@@ -199,7 +199,7 @@ func summarizeService(tag uint32, svcTLV TLV, isResp bool, fields *[]core.FieldD
 								return "DataSet=" + spec.ListName.String()
 							}
 							if len(spec.Variables) > 0 {
-								return fmt.Sprintf("%d 个变量 (%s)", len(spec.Variables), spec.Variables[0].String())
+								return fmt.Sprintf(core.Tr("%d 个变量 (%s)", "%d vars (%s)"), len(spec.Variables), spec.Variables[0].String())
 							}
 						}
 					}
@@ -211,7 +211,7 @@ func summarizeService(tag uint32, svcTLV TLV, isResp bool, fields *[]core.FieldD
 				if f.Match(ClassContext, 1) {
 					res, err := DecodeAccessResults(f.Value)
 					if err == nil {
-						return fmt.Sprintf("%d 个结果", len(res))
+						return fmt.Sprintf(core.Tr("%d 个结果", "%d results"), len(res))
 					}
 				}
 			}
@@ -222,12 +222,12 @@ func summarizeService(tag uint32, svcTLV TLV, isResp bool, fields *[]core.FieldD
 			sub, _ := DecodeAllTLVs(svcTLV.Value)
 			if len(sub) >= 1 {
 				if spec, err := DecodeVarAccessSpec(sub[0]); err == nil && len(spec.Variables) > 0 {
-					return fmt.Sprintf("%d 个变量 (%s)", len(spec.Variables), spec.Variables[0].String())
+					return fmt.Sprintf(core.Tr("%d 个变量 (%s)", "%d vars (%s)"), len(spec.Variables), spec.Variables[0].String())
 				}
 			}
 		} else {
 			sub, _ := DecodeAllTLVs(svcTLV.Value)
-			return fmt.Sprintf("%d 个写结果", len(sub))
+			return fmt.Sprintf(core.Tr("%d 个写结果", "%d write results"), len(sub))
 		}
 
 	case SvcObtainFile:
@@ -328,10 +328,10 @@ func summarizeService(tag uint32, svcTLV TLV, isResp bool, fields *[]core.FieldD
 			entries, more, err := DecodeFileDirectoryRsp(svcTLV)
 			if err == nil {
 				*fields = append(*fields,
-					core.FieldDetail{Name: "Entries", Raw: "-", Value: fmt.Sprintf("%d 个文件", len(entries))},
+					core.FieldDetail{Name: "Entries", Raw: "-", Value: fmt.Sprintf(core.Tr("%d 个文件", "%d files"), len(entries))},
 					core.FieldDetail{Name: "MoreFollows", Raw: "-", Value: fmt.Sprintf("%v", more)},
 				)
-				return fmt.Sprintf("%d 个文件, more=%v", len(entries), more)
+				return fmt.Sprintf(core.Tr("%d 个文件, more=%v", "%d files, more=%v"), len(entries), more)
 			}
 		}
 	}

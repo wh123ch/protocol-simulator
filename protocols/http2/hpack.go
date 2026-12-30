@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"protosim/core"
 )
 
 // RFC 7541 Appendix A: Static Table (61 entries, 1-indexed).
@@ -202,12 +204,12 @@ func HuffmanDecode(src []byte) ([]byte, error) {
 		for i := 7; i >= 0; i-- {
 			bit := (b >> uint(i)) & 1
 			if cur.children[bit] == nil {
-				return nil, errors.New("COMPRESSION_ERROR: 非法 Huffman 码字")
+				return nil, errors.New(core.Tr("COMPRESSION_ERROR: 非法 Huffman 码字", "COMPRESSION_ERROR: invalid Huffman codeword"))
 			}
 			cur = cur.children[bit]
 			if cur.sym >= 0 {
 				if cur.sym == 256 {
-					return nil, errors.New("COMPRESSION_ERROR: Huffman 字符串包含 EOS 符号")
+					return nil, errors.New(core.Tr("COMPRESSION_ERROR: Huffman 字符串包含 EOS 符号", "COMPRESSION_ERROR: Huffman string contains EOS symbol"))
 				}
 				out = append(out, byte(cur.sym))
 				cur = huffRoot
@@ -223,10 +225,10 @@ func HuffmanDecode(src []byte) ([]byte, error) {
 	}
 	if cur != huffRoot {
 		if padBits > 7 {
-			return nil, errors.New("COMPRESSION_ERROR: Huffman 填充超过 7 位")
+			return nil, errors.New(core.Tr("COMPRESSION_ERROR: Huffman 填充超过 7 位", "COMPRESSION_ERROR: Huffman padding exceeds 7 bits"))
 		}
 		if !padAllOnes {
-			return nil, errors.New("COMPRESSION_ERROR: Huffman 填充不是 EOS 高位全 1")
+			return nil, errors.New(core.Tr("COMPRESSION_ERROR: Huffman 填充不是 EOS 高位全 1", "COMPRESSION_ERROR: Huffman padding is not all-1 EOS MSB"))
 		}
 	}
 	return out, nil
@@ -250,7 +252,7 @@ func EncodeHPACKInt(dst []byte, prefix uint8, prefixBits uint8, val uint64) []by
 // DecodeHPACKInt decodes an RFC 7541 §5.1 integer starting at src[0] using prefixBits (1..8).
 func DecodeHPACKInt(src []byte, prefixBits uint8) (uint64, int, error) {
 	if len(src) == 0 {
-		return 0, 0, errors.New("COMPRESSION_ERROR: HPACK 整数数据截断")
+		return 0, 0, errors.New(core.Tr("COMPRESSION_ERROR: HPACK 整数数据截断", "COMPRESSION_ERROR: HPACK integer truncated"))
 	}
 	maxPrefix := uint64((1 << prefixBits) - 1)
 	val := uint64(src[0]) & maxPrefix
@@ -260,12 +262,12 @@ func DecodeHPACKInt(src []byte, prefixBits uint8) (uint64, int, error) {
 	var m uint64
 	for i := 1; i < len(src); i++ {
 		if i > 10 {
-			return 0, i, errors.New("COMPRESSION_ERROR: HPACK 整数编码过长")
+			return 0, i, errors.New(core.Tr("COMPRESSION_ERROR: HPACK 整数编码过长", "COMPRESSION_ERROR: HPACK integer encoding too long"))
 		}
 		b := src[i]
 		add := uint64(b & 0x7F)
 		if m >= 64 || (add > ((^uint64(0) - val) >> m)) {
-			return 0, i + 1, errors.New("COMPRESSION_ERROR: HPACK 整数溢出")
+			return 0, i + 1, errors.New(core.Tr("COMPRESSION_ERROR: HPACK 整数溢出", "COMPRESSION_ERROR: HPACK integer overflow"))
 		}
 		val += add << m
 		m += 7
@@ -273,7 +275,7 @@ func DecodeHPACKInt(src []byte, prefixBits uint8) (uint64, int, error) {
 			return val, i + 1, nil
 		}
 	}
-	return 0, len(src), errors.New("COMPRESSION_ERROR: HPACK 整数未结束")
+	return 0, len(src), errors.New(core.Tr("COMPRESSION_ERROR: HPACK 整数未结束", "COMPRESSION_ERROR: HPACK integer unterminated"))
 }
 
 // EncodeHPACKString appends an RFC 7541 §5.2 string literal.
@@ -300,7 +302,7 @@ func EncodeHPACKStringForceHuffman(dst []byte, s string) []byte {
 // DecodeHPACKString decodes an RFC 7541 §5.2 string literal.
 func DecodeHPACKString(src []byte) (string, int, error) {
 	if len(src) == 0 {
-		return "", 0, errors.New("COMPRESSION_ERROR: HPACK 字符串长度缺失")
+		return "", 0, errors.New(core.Tr("COMPRESSION_ERROR: HPACK 字符串长度缺失", "COMPRESSION_ERROR: HPACK string length missing"))
 	}
 	isHuff := src[0]&0x80 != 0
 	n, used, err := DecodeHPACKInt(src, 7)
@@ -308,7 +310,7 @@ func DecodeHPACKString(src []byte) (string, int, error) {
 		return "", used, err
 	}
 	if n > uint64(len(src)-used) {
-		return "", len(src), errors.New("COMPRESSION_ERROR: HPACK 字符串越界截断")
+		return "", len(src), errors.New(core.Tr("COMPRESSION_ERROR: HPACK 字符串越界截断", "COMPRESSION_ERROR: HPACK string truncated out of bounds"))
 	}
 	data := src[used : used+int(n)]
 	if isHuff {
@@ -532,15 +534,15 @@ func (d *HPACKDecoder) Decode(block []byte) ([]HeaderField, error) {
 			}
 			pos += used
 			if idx == 0 {
-				return nil, errors.New("COMPRESSION_ERROR: Indexed 首部索引不能为 0")
+				return nil, errors.New(core.Tr("COMPRESSION_ERROR: Indexed 首部索引不能为 0", "COMPRESSION_ERROR: indexed header index cannot be 0"))
 			}
 			f, ok := d.dt.lookup(int(idx))
 			if !ok {
-				return nil, fmt.Errorf("COMPRESSION_ERROR: HPACK 索引越界 %d", idx)
+				return nil, fmt.Errorf(core.Tr("COMPRESSION_ERROR: HPACK 索引越界 %d", "COMPRESSION_ERROR: HPACK index out of range %d"), idx)
 			}
 			totalSize += entrySize(f)
 			if d.maxHeaderList > 0 && totalSize > d.maxHeaderList {
-				return nil, fmt.Errorf("ENHANCE_YOUR_CALM: 首部总大小超过上限 %d", d.maxHeaderList)
+				return nil, fmt.Errorf(core.Tr("ENHANCE_YOUR_CALM: 首部总大小超过上限 %d", "ENHANCE_YOUR_CALM: total header list size exceeds limit %d"), d.maxHeaderList)
 			}
 			out = append(out, HeaderField{Name: f.Name, Value: f.Value})
 
@@ -553,14 +555,14 @@ func (d *HPACKDecoder) Decode(block []byte) ([]HeaderField, error) {
 			pos += used
 			totalSize += entrySize(f)
 			if d.maxHeaderList > 0 && totalSize > d.maxHeaderList {
-				return nil, fmt.Errorf("ENHANCE_YOUR_CALM: 首部总大小超过上限 %d", d.maxHeaderList)
+				return nil, fmt.Errorf(core.Tr("ENHANCE_YOUR_CALM: 首部总大小超过上限 %d", "ENHANCE_YOUR_CALM: total header list size exceeds limit %d"), d.maxHeaderList)
 			}
 			d.dt.add(f)
 			out = append(out, f)
 
 		case b&0xE0 == 0x20: // Dynamic Table Size Update (001xxxxx)
 			if !allowSizeUpdate {
-				return nil, errors.New("COMPRESSION_ERROR: 动态表大小更新必须位于首部块开头")
+				return nil, errors.New(core.Tr("COMPRESSION_ERROR: 动态表大小更新必须位于首部块开头", "COMPRESSION_ERROR: dynamic table size update must appear at start of header block"))
 			}
 			newMax, used, err := DecodeHPACKInt(block[pos:], 5)
 			if err != nil {
@@ -568,7 +570,7 @@ func (d *HPACKDecoder) Decode(block []byte) ([]HeaderField, error) {
 			}
 			pos += used
 			if int(newMax) > d.allowedMax {
-				return nil, fmt.Errorf("COMPRESSION_ERROR: 动态表大小更新 %d 超过上限 %d", newMax, d.allowedMax)
+				return nil, fmt.Errorf(core.Tr("COMPRESSION_ERROR: 动态表大小更新 %d 超过上限 %d", "COMPRESSION_ERROR: dynamic table size update %d exceeds limit %d"), newMax, d.allowedMax)
 			}
 			d.dt.setMaxSize(int(newMax))
 
@@ -581,7 +583,7 @@ func (d *HPACKDecoder) Decode(block []byte) ([]HeaderField, error) {
 			pos += used
 			totalSize += entrySize(f)
 			if d.maxHeaderList > 0 && totalSize > d.maxHeaderList {
-				return nil, fmt.Errorf("ENHANCE_YOUR_CALM: 首部总大小超过上限 %d", d.maxHeaderList)
+				return nil, fmt.Errorf(core.Tr("ENHANCE_YOUR_CALM: 首部总大小超过上限 %d", "ENHANCE_YOUR_CALM: total header list size exceeds limit %d"), d.maxHeaderList)
 			}
 			out = append(out, f)
 
@@ -594,7 +596,7 @@ func (d *HPACKDecoder) Decode(block []byte) ([]HeaderField, error) {
 			pos += used
 			totalSize += entrySize(f)
 			if d.maxHeaderList > 0 && totalSize > d.maxHeaderList {
-				return nil, fmt.Errorf("ENHANCE_YOUR_CALM: 首部总大小超过上限 %d", d.maxHeaderList)
+				return nil, fmt.Errorf(core.Tr("ENHANCE_YOUR_CALM: 首部总大小超过上限 %d", "ENHANCE_YOUR_CALM: total header list size exceeds limit %d"), d.maxHeaderList)
 			}
 			out = append(out, f)
 		}
@@ -618,7 +620,7 @@ func (d *HPACKDecoder) decodeLiteral(src []byte, prefixBits uint8, sensitive boo
 	} else {
 		f, ok := d.dt.lookup(int(idx))
 		if !ok {
-			return HeaderField{}, pos, fmt.Errorf("COMPRESSION_ERROR: HPACK 名称索引越界 %d", idx)
+			return HeaderField{}, pos, fmt.Errorf(core.Tr("COMPRESSION_ERROR: HPACK 名称索引越界 %d", "COMPRESSION_ERROR: HPACK name index out of range %d"), idx)
 		}
 		name = f.Name
 	}

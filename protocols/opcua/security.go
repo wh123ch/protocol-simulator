@@ -22,6 +22,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"protosim/core"
 )
 
 // AppCert holds a self-signed RSA-2048 application instance certificate and key.
@@ -115,7 +117,7 @@ func loadCertPair(certPath, keyPath string) (*AppCert, error) {
 	}
 	kb, _ := pem.Decode(keyPEM)
 	if kb == nil {
-		return nil, errors.New("私钥 PEM 解码失败")
+		return nil, errors.New(core.Tr("私钥 PEM 解码失败", "Failed to decode private key PEM"))
 	}
 	var priv *rsa.PrivateKey
 	if k, e := x509.ParsePKCS1PrivateKey(kb.Bytes); e == nil {
@@ -123,17 +125,17 @@ func loadCertPair(certPath, keyPath string) (*AppCert, error) {
 	} else if pk, e2 := x509.ParsePKCS8PrivateKey(kb.Bytes); e2 == nil {
 		rk, ok := pk.(*rsa.PrivateKey)
 		if !ok {
-			return nil, errors.New("私钥非 RSA 类型")
+			return nil, errors.New(core.Tr("私钥非 RSA 类型", "Private key is not RSA"))
 		}
 		priv = rk
 	} else {
 		return nil, e
 	}
 	if priv.PublicKey.N.Cmp(pub.N) != 0 || priv.PublicKey.E != pub.E {
-		return nil, errors.New("证书与私钥不匹配")
+		return nil, errors.New(core.Tr("证书与私钥不匹配", "Certificate and private key do not match"))
 	}
 	if time.Now().After(cert.NotAfter) || time.Now().Before(cert.NotBefore) {
-		return nil, errors.New("证书已过期或尚未生效")
+		return nil, errors.New(core.Tr("证书已过期或尚未生效", "Certificate is expired or not yet valid"))
 	}
 	sum := sha1.Sum(certDER)
 	return &AppCert{
@@ -151,7 +153,7 @@ func loadCertFile(certPath string) ([]byte, *rsa.PublicKey, *x509.Certificate, e
 	}
 	cb, _ := pem.Decode(certPEM)
 	if cb == nil || cb.Type != "CERTIFICATE" {
-		return nil, nil, nil, errors.New("证书 PEM 解码失败")
+		return nil, nil, nil, errors.New(core.Tr("证书 PEM 解码失败", "Failed to decode certificate PEM"))
 	}
 	cert, err := x509.ParseCertificate(cb.Bytes)
 	if err != nil {
@@ -159,7 +161,7 @@ func loadCertFile(certPath string) ([]byte, *rsa.PublicKey, *x509.Certificate, e
 	}
 	pub, ok := cert.PublicKey.(*rsa.PublicKey)
 	if !ok {
-		return nil, nil, nil, errors.New("证书公钥非 RSA 类型")
+		return nil, nil, nil, errors.New(core.Tr("证书公钥非 RSA 类型", "Certificate public key is not RSA"))
 	}
 	return cb.Bytes, pub, cert, nil
 }
@@ -211,7 +213,7 @@ func rsaOAEPPlainBlockSize(pub *rsa.PublicKey) int {
 func AsymEncryptRSAOAEP(pub *rsa.PublicKey, plain []byte) ([]byte, error) {
 	bs := rsaOAEPPlainBlockSize(pub)
 	if bs <= 0 {
-		return nil, errors.New("RSA 密钥过短")
+		return nil, errors.New(core.Tr("RSA 密钥过短", "RSA key is too short"))
 	}
 	var out []byte
 	for i := 0; i < len(plain); i += bs {
@@ -231,7 +233,7 @@ func AsymEncryptRSAOAEP(pub *rsa.PublicKey, plain []byte) ([]byte, error) {
 func AsymDecryptRSAOAEP(priv *rsa.PrivateKey, cipherBytes []byte) ([]byte, error) {
 	bs := priv.Size()
 	if len(cipherBytes)%bs != 0 {
-		return nil, fmt.Errorf("RSA 密文长度(%d)不是块大小(%d)整数倍", len(cipherBytes), bs)
+		return nil, fmt.Errorf(core.Tr("RSA 密文长度(%d)不是块大小(%d)整数倍", "RSA ciphertext length (%d) is not a multiple of block size (%d)"), len(cipherBytes), bs)
 	}
 	var out []byte
 	for i := 0; i < len(cipherBytes); i += bs {
@@ -270,7 +272,7 @@ func SymEncryptAES256CBC(key, iv, plain []byte) ([]byte, error) {
 		return nil, err
 	}
 	if len(plain)%aes.BlockSize != 0 {
-		return nil, fmt.Errorf("AES 明文长度 %d 未对齐 16 字节", len(plain))
+		return nil, fmt.Errorf(core.Tr("AES 明文长度 %d 未对齐 16 字节", "AES plaintext length %d is not 16-byte aligned"), len(plain))
 	}
 	out := make([]byte, len(plain))
 	cipher.NewCBCEncrypter(block, iv).CryptBlocks(out, plain)
@@ -283,7 +285,7 @@ func SymDecryptAES256CBC(key, iv, ciphertext []byte) ([]byte, error) {
 		return nil, err
 	}
 	if len(ciphertext)%aes.BlockSize != 0 {
-		return nil, fmt.Errorf("AES 密文长度 %d 未对齐 16 字节", len(ciphertext))
+		return nil, fmt.Errorf(core.Tr("AES 密文长度 %d 未对齐 16 字节", "AES ciphertext length %d is not 16-byte aligned"), len(ciphertext))
 	}
 	out := make([]byte, len(ciphertext))
 	cipher.NewCBCDecrypter(block, iv).CryptBlocks(out, ciphertext)
@@ -305,16 +307,16 @@ func DecryptUserPassword(serverPriv *rsa.PrivateKey, encrypted, expectedServerNo
 		return "", err
 	}
 	if len(plain) < 4 {
-		return "", errors.New("密码明文过短")
+		return "", errors.New(core.Tr("密码明文过短", "Password plaintext too short"))
 	}
 	totalLen := int(binary.LittleEndian.Uint32(plain[0:4]))
 	if 4+totalLen > len(plain) || totalLen < len(expectedServerNonce) {
-		return "", errors.New("密码明文长度非法")
+		return "", errors.New(core.Tr("密码明文长度非法", "Invalid password plaintext length"))
 	}
 	body := plain[4 : 4+totalLen]
 	pwLen := len(body) - len(expectedServerNonce)
 	if len(expectedServerNonce) > 0 && !hmac.Equal(body[pwLen:], expectedServerNonce) {
-		return "", errors.New("ServerNonce 校验失败")
+		return "", errors.New(core.Tr("ServerNonce 校验失败", "ServerNonce verification failed"))
 	}
 	return string(body[:pwLen]), nil
 }
@@ -338,7 +340,7 @@ func ReadUACPFrame(r io.Reader, maxSize uint32) (UACPFrame, error) {
 	}
 	msgSize := binary.LittleEndian.Uint32(hdr[4:8])
 	if msgSize < 8 || msgSize > maxSize {
-		return UACPFrame{MsgType: string(hdr[0:3]), ChunkType: hdr[3], Raw: hdr[:]}, fmt.Errorf("非法 UACP 消息长度: %d", msgSize)
+		return UACPFrame{MsgType: string(hdr[0:3]), ChunkType: hdr[3], Raw: hdr[:]}, fmt.Errorf(core.Tr("非法 UACP 消息长度: %d", "Invalid UACP message size: %d"), msgSize)
 	}
 	raw := make([]byte, msgSize)
 	copy(raw[0:8], hdr[:])
@@ -527,7 +529,7 @@ type ParsedOPN struct {
 
 func ParseOPNChunk(raw []byte, receiverCert *AppCert) (ParsedOPN, error) {
 	if len(raw) < 12 {
-		return ParsedOPN{}, errors.New("OPN 报头过短")
+		return ParsedOPN{}, errors.New(core.Tr("OPN 报头过短", "OPN header too short"))
 	}
 	chID := binary.LittleEndian.Uint32(raw[8:12])
 	d := NewDecoder(raw[12:])
@@ -542,7 +544,7 @@ func ParseOPNChunk(raw []byte, receiverCert *AppCert) (ParsedOPN, error) {
 
 	if policyURI == SecurityPolicyNone {
 		if len(payload) < 8 {
-			return ParsedOPN{}, errors.New("OPN SequenceHeader 过短")
+			return ParsedOPN{}, errors.New(core.Tr("OPN SequenceHeader 过短", "OPN SequenceHeader too short"))
 		}
 		return ParsedOPN{
 			ChannelID:  chID,
@@ -555,40 +557,40 @@ func ParseOPNChunk(raw []byte, receiverCert *AppCert) (ParsedOPN, error) {
 		}, nil
 	}
 	if policyURI != SecurityPolicyBasic256Sha256 {
-		return ParsedOPN{}, fmt.Errorf("不支持的安全策略: %s", policyURI)
+		return ParsedOPN{}, fmt.Errorf(core.Tr("不支持的安全策略: %s", "Unsupported security policy: %s"), policyURI)
 	}
 	if receiverCert == nil {
-		return ParsedOPN{}, errors.New("缺少接收端证书以解密 OPN")
+		return ParsedOPN{}, errors.New(core.Tr("缺少接收端证书以解密 OPN", "Missing receiver certificate to decrypt OPN"))
 	}
 	senderCert, err := x509.ParseCertificate(senderDER)
 	if err != nil {
-		return ParsedOPN{}, fmt.Errorf("解析对端证书失败: %w", err)
+		return ParsedOPN{}, fmt.Errorf(core.Tr("解析对端证书失败: %w", "Failed to parse peer certificate: %w"), err)
 	}
 	senderPub, ok := senderCert.PublicKey.(*rsa.PublicKey)
 	if !ok {
-		return ParsedOPN{}, errors.New("对端证书非 RSA 公钥")
+		return ParsedOPN{}, errors.New(core.Tr("对端证书非 RSA 公钥", "Peer certificate does not contain an RSA public key"))
 	}
 	dec, err := AsymDecryptRSAOAEP(receiverCert.PrivateKey, payload)
 	if err != nil {
-		return ParsedOPN{}, fmt.Errorf("RSA 解密 OPN 失败: %w", err)
+		return ParsedOPN{}, fmt.Errorf(core.Tr("RSA 解密 OPN 失败: %w", "Failed to RSA-decrypt OPN: %w"), err)
 	}
 	sigLen := senderPub.Size()
 	if len(dec) < sigLen+9 {
-		return ParsedOPN{}, errors.New("OPN 解密长度不足")
+		return ParsedOPN{}, errors.New(core.Tr("OPN 解密长度不足", "Decrypted OPN too short"))
 	}
 	signedPart := dec[:len(dec)-sigLen]
 	sig := dec[len(dec)-sigLen:]
 	sigInput := append(append([]byte(nil), raw[:secHdrEnd]...), signedPart...)
 	if err := AsymVerifyRSASHA256(senderPub, sigInput, sig); err != nil {
-		return ParsedOPN{}, fmt.Errorf("OPN 签名校验失败: %w", err)
+		return ParsedOPN{}, fmt.Errorf(core.Tr("OPN 签名校验失败: %w", "OPN signature verification failed: %w"), err)
 	}
 	padSize := int(signedPart[len(signedPart)-1])
 	if padSize+1 >= len(signedPart) {
-		return ParsedOPN{}, errors.New("OPN 填充长度非法")
+		return ParsedOPN{}, errors.New(core.Tr("OPN 填充长度非法", "Invalid OPN padding length"))
 	}
 	plain := signedPart[:len(signedPart)-1-padSize]
 	if len(plain) < 8 {
-		return ParsedOPN{}, errors.New("OPN 缺少 SequenceHeader")
+		return ParsedOPN{}, errors.New(core.Tr("OPN 缺少 SequenceHeader", "OPN missing SequenceHeader"))
 	}
 	return ParsedOPN{
 		ChannelID:  chID,
@@ -673,7 +675,7 @@ type ParsedSym struct {
 
 func ParseSymChunk(raw []byte, mode uint32, keys *ChannelKeys) (ParsedSym, error) {
 	if len(raw) < 16 {
-		return ParsedSym{}, errors.New("MSG/CLO 报头过短")
+		return ParsedSym{}, errors.New(core.Tr("MSG/CLO 报头过短", "MSG/CLO header too short"))
 	}
 	chID := binary.LittleEndian.Uint32(raw[8:12])
 	tokID := binary.LittleEndian.Uint32(raw[12:16])
@@ -681,7 +683,7 @@ func ParseSymChunk(raw []byte, mode uint32, keys *ChannelKeys) (ParsedSym, error
 
 	if mode == SecurityModeNone || keys == nil {
 		if len(payload) < 8 {
-			return ParsedSym{}, errors.New("MSG SequenceHeader 过短")
+			return ParsedSym{}, errors.New(core.Tr("MSG SequenceHeader 过短", "MSG SequenceHeader too short"))
 		}
 		return ParsedSym{
 			ChannelID: chID,
@@ -695,11 +697,11 @@ func ParseSymChunk(raw []byte, mode uint32, keys *ChannelKeys) (ParsedSym, error
 	const sigLen = 32
 	if mode == SecurityModeSign {
 		if len(payload) < sigLen+8 {
-			return ParsedSym{}, errors.New("MSG 签名消息过短")
+			return ParsedSym{}, errors.New(core.Tr("MSG 签名消息过短", "Signed MSG message too short"))
 		}
 		signedEnd := len(raw) - sigLen
 		if !SymVerifyHMACSHA256(keys.SigningKey, raw[:signedEnd], raw[signedEnd:]) {
-			return ParsedSym{}, errors.New("MSG HMAC-SHA256 签名校验失败")
+			return ParsedSym{}, errors.New(core.Tr("MSG HMAC-SHA256 签名校验失败", "MSG HMAC-SHA256 signature verification failed"))
 		}
 		plain := payload[:len(payload)-sigLen]
 		return ParsedSym{
@@ -716,21 +718,21 @@ func ParseSymChunk(raw []byte, mode uint32, keys *ChannelKeys) (ParsedSym, error
 		return ParsedSym{}, err
 	}
 	if len(dec) < sigLen+9 {
-		return ParsedSym{}, errors.New("MSG 解密长度不足")
+		return ParsedSym{}, errors.New(core.Tr("MSG 解密长度不足", "Decrypted MSG too short"))
 	}
 	signedPart := dec[:len(dec)-sigLen]
 	sig := dec[len(dec)-sigLen:]
 	sigInput := append(append([]byte(nil), raw[:16]...), signedPart...)
 	if !SymVerifyHMACSHA256(keys.SigningKey, sigInput, sig) {
-		return ParsedSym{}, errors.New("MSG 解密后 HMAC-SHA256 校验失败")
+		return ParsedSym{}, errors.New(core.Tr("MSG 解密后 HMAC-SHA256 校验失败", "MSG decrypted HMAC-SHA256 verification failed"))
 	}
 	padSize := int(signedPart[len(signedPart)-1])
 	if padSize+1 >= len(signedPart) {
-		return ParsedSym{}, errors.New("MSG 填充长度非法")
+		return ParsedSym{}, errors.New(core.Tr("MSG 填充长度非法", "Invalid MSG padding length"))
 	}
 	plain := signedPart[:len(signedPart)-1-padSize]
 	if len(plain) < 8 {
-		return ParsedSym{}, errors.New("MSG 缺少 SequenceHeader")
+		return ParsedSym{}, errors.New(core.Tr("MSG 缺少 SequenceHeader", "MSG missing SequenceHeader"))
 	}
 	return ParsedSym{
 		ChannelID: chID,

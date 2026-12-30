@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"protosim/core"
 )
 
 // PointDef defines a single DNP3 outstation point.
@@ -432,7 +434,7 @@ func FormatPointValue(p PointDef) string {
 		}
 		return "OFF (0)"
 	case "dbi":
-		names := []string{"中间态(0)", "分位(1)", "合位(2)", "故障(3)"}
+		names := []string{core.Tr("中间态(0)", "Intermediate(0)"), core.Tr("分位(1)", "Off(1)"), core.Tr("合位(2)", "On(2)"), core.Tr("故障(3)", "Fault(3)")}
 		return names[p.DbiVal&3]
 	case "counter":
 		return fmt.Sprintf("%d", p.UintVal)

@@ -196,13 +196,13 @@ func NewClient(host core.Host) *Client {
 		cert, created, err := LoadOrCreateCert(certPath, keyPath, "ProtoSim OPC UA Client", "urn:protosim:opcua:client")
 		if err != nil {
 			c.cert, _ = GenerateSelfSignedCert("ProtoSim OPC UA Client", "urn:protosim:opcua:client")
-			host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf("持久化默认客户端证书失败，已回退内存证书: %v", err), IsError: true})
+			host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf(core.Tr("持久化默认客户端证书失败，已回退内存证书: %v", "Failed to persist default client cert, using in-memory cert: %v"), err), IsError: true})
 		} else {
 			c.cert = cert
 			if created {
-				host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf("已生成默认 OPC UA 客户端证书: %s", certPath)})
+				host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf(core.Tr("已生成默认 OPC UA 客户端证书: %s", "Generated default OPC UA client cert: %s"), certPath)})
 			} else {
-				host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf("已加载默认 OPC UA 客户端证书: %s", certPath)})
+				host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf(core.Tr("已加载默认 OPC UA 客户端证书: %s", "Loaded default OPC UA client cert: %s"), certPath)})
 			}
 		}
 	} else {
@@ -313,7 +313,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("OPC UA 客户端已在运行中")
+		return errors.New(core.Tr("OPC UA 客户端已在运行中", "OPC UA client is already running"))
 	}
 	c.cfg = cfg
 	c.running = true
@@ -377,7 +377,7 @@ func (c *Client) Stop() error {
 	c.failPending()
 	c.wg.Wait()
 	c.emitStatus()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "OPC UA 客户端已断开"})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("OPC UA 客户端已断开", "OPC UA client disconnected")})
 	return nil
 }
 
@@ -387,7 +387,7 @@ func (c *Client) Reconnect() error {
 	ch := c.reconnectCh
 	c.mu.RUnlock()
 	if !running {
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "Client is not started"))
 	}
 	c.mu.Lock()
 	conn := c.conn
@@ -419,10 +419,10 @@ func formatUACPError(stage string, f UACPFrame) error {
 	if f.MsgType == "ERR" {
 		code, reason, perr := ParseERR(f.Body)
 		if perr == nil {
-			return fmt.Errorf("%s 失败: UACP ERR %s (%s)", stage, StatusCodeName(code), reason)
+			return fmt.Errorf(core.Tr("%s 失败: UACP ERR %s (%s)", "%s failed: UACP ERR %s (%s)"), stage, StatusCodeName(code), reason)
 		}
 	}
-	return fmt.Errorf("%s 失败: 收到非预期帧 %s (chunk=%c, %d B)", stage, f.MsgType, f.ChunkType, len(f.Raw))
+	return fmt.Errorf(core.Tr("%s 失败: 收到非预期帧 %s (chunk=%c, %d B)", "%s failed: unexpected frame %s (chunk=%c, %d B)"), stage, f.MsgType, f.ChunkType, len(f.Raw))
 }
 
 // discoverServerCert fetches the server certificate via a temporary None GetEndpoints channel when Basic256Sha256 is requested.
@@ -438,10 +438,10 @@ func (c *Client) discoverServerCert(cfg ClientConfig) ([]byte, *rsa.PublicKey, e
 	_, _ = conn.Write(BuildHEL(HelloMessage{ProtocolVersion: 0, ReceiveBufferSize: 65536, SendBufferSize: 65536, MaxMessageSize: 16 * 1024 * 1024, EndpointURL: cfg.endpointURL()}))
 	f, err := ReadUACPFrame(conn, 16*1024*1024)
 	if err != nil {
-		return nil, nil, fmt.Errorf("发现证书时 ACK 失败: %w", err)
+		return nil, nil, fmt.Errorf(core.Tr("发现证书时 ACK 失败: %w", "ACK failed during cert discovery: %w"), err)
 	}
 	if f.MsgType != "ACK" {
-		return nil, nil, formatUACPError("发现证书时等待 ACK", f)
+		return nil, nil, formatUACPError(core.Tr("发现证书时等待 ACK", "Waiting for ACK during cert discovery"), f)
 	}
 	opn := NewEncoder()
 	opn.NodeID(NumericNodeID(0, IDOpenSecureChannelReq))
@@ -455,10 +455,10 @@ func (c *Client) discoverServerCert(cfg ClientConfig) ([]byte, *rsa.PublicKey, e
 	_, _ = conn.Write(chunk)
 	rf, err := ReadUACPFrame(conn, 16*1024*1024)
 	if err != nil {
-		return nil, nil, fmt.Errorf("发现证书时 OPN 失败: %w", err)
+		return nil, nil, fmt.Errorf(core.Tr("发现证书时 OPN 失败: %w", "OPN failed during cert discovery: %w"), err)
 	}
 	if rf.MsgType != "OPN" {
-		return nil, nil, formatUACPError("发现证书时 OPN", rf)
+		return nil, nil, formatUACPError(core.Tr("发现证书时 OPN", "OPN during cert discovery"), rf)
 	}
 	po, err := ParseOPNChunk(rf.Raw, nil)
 	if err != nil {
@@ -481,7 +481,7 @@ func (c *Client) discoverServerCert(cfg ClientConfig) ([]byte, *rsa.PublicKey, e
 	_, _ = conn.Write(sym)
 	mf, err := ReadUACPFrame(conn, 16*1024*1024)
 	if err != nil {
-		return nil, nil, fmt.Errorf("GetEndpoints 失败: %w", err)
+		return nil, nil, fmt.Errorf(core.Tr("GetEndpoints 失败: %w", "GetEndpoints failed: %w"), err)
 	}
 	if mf.MsgType != "MSG" {
 		return nil, nil, formatUACPError("GetEndpoints", mf)
@@ -501,7 +501,7 @@ func (c *Client) discoverServerCert(cfg ClientConfig) ([]byte, *rsa.PublicKey, e
 			}
 		}
 	}
-	return nil, nil, errors.New("服务端未返回 Basic256Sha256 证书")
+	return nil, nil, errors.New(core.Tr("服务端未返回 Basic256Sha256 证书", "Server did not return a Basic256Sha256 certificate"))
 }
 
 func (c *Client) connectAll() error {
@@ -522,11 +522,11 @@ func (c *Client) connectAll() error {
 			defCertPath := filepath.Join(c.host.ConfigDir(), "opcua-certs", "server-cert.pem")
 			if der, pub, _, lerr := loadCertFile(defCertPath); lerr == nil {
 				srvCert, srvPub, derr = der, pub, nil
-				c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf("发现通道被策略拒绝，已回退使用默认服务端证书: %s", defCertPath)})
+				c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf(core.Tr("发现通道被策略拒绝，已回退使用默认服务端证书: %s", "Discovery channel rejected by policy, falling back to default server cert: %s"), defCertPath)})
 			}
 		}
 		if derr != nil {
-			return fmt.Errorf("获取服务端安全证书失败: %w", derr)
+			return fmt.Errorf(core.Tr("获取服务端安全证书失败: %w", "Failed to fetch server security certificate: %w"), derr)
 		}
 		srvThumb = CertThumbprintSHA1(srvCert)
 	}
@@ -534,7 +534,7 @@ func (c *Client) connectAll() error {
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.ConnectTimeoutMs)*time.Millisecond)
 	if err != nil {
-		return fmt.Errorf("连接 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("连接 %s 失败: %w", "Failed to connect to %s: %w"), addr, err)
 	}
 	_ = conn.SetDeadline(time.Now().Add(time.Duration(cfg.RequestTimeoutMs) * time.Millisecond))
 
@@ -595,14 +595,14 @@ func (c *Client) connectAll() error {
 	po, err := ParseOPNChunk(rf.Raw, c.cert)
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("解析 OPN 响应失败: %w", err)
+		return fmt.Errorf(core.Tr("解析 OPN 响应失败: %w", "Failed to parse OPN response: %w"), err)
 	}
 	od := NewDecoder(po.Body)
 	_ = od.NodeID()
 	_, status := od.ResponseHeader()
 	if status != StatusGood {
 		_ = conn.Close()
-		return fmt.Errorf("OpenSecureChannel 失败: %s", StatusCodeName(status))
+		return fmt.Errorf(core.Tr("OpenSecureChannel 失败: %s", "OpenSecureChannel failed: %s"), StatusCodeName(status))
 	}
 	_ = od.Uint32()
 	chID := od.Uint32()
@@ -663,14 +663,14 @@ func (c *Client) connectAll() error {
 	csResp, err := c.callService(IDCreateSessionReq, cs.Bytes())
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("CreateSession 失败: %w", err)
+		return fmt.Errorf(core.Tr("CreateSession 失败: %w", "CreateSession failed: %w"), err)
 	}
 	csd := NewDecoder(csResp)
 	tid := csd.NodeID()
 	_, st := csd.ResponseHeader()
 	if tid.Num == IDServiceFault || st != StatusGood {
 		_ = conn.Close()
-		return fmt.Errorf("CreateSession 拒绝: %s", StatusCodeName(st))
+		return fmt.Errorf(core.Tr("CreateSession 拒绝: %s", "CreateSession rejected: %s"), StatusCodeName(st))
 	}
 	sessID := csd.NodeID()
 	authTok := csd.NodeID()
@@ -742,14 +742,14 @@ func (c *Client) connectAll() error {
 	asResp, err := c.callService(IDActivateSessionReq, as.Bytes())
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("ActivateSession 失败: %w", err)
+		return fmt.Errorf(core.Tr("ActivateSession 失败: %w", "ActivateSession failed: %w"), err)
 	}
 	asd := NewDecoder(asResp)
 	atid := asd.NodeID()
 	_, ast := asd.ResponseHeader()
 	if atid.Num == IDServiceFault || ast != StatusGood {
 		_ = conn.Close()
-		return fmt.Errorf("ActivateSession 拒绝: %s", StatusCodeName(ast))
+		return fmt.Errorf(core.Tr("ActivateSession 拒绝: %s", "ActivateSession rejected: %s"), StatusCodeName(ast))
 	}
 
 	c.emitStatus()
@@ -757,7 +757,7 @@ func (c *Client) connectAll() error {
 		Direction: core.DirSYS,
 		Peer:      addr,
 		FC:        "CONN",
-		Summary:   fmt.Sprintf("OPC UA 会话已激活 (ch=%d, session=%s, policy=%s/%s)", chID, sessID.String(), cfg.SecurityPolicy, cfg.SecurityMode),
+		Summary:   fmt.Sprintf(core.Tr("OPC UA 会话已激活 (ch=%d, session=%s, policy=%s/%s)", "OPC UA session activated (ch=%d, session=%s, policy=%s/%s)"), chID, sessID.String(), cfg.SecurityPolicy, cfg.SecurityMode),
 	})
 	return nil
 }
@@ -795,7 +795,7 @@ func (c *Client) readLoop(conn net.Conn, peer string, mode uint32, serverKeys *C
 		d := NewDecoder(body)
 		tid := d.NodeID()
 		if tid.Num != IDPublishRes {
-			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: ServiceName(tid.Num), Summary: fmt.Sprintf("%s 响应 (reqId=%d, %d B)", ServiceName(tid.Num), sym.ReqID, len(body)), RawHex: FormatHex(body), Fields: DescribeServiceBodyFields(body, tid.Num, sym.ReqID), IsError: tid.Num == IDServiceFault})
+			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: ServiceName(tid.Num), Summary: fmt.Sprintf(core.Tr("%s 响应 (reqId=%d, %d B)", "%s response (reqId=%d, %d B)"), ServiceName(tid.Num), sym.ReqID, len(body)), RawHex: FormatHex(body), Fields: DescribeServiceBodyFields(body, tid.Num, sym.ReqID), IsError: tid.Num == IDServiceFault})
 		}
 		c.pendMu.Lock()
 		ch := c.pending[sym.ReqID]
@@ -818,9 +818,9 @@ func (c *Client) readLoop(conn net.Conn, peer string, mode uint32, serverKeys *C
 	running := c.running
 	autoRec := c.cfg.AutoReconnect
 	if running {
-		msg := fmt.Sprintf("与 OPC UA 服务端 %s 的连接已断开", peer)
+		msg := fmt.Sprintf(core.Tr("与 OPC UA 服务端 %s 的连接已断开", "Disconnected from OPC UA server %s"), peer)
 		if discErr != nil {
-			msg = fmt.Sprintf("与 OPC UA 服务端 %s 的连接已断开: %v", peer, discErr)
+			msg = fmt.Sprintf(core.Tr("与 OPC UA 服务端 %s 的连接已断开: %v", "Disconnected from OPC UA server %s: %v"), peer, discErr)
 		}
 		c.lastError = msg
 		if autoRec {
@@ -880,11 +880,11 @@ func (c *Client) connManagerLoop() {
 				c.state = "reconnecting"
 				c.lastError = err.Error()
 				c.mu.Unlock()
-				c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: fmt.Sprintf("OPC UA 重连失败: %v", err), IsError: true})
+				c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: fmt.Sprintf(core.Tr("OPC UA 重连失败: %v", "OPC UA reconnect failed: %v"), err), IsError: true})
 				c.emitStatus()
 				continue
 			}
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: "OPC UA 重新连接成功"})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: core.Tr("OPC UA 重新连接成功", "OPC UA reconnected successfully")})
 			break
 		}
 	}
@@ -900,7 +900,7 @@ func (c *Client) callService(reqTypeID uint32, body []byte) ([]byte, error) {
 	timeout := time.Duration(c.cfg.RequestTimeoutMs) * time.Millisecond
 	c.mu.RUnlock()
 	if conn == nil {
-		return nil, errors.New("未连接至 OPC UA 服务端")
+		return nil, errors.New(core.Tr("未连接至 OPC UA 服务端", "Not connected to OPC UA server"))
 	}
 	reqID := c.nextReqID.Add(1)
 	chunk, err := BuildSymChunk("MSG", 'F', chID, tokID, c.nextSeq.Add(1), reqID, mode, keys, body)
@@ -924,23 +924,23 @@ func (c *Client) callService(reqTypeID uint32, body []byte) ([]byte, error) {
 	}
 	c.requests.Add(1)
 	if reqTypeID != IDPublishReq {
-		c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: ServiceName(reqTypeID), Summary: fmt.Sprintf("%s 请求 (reqId=%d, %d B)", ServiceName(reqTypeID), reqID, len(body)), RawHex: FormatHex(chunk), Fields: DescribeUACPFields(chunk, ServiceName(reqTypeID))})
+		c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: ServiceName(reqTypeID), Summary: fmt.Sprintf(core.Tr("%s 请求 (reqId=%d, %d B)", "%s request (reqId=%d, %d B)"), ServiceName(reqTypeID), reqID, len(body)), RawHex: FormatHex(chunk), Fields: DescribeUACPFields(chunk, ServiceName(reqTypeID))})
 	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case resp, ok := <-ch:
 		if !ok {
-			return nil, errors.New("连接已断开")
+			return nil, errors.New(core.Tr("连接已断开", "Connection closed"))
 		}
 		return resp, nil
 	case <-timer.C:
 		c.pendMu.Lock()
 		delete(c.pending, reqID)
 		c.pendMu.Unlock()
-		return nil, fmt.Errorf("%s 超时", ServiceName(reqTypeID))
+		return nil, fmt.Errorf(core.Tr("%s 超时", "%s timed out"), ServiceName(reqTypeID))
 	case <-c.stopCh:
-		return nil, errors.New("客户端已停止")
+		return nil, errors.New(core.Tr("客户端已停止", "Client is stopped"))
 	}
 }
 
@@ -1046,7 +1046,7 @@ func decodeBrowseResp(resp []byte) (map[string]any, error) {
 	tid := d.NodeID()
 	_, st := d.ResponseHeader()
 	if tid.Num == IDServiceFault || st != StatusGood {
-		return nil, fmt.Errorf("Browse 失败: %s", StatusCodeName(st))
+		return nil, fmt.Errorf(core.Tr("Browse 失败: %s", "Browse failed: %s"), StatusCodeName(st))
 	}
 	_ = d.Int32()
 	rst := d.Uint32()
@@ -1109,7 +1109,7 @@ func (c *Client) Read(nodeIDStr string, attrID uint32) (map[string]any, error) {
 	tid := d.NodeID()
 	_, st := d.ResponseHeader()
 	if tid.Num == IDServiceFault || st != StatusGood {
-		return nil, fmt.Errorf("Read 失败: %s", StatusCodeName(st))
+		return nil, fmt.Errorf(core.Tr("Read 失败: %s", "Read failed: %s"), StatusCodeName(st))
 	}
 	_ = d.Int32()
 	dv := d.DataValue()
@@ -1150,12 +1150,12 @@ func (c *Client) Write(nodeIDStr, dataType, valStr string) (map[string]any, erro
 	tid := d.NodeID()
 	_, st := d.ResponseHeader()
 	if tid.Num == IDServiceFault || st != StatusGood {
-		return nil, fmt.Errorf("Write 失败: %s", StatusCodeName(st))
+		return nil, fmt.Errorf(core.Tr("Write 失败: %s", "Write failed: %s"), StatusCodeName(st))
 	}
 	_ = d.Int32()
 	rst := d.Uint32()
 	if rst != StatusGood {
-		return nil, fmt.Errorf("写入 %s 被拒绝: %s", nodeIDStr, StatusCodeName(rst))
+		return nil, fmt.Errorf(core.Tr("写入 %s 被拒绝: %s", "Write to %s rejected: %s"), nodeIDStr, StatusCodeName(rst))
 	}
 	return map[string]any{"ok": true, "status": StatusCodeName(rst)}, nil
 }
@@ -1191,14 +1191,14 @@ func (c *Client) HistoryRead(nodeIDStr string, maxVals uint32) (map[string]any, 
 	tid := d.NodeID()
 	_, st := d.ResponseHeader()
 	if tid.Num == IDServiceFault || st != StatusGood {
-		return nil, fmt.Errorf("HistoryRead 失败: %s", StatusCodeName(st))
+		return nil, fmt.Errorf(core.Tr("HistoryRead 失败: %s", "HistoryRead failed: %s"), StatusCodeName(st))
 	}
 	_ = d.Int32()
 	rst := d.Uint32()
 	_ = d.ByteString()
 	eo := d.ExtensionObject()
 	if rst != StatusGood {
-		return nil, fmt.Errorf("历史读取失败: %s", StatusCodeName(rst))
+		return nil, fmt.Errorf(core.Tr("历史读取失败: %s", "History read failed: %s"), StatusCodeName(rst))
 	}
 	rows := []map[string]any{}
 	if eo.TypeID.Num == IDHistoryData {
@@ -1250,7 +1250,7 @@ func (c *Client) CallMethod(objIDStr, methodIDStr string, args []struct {
 	tid := d.NodeID()
 	_, st := d.ResponseHeader()
 	if tid.Num == IDServiceFault || st != StatusGood {
-		return nil, fmt.Errorf("Call 失败: %s", StatusCodeName(st))
+		return nil, fmt.Errorf(core.Tr("Call 失败: %s", "Call failed: %s"), StatusCodeName(st))
 	}
 	_ = d.Int32()
 	rst := d.Uint32()
@@ -1270,7 +1270,7 @@ func (c *Client) CallMethod(objIDStr, methodIDStr string, args []struct {
 		outs = append(outs, d.Variant().Display())
 	}
 	if rst != StatusGood {
-		return nil, fmt.Errorf("方法执行失败: %s", StatusCodeName(rst))
+		return nil, fmt.Errorf(core.Tr("方法执行失败: %s", "Method execution failed: %s"), StatusCodeName(rst))
 	}
 	return map[string]any{"status": StatusCodeName(rst), "outputs": outs}, nil
 }
@@ -1296,7 +1296,7 @@ func (c *Client) CreateSubscription(pubIntervalMs float64) (uint32, error) {
 	tid := d.NodeID()
 	_, st := d.ResponseHeader()
 	if tid.Num == IDServiceFault || st != StatusGood {
-		return 0, fmt.Errorf("CreateSubscription 失败: %s", StatusCodeName(st))
+		return 0, fmt.Errorf(core.Tr("CreateSubscription 失败: %s", "CreateSubscription failed: %s"), StatusCodeName(st))
 	}
 	subID := d.Uint32()
 	c.subsMu.Lock()
@@ -1344,13 +1344,13 @@ func (c *Client) AddMonitoredItem(subID uint32, nodeIDStr string, deadband float
 	tid := d.NodeID()
 	_, st := d.ResponseHeader()
 	if tid.Num == IDServiceFault || st != StatusGood {
-		return 0, fmt.Errorf("CreateMonitoredItems 失败: %s", StatusCodeName(st))
+		return 0, fmt.Errorf(core.Tr("CreateMonitoredItems 失败: %s", "CreateMonitoredItems failed: %s"), StatusCodeName(st))
 	}
 	_ = d.Int32()
 	rst := d.Uint32()
 	miID := d.Uint32()
 	if rst != StatusGood {
-		return 0, fmt.Errorf("添加监控项失败: %s", StatusCodeName(rst))
+		return 0, fmt.Errorf(core.Tr("添加监控项失败: %s", "Failed to add monitored item: %s"), StatusCodeName(rst))
 	}
 	c.subsMu.Lock()
 	c.handleToNode[ch] = nodeIDStr

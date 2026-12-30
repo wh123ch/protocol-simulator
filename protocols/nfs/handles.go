@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"protosim/core"
 )
 
 const (
@@ -198,22 +200,22 @@ func validateName(name string) uint32 {
 // safeJoin resolves rel inside rootDir and strictly rejects traversal outside rootDir.
 func safeJoin(rootDir, rel string) (string, error) {
 	if strings.TrimSpace(rootDir) == "" {
-		return "", errors.New("未配置 NFS 导出根目录")
+		return "", errors.New(core.Tr("未配置 NFS 导出根目录", "NFS export root directory is not configured"))
 	}
 	if strings.ContainsRune(rel, 0) {
-		return "", errors.New("非法空字符路径")
+		return "", errors.New(core.Tr("非法空字符路径", "path contains illegal null byte"))
 	}
 	norm := strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/")
 	if strings.HasPrefix(norm, "/") || (len(norm) >= 2 && norm[1] == ':') {
-		return "", errors.New("禁止绝对路径或盘符")
+		return "", errors.New(core.Tr("禁止绝对路径或盘符", "absolute paths and drive letters are forbidden"))
 	}
 	if norm != "" && norm != "." {
 		for _, seg := range strings.Split(norm, "/") {
 			if seg == ".." {
-				return "", errors.New("禁止路径穿越 (..)")
+				return "", errors.New(core.Tr("禁止路径穿越 (..)", "path traversal (..) is forbidden"))
 			}
 			if len(seg) >= 2 && seg[1] == ':' {
-				return "", errors.New("禁止盘符段")
+				return "", errors.New(core.Tr("禁止盘符段", "drive letter path segment is forbidden"))
 			}
 		}
 	}
@@ -232,7 +234,7 @@ func safeJoin(rootDir, rel string) (string, error) {
 	}
 	relCheck, err := filepath.Rel(absRoot, absTarget)
 	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
-		return "", errors.New("路径超出 NFS 导出根目录")
+		return "", errors.New(core.Tr("路径超出 NFS 导出根目录", "path escapes NFS export root directory"))
 	}
 	return absTarget, nil
 }

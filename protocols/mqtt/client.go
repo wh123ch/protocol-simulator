@@ -274,7 +274,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("MQTT 客户端已在运行中")
+		return errors.New(core.Tr("MQTT 客户端已在运行中", "MQTT client is already running"))
 	}
 	c.cfg = cfg
 	c.v5 = cfg.ProtocolVersion == "5.0"
@@ -318,13 +318,13 @@ func (c *Client) Stop() error {
 	c.mu.Unlock()
 
 	if conn != nil {
-		_ = c.writeRaw(conn, EncodeDisconnect(v5, RCSuccess, "Normal disconnect"), PktDISCONNECT, nil, "发送正常 DISCONNECT", false)
+		_ = c.writeRaw(conn, EncodeDisconnect(v5, RCSuccess, "Normal disconnect"), PktDISCONNECT, nil, core.Tr("发送正常 DISCONNECT", "Send normal DISCONNECT"), false)
 		_ = conn.Close()
 	}
 	c.failAllPending()
 	c.wg.Wait()
 	c.emitStatus()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "MQTT 客户端已断开连接"})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("MQTT 客户端已断开连接", "MQTT client disconnected")})
 	return nil
 }
 
@@ -334,10 +334,10 @@ func (c *Client) DisconnectWithWill() error {
 	v5 := c.v5
 	c.mu.Unlock()
 	if conn == nil {
-		return errors.New("未连接至 MQTT Broker")
+		return errors.New(core.Tr("未连接至 MQTT Broker", "Not connected to MQTT broker"))
 	}
 	if v5 {
-		_ = c.writeRaw(conn, EncodeDisconnect(true, RCDisconnectWithWill, "Disconnect with will"), PktDISCONNECT, nil, "发送 DISCONNECT(0x04 触发遗嘱)", false)
+		_ = c.writeRaw(conn, EncodeDisconnect(true, RCDisconnectWithWill, "Disconnect with will"), PktDISCONNECT, nil, core.Tr("发送 DISCONNECT(0x04 触发遗嘱)", "Send DISCONNECT (0x04 trigger will)"), false)
 	}
 	return conn.Close()
 }
@@ -348,7 +348,7 @@ func (c *Client) Reconnect() error {
 	ch := c.reconnectCh
 	c.mu.RUnlock()
 	if !running {
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "Client is not started"))
 	}
 	c.mu.Lock()
 	conn := c.conn
@@ -417,7 +417,7 @@ func (c *Client) dialAndConnect() error {
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.ConnectTimeoutMs)*time.Millisecond)
 	if err != nil {
-		return fmt.Errorf("连接 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("连接 %s 失败: %w", "Failed to connect to %s: %w"), addr, err)
 	}
 
 	level := ProtoLevel311
@@ -460,11 +460,11 @@ func (c *Client) dialAndConnect() error {
 	respPkt, err := ReadPacket(conn, 4*1024*1024)
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("等待 CONNACK 失败: %w", err)
+		return fmt.Errorf(core.Tr("等待 CONNACK 失败: %w", "Failed waiting for CONNACK: %w"), err)
 	}
 	if respPkt.Type != PktCONNACK {
 		_ = conn.Close()
-		return fmt.Errorf("收到非 CONNACK 响应: %s", PacketTypeName(respPkt.Type))
+		return fmt.Errorf(core.Tr("收到非 CONNACK 响应: %s", "Received non-CONNACK response: %s"), PacketTypeName(respPkt.Type))
 	}
 	ack, err := ParseConnAck(v5, respPkt.Body)
 	if err != nil {
@@ -484,7 +484,7 @@ func (c *Client) dialAndConnect() error {
 	})
 	if ack.ReasonCode != 0 {
 		_ = conn.Close()
-		return fmt.Errorf("Broker 拒绝连接: %s", ReasonCodeName(ack.ReasonCode, v5))
+		return fmt.Errorf(core.Tr("Broker 拒绝连接: %s", "Broker refused connection: %s"), ReasonCodeName(ack.ReasonCode, v5))
 	}
 
 	assigned := cfg.ClientID
@@ -523,11 +523,11 @@ func (c *Client) readLoop(conn net.Conn, peer string, v5 bool) {
 		}
 		switch pkt.Type {
 		case PktPINGRESP:
-			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "PINGRESP", Summary: "心跳应答", RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktPINGRESP, nil, "心跳应答")})
+			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "PINGRESP", Summary: core.Tr("心跳应答", "Heartbeat response"), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktPINGRESP, nil, core.Tr("心跳应答", "Heartbeat response"))})
 
 		case PktDISCONNECT:
 			rc, _, _ := ParseDisconnect(v5, pkt.Body)
-			discErr = fmt.Errorf("Broker 断开: %s", ReasonCodeName(rc, v5))
+			discErr = fmt.Errorf(core.Tr("Broker 断开: %s", "Broker disconnected: %s"), ReasonCodeName(rc, v5))
 			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "DISCONNECT", Summary: discErr.Error(), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktDISCONNECT, nil, discErr.Error()), IsError: rc != 0})
 			goto DONE
 
@@ -692,9 +692,9 @@ DONE:
 	running := c.running
 	autoRec := c.cfg.AutoReconnect
 	if running {
-		msg := fmt.Sprintf("与 MQTT Broker %s 的连接已断开", peer)
+		msg := fmt.Sprintf(core.Tr("与 MQTT Broker %s 的连接已断开", "Disconnected from MQTT broker %s"), peer)
 		if discErr != nil {
-			msg = fmt.Sprintf("与 MQTT Broker %s 的连接已断开: %v", peer, discErr)
+			msg = fmt.Sprintf(core.Tr("与 MQTT Broker %s 的连接已断开: %v", "Disconnected from MQTT broker %s: %v"), peer, discErr)
 		}
 		c.lastError = msg
 		if autoRec {
@@ -754,11 +754,11 @@ func (c *Client) connManagerLoop() {
 				c.state = "reconnecting"
 				c.lastError = err.Error()
 				c.mu.Unlock()
-				c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: fmt.Sprintf("MQTT 重连失败: %v", err), IsError: true})
+				c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: fmt.Sprintf(core.Tr("MQTT 重连失败: %v", "MQTT reconnect failed: %v"), err), IsError: true})
 				c.emitStatus()
 				continue
 			}
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: "MQTT 重新连接成功"})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: core.Tr("MQTT 重新连接成功", "MQTT reconnected successfully")})
 			break
 		}
 	}
@@ -798,10 +798,10 @@ func (c *Client) SendPing() error {
 	conn := c.conn
 	c.mu.RUnlock()
 	if conn == nil {
-		return errors.New("未连接至 MQTT Broker")
+		return errors.New(core.Tr("未连接至 MQTT Broker", "Not connected to MQTT broker"))
 	}
 	c.pingCount.Add(1)
-	return c.writeRaw(conn, EncodePingReq(), PktPINGREQ, nil, "发送心跳 PINGREQ", false)
+	return c.writeRaw(conn, EncodePingReq(), PktPINGREQ, nil, core.Tr("发送心跳 PINGREQ", "Send heartbeat PINGREQ"), false)
 }
 
 func (c *Client) Publish(topic string, payload []byte, qos byte, retain bool, contentType, responseTopic string) (map[string]any, error) {
@@ -813,7 +813,7 @@ func (c *Client) Publish(topic string, payload []byte, qos byte, retain bool, co
 	v5 := c.v5
 	c.mu.RUnlock()
 	if conn == nil {
-		return nil, errors.New("未连接至 MQTT Broker")
+		return nil, errors.New(core.Tr("未连接至 MQTT Broker", "Not connected to MQTT broker"))
 	}
 	if qos > 2 {
 		qos = 2
@@ -856,14 +856,14 @@ func (c *Client) Publish(topic string, payload []byte, qos byte, retain bool, co
 	select {
 	case rc, ok := <-done:
 		if !ok {
-			return nil, errors.New("等待确认时连接断开")
+			return nil, errors.New(core.Tr("等待确认时连接断开", "Connection closed while waiting for acknowledgment"))
 		}
 		return map[string]any{"ok": rc < 0x80, "qos": qos, "reasonCode": ReasonCodeName(rc, v5)}, nil
 	case <-timer.C:
 		c.pendMu.Lock()
 		delete(c.inflight, *idPtr)
 		c.pendMu.Unlock()
-		return nil, errors.New("等待 QoS 确认超时")
+		return nil, errors.New(core.Tr("等待 QoS 确认超时", "Timed out waiting for QoS acknowledgment"))
 	}
 }
 
@@ -876,7 +876,7 @@ func (c *Client) Subscribe(filter string, qos byte, noLocal, rap bool, retainHan
 	v5 := c.v5
 	c.mu.RUnlock()
 	if conn == nil {
-		return nil, errors.New("未连接至 MQTT Broker")
+		return nil, errors.New(core.Tr("未连接至 MQTT Broker", "Not connected to MQTT broker"))
 	}
 	c.pendMu.Lock()
 	id := c.allocPktID()
@@ -893,7 +893,7 @@ func (c *Client) Subscribe(filter string, qos byte, noLocal, rap bool, retainHan
 			RetainHandling:    retainHandling,
 		}},
 	})
-	if err := c.writeRaw(conn, raw, PktSUBSCRIBE, &id, fmt.Sprintf("订阅 %s (QoS=%d)", filter, qos), false); err != nil {
+	if err := c.writeRaw(conn, raw, PktSUBSCRIBE, &id, fmt.Sprintf(core.Tr("订阅 %s (QoS=%d)", "Subscribe %s (QoS=%d)"), filter, qos), false); err != nil {
 		c.pendMu.Lock()
 		delete(c.subAcks, id)
 		c.pendMu.Unlock()
@@ -904,11 +904,11 @@ func (c *Client) Subscribe(filter string, qos byte, noLocal, rap bool, retainHan
 	select {
 	case codes, ok := <-ch:
 		if !ok || len(codes) == 0 {
-			return nil, errors.New("未收到 SUBACK")
+			return nil, errors.New(core.Tr("未收到 SUBACK", "SUBACK not received"))
 		}
 		rc := codes[0]
 		if rc >= 0x80 {
-			return nil, fmt.Errorf("订阅被拒绝: %s", ReasonCodeName(rc, v5))
+			return nil, fmt.Errorf(core.Tr("订阅被拒绝: %s", "Subscription rejected: %s"), ReasonCodeName(rc, v5))
 		}
 		c.mu.Lock()
 		c.subs[filter] = ClientSub{
@@ -926,7 +926,7 @@ func (c *Client) Subscribe(filter string, qos byte, noLocal, rap bool, retainHan
 		c.pendMu.Lock()
 		delete(c.subAcks, id)
 		c.pendMu.Unlock()
-		return nil, errors.New("等待 SUBACK 超时")
+		return nil, errors.New(core.Tr("等待 SUBACK 超时", "Timed out waiting for SUBACK"))
 	}
 }
 
@@ -936,14 +936,14 @@ func (c *Client) Unsubscribe(filter string) (map[string]any, error) {
 	v5 := c.v5
 	c.mu.RUnlock()
 	if conn == nil {
-		return nil, errors.New("未连接至 MQTT Broker")
+		return nil, errors.New(core.Tr("未连接至 MQTT Broker", "Not connected to MQTT broker"))
 	}
 	c.pendMu.Lock()
 	id := c.allocPktID()
 	ch := make(chan []byte, 1)
 	c.unsubAcks[id] = ch
 	c.pendMu.Unlock()
-	if err := c.writeRaw(conn, EncodeUnsubscribe(v5, id, []string{filter}), PktUNSUBSCRIBE, &id, fmt.Sprintf("取消订阅 %s", filter), false); err != nil {
+	if err := c.writeRaw(conn, EncodeUnsubscribe(v5, id, []string{filter}), PktUNSUBSCRIBE, &id, fmt.Sprintf(core.Tr("取消订阅 %s", "Unsubscribe %s"), filter), false); err != nil {
 		return nil, err
 	}
 	timer := time.NewTimer(5 * time.Second)
@@ -951,7 +951,7 @@ func (c *Client) Unsubscribe(filter string) (map[string]any, error) {
 	select {
 	case _, ok := <-ch:
 		if !ok {
-			return nil, errors.New("未收到 UNSUBACK")
+			return nil, errors.New(core.Tr("未收到 UNSUBACK", "UNSUBACK not received"))
 		}
 		c.mu.Lock()
 		delete(c.subs, filter)
@@ -962,7 +962,7 @@ func (c *Client) Unsubscribe(filter string) (map[string]any, error) {
 		c.pendMu.Lock()
 		delete(c.unsubAcks, id)
 		c.pendMu.Unlock()
-		return nil, errors.New("等待 UNSUBACK 超时")
+		return nil, errors.New(core.Tr("等待 UNSUBACK 超时", "Timed out waiting for UNSUBACK"))
 	}
 }
 

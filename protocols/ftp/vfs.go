@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"protosim/core"
 )
 
 // FileEntry describes a file or directory inside the FTP virtual filesystem (server or remote listing).
@@ -51,7 +53,7 @@ func (v *VFS) RootDir() string {
 func (v *VFS) SetRootDir(dir string) error {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
-		return errors.New("FTP 根目录不能为空")
+		return errors.New(core.Tr("FTP 根目录不能为空", "FTP root directory cannot be empty"))
 	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -87,29 +89,29 @@ func (v *VFS) Resolve(cwd, userHome, target string) (virtPath string, osPath str
 	root := v.rootDir
 	v.mu.RUnlock()
 	if root == "" {
-		return "", "", errors.New("FTP 根目录尚未初始化")
+		return "", "", errors.New(core.Tr("FTP 根目录尚未初始化", "FTP root directory is not initialized"))
 	}
 	// Reject Windows drive letters inside FTP virtual path.
 	if len(target) >= 2 && target[1] == ':' && ((target[0] >= 'a' && target[0] <= 'z') || (target[0] >= 'A' && target[0] <= 'Z')) {
-		return "", "", errors.New("路径不允许包含盘符")
+		return "", "", errors.New(core.Tr("路径不允许包含盘符", "Drive letters are not allowed in path"))
 	}
 	base := NormalizeVirtual("/", userHome)
 	virt := NormalizeVirtual(cwd, target)
 	if base != "/" && virt != base && !strings.HasPrefix(virt, base+"/") {
-		return "", "", errors.New("越权路径访问被拒绝")
+		return "", "", errors.New(core.Tr("越权路径访问被拒绝", "Unauthorized path access denied"))
 	}
 	rel := strings.TrimPrefix(virt, "/")
 	joined := filepath.Join(root, filepath.FromSlash(rel))
 	cleanRoot := filepath.Clean(root)
 	cleanJoined := filepath.Clean(joined)
 	if cleanJoined != cleanRoot && !strings.HasPrefix(strings.ToLower(cleanJoined), strings.ToLower(cleanRoot)+string(filepath.Separator)) {
-		return "", "", errors.New("非法路径穿越")
+		return "", "", errors.New(core.Tr("非法路径穿越", "Invalid path traversal"))
 	}
 	// Guard against symlink escape if path already exists.
 	if resolved, rerr := filepath.EvalSymlinks(cleanJoined); rerr == nil {
 		if resolvedRoot, rrerr := filepath.EvalSymlinks(cleanRoot); rrerr == nil {
 			if resolved != resolvedRoot && !strings.HasPrefix(strings.ToLower(resolved), strings.ToLower(resolvedRoot)+string(filepath.Separator)) {
-				return "", "", errors.New("禁止通过符号链接逃逸根目录")
+				return "", "", errors.New(core.Tr("禁止通过符号链接逃逸根目录", "Symlink escape outside root directory is forbidden"))
 			}
 		}
 	}
@@ -136,7 +138,7 @@ func (v *VFS) ForceSeedDemoFiles() error {
 	root := v.rootDir
 	v.mu.RUnlock()
 	if root == "" {
-		return errors.New("FTP 根目录尚未初始化")
+		return errors.New(core.Tr("FTP 根目录尚未初始化", "FTP root directory is not initialized"))
 	}
 	files := map[string][]byte{
 		"readme.txt":         []byte("Welcome to ProtocolSim FTP Server.\r\nSupports RFC 959 / 2389 / 2428 / 2640 / 3659.\r\n中文文件名与 UTF-8 路径支持已启用。\r\n"),
@@ -237,7 +239,7 @@ func UniqueName(osDir string) (string, error) {
 			return name, nil
 		}
 	}
-	return "", errors.New("无法生成唯一文件名")
+	return "", errors.New(core.Tr("无法生成唯一文件名", "Failed to generate unique filename"))
 }
 
 // FormatUnixLIST formats directory entries in classic Unix ls -l style for LIST clients.
@@ -422,7 +424,7 @@ func CalcTransferSize(osPath string, ascii bool) (int64, error) {
 		return 0, err
 	}
 	if info.IsDir() {
-		return 0, errors.New("目标为目录")
+		return 0, errors.New(core.Tr("目标为目录", "Target is a directory"))
 	}
 	if !ascii {
 		return info.Size(), nil

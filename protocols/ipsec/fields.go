@@ -13,18 +13,18 @@ import (
 // ESP, AH, IKEv2 incl. SK/SKF, IKEv1/ISAKMP, or truncated/invalid frames) into non-empty Fields.
 func DescribeIPsecFields(raw []byte) []core.FieldDetail {
 	if len(raw) == 0 {
-		return []core.FieldDetail{{Name: "Empty", Raw: "", Value: "空报文"}}
+		return []core.FieldDetail{{Name: "Empty", Raw: "", Value: core.Tr("空报文", "Empty packet")}}
 	}
 	// RFC 9329 IKETCP 6-byte magic stream prefix
 	if len(raw) == 6 && string(raw) == TCPMagicText {
 		return []core.FieldDetail{
-			{Name: "RFC 9329 Magic", Raw: strings.ToUpper(hex.EncodeToString(raw)), Value: `"IKETCP" (TCP 封装流起始标识)`},
+			{Name: "RFC 9329 Magic", Raw: strings.ToUpper(hex.EncodeToString(raw)), Value: core.Tr(`"IKETCP" (TCP 封装流起始标识)`, `"IKETCP" (TCP encapsulation stream prefix)`)},
 		}
 	}
 	// RFC 3948 1-byte NAT-Keepalive
 	if len(raw) == 1 && raw[0] == 0xFF {
 		return []core.FieldDetail{
-			{Name: "NAT-Keepalive", Raw: "FF", Value: "RFC 3948 单字节保活 (1B)"},
+			{Name: "NAT-Keepalive", Raw: "FF", Value: core.Tr("RFC 3948 单字节保活 (1B)", "RFC 3948 1-byte keepalive (1B)")},
 		}
 	}
 
@@ -38,21 +38,21 @@ func DescribeIPsecFields(raw []byte) []core.FieldDetail {
 			fs = append(fs, core.FieldDetail{
 				Name:  "TCP Length (RFC 9329)",
 				Raw:   fmt.Sprintf("%04X", decl),
-				Value: fmt.Sprintf("%d B (含自身 2B)", decl),
+				Value: fmt.Sprintf(core.Tr("%d B (含自身 2B)", "%d B (incl. 2B header)"), decl),
 			})
 			data = data[2:]
 			if len(data) == 0 {
-				return append(fs, core.FieldDetail{Name: "Empty Frame", Raw: "", Value: "Length=2 空帧（静默忽略）"})
+				return append(fs, core.FieldDetail{Name: "Empty Frame", Raw: "", Value: core.Tr("Length=2 空帧（静默忽略）", "Length=2 empty frame (silently ignored)")})
 			}
 			if len(data) == 1 && data[0] == 0xFF {
-				return append(fs, core.FieldDetail{Name: "NAT-Keepalive", Raw: "FF", Value: "TCP 封装下忽略"})
+				return append(fs, core.FieldDetail{Name: "NAT-Keepalive", Raw: "FF", Value: core.Tr("TCP 封装下忽略", "Ignored under TCP encapsulation")})
 			}
 		}
 	}
 
 	// Non-ESP marker (4 zero bytes) before IKE
 	if len(data) >= 4 && data[0] == 0 && data[1] == 0 && data[2] == 0 && data[3] == 0 {
-		fs = append(fs, core.FieldDetail{Name: "Non-ESP Marker", Raw: "00000000", Value: "RFC 3948/9329 IKE 指示头 (4B)"})
+		fs = append(fs, core.FieldDetail{Name: "Non-ESP Marker", Raw: "00000000", Value: core.Tr("RFC 3948/9329 IKE 指示头 (4B)", "RFC 3948/9329 IKE marker (4B)")})
 		data = data[4:]
 	}
 
@@ -64,10 +64,10 @@ func DescribeIPsecFields(raw []byte) []core.FieldDetail {
 			return append(fs,
 				core.FieldDetail{Name: "ESP SPI", Raw: fmt.Sprintf("%08X", spi), Value: fmt.Sprintf("0x%08X", spi)},
 				core.FieldDetail{Name: "ESP SeqNum (low 32b)", Raw: fmt.Sprintf("%08X", seq), Value: fmt.Sprintf("%d", seq)},
-				core.FieldDetail{Name: "ESP Payload+ICV", Raw: fmt.Sprintf("%d B", len(data)-8), Value: "密文与完整性校验值"},
+				core.FieldDetail{Name: "ESP Payload+ICV", Raw: fmt.Sprintf("%d B", len(data)-8), Value: core.Tr("密文与完整性校验值", "Ciphertext and ICV")},
 			)
 		}
-		return append(fs, core.FieldDetail{Name: "Short Frame", Raw: strings.ToUpper(hex.EncodeToString(data)), Value: fmt.Sprintf("%d B (不足 28B IKE 头)", len(data))})
+		return append(fs, core.FieldDetail{Name: "Short Frame", Raw: strings.ToUpper(hex.EncodeToString(data)), Value: fmt.Sprintf(core.Tr("%d B (不足 28B IKE 头)", "%d B (shorter than 28B IKE header)"), len(data))})
 	}
 
 	ver := data[17] >> 4
@@ -93,7 +93,7 @@ func DescribeIPsecFields(raw []byte) []core.FieldDetail {
 	return append(fs,
 		core.FieldDetail{Name: "ESP SPI", Raw: fmt.Sprintf("%08X", spi), Value: fmt.Sprintf("0x%08X", spi)},
 		core.FieldDetail{Name: "ESP SeqNum (low 32b)", Raw: fmt.Sprintf("%08X", seq), Value: fmt.Sprintf("%d", seq)},
-		core.FieldDetail{Name: "ESP Payload+ICV", Raw: fmt.Sprintf("%d B", len(data)-8), Value: "RFC 4303 加密载荷与 ICV"},
+		core.FieldDetail{Name: "ESP Payload+ICV", Raw: fmt.Sprintf("%d B", len(data)-8), Value: core.Tr("RFC 4303 加密载荷与 ICV", "RFC 4303 encrypted payload and ICV")},
 	)
 }
 
@@ -205,7 +205,7 @@ func describeV1(raw []byte) []core.FieldDetail {
 		{Name: "Length", Raw: fmt.Sprintf("%d", h.Length), Value: fmt.Sprintf("%d B (Next=%s)", h.Length, V1PayloadName(h.NextPayload))},
 	}
 	if h.Flags&V1FlagEncryption != 0 {
-		fs = append(fs, core.FieldDetail{Name: "Encrypted Body", Raw: fmt.Sprintf("%d B", int(h.Length)-HeaderLen), Value: "CBC 密文载荷"})
+		fs = append(fs, core.FieldDetail{Name: "Encrypted Body", Raw: fmt.Sprintf("%d B", int(h.Length)-HeaderLen), Value: core.Tr("CBC 密文载荷", "CBC encrypted payload")})
 		return fs
 	}
 	ps, perr := DecodeV1Payloads(h.NextPayload, raw[HeaderLen:h.Length])

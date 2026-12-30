@@ -153,7 +153,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("NFS 服务端已在运行")
+		return errors.New(core.Tr("NFS 服务端已在运行", "NFS server is already running"))
 	}
 	s.mu.Unlock()
 
@@ -183,7 +183,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	if cfg.usesTCP() {
 		ln, err := net.Listen("tcp", addrStr)
 		if err != nil {
-			s.logSys("ERROR", fmt.Sprintf("NFS TCP 监听 %s 失败: %v", addrStr, err), true)
+			s.logSys("ERROR", fmt.Sprintf(core.Tr("NFS TCP 监听 %s 失败: %v", "NFS TCP listen on %s failed: %v"), addrStr, err), true)
 			return err
 		}
 		tcpLn = ln
@@ -200,7 +200,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		uc, err := net.ListenUDP("udp", uaddr)
 		if err != nil {
 			cleanup()
-			s.logSys("ERROR", fmt.Sprintf("NFS UDP 监听 %s 失败: %v", addrStr, err), true)
+			s.logSys("ERROR", fmt.Sprintf(core.Tr("NFS UDP 监听 %s 失败: %v", "NFS UDP listen on %s failed: %v"), addrStr, err), true)
 			return err
 		}
 		udpConn = uc
@@ -214,7 +214,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 			ln, err := net.Listen("tcp", pAddrStr)
 			if err != nil {
 				cleanup()
-				s.logSys("ERROR", fmt.Sprintf("Portmap TCP 监听 %s 失败: %v", pAddrStr, err), true)
+				s.logSys("ERROR", fmt.Sprintf(core.Tr("Portmap TCP 监听 %s 失败: %v", "Portmap TCP listen on %s failed: %v"), pAddrStr, err), true)
 				return err
 			}
 			pmapTcpLn = ln
@@ -228,7 +228,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 			uc, err := net.ListenUDP("udp", uaddr)
 			if err != nil {
 				cleanup()
-				s.logSys("ERROR", fmt.Sprintf("Portmap UDP 监听 %s 失败: %v", pAddrStr, err), true)
+				s.logSys("ERROR", fmt.Sprintf(core.Tr("Portmap UDP 监听 %s 失败: %v", "Portmap UDP listen on %s failed: %v"), pAddrStr, err), true)
 				return err
 			}
 			pmapUdpConn = uc
@@ -281,7 +281,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.mu.Unlock()
 
-	s.logSys("START", fmt.Sprintf("NFSv3 服务启动: %s (导出=%s, 目录=%s, 只读=%v, AUTH_NONE=%v, AUTH_SYS=%v)",
+	s.logSys("START", fmt.Sprintf(core.Tr("NFSv3 服务启动: %s (导出=%s, 目录=%s, 只读=%v, AUTH_NONE=%v, AUTH_SYS=%v)", "NFSv3 server started: %s (export=%s, root=%s, readOnly=%v, AUTH_NONE=%v, AUTH_SYS=%v)"),
 		s.ListenAddr(), cfg.ExportPath, cfg.RootDir, cfg.ReadOnly, cfg.AllowAuthNone, cfg.AllowAuthSys), false)
 	s.emitData(true)
 	return nil
@@ -331,7 +331,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.logSys("STOP", "NFSv3 服务已停止", false)
+	s.logSys("STOP", core.Tr("NFSv3 服务已停止", "NFSv3 server stopped"), false)
 	s.emitData(true)
 	return nil
 }
@@ -373,7 +373,7 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh <-chan struct{}, pmapOnly bo
 		if !allowed {
 			s.mu.Unlock()
 			_ = c.Close()
-			s.logSys("CONNECT", "拒绝连接: "+reason, true)
+			s.logSys("CONNECT", core.Tr("拒绝连接: ", "Connection rejected: ")+reason, true)
 			s.emitData(false)
 			continue
 		}
@@ -387,7 +387,7 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh <-chan struct{}, pmapOnly bo
 		if pmapOnly {
 			role = "Portmap v2"
 		}
-		s.logSys("CONNECT", fmt.Sprintf("TCP 客户端已连接: %s (%s)", remote, role), false)
+		s.logSys("CONNECT", fmt.Sprintf(core.Tr("TCP 客户端已连接: %s (%s)", "TCP client connected: %s (%s)"), remote, role), false)
 		s.emitData(false)
 		go s.serveTCPConn(connID, c, stopCh, pmapOnly)
 	}
@@ -401,7 +401,7 @@ func (s *Server) serveTCPConn(connID string, c net.Conn, stopCh <-chan struct{},
 		s.mu.Unlock()
 		s.gov.UnregisterConn(connID)
 		_ = c.Close()
-		s.logSys("DISCONNECT", fmt.Sprintf("TCP 客户端已断开: %s", remote), false)
+		s.logSys("DISCONNECT", fmt.Sprintf(core.Tr("TCP 客户端已断开: %s", "TCP client disconnected: %s"), remote), false)
 		s.emitData(false)
 		s.wg.Done()
 	}()
@@ -1972,7 +1972,7 @@ func (s *Server) ListFiles() ([]FileItem, error) {
 func (s *Server) ImportFile(localPath, subdir string) (FileItem, error) {
 	root := s.GetConfig().RootDir
 	if strings.TrimSpace(root) == "" {
-		return FileItem{}, errors.New("未配置 NFS 导出目录")
+		return FileItem{}, errors.New(core.Tr("未配置 NFS 导出目录", "NFS export directory is not configured"))
 	}
 	data, err := os.ReadFile(localPath)
 	if err != nil {
@@ -2004,7 +2004,7 @@ func (s *Server) ImportFile(localPath, subdir string) (FileItem, error) {
 func (s *Server) DeleteFile(relPath string) error {
 	rel := normalizeRelPath(relPath)
 	if rel == "" {
-		return errors.New("禁止删除导出根目录")
+		return errors.New(core.Tr("禁止删除导出根目录", "deleting the export root directory is forbidden"))
 	}
 	full, err := safeJoin(s.GetConfig().RootDir, rel)
 	if err != nil {

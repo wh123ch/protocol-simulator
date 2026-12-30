@@ -34,24 +34,24 @@ func DescribeRPCReply(raw []byte, isTCP bool, prog, vers, proc uint32) (summary,
 
 func describeRPC(raw []byte, isTCP bool, ctxProg, ctxVers, ctxProc uint32) (summary, fc string, fields []core.FieldDetail, isErr bool) {
 	if len(raw) == 0 {
-		return "RPC 空报文 (0B)", "ERR", []core.FieldDetail{
-			{Name: "RPC.Error", Raw: "EMPTY", Value: "报文长度为 0 字节"},
+		return core.Tr("RPC 空报文 (0B)", "RPC empty packet (0B)"), "ERR", []core.FieldDetail{
+			{Name: "RPC.Error", Raw: "EMPTY", Value: core.Tr("报文长度为 0 字节", "Packet length is 0 bytes")},
 		}, true
 	}
 
 	payload := raw
 	if isTCP {
 		if len(raw) < 4 {
-			return fmt.Sprintf("RPC/TCP 异常短帧 (%dB)", len(raw)), "ERR", []core.FieldDetail{
-				{Name: "RPC.RecordMark", Raw: fmtHexPreview(raw), Value: fmt.Sprintf("不足 4 字节记录标记头 (%dB)", len(raw))},
+			return fmt.Sprintf(core.Tr("RPC/TCP 异常短帧 (%dB)", "RPC/TCP short frame (%dB)"), len(raw)), "ERR", []core.FieldDetail{
+				{Name: "RPC.RecordMark", Raw: fmtHexPreview(raw), Value: fmt.Sprintf(core.Tr("不足 4 字节记录标记头 (%dB)", "Shorter than 4-byte record mark header (%dB)"), len(raw))},
 			}, true
 		}
 		rm := binary.BigEndian.Uint32(raw[:4])
 		lastFrag := (rm & 0x80000000) != 0
 		fragLen := rm & 0x7FFFFFFF
-		lastStr := "0 (非末片)"
+		lastStr := core.Tr("0 (非末片)", "0 (more fragments)")
 		if lastFrag {
-			lastStr = "1 (末片)"
+			lastStr = core.Tr("1 (末片)", "1 (last fragment)")
 		}
 		fields = append(fields, core.FieldDetail{
 			Name:  "RPC.RecordMark",
@@ -63,10 +63,10 @@ func describeRPC(raw []byte, isTCP bool, ctxProg, ctxVers, ctxProc uint32) (summ
 
 	if len(payload) < 8 {
 		fields = append(fields,
-			core.FieldDetail{Name: "RPC.Raw", Raw: fmtHexPreview(payload), Value: fmt.Sprintf("%d 字节", len(payload))},
-			core.FieldDetail{Name: "RPC.Error", Raw: "SHORT", Value: "ONC RPC 公共头不足 8 字节 (XID + MsgType)"},
+			core.FieldDetail{Name: "RPC.Raw", Raw: fmtHexPreview(payload), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(payload))},
+			core.FieldDetail{Name: "RPC.Error", Raw: "SHORT", Value: core.Tr("ONC RPC 公共头不足 8 字节 (XID + MsgType)", "ONC RPC header shorter than 8 bytes (XID + MsgType)")},
 		)
-		return fmt.Sprintf("RPC 异常短帧 (%dB)", len(raw)), "ERR", fields, true
+		return fmt.Sprintf(core.Tr("RPC 异常短帧 (%dB)", "RPC short frame (%dB)"), len(raw)), "ERR", fields, true
 	}
 
 	xid := binary.BigEndian.Uint32(payload[:4])
@@ -81,10 +81,10 @@ func describeRPC(raw []byte, isTCP bool, ctxProg, ctxVers, ctxProc uint32) (summ
 		call, err := DecodeCall(payload)
 		if err != nil {
 			fields = append(fields,
-				core.FieldDetail{Name: "RPC.Raw", Raw: fmtHexPreview(payload), Value: fmt.Sprintf("%d 字节", len(payload))},
+				core.FieldDetail{Name: "RPC.Raw", Raw: fmtHexPreview(payload), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(payload))},
 				core.FieldDetail{Name: "RPC.Error", Raw: "DECODE_ERR", Value: err.Error()},
 			)
-			return fmt.Sprintf("RPC CALL 解析失败 XID=0x%08X: %s", xid, err.Error()), "ERR", fields, true
+			return fmt.Sprintf(core.Tr("RPC CALL 解析失败 XID=0x%08X: %s", "RPC CALL decode failed XID=0x%08X: %s"), xid, err.Error()), "ERR", fields, true
 		}
 		pName := ProgramName(call.Prog)
 		procName := ProcName(call.Prog, call.Proc)
@@ -132,10 +132,10 @@ func describeRPC(raw []byte, isTCP bool, ctxProg, ctxVers, ctxProc uint32) (summ
 		rep, err := DecodeReply(payload)
 		if err != nil {
 			fields = append(fields,
-				core.FieldDetail{Name: "RPC.Raw", Raw: fmtHexPreview(payload), Value: fmt.Sprintf("%d 字节", len(payload))},
+				core.FieldDetail{Name: "RPC.Raw", Raw: fmtHexPreview(payload), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(payload))},
 				core.FieldDetail{Name: "RPC.Error", Raw: "DECODE_ERR", Value: err.Error()},
 			)
-			return fmt.Sprintf("RPC REPLY 解析失败 XID=0x%08X: %s", xid, err.Error()), "ERR", fields, true
+			return fmt.Sprintf(core.Tr("RPC REPLY 解析失败 XID=0x%08X: %s", "RPC REPLY decode failed XID=0x%08X: %s"), xid, err.Error()), "ERR", fields, true
 		}
 		rsName := "MSG_ACCEPTED (0)"
 		if rep.ReplyStat == ReplyDenied {
@@ -167,7 +167,7 @@ func describeRPC(raw []byte, isTCP bool, ctxProg, ctxVers, ctxProc uint32) (summ
 				fields = append(fields, core.FieldDetail{
 					Name:  "RPC.MismatchRange",
 					Raw:   fmt.Sprintf("%d..%d", rep.Low, rep.High),
-					Value: fmt.Sprintf("支持 RPC 版本 %d..%d", rep.Low, rep.High),
+					Value: fmt.Sprintf(core.Tr("支持 RPC 版本 %d..%d", "Supported RPC versions %d..%d"), rep.Low, rep.High),
 				})
 			} else {
 				fields = append(fields, core.FieldDetail{
@@ -187,7 +187,7 @@ func describeRPC(raw []byte, isTCP bool, ctxProg, ctxVers, ctxProc uint32) (summ
 			fields = append(fields, core.FieldDetail{
 				Name:  "RPC.MismatchRange",
 				Raw:   fmt.Sprintf("%d..%d", rep.Low, rep.High),
-				Value: fmt.Sprintf("支持程序版本 %d..%d", rep.Low, rep.High),
+				Value: fmt.Sprintf(core.Tr("支持程序版本 %d..%d", "Supported program versions %d..%d"), rep.Low, rep.High),
 			})
 			return fmt.Sprintf("%s PROG_MISMATCH (%d..%d) XID=0x%08X", prefix, rep.Low, rep.High, xid), fc, fields, true
 		}
@@ -207,18 +207,18 @@ func describeRPC(raw []byte, isTCP bool, ctxProg, ctxVers, ctxProc uint32) (summ
 		fields = append(fields, core.FieldDetail{
 			Name:  "RPC.Error",
 			Raw:   fmt.Sprintf("%d", mtype),
-			Value: fmt.Sprintf("非法 msg_type (%d)，规范仅允许 0=CALL 或 1=REPLY", mtype),
+			Value: fmt.Sprintf(core.Tr("非法 msg_type (%d)，规范仅允许 0=CALL 或 1=REPLY", "Invalid msg_type (%d); spec allows only 0=CALL or 1=REPLY"), mtype),
 		})
-		return fmt.Sprintf("RPC 非法消息类型=%d XID=0x%08X", mtype, xid), "ERR", fields, true
+		return fmt.Sprintf(core.Tr("RPC 非法消息类型=%d XID=0x%08X", "RPC invalid message type=%d XID=0x%08X"), mtype, xid), "ERR", fields, true
 	}
 }
 
 func msgTypeName(m uint32) string {
 	switch m {
 	case MsgCall:
-		return "CALL (0 调用)"
+		return core.Tr("CALL (0 调用)", "CALL (0)")
 	case MsgReply:
-		return "REPLY (1 应答)"
+		return core.Tr("REPLY (1 应答)", "REPLY (1)")
 	default:
 		return fmt.Sprintf("UNKNOWN_%d", m)
 	}
@@ -357,7 +357,7 @@ func describeCallArgs(prog, vers, proc uint32, args []byte) ([]core.FieldDetail,
 		out = append(out, core.FieldDetail{
 			Name:  "RPC.Args",
 			Raw:   fmtHexPreview(args),
-			Value: fmt.Sprintf("%d 字节参数", len(args)),
+			Value: fmt.Sprintf(core.Tr("%d 字节参数", "%d bytes args"), len(args)),
 		})
 	}
 	return out, ""
@@ -367,7 +367,7 @@ func describeReplyResults(prog, vers, proc uint32, res []byte) ([]core.FieldDeta
 	_ = vers
 	if len(res) == 0 {
 		return []core.FieldDetail{
-			{Name: "RPC.Results", Raw: "", Value: "0 字节 (void)"},
+			{Name: "RPC.Results", Raw: "", Value: core.Tr("0 字节 (void)", "0 bytes (void)")},
 		}, "OK", false
 	}
 	d := NewXDRDecoder(res)
@@ -376,7 +376,7 @@ func describeReplyResults(prog, vers, proc uint32, res []byte) ([]core.FieldDeta
 		if proc == PmapProcGetPort {
 			if port, err := d.ReadUint32(); err == nil {
 				return []core.FieldDetail{
-					{Name: "PMAP.Port", Raw: fmt.Sprintf("%d", port), Value: fmt.Sprintf("端口 %d", port)},
+					{Name: "PMAP.Port", Raw: fmt.Sprintf("%d", port), Value: fmt.Sprintf(core.Tr("端口 %d", "Port %d"), port)},
 				}, fmt.Sprintf("port=%d", port), port == 0
 			}
 		}
@@ -404,7 +404,7 @@ func describeReplyResults(prog, vers, proc uint32, res []byte) ([]core.FieldDeta
 					out = append(out, core.FieldDetail{
 						Name:  "RPC.PayloadLen",
 						Raw:   fmt.Sprintf("%d", len(res)),
-						Value: fmt.Sprintf("%d 字节应答载荷", len(res)),
+						Value: fmt.Sprintf(core.Tr("%d 字节应答载荷", "%d bytes reply payload"), len(res)),
 					})
 				}
 				return out, NFSStatText(st), st != NFS3OK
@@ -412,6 +412,6 @@ func describeReplyResults(prog, vers, proc uint32, res []byte) ([]core.FieldDeta
 		}
 	}
 	return []core.FieldDetail{
-		{Name: "RPC.Results", Raw: fmtHexPreview(res), Value: fmt.Sprintf("%d 字节应答载荷", len(res))},
+		{Name: "RPC.Results", Raw: fmtHexPreview(res), Value: fmt.Sprintf(core.Tr("%d 字节应答载荷", "%d bytes reply payload"), len(res))},
 	}, fmt.Sprintf("OK (%dB)", len(res)), false
 }

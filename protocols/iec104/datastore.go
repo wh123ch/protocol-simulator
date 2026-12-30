@@ -1,10 +1,13 @@
 package iec104
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
 	"time"
+
+	"protosim/core"
 )
 
 // PointEntry represents a station point stored in the IEC 104 point table.
@@ -311,12 +314,12 @@ func (s *PointStore) ApplySnapshot(points []PointEntry) {
 
 func (s *PointStore) Upsert(p PointEntry) error {
 	if p.Kind == "" {
-		return fmt.Errorf("点位类型不能为空")
+		return errors.New(core.Tr("点位类型不能为空", "Point kind cannot be empty"))
 	}
 	switch p.Kind {
 	case "sp", "dp", "st", "bo", "ps", "me_nva", "me_sva", "me_short", "it", "ep_event", "ep_start", "ep_output":
 	default:
-		return fmt.Errorf("不支持的点位类型: %s", p.Kind)
+		return fmt.Errorf(core.Tr("不支持的点位类型: %s", "Unsupported point kind: %s"), p.Kind)
 	}
 	p.UpdatedAt = time.Now().Format("15:04:05")
 	s.mu.Lock()

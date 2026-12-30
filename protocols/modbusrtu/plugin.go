@@ -61,17 +61,17 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 			si.configPath = defaultPath
 			if _, err := os.Stat(defaultPath); errors.Is(err, os.ErrNotExist) {
 				if werr := si.persist(); werr != nil {
-					si.server.logSys("ERROR", fmt.Sprintf("写入默认配置文件失败 (%s): %v", defaultPath, werr), true)
+					si.server.logSys("ERROR", fmt.Sprintf(core.Tr("写入默认配置文件失败 (%s): %v", "Failed to write default config file (%s): %v"), defaultPath, werr), true)
 				} else {
-					si.server.logSys("CONFIG", fmt.Sprintf("已生成默认配置文件: %s", defaultPath), false)
+					si.server.logSys("CONFIG", fmt.Sprintf(core.Tr("已生成默认配置文件: %s", "Generated default config file: %s"), defaultPath), false)
 				}
 			} else if err == nil {
 				fc, lerr := loadServerFileConfig(defaultPath)
 				if lerr != nil {
-					si.server.logSys("ERROR", fmt.Sprintf("加载配置文件失败，已保留默认配置 (%s): %v", defaultPath, lerr), true)
+					si.server.logSys("ERROR", fmt.Sprintf(core.Tr("加载配置文件失败，已保留默认配置 (%s): %v", "Failed to load config file; keeping defaults (%s): %v"), defaultPath, lerr), true)
 				} else {
 					si.applyFileConfig(fc)
-					si.server.logSys("CONFIG", fmt.Sprintf("已加载配置文件: %s", defaultPath), false)
+					si.server.logSys("CONFIG", fmt.Sprintf(core.Tr("已加载配置文件: %s", "Loaded config file: %s"), defaultPath), false)
 				}
 			}
 		}
@@ -160,14 +160,14 @@ func (si *serverInstance) Start(raw json.RawMessage) error {
 	cfg := si.server.GetConfig()
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &cfg); err != nil {
-			return fmt.Errorf("解析 Modbus-RTU 服务端配置失败: %w", err)
+			return fmt.Errorf(core.Tr("解析 Modbus-RTU 服务端配置失败: %w", "Failed to parse Modbus-RTU server config: %w"), err)
 		}
 	}
 	if err := si.server.Start(cfg); err != nil {
 		return err
 	}
 	if err := si.persist(); err != nil {
-		si.server.logSys("ERROR", fmt.Sprintf("保存配置文件失败: %v", err), true)
+		si.server.logSys("ERROR", fmt.Sprintf(core.Tr("保存配置文件失败: %v", "Failed to save config file: %v"), err), true)
 	}
 	return nil
 }
@@ -178,7 +178,7 @@ func (si *serverInstance) Stop() error {
 
 func validateUnitID(unitID uint8) error {
 	if unitID < 1 || unitID > 247 {
-		return errors.New("Modbus-RTU 从站地址必须在 1–247 之间")
+		return errors.New(core.Tr("Modbus-RTU 从站地址必须在 1–247 之间", "Modbus-RTU slave address must be between 1 and 247"))
 	}
 	return nil
 }
@@ -234,7 +234,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 			return nil, err
 		}
 		if p.RowCount < MinRowCount || p.RowCount > MaxRowCount {
-			return nil, fmt.Errorf("行数超出允许范围 (%d..%d): %d", MinRowCount, MaxRowCount, p.RowCount)
+			return nil, fmt.Errorf(core.Tr("行数超出允许范围 (%d..%d): %d", "Row count out of allowed range (%d..%d): %d"), MinRowCount, MaxRowCount, p.RowCount)
 		}
 		si.cfgMu.Lock()
 		si.rowCnt = p.RowCount
@@ -269,7 +269,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		si.cfgMu.Lock()
 		si.configPath = target
 		si.cfgMu.Unlock()
-		si.server.logSys("CONFIG", fmt.Sprintf("已保存配置文件: %s", target), false)
+		si.server.logSys("CONFIG", fmt.Sprintf(core.Tr("已保存配置文件: %s", "Saved config file: %s"), target), false)
 		return map[string]any{"configPath": target}, nil
 
 	case "load_config_file":
@@ -295,7 +295,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		si.cfgMu.Lock()
 		si.configPath = target
 		si.cfgMu.Unlock()
-		si.server.logSys("CONFIG", fmt.Sprintf("已加载配置文件: %s", target), false)
+		si.server.logSys("CONFIG", fmt.Sprintf(core.Tr("已加载配置文件: %s", "Loaded config file: %s"), target), false)
 		return si.Invoke("get_snapshot", nil)
 
 	case "reset_config_path":
@@ -303,7 +303,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		defPath := si.defaultConfigPath
 		si.cfgMu.RUnlock()
 		if defPath == "" {
-			return nil, errors.New("当前环境未设置默认配置文件路径")
+			return nil, errors.New(core.Tr("当前环境未设置默认配置文件路径", "Default config file path is not set in current environment"))
 		}
 		if _, err := os.Stat(defPath); errors.Is(err, os.ErrNotExist) {
 			if err := saveServerFileConfig(defPath, DefaultServerFileConfig()); err != nil {
@@ -318,7 +318,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		si.cfgMu.Lock()
 		si.configPath = defPath
 		si.cfgMu.Unlock()
-		si.server.logSys("CONFIG", fmt.Sprintf("已恢复默认配置文件: %s", defPath), false)
+		si.server.logSys("CONFIG", fmt.Sprintf(core.Tr("已恢复默认配置文件: %s", "Restored default config file: %s"), defPath), false)
 		return si.Invoke("get_snapshot", nil)
 
 	case "list_slaves":
@@ -550,7 +550,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		return si.server.Stats(), nil
 
 	default:
-		return nil, fmt.Errorf("未知 Modbus-RTU 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 Modbus-RTU 服务端指令: %s", "Unknown Modbus-RTU server command: %s"), method)
 	}
 }
 
@@ -560,7 +560,7 @@ func (ci *clientInstance) Start(raw json.RawMessage) error {
 	cfg := ci.client.GetConfig()
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &cfg); err != nil {
-			return fmt.Errorf("解析 Modbus-RTU 客户端配置失败: %w", err)
+			return fmt.Errorf(core.Tr("解析 Modbus-RTU 客户端配置失败: %w", "Failed to parse Modbus-RTU client config: %w"), err)
 		}
 	}
 	return ci.client.Start(cfg)
@@ -613,6 +613,6 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 		ci.client.ClearStats()
 		return map[string]any{"ok": true}, nil
 	default:
-		return nil, fmt.Errorf("未知 Modbus-RTU 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 Modbus-RTU 客户端指令: %s", "Unknown Modbus-RTU client command: %s"), method)
 	}
 }

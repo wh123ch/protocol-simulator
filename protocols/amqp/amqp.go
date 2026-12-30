@@ -55,7 +55,7 @@ func readFrame(r io.Reader) (ftype byte, ch uint16, payload []byte, err error) {
 	ch = binary.BigEndian.Uint16(hdr[1:3])
 	sz := binary.BigEndian.Uint32(hdr[3:7])
 	if sz > 16*1024*1024 {
-		return 0, 0, nil, fmt.Errorf("AMQP 帧过大: %d", sz)
+		return 0, 0, nil, fmt.Errorf(core.Tr("AMQP 帧过大: %d", "AMQP frame too large: %d"), sz)
 	}
 	payload = make([]byte, sz)
 	if sz > 0 {
@@ -68,7 +68,7 @@ func readFrame(r io.Reader) (ftype byte, ch uint16, payload []byte, err error) {
 		return 0, 0, nil, err
 	}
 	if end[0] != FrameEnd {
-		return 0, 0, nil, fmt.Errorf("无效 AMQP frame-end: 0x%02X", end[0])
+		return 0, 0, nil, fmt.Errorf(core.Tr("无效 AMQP frame-end: 0x%02X", "Invalid AMQP frame-end: 0x%02X"), end[0])
 	}
 	return ftype, ch, payload, nil
 }
@@ -228,7 +228,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	ch := s.stopCh
 	s.mu.Unlock()
-	s.log(core.DirSYS, "", "START", fmt.Sprintf("AMQP 0-9-1 Broker 已监听 TCP %s", s.listenAddr))
+	s.log(core.DirSYS, "", "START", fmt.Sprintf(core.Tr("AMQP 0-9-1 Broker 已监听 TCP %s", "AMQP 0-9-1 broker listening on TCP %s"), s.listenAddr))
 	s.wg.Add(1)
 	go s.acceptLoop(ln, ch)
 	return nil
@@ -263,7 +263,7 @@ func (s *Server) Stop() error {
 		_ = c.Close()
 	}
 	s.wg.Wait()
-	s.log(core.DirSYS, "", "STOP", "AMQP Broker 已停止")
+	s.log(core.DirSYS, "", "STOP", core.Tr("AMQP Broker 已停止", "AMQP broker stopped"))
 	return nil
 }
 
@@ -293,7 +293,7 @@ func (s *Server) serveConn(c net.Conn) {
 	}
 	s.conns[c] = true
 	s.mu.Unlock()
-	s.log(core.DirSYS, peer, "CONNECT", fmt.Sprintf("AMQP 客户端已连接: %s", peer))
+	s.log(core.DirSYS, peer, "CONNECT", fmt.Sprintf(core.Tr("AMQP 客户端已连接: %s", "AMQP client connected: %s"), peer))
 	defer func() {
 		_ = c.Close()
 		s.mu.Lock()
@@ -308,13 +308,13 @@ func (s *Server) serveConn(c net.Conn) {
 			s.consumers[q] = kept
 		}
 		s.mu.Unlock()
-		s.log(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf("AMQP 客户端已断开: %s", peer))
+		s.log(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf(core.Tr("AMQP 客户端已断开: %s", "AMQP client disconnected: %s"), peer))
 	}()
 	var ph [8]byte
 	if _, err := io.ReadFull(c, ph[:]); err != nil || string(ph[:4]) != "AMQP" {
 		return
 	}
-	s.logRaw(core.DirRX, peer, "PROTO_HDR", fmt.Sprintf("AMQP 协议头 %d.%d.%d", ph[5], ph[6], ph[7]), ph[:], []core.FieldDetail{
+	s.logRaw(core.DirRX, peer, "PROTO_HDR", fmt.Sprintf(core.Tr("AMQP 协议头 %d.%d.%d", "AMQP protocol header %d.%d.%d"), ph[5], ph[6], ph[7]), ph[:], []core.FieldDetail{
 		{Name: "Protocol", Raw: string(ph[:4]), Value: fmt.Sprintf("AMQP (ID=%d)", ph[4])},
 		{Name: "Version", Raw: fmt.Sprintf("%d.%d.%d", ph[5], ph[6], ph[7]), Value: fmt.Sprintf("major=%d minor=%d rev=%d", ph[5], ph[6], ph[7])},
 	})
@@ -344,13 +344,13 @@ func (s *Server) serveConn(c net.Conn) {
 		switch ft {
 		case FrameHeartbeat:
 			s.logRaw(core.DirRX, peer, "HEARTBEAT", "Heartbeat", pl, []core.FieldDetail{
-				{Name: "FrameType", Raw: fmt.Sprintf("0x%02X", FrameHeartbeat), Value: "Heartbeat (心跳帧)"},
-				{Name: "Channel", Raw: "0", Value: "连接级控制通道"},
+				{Name: "FrameType", Raw: fmt.Sprintf("0x%02X", FrameHeartbeat), Value: core.Tr("Heartbeat (心跳帧)", "Heartbeat frame")},
+				{Name: "Channel", Raw: "0", Value: core.Tr("连接级控制通道", "Connection control channel")},
 			})
 			_ = writeFrame(c, FrameHeartbeat, 0, nil)
 			s.logRaw(core.DirTX, peer, "HEARTBEAT", "Heartbeat", nil, []core.FieldDetail{
-				{Name: "FrameType", Raw: fmt.Sprintf("0x%02X", FrameHeartbeat), Value: "Heartbeat (心跳应答)"},
-				{Name: "Channel", Raw: "0", Value: "连接级控制通道"},
+				{Name: "FrameType", Raw: fmt.Sprintf("0x%02X", FrameHeartbeat), Value: core.Tr("Heartbeat (心跳应答)", "Heartbeat response")},
+				{Name: "Channel", Raw: "0", Value: core.Tr("连接级控制通道", "Connection control channel")},
 			})
 		case FrameMethod:
 			if len(pl) < 4 {
@@ -732,7 +732,7 @@ func (c *Client) dialAMQP(cfg ClientConfig) (net.Conn, error) {
 		_ = conn.Close()
 		return nil, err
 	}
-	c.logRaw(core.DirTX, addr, "PROTO_HDR", "AMQP 0-9-1 协议头", ProtoHeader, []core.FieldDetail{
+	c.logRaw(core.DirTX, addr, "PROTO_HDR", core.Tr("AMQP 0-9-1 协议头", "AMQP 0-9-1 protocol header"), ProtoHeader, []core.FieldDetail{
 		{Name: "Protocol", Raw: string(ProtoHeader[:4]), Value: fmt.Sprintf("AMQP (ID=%d)", ProtoHeader[4])},
 		{Name: "Version", Raw: fmt.Sprintf("%d.%d.%d", ProtoHeader[5], ProtoHeader[6], ProtoHeader[7]), Value: "AMQP 0-9-1"},
 	})
@@ -799,7 +799,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		c.state = "disconnected"
 		c.lastError = err.Error()
 		c.mu.Unlock()
-		c.logErr("ERROR", fmt.Sprintf("连接 AMQP 服务端 %s 失败: %v", addr, err))
+		c.logErr("ERROR", fmt.Sprintf(core.Tr("连接 AMQP 服务端 %s 失败: %v", "Failed to connect to AMQP server %s: %v"), addr, err))
 		return err
 	}
 	c.mu.Lock()
@@ -815,7 +815,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Unlock()
 	c.wg.Add(1)
 	go c.connLoop(conn, stopCh)
-	c.log(core.DirSYS, addr, "CONNECT", fmt.Sprintf("已连接到 AMQP 服务端 %s (vhost=%s)", addr, cfg.VHost))
+	c.log(core.DirSYS, addr, "CONNECT", fmt.Sprintf(core.Tr("已连接到 AMQP 服务端 %s (vhost=%s)", "Connected to AMQP server %s (vhost=%s)"), addr, cfg.VHost))
 	return nil
 }
 
@@ -823,7 +823,7 @@ func (c *Client) Reconnect() error {
 	c.mu.Lock()
 	if !c.running || c.stopCh == nil {
 		c.mu.Unlock()
-		return errors.New("AMQP 客户端未启动")
+		return errors.New(core.Tr("AMQP 客户端未启动", "AMQP client is not started"))
 	}
 	conn := c.conn
 	rch := c.reconnectCh
@@ -861,13 +861,13 @@ func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
 		} else {
 			c.state = "disconnected"
 		}
-		c.lastError = "连接已断开"
+		c.lastError = core.Tr("连接已断开", "Connection closed")
 		c.mu.Unlock()
 		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 		if cfg.AutoReconnect {
-			c.logErr("DISCONNECT", fmt.Sprintf("与 AMQP 服务端 %s 的连接已断开，准备重连", addr))
+			c.logErr("DISCONNECT", fmt.Sprintf(core.Tr("与 AMQP 服务端 %s 的连接已断开，准备重连", "Disconnected from AMQP server %s, preparing to reconnect"), addr))
 		} else {
-			c.logErr("DISCONNECT", fmt.Sprintf("与 AMQP 服务端 %s 的连接已断开", addr))
+			c.logErr("DISCONNECT", fmt.Sprintf(core.Tr("与 AMQP 服务端 %s 的连接已断开", "Disconnected from AMQP server %s"), addr))
 		}
 		interval := time.Duration(cfg.ReconnectIntervalMs) * time.Millisecond
 		if interval < 500*time.Millisecond {
@@ -902,7 +902,7 @@ func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
 					c.state = "disconnected"
 				}
 				c.mu.Unlock()
-				c.logErr("RECONNECT", fmt.Sprintf("重连 AMQP %s 失败: %v", addr, err))
+				c.logErr("RECONNECT", fmt.Sprintf(core.Tr("重连 AMQP %s 失败: %v", "Reconnect to AMQP %s failed: %v"), addr, err))
 				continue
 			}
 			conn = next
@@ -912,7 +912,7 @@ func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
 			c.state = "connected"
 			c.lastError = ""
 			c.mu.Unlock()
-			c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 AMQP 服务端成功: %s", addr))
+			c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf(core.Tr("重新连接 AMQP 服务端成功: %s", "Reconnected to AMQP server successfully: %s"), addr))
 			break
 		}
 	}
@@ -937,7 +937,7 @@ func (c *Client) Stop() error {
 		_ = conn.Close()
 	}
 	c.wg.Wait()
-	c.log(core.DirSYS, "", "STOP", "AMQP 客户端已断开")
+	c.log(core.DirSYS, "", "STOP", core.Tr("AMQP 客户端已断开", "AMQP client disconnected"))
 	return nil
 }
 
@@ -947,7 +947,7 @@ func (c *Client) DeclareAndConsume(ex, q, rk string) error {
 	addr := net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))
 	c.mu.Unlock()
 	if conn == nil {
-		return errors.New("AMQP 客户端未连接")
+		return errors.New(core.Tr("AMQP 客户端未连接", "AMQP client is not connected"))
 	}
 	exArgs := append(append([]byte{0, 0}, putShortStr(nil, ex)...), putShortStr(nil, "direct")...)
 	exArgs = append(exArgs, 0, 0, 0, 0, 0)
@@ -971,7 +971,7 @@ func (c *Client) Publish(ex, rk, body string) error {
 	addr := net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))
 	c.mu.Unlock()
 	if conn == nil {
-		return errors.New("AMQP 客户端未连接")
+		return errors.New(core.Tr("AMQP 客户端未连接", "AMQP client is not connected"))
 	}
 	args := append([]byte{0, 0}, putShortStr(nil, ex)...)
 	args = append(args, putShortStr(nil, rk)...)
@@ -995,8 +995,8 @@ func (c *Client) readLoopOnce(conn net.Conn, stopCh chan struct{}) {
 		}
 		if ft == FrameHeartbeat {
 			c.logRaw(core.DirRX, peer, "HEARTBEAT", "Heartbeat", pl, []core.FieldDetail{
-				{Name: "FrameType", Raw: fmt.Sprintf("0x%02X", FrameHeartbeat), Value: "Heartbeat (心跳帧)"},
-				{Name: "Channel", Raw: "0", Value: "连接级控制通道"},
+				{Name: "FrameType", Raw: fmt.Sprintf("0x%02X", FrameHeartbeat), Value: core.Tr("Heartbeat (心跳帧)", "Heartbeat frame")},
+				{Name: "Channel", Raw: "0", Value: core.Tr("连接级控制通道", "Connection control channel")},
 			})
 		} else if ft == FrameMethod && len(pl) >= 4 {
 			cls := binary.BigEndian.Uint16(pl[0:2])
@@ -1143,7 +1143,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return si.srv.GetConfig(), nil
 	default:
-		return nil, fmt.Errorf("未知 AMQP 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 AMQP 服务端指令: %s", "Unknown AMQP server command: %s"), method)
 	}
 }
 
@@ -1180,7 +1180,7 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 		_ = json.Unmarshal(params, &p)
 		return map[string]any{"ok": true}, ci.cli.Publish(p.Exchange, p.Routing, p.Body)
 	default:
-		return nil, fmt.Errorf("未知 AMQP 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 AMQP 客户端指令: %s", "Unknown AMQP client command: %s"), method)
 	}
 }
 

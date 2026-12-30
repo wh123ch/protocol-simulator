@@ -8,6 +8,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"protosim/core"
 )
 
 const DefaultPort = 5000
@@ -78,7 +80,7 @@ func ReadHSMS(r io.Reader) (HSMSMessage, error) {
 	}
 	msgLen := int(binary.BigEndian.Uint32(lenBuf[:]))
 	if msgLen < 10 || msgLen > 16*1024*1024 {
-		return HSMSMessage{}, fmt.Errorf("无效 HSMS 消息长度: %d", msgLen)
+		return HSMSMessage{}, fmt.Errorf(core.Tr("无效 HSMS 消息长度: %d", "Invalid HSMS message length: %d"), msgLen)
 	}
 	buf := make([]byte, msgLen)
 	if _, err := io.ReadFull(r, buf); err != nil {
@@ -207,12 +209,12 @@ func EncodeItem(it Item) []byte {
 
 func DecodeItem(b []byte) (Item, int, error) {
 	if len(b) < 2 {
-		return Item{}, 0, errors.New("SECS-II Item 越界")
+		return Item{}, 0, errors.New(core.Tr("SECS-II Item 越界", "SECS-II Item out of bounds"))
 	}
 	fmtCode := b[0] >> 2
 	nl := int(b[0] & 0x03)
 	if nl == 0 || 1+nl > len(b) {
-		return Item{}, 0, errors.New("SECS-II 长度字节无效")
+		return Item{}, 0, errors.New(core.Tr("SECS-II 长度字节无效", "Invalid SECS-II length byte"))
 	}
 	ln := 0
 	for i := 0; i < nl; i++ {
@@ -232,7 +234,7 @@ func DecodeItem(b []byte) (Item, int, error) {
 		return Item{Type: "L", Items: items}, pos, nil
 	}
 	if pos+ln > len(b) {
-		return Item{}, 0, errors.New("SECS-II 数据截断")
+		return Item{}, 0, errors.New(core.Tr("SECS-II 数据截断", "SECS-II data truncated"))
 	}
 	data := b[pos : pos+ln]
 	pos += ln

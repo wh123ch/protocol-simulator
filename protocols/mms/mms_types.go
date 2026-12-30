@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"protosim/core"
 )
 
 // Top-level MMSpdu context tags (mms.asn lines 45-61).
@@ -312,7 +314,7 @@ func EncodeObjectName(o ObjectName) []byte {
 
 func DecodeObjectName(tlv TLV) (ObjectName, error) {
 	if tlv.Class != ClassContext {
-		return ObjectName{}, fmt.Errorf("ObjectName 标签类别错误: 0x%X", tlv.TagBytes)
+		return ObjectName{}, fmt.Errorf(core.Tr("ObjectName 标签类别错误: 0x%X", "Invalid ObjectName tag class: 0x%X"), tlv.TagBytes)
 	}
 	switch tlv.Number {
 	case 0:
@@ -320,7 +322,7 @@ func DecodeObjectName(tlv TLV) (ObjectName, error) {
 	case 1:
 		fields, err := DecodeAllTLVs(tlv.Value)
 		if err != nil || len(fields) < 2 {
-			return ObjectName{}, errors.New("domain-specific ObjectName 格式错误")
+			return ObjectName{}, errors.New(core.Tr("domain-specific ObjectName 格式错误", "Invalid domain-specific ObjectName format"))
 		}
 		return ObjectName{
 			Scope:    "domain",
@@ -330,7 +332,7 @@ func DecodeObjectName(tlv TLV) (ObjectName, error) {
 	case 2:
 		return ObjectName{Scope: "aa", ItemID: string(tlv.Value)}, nil
 	default:
-		return ObjectName{}, fmt.Errorf("未知 ObjectName scope tag: %d", tlv.Number)
+		return ObjectName{}, fmt.Errorf(core.Tr("未知 ObjectName scope tag: %d", "Unknown ObjectName scope tag: %d"), tlv.Number)
 	}
 }
 
@@ -351,7 +353,7 @@ func EncodeData(v DataValue) ([]byte, error) {
 
 func encodeDataDepth(v DataValue, depth int) ([]byte, error) {
 	if depth > maxBERDepth {
-		return nil, errors.New("MMS Data 嵌套层数超出限制")
+		return nil, errors.New(core.Tr("MMS Data 嵌套层数超出限制", "MMS Data nesting depth exceeds limit"))
 	}
 	switch v.Type {
 	case "array":
@@ -421,7 +423,7 @@ func encodeDataDepth(v DataValue, depth int) ([]byte, error) {
 		}
 		return EncodeContext(17, false, EncodeUtcTime(t)), nil
 	default:
-		return nil, fmt.Errorf("不支持的 MMS Data 类型: %q", v.Type)
+		return nil, fmt.Errorf(core.Tr("不支持的 MMS Data 类型: %q", "Unsupported MMS Data type: %q"), v.Type)
 	}
 }
 
@@ -461,10 +463,10 @@ func DecodeData(tlv TLV) (DataValue, error) {
 
 func decodeDataDepth(tlv TLV, depth int) (DataValue, error) {
 	if depth > maxBERDepth {
-		return DataValue{}, errors.New("MMS Data 嵌套层数超出限制")
+		return DataValue{}, errors.New(core.Tr("MMS Data 嵌套层数超出限制", "MMS Data nesting depth exceeds limit"))
 	}
 	if tlv.Class != ClassContext {
-		return DataValue{}, fmt.Errorf("MMS Data 标签类别错误: 0x%X", tlv.TagBytes)
+		return DataValue{}, fmt.Errorf(core.Tr("MMS Data 标签类别错误: 0x%X", "Invalid MMS Data tag class: 0x%X"), tlv.TagBytes)
 	}
 	switch tlv.Number {
 	case 1, 2:
@@ -530,7 +532,7 @@ func decodeDataDepth(tlv TLV, depth int) (DataValue, error) {
 		}
 		return DataValue{Type: "utc-time", StrVal: s}, nil
 	default:
-		return DataValue{}, fmt.Errorf("未知 MMS Data tag: [%d]", tlv.Number)
+		return DataValue{}, fmt.Errorf(core.Tr("未知 MMS Data tag: [%d]", "Unknown MMS Data tag: [%d]"), tlv.Number)
 	}
 }
 

@@ -25,7 +25,7 @@ func DescribeNegFields(cmd, opt byte, raw []byte) []core.FieldDetail {
 
 func DescribeSubnegFields(opt byte, payload, raw []byte) []core.FieldDetail {
 	fields := []core.FieldDetail{
-		{Name: "Command", Raw: "FF FA", Value: "IAC SB (子协商开始)"},
+		{Name: "Command", Raw: "FF FA", Value: core.Tr("IAC SB (子协商开始)", "IAC SB (subnegotiation begin)")},
 		{Name: "Option", Raw: fmt.Sprintf("0x%02X", opt), Value: OptName(opt)},
 	}
 	switch opt {
@@ -56,19 +56,19 @@ func DescribeSubnegFields(opt byte, payload, raw []byte) []core.FieldDetail {
 	default:
 		fields = append(fields, core.FieldDetail{Name: "Payload", Raw: FormatHex(payload), Value: fmt.Sprintf("%d B", len(payload))})
 	}
-	fields = append(fields, core.FieldDetail{Name: "End", Raw: "FF F0", Value: "IAC SE (子协商结束)"})
+	fields = append(fields, core.FieldDetail{Name: "End", Raw: "FF F0", Value: core.Tr("IAC SE (子协商结束)", "IAC SE (subnegotiation end)")})
 	return fields
 }
 
 func DescribeDataFields(data []byte, masked bool) []core.FieldDetail {
 	if masked {
 		return []core.FieldDetail{
-			{Name: "Type", Raw: "NVT", Value: "密码数据 (已脱敏)"},
-			{Name: "Content", Raw: "******", Value: "已隐藏原始字节"},
+			{Name: "Type", Raw: "NVT", Value: core.Tr("密码数据 (已脱敏)", "Password data (redacted)")},
+			{Name: "Content", Raw: "******", Value: core.Tr("已隐藏原始字节", "Raw bytes hidden")},
 		}
 	}
 	return []core.FieldDetail{
-		{Name: "Type", Raw: "NVT", Value: "文本/数据载荷"},
+		{Name: "Type", Raw: "NVT", Value: core.Tr("文本/数据载荷", "Text/data payload")},
 		{Name: "Length", Raw: fmt.Sprintf("%d", len(data)), Value: fmt.Sprintf("%d B", len(data))},
 		{Name: "Text", Raw: FormatHex(data), Value: SanitizePrintable(data)},
 	}
@@ -79,7 +79,7 @@ func DescribeWireFields(raw []byte, masked bool) []core.FieldDetail {
 		return DescribeDataFields(nil, true)
 	}
 	if len(raw) == 0 {
-		return []core.FieldDetail{{Name: "Raw", Raw: "", Value: "空报文"}}
+		return []core.FieldDetail{{Name: "Raw", Raw: "", Value: core.Tr("空报文", "Empty packet")}}
 	}
 	var p Parser
 	events := p.Feed(raw)
@@ -100,11 +100,11 @@ func DescribeWireFields(raw []byte, masked bool) []core.FieldDetail {
 		return DescribeDataFields(raw, false)
 	}
 	fields := []core.FieldDetail{
-		{Name: "Elements", Raw: fmt.Sprintf("%d", len(events)), Value: fmt.Sprintf("包含 %d 个 Telnet 元素", len(events))},
+		{Name: "Elements", Raw: fmt.Sprintf("%d", len(events)), Value: fmt.Sprintf(core.Tr("包含 %d 个 Telnet 元素", "Contains %d Telnet elements"), len(events))},
 	}
 	for i, ev := range events {
 		if i >= 6 {
-			fields = append(fields, core.FieldDetail{Name: "More", Raw: fmt.Sprintf("+%d", len(events)-i), Value: "其余元素省略"})
+			fields = append(fields, core.FieldDetail{Name: "More", Raw: fmt.Sprintf("+%d", len(events)-i), Value: core.Tr("其余元素省略", "Remaining elements omitted")})
 			break
 		}
 		key := fmt.Sprintf("Item[%d]", i)

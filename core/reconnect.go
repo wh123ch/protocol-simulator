@@ -164,7 +164,7 @@ func (c *TCPReqRespClient) Stop(gracefulClose func(conn net.Conn)) {
 	if stopCh != nil {
 		close(stopCh)
 	}
-	c.failPending(errors.New("客户端已停止"))
+	c.failPending(errors.New(Tr("客户端已停止", "Client stopped")))
 	if conn != nil {
 		if gracefulClose != nil {
 			_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
@@ -183,7 +183,7 @@ func (c *TCPReqRespClient) Reconnect() error {
 	c.mu.Lock()
 	if !c.running || c.stopCh == nil {
 		c.mu.Unlock()
-		return errors.New("客户端未启动")
+		return errors.New(Tr("客户端未启动", "Client not started"))
 	}
 	conn := c.conn
 	c.conn = nil
@@ -193,7 +193,7 @@ func (c *TCPReqRespClient) Reconnect() error {
 
 	if conn != nil {
 		_ = conn.Close()
-		c.failPending(errors.New("正在手动重连"))
+		c.failPending(errors.New(Tr("正在手动重连", "Manual reconnect in progress")))
 	}
 	if c.opts.OnStateChange != nil {
 		c.opts.OnStateChange(ConnStateReconnecting, "")
@@ -220,7 +220,7 @@ func (c *TCPReqRespClient) RoundTrip(tx []byte, timeout time.Duration, afterWrit
 	stopCh := c.stopCh
 	c.mu.RUnlock()
 	if conn == nil {
-		return nil, errors.New("连接未建立或已断开")
+		return nil, errors.New(Tr("连接未建立或已断开", "Connection not established or disconnected"))
 	}
 
 	ch := make(chan tcpRespEvent, 1)
@@ -247,12 +247,12 @@ func (c *TCPReqRespClient) RoundTrip(tx []byte, timeout time.Duration, afterWrit
 		return ev.data, ev.err
 	case <-timer.C:
 		c.clearPending(ch)
-		terr := fmt.Errorf("等待应答超时 (%s)", timeout)
+		terr := fmt.Errorf(Tr("等待应答超时 (%s)", "Timed out waiting for response (%s)"), timeout)
 		c.markDisconnected(conn, terr)
 		return nil, terr
 	case <-stopCh:
 		c.clearPending(ch)
-		return nil, errors.New("客户端已停止")
+		return nil, errors.New(Tr("客户端已停止", "Client stopped"))
 	}
 }
 
@@ -270,7 +270,7 @@ func (c *TCPReqRespClient) SendOnly(tx []byte, timeout time.Duration, afterWrite
 	peer := c.peer
 	c.mu.RUnlock()
 	if conn == nil {
-		return errors.New("连接未建立或已断开")
+		return errors.New(Tr("连接未建立或已断开", "Connection not established or disconnected"))
 	}
 	_ = conn.SetWriteDeadline(time.Now().Add(timeout))
 	_, err := conn.Write(tx)

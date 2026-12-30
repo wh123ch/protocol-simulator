@@ -342,12 +342,12 @@ func (g *ServerGov) CheckTCPAccept(remoteAddr string) (bool, string) {
 		}
 		if !allowed {
 			g.rejected.Add(1)
-			return false, fmt.Sprintf("IP %s 不在白名单中，已拒绝连接", ip)
+			return false, fmt.Sprintf(Tr("IP %s 不在白名单中，已拒绝连接", "IP %s is not in whitelist; connection rejected"), ip)
 		}
 	}
 	if cfg.MaxConnections > 0 && cur >= cfg.MaxConnections {
 		g.rejected.Add(1)
-		return false, fmt.Sprintf("已达最大连接数 %d，已拒绝连接 %s", cfg.MaxConnections, remoteAddr)
+		return false, fmt.Sprintf(Tr("已达最大连接数 %d，已拒绝连接 %s", "Max connections (%d) reached; rejected connection %s"), cfg.MaxConnections, remoteAddr)
 	}
 	return true, ""
 }
@@ -406,13 +406,13 @@ func (g *ServerGov) DisconnectConn(id string) error {
 	}
 	g.mu.RUnlock()
 	if !ok {
-		return fmt.Errorf("未找到连接 %s", id)
+		return fmt.Errorf(Tr("未找到连接 %s", "Connection %s not found"), id)
 	}
 	if fn != nil {
 		fn()
 		return nil
 	}
-	return errors.New("该连接不支持主动断开")
+	return errors.New(Tr("该连接不支持主动断开", "This connection does not support active disconnect"))
 }
 
 // TouchConn updates per-connection counters for a TCP/WS connection.

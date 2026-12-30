@@ -192,7 +192,7 @@ func NewClient(host core.Host) *Client {
 			{
 				PollTask: PollTask{
 					ID:         "poll-hr-demo",
-					Name:       "保持寄存器巡检",
+					Name:       core.Tr("保持寄存器巡检", "Holding Registers Poll"),
 					Enabled:    false,
 					UnitID:     1,
 					FC:         FCReadHoldingRegisters,
@@ -204,7 +204,7 @@ func NewClient(host core.Host) *Client {
 			{
 				PollTask: PollTask{
 					ID:         "poll-ir-demo",
-					Name:       "输入寄存器巡检",
+					Name:       core.Tr("输入寄存器巡检", "Input Registers Poll"),
 					Enabled:    false,
 					UnitID:     1,
 					FC:         FCReadInputRegisters,
@@ -264,7 +264,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("Modbus-TCP 客户端已在运行")
+		return errors.New(core.Tr("Modbus-TCP 客户端已在运行", "Modbus-TCP client is already running"))
 	}
 	c.cfg = cfg
 	c.remoteAddr = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
@@ -290,7 +290,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.lastErr = ""
 	c.mu.Unlock()
 
-	c.logSys(fmt.Sprintf("已连接到服务端 %s (本地 %s)", c.remoteAddr, conn.LocalAddr().String()), false)
+	c.logSys(fmt.Sprintf(core.Tr("已连接到服务端 %s (本地 %s)", "Connected to server %s (local %s)"), c.remoteAddr, conn.LocalAddr().String()), false)
 	c.emitStatus()
 
 	c.wg.Add(3)
@@ -317,9 +317,9 @@ func (c *Client) Stop() error {
 	if conn != nil {
 		_ = conn.Close()
 	}
-	c.failAllPending(errors.New("客户端已停止"))
+	c.failAllPending(errors.New(core.Tr("客户端已停止", "Client stopped")))
 	c.wg.Wait()
-	c.logSys("Modbus-TCP 客户端已断开并停止", false)
+	c.logSys(core.Tr("Modbus-TCP 客户端已断开并停止", "Modbus-TCP client disconnected and stopped"), false)
 	c.emitStatus()
 	return nil
 }
@@ -330,7 +330,7 @@ func (c *Client) Reconnect() error {
 	conn := c.conn
 	c.mu.RUnlock()
 	if !running {
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "Client is not running"))
 	}
 	if conn != nil {
 		_ = conn.Close()
@@ -347,7 +347,7 @@ func (c *Client) dial(cfg ClientConfig) (net.Conn, error) {
 	}
 	conn, err := d.Dial("tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("连接 %s 失败: %w", addr, err)
+		return nil, fmt.Errorf(core.Tr("连接 %s 失败: %w", "Failed to connect to %s: %w"), addr, err)
 	}
 	if tc, ok := conn.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
@@ -364,7 +364,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 	for {
 		c.readLoop(conn, stopCh)
 		_ = conn.Close()
-		c.failAllPending(errors.New("TCP 连接已断开"))
+		c.failAllPending(errors.New(core.Tr("TCP 连接已断开", "TCP connection closed")))
 
 		select {
 		case <-stopCh:
@@ -376,7 +376,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 		c.conn = nil
 		c.localAddr = ""
 		if c.lastErr == "" {
-			c.lastErr = "服务端关闭连接"
+			c.lastErr = core.Tr("服务端关闭连接", "Server closed connection")
 		}
 		auto := c.cfg.AutoReconnect
 		cfg := c.cfg
@@ -387,7 +387,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 		}
 		c.mu.Unlock()
 		c.emitStatus()
-		c.logSys(fmt.Sprintf("与服务端 %s 的连接已断开", c.remoteAddr), true)
+		c.logSys(fmt.Sprintf(core.Tr("与服务端 %s 的连接已断开", "Disconnected from server %s"), c.remoteAddr), true)
 
 		if !auto {
 			return
@@ -407,7 +407,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 				c.lastErr = err.Error()
 				c.mu.Unlock()
 				c.statusDirty.Store(true)
-				c.logSys(fmt.Sprintf("重连失败: %v", err), true)
+				c.logSys(fmt.Sprintf(core.Tr("重连失败: %v", "Reconnect failed: %v"), err), true)
 				continue
 			}
 			conn = next
@@ -418,7 +418,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 			c.lastErr = ""
 			c.mu.Unlock()
 			c.statusDirty.Store(true)
-			c.logSys(fmt.Sprintf("重新连接成功: %s (本地 %s)", c.remoteAddr, conn.LocalAddr().String()), false)
+			c.logSys(fmt.Sprintf(core.Tr("重新连接成功: %s (本地 %s)", "Reconnected to %s (local %s)"), c.remoteAddr, conn.LocalAddr().String()), false)
 			break
 		}
 	}
@@ -443,7 +443,7 @@ func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
 				c.mu.Lock()
 				c.lastErr = err.Error()
 				c.mu.Unlock()
-				c.logSys(fmt.Sprintf("接收错误: %v", err), true)
+				c.logSys(fmt.Sprintf(core.Tr("接收错误: %v", "Receive error: %v"), err), true)
 			}
 			return
 		}
@@ -476,7 +476,7 @@ func (c *Client) deliverOrDiscard(adu ADU, raw []byte, readErr error, remote str
 			UnitID:    &uid,
 			TxID:      &tx,
 			FC:        fc,
-			Summary:   "无匹配的待决事务(TID)，按规范丢弃",
+			Summary:   core.Tr("无匹配的待决事务(TID)，按规范丢弃", "Unmatched pending transaction (TID); discarded per spec"),
 			RawHex:    FormatHex(raw),
 			Fields:    DescribeMBAPFields(raw),
 			IsError:   true,
@@ -535,7 +535,7 @@ func (c *Client) allocTxID(ch chan pendingReply) (uint16, error) {
 			return id, nil
 		}
 	}
-	return 0, errors.New("没有可用的事务 ID")
+	return 0, errors.New(core.Tr("没有可用的事务 ID", "No available transaction ID"))
 }
 
 // SendRequest encodes a structured Modbus request and executes it with retry handling.
@@ -561,7 +561,7 @@ func (c *Client) SendRequest(req RequestParams) (*TransactionResult, error) {
 		pdu = BuildWriteSingleCoilReq(req.Address, on)
 	case FCWriteSingleRegister:
 		if len(req.RegValues) == 0 {
-			return nil, errors.New("请提供写入的寄存器值")
+			return nil, errors.New(core.Tr("请提供写入的寄存器值", "Please provide register values to write"))
 		}
 		pdu = BuildWriteSingleRegReq(req.Address, req.RegValues[0])
 	case FCWriteMultipleCoils:
@@ -581,7 +581,7 @@ func (c *Client) SendRequest(req RequestParams) (*TransactionResult, error) {
 		}
 		pdu, err = BuildReadDeviceIDReq(code, req.ObjectID)
 	default:
-		return nil, fmt.Errorf("不支持的功能码: 0x%02X (测试未知功能码请使用“自定义 PDU”)", req.FC)
+		return nil, fmt.Errorf(core.Tr("不支持的功能码: 0x%02X (测试未知功能码请使用“自定义 PDU”)", "Unsupported function code: 0x%02X (use Custom PDU to test unknown function codes)"), req.FC)
 	}
 	if err != nil {
 		return nil, err
@@ -596,7 +596,7 @@ func (c *Client) SendRawPDU(unitID uint8, pduHex string) (*TransactionResult, er
 		return nil, err
 	}
 	if len(pdu) == 0 || len(pdu) > MaxPDUSize {
-		return nil, fmt.Errorf("PDU 长度非法 (%d 字节，允许 1..%d)", len(pdu), MaxPDUSize)
+		return nil, fmt.Errorf(core.Tr("PDU 长度非法 (%d 字节，允许 1..%d)", "Invalid PDU length (%d bytes, allowed 1..%d)"), len(pdu), MaxPDUSize)
 	}
 	return c.SendPDU(unitID, pdu)
 }
@@ -611,7 +611,7 @@ func (c *Client) SendPDU(unitID uint8, pdu []byte) (*TransactionResult, error) {
 	c.mu.RUnlock()
 
 	if !running {
-		return nil, errors.New("客户端尚未连接，请先点击“启动”")
+		return nil, errors.New(core.Tr("客户端尚未连接，请先点击“启动”", "Client is not connected; click Start first"))
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.ResponseTimeoutMs*(cfg.Retries+1)+cfg.ConnectTimeoutMs)*time.Millisecond)
@@ -622,9 +622,9 @@ func (c *Client) SendPDU(unitID uint8, pdu []byte) (*TransactionResult, error) {
 	case sem <- struct{}{}:
 		defer func() { <-sem }()
 	case <-stopCh:
-		return nil, errors.New("客户端已停止")
+		return nil, errors.New(core.Tr("客户端已停止", "Client stopped"))
 	case <-ctx.Done():
-		return nil, errors.New("等待并发事务槽位超时")
+		return nil, errors.New(core.Tr("等待并发事务槽位超时", "Timed out waiting for concurrent transaction slot"))
 	}
 
 	maxAttempts := cfg.Retries + 1
@@ -639,7 +639,7 @@ func (c *Client) SendPDU(unitID uint8, pdu []byte) (*TransactionResult, error) {
 		if !retryable || attempt == maxAttempts {
 			break
 		}
-		c.logSys(fmt.Sprintf("事务重试 (%d/%d): %v", attempt, cfg.Retries, err), true)
+		c.logSys(fmt.Sprintf(core.Tr("事务重试 (%d/%d): %v", "Transaction retry (%d/%d): %v"), attempt, cfg.Retries, err), true)
 	}
 	c.totalErr.Add(1)
 	c.statusDirty.Store(true)
@@ -652,7 +652,7 @@ func (c *Client) sendOnce(unitID uint8, pdu []byte, timeoutMs int, stopCh chan s
 	remote := c.remoteAddr
 	c.mu.RUnlock()
 	if conn == nil {
-		return nil, errors.New("当前未连接到服务端"), false
+		return nil, errors.New(core.Tr("当前未连接到服务端", "Not connected to server")), false
 	}
 
 	replyCh := make(chan pendingReply, 1)
@@ -691,7 +691,7 @@ func (c *Client) sendOnce(unitID uint8, pdu []byte, timeoutMs int, stopCh chan s
 	c.writeMu.Unlock()
 	if werr != nil {
 		cleanup()
-		return nil, fmt.Errorf("发送失败: %w", werr), false
+		return nil, fmt.Errorf(core.Tr("发送失败: %w", "Send failed: %w"), werr), false
 	}
 	c.totalSent.Add(1)
 	c.statusDirty.Store(true)
@@ -718,7 +718,7 @@ func (c *Client) sendOnce(unitID uint8, pdu []byte, timeoutMs int, stopCh chan s
 		latency := float64(time.Since(start).Microseconds()) / 1000.0
 		parsed, perr := ParseResponse(pdu, rep.adu.PDU)
 		if perr != nil {
-			return nil, fmt.Errorf("否定确认: %w", perr), false
+			return nil, fmt.Errorf(core.Tr("否定确认: %w", "Negative confirmation: %w"), perr), false
 		}
 		if parsed.IsException {
 			c.totalExc.Add(1)
@@ -736,10 +736,10 @@ func (c *Client) sendOnce(unitID uint8, pdu []byte, timeoutMs int, stopCh chan s
 		}, nil, false
 	case <-timer.C:
 		cleanup()
-		return nil, fmt.Errorf("等待应答超时 (%dms, TID=0x%04X)", timeoutMs, txID), true
+		return nil, fmt.Errorf(core.Tr("等待应答超时 (%dms, TID=0x%04X)", "Response timeout (%dms, TID=0x%04X)"), timeoutMs, txID), true
 	case <-stopCh:
 		cleanup()
-		return nil, errors.New("客户端已停止"), false
+		return nil, errors.New(core.Tr("客户端已停止", "Client stopped")), false
 	}
 }
 
@@ -762,7 +762,7 @@ func (c *Client) SetPollTasks(tasks []PollTask) error {
 	for i := range tasks {
 		if tasks[i].FC != FCReadCoils && tasks[i].FC != FCReadDiscreteInputs &&
 			tasks[i].FC != FCReadHoldingRegisters && tasks[i].FC != FCReadInputRegisters {
-			return fmt.Errorf("轮询任务 %q 功能码不支持: 0x%02X (仅支持 01/02/03/04)", tasks[i].Name, tasks[i].FC)
+			return fmt.Errorf(core.Tr("轮询任务 %q 功能码不支持: 0x%02X (仅支持 01/02/03/04)", "Poll task %q unsupported function code: 0x%02X (only 01/02/03/04 allowed)"), tasks[i].Name, tasks[i].FC)
 		}
 		if tasks[i].IntervalMs < 100 {
 			tasks[i].IntervalMs = 100
@@ -771,10 +771,10 @@ func (c *Client) SetPollTasks(tasks []PollTask) error {
 			tasks[i].Quantity = 1
 		}
 		if (tasks[i].FC == FCReadCoils || tasks[i].FC == FCReadDiscreteInputs) && tasks[i].Quantity > MaxReadBits {
-			return fmt.Errorf("轮询任务 %q 数量超过上限 %d", tasks[i].Name, MaxReadBits)
+			return fmt.Errorf(core.Tr("轮询任务 %q 数量超过上限 %d", "Poll task %q quantity exceeds limit %d"), tasks[i].Name, MaxReadBits)
 		}
 		if (tasks[i].FC == FCReadHoldingRegisters || tasks[i].FC == FCReadInputRegisters) && tasks[i].Quantity > MaxReadRegs {
-			return fmt.Errorf("轮询任务 %q 数量超过上限 %d", tasks[i].Name, MaxReadRegs)
+			return fmt.Errorf(core.Tr("轮询任务 %q 数量超过上限 %d", "Poll task %q quantity exceeds limit %d"), tasks[i].Name, MaxReadRegs)
 		}
 	}
 
@@ -889,7 +889,7 @@ func (c *Client) pollLoop(stopCh chan struct{}) {
 						} else if res.Response.IsException {
 							st.ExcCount++
 							st.LastLatencyMs = res.LatencyMs
-							st.LastError = fmt.Sprintf("异常 0x%02X: %s", res.Response.ExceptionCode, res.Response.ExceptionName)
+							st.LastError = fmt.Sprintf(core.Tr("异常 0x%02X: %s", "Exception 0x%02X: %s"), res.Response.ExceptionCode, res.Response.ExceptionName)
 						} else {
 							st.OKCount++
 							st.LastLatencyMs = res.LatencyMs

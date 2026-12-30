@@ -153,7 +153,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	case "tls", "tcp":
 		tc, br, err := dialSIPStream(tr, addr, time.Duration(cfg.RequestTimeoutMs)*time.Millisecond)
 		if err != nil {
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 SIP/%s 服务端 %s 失败: %v", strings.ToUpper(tr), addr, err), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("连接 SIP/%s 服务端 %s 失败: %v", "Failed to connect to SIP/%s server %s: %v"), strings.ToUpper(tr), addr, err), IsError: true})
 			return err
 		}
 		tconn = tc
@@ -161,12 +161,12 @@ func (c *Client) Start(cfg ClientConfig) error {
 	default:
 		ra, err := net.ResolveUDPAddr("udp", addr)
 		if err != nil {
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("解析 SIP/UDP 地址 %s 失败: %v", addr, err), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("解析 SIP/UDP 地址 %s 失败: %v", "Failed to resolve SIP/UDP address %s: %v"), addr, err), IsError: true})
 			return err
 		}
 		uc, err := net.DialUDP("udp", nil, ra)
 		if err != nil {
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 SIP/UDP 服务端 %s 失败: %v", addr, err), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("连接 SIP/UDP 服务端 %s 失败: %v", "Failed to connect to SIP/UDP server %s: %v"), addr, err), IsError: true})
 			return err
 		}
 		uconn = uc
@@ -192,7 +192,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.rxCh = rxCh
 	c.reconnectCh = rch
 	c.mu.Unlock()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "CONNECT", Summary: fmt.Sprintf("SIP 客户端已连接到 %s (%s)", addr, strings.ToUpper(tr))})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("SIP 客户端已连接到 %s (%s)", "SIP client connected to %s (%s)"), addr, strings.ToUpper(tr))})
 	c.host.Emit("sip:client_status", c.Status())
 	if tconn != nil {
 		c.wg.Add(3)
@@ -209,7 +209,7 @@ func (c *Client) Reconnect() error {
 	c.mu.Lock()
 	if !c.running || c.cfg.Transport == "udp" || c.stopCh == nil {
 		c.mu.Unlock()
-		return errors.New("当前非运行中的 SIP TCP/TLS 会话")
+		return errors.New(core.Tr("当前非运行中的 SIP TCP/TLS 会话", "No active SIP TCP/TLS session running"))
 	}
 	tc := c.tcpConn
 	c.tcpConn = nil
@@ -257,7 +257,7 @@ func (c *Client) markStreamDisconnected(conn net.Conn, err error) {
 		default:
 		}
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISCONNECT", Summary: fmt.Sprintf("与 SIP/%s 服务端 %s 的连接已断开: %v", strings.ToUpper(c.GetConfig().Transport), peer, err), IsError: true})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISCONNECT", Summary: fmt.Sprintf(core.Tr("与 SIP/%s 服务端 %s 的连接已断开: %v", "Disconnected from SIP/%s server %s: %v"), strings.ToUpper(c.GetConfig().Transport), peer, err), IsError: true})
 	c.host.Emit("sip:client_status", c.Status())
 	if autoRec && rch != nil {
 		select {
@@ -350,7 +350,7 @@ func (c *Client) reconnectLoop(stopCh chan struct{}, rch chan bool) {
 					c.state = core.ConnStateDisconnected
 				}
 				c.mu.Unlock()
-				c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf("重连 SIP/%s %s 失败: %v", strings.ToUpper(cfg.Transport), addr, err), IsError: true})
+				c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf(core.Tr("重连 SIP/%s %s 失败: %v", "Failed to reconnect SIP/%s %s: %v"), strings.ToUpper(cfg.Transport), addr, err), IsError: true})
 				c.host.Emit("sip:client_status", c.Status())
 				if !cfg.AutoReconnect {
 					break
@@ -372,7 +372,7 @@ func (c *Client) reconnectLoop(stopCh chan struct{}, rch chan bool) {
 			c.wg.Add(1)
 			go c.readStreamLoop(tc, br, addr, stopCh, rxCh)
 			c.mu.Unlock()
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf("重新连接 SIP/%s 成功: %s", strings.ToUpper(cfg.Transport), addr)})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf(core.Tr("重新连接 SIP/%s 成功: %s", "Reconnected SIP/%s: %s"), strings.ToUpper(cfg.Transport), addr)})
 			c.host.Emit("sip:client_status", c.Status())
 			break
 		}
@@ -400,7 +400,7 @@ func (c *Client) Stop() error {
 		_ = tc.Close()
 	}
 	c.wg.Wait()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "SIP 客户端已断开并停止"})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("SIP 客户端已断开并停止", "SIP client disconnected and stopped")})
 	c.host.Emit("sip:client_status", c.Status())
 	return nil
 }
@@ -452,7 +452,7 @@ func (c *Client) sendRaw(m Message) error {
 	} else if uc != nil {
 		_, err = uc.Write(raw)
 	} else {
-		return errors.New("SIP 客户端未连接")
+		return errors.New(core.Tr("SIP 客户端未连接", "SIP client is not connected"))
 	}
 	if err == nil {
 		c.host.Log(core.FrameLog{Direction: core.DirTX, FC: m.Method, Summary: formatSummary(m), RawHex: formatHexBytes(raw), Fields: DescribeSIPFields(m)})
@@ -471,9 +471,9 @@ func (c *Client) readOne(timeout time.Duration) (Message, error) {
 		case ev := <-rxCh:
 			return ev.msg, ev.err
 		case <-timer.C:
-			return Message{}, errors.New("SIP TCP/TLS 等待应答超时")
+			return Message{}, errors.New(core.Tr("SIP TCP/TLS 等待应答超时", "Timed out waiting for SIP TCP/TLS response"))
 		case <-stopCh:
-			return Message{}, errors.New("客户端已停止")
+			return Message{}, errors.New(core.Tr("客户端已停止", "Client stopped"))
 		}
 	}
 	if uc != nil {
@@ -489,7 +489,7 @@ func (c *Client) readOne(timeout time.Duration) (Message, error) {
 		}
 		return m, err
 	}
-	return Message{}, errors.New("SIP 客户端未连接")
+	return Message{}, errors.New(core.Tr("SIP 客户端未连接", "SIP client is not connected"))
 }
 
 func (c *Client) transceiveFinal(m Message) (Message, []int, error) {
@@ -672,7 +672,7 @@ func (c *Client) HoldOrResume(hold bool) (map[string]any, error) {
 	id, from, to, uri := c.callID, c.callFrom, c.callTo, c.callURI
 	c.mu.RUnlock()
 	if id == "" {
-		return nil, errors.New("无活动通话")
+		return nil, errors.New(core.Tr("无活动通话", "No active call"))
 	}
 	dir := "sendrecv"
 	if hold {
@@ -752,7 +752,7 @@ func (c *Client) Cancel() (map[string]any, error) {
 	id, from, to, uri, cseq := c.callID, c.callFrom, c.callTo, c.callURI, c.callCSeq
 	c.mu.RUnlock()
 	if id == "" {
-		return nil, errors.New("无正在呼叫的事务")
+		return nil, errors.New(core.Tr("无正在呼叫的事务", "No outgoing call transaction in progress"))
 	}
 	req := c.baseRequest("CANCEL", uri, to, id, cseq, "", "")
 	req.Set("From", from)
@@ -769,7 +769,7 @@ func (c *Client) Bye() (map[string]any, error) {
 	id, from, to, uri := c.callID, c.callFrom, c.callTo, c.callURI
 	c.mu.RUnlock()
 	if id == "" {
-		return nil, errors.New("无活动通话")
+		return nil, errors.New(core.Tr("无活动通话", "No active call"))
 	}
 	req := c.baseRequest("BYE", uri, to, id, int(c.cseq.Add(1)), "", "")
 	req.Set("From", from)

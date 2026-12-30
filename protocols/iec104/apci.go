@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"protosim/core"
 )
 
 const (
@@ -88,7 +90,7 @@ func EncodeSFrame(recvNo int) []byte {
 
 func EncodeIFrame(sendNo, recvNo int, asdu []byte) ([]byte, error) {
 	if len(asdu) > MaxASDULen {
-		return nil, fmt.Errorf("ASDU 长度超出规范上限 %d: %d", MaxASDULen, len(asdu))
+		return nil, fmt.Errorf(core.Tr("ASDU 长度超出规范上限 %d: %d", "ASDU length exceeds spec limit %d: %d"), MaxASDULen, len(asdu))
 	}
 	ns := sendNo % SeqMod
 	nr := recvNo % SeqMod
@@ -105,17 +107,17 @@ func EncodeIFrame(sendNo, recvNo int, asdu []byte) ([]byte, error) {
 
 func DecodeAPDU(raw []byte) (APDU, error) {
 	if len(raw) < APCIHeaderLen {
-		return APDU{}, fmt.Errorf("APDU 长度不足 6 字节: %d", len(raw))
+		return APDU{}, fmt.Errorf(core.Tr("APDU 长度不足 6 字节: %d", "APDU length less than 6 bytes: %d"), len(raw))
 	}
 	if raw[0] != StartByte {
-		return APDU{}, fmt.Errorf("APDU 启动字节非法: 0x%02X", raw[0])
+		return APDU{}, fmt.Errorf(core.Tr("APDU 启动字节非法: 0x%02X", "Invalid APDU start byte: 0x%02X"), raw[0])
 	}
 	apduLen := int(raw[1])
 	if apduLen < MinAPDULen || apduLen > MaxAPDULen {
-		return APDU{}, fmt.Errorf("APDU 长度字段非法: %d", apduLen)
+		return APDU{}, fmt.Errorf(core.Tr("APDU 长度字段非法: %d", "Invalid APDU length field: %d"), apduLen)
 	}
 	if len(raw) < 2+apduLen {
-		return APDU{}, fmt.Errorf("APDU 数据不完整: need=%d got=%d", 2+apduLen, len(raw))
+		return APDU{}, fmt.Errorf(core.Tr("APDU 数据不完整: need=%d got=%d", "Incomplete APDU data: need=%d got=%d"), 2+apduLen, len(raw))
 	}
 	frame := raw[:2+apduLen]
 	b2 := frame[2]
@@ -136,7 +138,7 @@ func DecodeAPDU(raw []byte) (APDU, error) {
 		apdu.Format = FrameU
 		apdu.UFunc = b2
 	default:
-		return APDU{}, fmt.Errorf("未知 APCI 控制域: 0x%02X", b2)
+		return APDU{}, fmt.Errorf(core.Tr("未知 APCI 控制域: 0x%02X", "Unknown APCI control field: 0x%02X"), b2)
 	}
 	return apdu, nil
 }
@@ -157,7 +159,7 @@ func ReadAPDU(r io.Reader) (APDU, error) {
 	}
 	apduLen := int(hdr[1])
 	if apduLen < MinAPDULen || apduLen > MaxAPDULen {
-		return APDU{}, fmt.Errorf("APDU 长度字段越界: %d", apduLen)
+		return APDU{}, fmt.Errorf(core.Tr("APDU 长度字段越界: %d", "APDU length field out of range: %d"), apduLen)
 	}
 	raw := make([]byte, 2+apduLen)
 	raw[0] = hdr[0]
@@ -207,10 +209,10 @@ func FormatHex(b []byte) string {
 func ParseHexString(s string) ([]byte, error) {
 	cleaned := strings.NewReplacer(" ", "", "\t", "", "\r", "", "\n", "", "-", "", ":", "", "0x", "", "0X", "").Replace(strings.TrimSpace(s))
 	if cleaned == "" {
-		return nil, errors.New("Hex 字符串为空")
+		return nil, errors.New(core.Tr("Hex 字符串为空", "Hex string is empty"))
 	}
 	if len(cleaned)%2 != 0 {
-		return nil, errors.New("Hex 字符串长度必须为偶数")
+		return nil, errors.New(core.Tr("Hex 字符串长度必须为偶数", "Hex string length must be even"))
 	}
 	return hex.DecodeString(cleaned)
 }

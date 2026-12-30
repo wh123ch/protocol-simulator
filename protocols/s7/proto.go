@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"protosim/core"
 )
 
 // TPKT (RFC 1006) constants.
@@ -155,7 +157,7 @@ func ParseHex(s string) ([]byte, error) {
 	replacer := strings.NewReplacer(" ", "", "\t", "", "\r", "", "\n", "", ",", "", "-", "", ":", "")
 	s = replacer.Replace(s)
 	if len(s)%2 != 0 {
-		return nil, fmt.Errorf("十六进制字节长度必须为偶数: %d", len(s))
+		return nil, fmt.Errorf(core.Tr("十六进制字节长度必须为偶数: %d", "Hex string length must be even: %d"), len(s))
 	}
 	return hex.DecodeString(s)
 }
@@ -179,11 +181,11 @@ func ReadTPKT(r io.Reader) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 	if hdr[0] != TPKTVersion || hdr[1] != TPKTReserved {
-		return hdr[:], nil, fmt.Errorf("非法 TPKT 报头: version=0x%02X reserved=0x%02X", hdr[0], hdr[1])
+		return hdr[:], nil, fmt.Errorf(core.Tr("非法 TPKT 报头: version=0x%02X reserved=0x%02X", "Invalid TPKT header: version=0x%02X reserved=0x%02X"), hdr[0], hdr[1])
 	}
 	total := int(binary.BigEndian.Uint16(hdr[2:4]))
 	if total < TPKTMinLen || total > TPKTMaxLen {
-		return hdr[:], nil, fmt.Errorf("非法 TPKT 长度: %d", total)
+		return hdr[:], nil, fmt.Errorf(core.Tr("非法 TPKT 长度: %d", "Invalid TPKT length: %d"), total)
 	}
 	frame := make([]byte, total)
 	copy(frame[0:4], hdr[:])
@@ -210,11 +212,11 @@ type COTPPacket struct {
 
 func ParseCOTP(b []byte) (COTPPacket, error) {
 	if len(b) < 3 {
-		return COTPPacket{}, fmt.Errorf("COTP 长度不足: %d", len(b))
+		return COTPPacket{}, fmt.Errorf(core.Tr("COTP 长度不足: %d", "COTP length too short: %d"), len(b))
 	}
 	li := int(b[0])
 	if li+1 > len(b) {
-		return COTPPacket{}, fmt.Errorf("COTP LI(%d) 越界 (总长 %d)", li, len(b))
+		return COTPPacket{}, fmt.Errorf(core.Tr("COTP LI(%d) 越界 (总长 %d)", "COTP LI(%d) out of bounds (total %d)"), li, len(b))
 	}
 	pduType := b[1]
 	p := COTPPacket{Type: pduType}
@@ -222,7 +224,7 @@ func ParseCOTP(b []byte) (COTPPacket, error) {
 	// For DT, high nibble 0xF0; lower nibble is reserved/credit.
 	if pduType == COTPDT {
 		if li < 2 {
-			return COTPPacket{}, fmt.Errorf("COTP DT LI 过短: %d", li)
+			return COTPPacket{}, fmt.Errorf(core.Tr("COTP DT LI 过短: %d", "COTP DT LI too short: %d"), li)
 		}
 		nr := b[2]
 		p.EOT = (nr & 0x80) != 0
@@ -233,7 +235,7 @@ func ParseCOTP(b []byte) (COTPPacket, error) {
 
 	if pduType == COTPCR || pduType == COTPCC {
 		if li < 6 {
-			return COTPPacket{}, fmt.Errorf("COTP CR/CC LI 过短: %d", li)
+			return COTPPacket{}, fmt.Errorf(core.Tr("COTP CR/CC LI 过短: %d", "COTP CR/CC LI too short: %d"), li)
 		}
 		p.DstRef = binary.BigEndian.Uint16(b[2:4])
 		p.SrcRef = binary.BigEndian.Uint16(b[4:6])
@@ -245,7 +247,7 @@ func ParseCOTP(b []byte) (COTPPacket, error) {
 			plen := int(b[off+1])
 			off += 2
 			if off+plen > end {
-				return COTPPacket{}, fmt.Errorf("COTP 参数 0x%02X 长度(%d)越界", code, plen)
+				return COTPPacket{}, fmt.Errorf(core.Tr("COTP 参数 0x%02X 长度(%d)越界", "COTP param 0x%02X length(%d) out of bounds"), code, plen)
 			}
 			val := b[off : off+plen]
 			off += plen
@@ -265,7 +267,7 @@ func ParseCOTP(b []byte) (COTPPacket, error) {
 
 	if pduType == COTPDR || pduType == COTPDC {
 		if li < 6 {
-			return COTPPacket{}, fmt.Errorf("COTP DR/DC LI 过短: %d", li)
+			return COTPPacket{}, fmt.Errorf(core.Tr("COTP DR/DC LI 过短: %d", "COTP DR/DC LI too short: %d"), li)
 		}
 		p.DstRef = binary.BigEndian.Uint16(b[2:4])
 		p.SrcRef = binary.BigEndian.Uint16(b[4:6])
@@ -281,7 +283,7 @@ func ParseCOTP(b []byte) (COTPPacket, error) {
 		return p, nil
 	}
 
-	return p, fmt.Errorf("未知 COTP PDU 类型: 0x%02X", pduType)
+	return p, fmt.Errorf(core.Tr("未知 COTP PDU 类型: 0x%02X", "Unknown COTP PDU type: 0x%02X"), pduType)
 }
 
 func EncodeCOTPCR(dstRef, srcRef uint16, srcTSAP, dstTSAP []byte, tpduSizeExp byte) []byte {
@@ -392,10 +394,10 @@ type S7PDU struct {
 
 func ParseS7PDU(b []byte) (S7PDU, error) {
 	if len(b) < 10 {
-		return S7PDU{}, fmt.Errorf("S7 PDU 过短: %d", len(b))
+		return S7PDU{}, fmt.Errorf(core.Tr("S7 PDU 过短: %d", "S7 PDU too short: %d"), len(b))
 	}
 	if b[0] != S7ProtocolID {
-		return S7PDU{}, fmt.Errorf("非法 S7 ProtocolID: 0x%02X (期望 0x32)", b[0])
+		return S7PDU{}, fmt.Errorf(core.Tr("非法 S7 ProtocolID: 0x%02X (期望 0x32)", "Invalid S7 ProtocolID: 0x%02X (expected 0x32)"), b[0])
 	}
 	h := S7Header{
 		ProtocolID: b[0],
@@ -407,7 +409,7 @@ func ParseS7PDU(b []byte) (S7PDU, error) {
 	off := 10
 	if h.ROSCTR == ROSCTRAck || h.ROSCTR == ROSCTRAckData {
 		if len(b) < 12 {
-			return S7PDU{}, fmt.Errorf("S7 Ack_Data 头部过短: %d", len(b))
+			return S7PDU{}, fmt.Errorf(core.Tr("S7 Ack_Data 头部过短: %d", "S7 Ack_Data header too short: %d"), len(b))
 		}
 		h.ErrClass = b[10]
 		h.ErrCode = b[11]
@@ -415,7 +417,7 @@ func ParseS7PDU(b []byte) (S7PDU, error) {
 	}
 	need := off + int(h.ParamLen) + int(h.DataLen)
 	if len(b) < need {
-		return S7PDU{}, fmt.Errorf("S7 PDU 截断: 实际 %d < 声明 %d (param=%d, data=%d)", len(b), need, h.ParamLen, h.DataLen)
+		return S7PDU{}, fmt.Errorf(core.Tr("S7 PDU 截断: 实际 %d < 声明 %d (param=%d, data=%d)", "S7 PDU truncated: actual %d < declared %d (param=%d, data=%d)"), len(b), need, h.ParamLen, h.DataLen)
 	}
 	params := append([]byte(nil), b[off:off+int(h.ParamLen)]...)
 	data := append([]byte(nil), b[off+int(h.ParamLen):need]...)
@@ -471,7 +473,7 @@ func EncodeSetupComm(p SetupCommParams) []byte {
 
 func ParseSetupComm(params []byte) (SetupCommParams, error) {
 	if len(params) < 8 || params[0] != FuncSetupComm {
-		return SetupCommParams{}, fmt.Errorf("非法 Setup Communication 参数 (len=%d)", len(params))
+		return SetupCommParams{}, fmt.Errorf(core.Tr("非法 Setup Communication 参数 (len=%d)", "Invalid Setup Communication params (len=%d)"), len(params))
 	}
 	return SetupCommParams{
 		MaxAmQCaller: binary.BigEndian.Uint16(params[2:4]),
@@ -583,7 +585,7 @@ func EncodeS7AnyItem(it S7AddressItem) []byte {
 
 func ParseS7AnyItems(params []byte) ([]S7AddressItem, error) {
 	if len(params) < 2 {
-		return nil, errors.New("Read/Write 参数长度不足")
+		return nil, errors.New(core.Tr("Read/Write 参数长度不足", "Read/Write params too short"))
 	}
 	count := int(params[1])
 	if count == 0 {
@@ -593,16 +595,16 @@ func ParseS7AnyItems(params []byte) ([]S7AddressItem, error) {
 	off := 2
 	for i := 0; i < count; i++ {
 		if off+2 > len(params) {
-			return nil, fmt.Errorf("参数项 %d 头部越界", i+1)
+			return nil, fmt.Errorf(core.Tr("参数项 %d 头部越界", "Param item %d header out of bounds"), i+1)
 		}
 		varSpec := params[off]
 		specLen := int(params[off+1])
 		itemTotal := 2 + specLen
 		if off+itemTotal > len(params) {
-			return nil, fmt.Errorf("参数项 %d 长度(%d)越界", i+1, itemTotal)
+			return nil, fmt.Errorf(core.Tr("参数项 %d 长度(%d)越界", "Param item %d length(%d) out of bounds"), i+1, itemTotal)
 		}
 		if varSpec != VarSpecType || specLen != 10 || params[off+2] != SyntaxS7Any {
-			return nil, fmt.Errorf("参数项 %d 不支持的地址语法 (spec=0x%02X len=%d syntax=0x%02X)", i+1, varSpec, specLen, params[off+2])
+			return nil, fmt.Errorf(core.Tr("参数项 %d 不支持的地址语法 (spec=0x%02X len=%d syntax=0x%02X)", "Param item %d unsupported address syntax (spec=0x%02X len=%d syntax=0x%02X)"), i+1, varSpec, specLen, params[off+2])
 		}
 		b := params[off : off+12]
 		rawAddr := int(uint32(b[9])<<16 | uint32(b[10])<<8 | uint32(b[11]))
@@ -695,7 +697,7 @@ func ParseDataItems(data []byte, count int) ([]DataItem, error) {
 	off := 0
 	for i := 0; i < count; i++ {
 		if off+1 > len(data) {
-			return nil, fmt.Errorf("数据项 %d 越界", i+1)
+			return nil, fmt.Errorf(core.Tr("数据项 %d 越界", "Data item %d out of bounds"), i+1)
 		}
 		retCode := data[off]
 		if retCode != RetOK && retCode != RetReserved {
@@ -707,14 +709,14 @@ func ParseDataItems(data []byte, count int) ([]DataItem, error) {
 			continue
 		}
 		if off+4 > len(data) {
-			return nil, fmt.Errorf("数据项 %d 头部截断", i+1)
+			return nil, fmt.Errorf(core.Tr("数据项 %d 头部截断", "Data item %d header truncated"), i+1)
 		}
 		tsize := data[off+1]
 		rawLen := binary.BigEndian.Uint16(data[off+2 : off+4])
 		byteLen := DataItemByteLen(tsize, rawLen)
 		off += 4
 		if off+byteLen > len(data) {
-			return nil, fmt.Errorf("数据项 %d 内容截断: 需要 %d 字节, 剩余 %d", i+1, byteLen, len(data)-off)
+			return nil, fmt.Errorf(core.Tr("数据项 %d 内容截断: 需要 %d 字节, 剩余 %d", "Data item %d payload truncated: need %d bytes, %d left"), i+1, byteLen, len(data)-off)
 		}
 		payload := append([]byte(nil), data[off:off+byteLen]...)
 		off += byteLen
@@ -741,7 +743,7 @@ func ParseAddress(addr string, count uint16) (S7AddressItem, string, error) {
 	orig := strings.TrimSpace(addr)
 	s := strings.ToUpper(orig)
 	if s == "" {
-		return S7AddressItem{}, "", errors.New("地址不能为空")
+		return S7AddressItem{}, "", errors.New(core.Tr("地址不能为空", "Address cannot be empty"))
 	}
 
 	// DB / DI format: DB1.DBX0.2 or DB1.DBW4 or DB1.REAL8 or DB1.INT4
@@ -754,11 +756,11 @@ func ParseAddress(addr string, count uint16) (S7AddressItem, string, error) {
 		}
 		dot := strings.IndexByte(s, '.')
 		if dot <= 2 {
-			return S7AddressItem{}, "", fmt.Errorf("无效的数据块地址: %s", orig)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效的数据块地址: %s", "Invalid data block address: %s"), orig)
 		}
 		dbNum, err := strconv.Atoi(s[2:dot])
 		if err != nil || dbNum < 1 || dbNum > 65535 {
-			return S7AddressItem{}, "", fmt.Errorf("无效的 DB 编号: %s", orig)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效的 DB 编号: %s", "Invalid DB number: %s"), orig)
 		}
 		rest := s[dot+1:]
 		return parseDBSubAddress(area, uint16(dbNum), prefix, rest, count, orig)
@@ -768,14 +770,14 @@ func ParseAddress(addr string, count uint16) (S7AddressItem, string, error) {
 	if strings.HasPrefix(s, "C") {
 		idx, err := strconv.Atoi(strings.TrimPrefix(s, "C"))
 		if err != nil || idx < 0 || idx > 65535 {
-			return S7AddressItem{}, "", fmt.Errorf("无效计数器地址: %s", orig)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效计数器地址: %s", "Invalid counter address: %s"), orig)
 		}
 		return S7AddressItem{Area: AreaC, ByteAddr: idx, TSize: TSizeCounter, Count: count}, "WORD", nil
 	}
 	if strings.HasPrefix(s, "T") {
 		idx, err := strconv.Atoi(strings.TrimPrefix(s, "T"))
 		if err != nil || idx < 0 || idx > 65535 {
-			return S7AddressItem{}, "", fmt.Errorf("无效定时器地址: %s", orig)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效定时器地址: %s", "Invalid timer address: %s"), orig)
 		}
 		return S7AddressItem{Area: AreaT, ByteAddr: idx, TSize: TSizeTimer, Count: count}, "WORD", nil
 	}
@@ -790,23 +792,23 @@ func ParseAddress(addr string, count uint16) (S7AddressItem, string, error) {
 	case 'M':
 		area = AreaM
 	default:
-		return S7AddressItem{}, "", fmt.Errorf("不支持的存储区地址: %s (示例: DB1.DBW0 / DB1.REAL4 / M0.0 / IW0 / Q0.1 / C0 / T0)", orig)
+		return S7AddressItem{}, "", fmt.Errorf(core.Tr("不支持的存储区地址: %s (示例: DB1.DBW0 / DB1.REAL4 / M0.0 / IW0 / Q0.1 / C0 / T0)", "Unsupported memory area address: %s (e.g. DB1.DBW0 / DB1.REAL4 / M0.0 / IW0 / Q0.1 / C0 / T0)"), orig)
 	}
 	rest := s[1:]
 	if len(rest) == 0 {
-		return S7AddressItem{}, "", fmt.Errorf("地址缺少偏移量: %s", orig)
+		return S7AddressItem{}, "", fmt.Errorf(core.Tr("地址缺少偏移量: %s", "Address missing offset: %s"), orig)
 	}
 	if strings.HasPrefix(rest, "X") {
 		byteOff, bitOff, err := parseByteBit(rest[1:])
 		if err != nil {
-			return S7AddressItem{}, "", fmt.Errorf("无效位地址 %s: %w", orig, err)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效位地址 %s: %w", "Invalid bit address %s: %w"), orig, err)
 		}
 		return S7AddressItem{Area: area, ByteAddr: byteOff, BitAddr: bitOff, TSize: TSizeBit, Count: count}, "BOOL", nil
 	}
 	if strings.Contains(rest, ".") && !strings.HasPrefix(rest, "B") && !strings.HasPrefix(rest, "W") && !strings.HasPrefix(rest, "D") && !strings.HasPrefix(rest, "REAL") {
 		byteOff, bitOff, err := parseByteBit(rest)
 		if err != nil {
-			return S7AddressItem{}, "", fmt.Errorf("无效位地址 %s: %w", orig, err)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效位地址 %s: %w", "Invalid bit address %s: %w"), orig, err)
 		}
 		return S7AddressItem{Area: area, ByteAddr: byteOff, BitAddr: bitOff, TSize: TSizeBit, Count: count}, "BOOL", nil
 	}
@@ -814,23 +816,23 @@ func ParseAddress(addr string, count uint16) (S7AddressItem, string, error) {
 	case strings.HasPrefix(rest, "B"):
 		off, err := strconv.Atoi(rest[1:])
 		if err != nil || off < 0 {
-			return S7AddressItem{}, "", fmt.Errorf("无效字节偏移: %s", orig)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效字节偏移: %s", "Invalid byte offset: %s"), orig)
 		}
 		return S7AddressItem{Area: area, ByteAddr: off, TSize: TSizeByte, Count: count}, "BYTE", nil
 	case strings.HasPrefix(rest, "W"):
 		off, err := strconv.Atoi(rest[1:])
 		if err != nil || off < 0 {
-			return S7AddressItem{}, "", fmt.Errorf("无效字偏移: %s", orig)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效字偏移: %s", "Invalid word offset: %s"), orig)
 		}
 		return S7AddressItem{Area: area, ByteAddr: off, TSize: TSizeWord, Count: count}, "WORD", nil
 	case strings.HasPrefix(rest, "D"):
 		off, err := strconv.Atoi(rest[1:])
 		if err != nil || off < 0 {
-			return S7AddressItem{}, "", fmt.Errorf("无效双字偏移: %s", orig)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效双字偏移: %s", "Invalid double-word offset: %s"), orig)
 		}
 		return S7AddressItem{Area: area, ByteAddr: off, TSize: TSizeDWord, Count: count}, "DWORD", nil
 	default:
-		return S7AddressItem{}, "", fmt.Errorf("无法识别的地址格式: %s", orig)
+		return S7AddressItem{}, "", fmt.Errorf(core.Tr("无法识别的地址格式: %s", "Unrecognized address format: %s"), orig)
 	}
 }
 
@@ -841,62 +843,62 @@ func parseDBSubAddress(area byte, dbNum uint16, prefix, rest string, count uint1
 	case strings.HasPrefix(sub, "X"):
 		byteOff, bitOff, err := parseByteBit(sub[1:])
 		if err != nil {
-			return S7AddressItem{}, "", fmt.Errorf("无效位地址 %s: %w", orig, err)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效位地址 %s: %w", "Invalid bit address %s: %w"), orig, err)
 		}
 		return S7AddressItem{Area: area, DBNumber: dbNum, ByteAddr: byteOff, BitAddr: bitOff, TSize: TSizeBit, Count: count}, "BOOL", nil
 	case strings.HasPrefix(sub, "B"):
 		off, err := strconv.Atoi(sub[1:])
 		if err != nil || off < 0 {
-			return S7AddressItem{}, "", fmt.Errorf("无效字节地址: %s", orig)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效字节地址: %s", "Invalid byte address: %s"), orig)
 		}
 		return S7AddressItem{Area: area, DBNumber: dbNum, ByteAddr: off, TSize: TSizeByte, Count: count}, "BYTE", nil
 	case strings.HasPrefix(sub, "W"):
 		off, err := strconv.Atoi(sub[1:])
 		if err != nil || off < 0 {
-			return S7AddressItem{}, "", fmt.Errorf("无效字地址: %s", orig)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效字地址: %s", "Invalid word address: %s"), orig)
 		}
 		return S7AddressItem{Area: area, DBNumber: dbNum, ByteAddr: off, TSize: TSizeWord, Count: count}, "WORD", nil
 	case strings.HasPrefix(sub, "D"):
 		off, err := strconv.Atoi(sub[1:])
 		if err != nil || off < 0 {
-			return S7AddressItem{}, "", fmt.Errorf("无效双字地址: %s", orig)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效双字地址: %s", "Invalid double-word address: %s"), orig)
 		}
 		return S7AddressItem{Area: area, DBNumber: dbNum, ByteAddr: off, TSize: TSizeDWord, Count: count}, "DWORD", nil
 	case strings.HasPrefix(sub, "REAL"):
 		off, err := strconv.Atoi(sub[4:])
 		if err != nil || off < 0 {
-			return S7AddressItem{}, "", fmt.Errorf("无效 REAL 地址: %s", orig)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效 REAL 地址: %s", "Invalid REAL address: %s"), orig)
 		}
 		return S7AddressItem{Area: area, DBNumber: dbNum, ByteAddr: off, TSize: TSizeReal, Count: count}, "REAL", nil
 	case strings.HasPrefix(sub, "INT"):
 		off, err := strconv.Atoi(sub[3:])
 		if err != nil || off < 0 {
-			return S7AddressItem{}, "", fmt.Errorf("无效 INT 地址: %s", orig)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效 INT 地址: %s", "Invalid INT address: %s"), orig)
 		}
 		return S7AddressItem{Area: area, DBNumber: dbNum, ByteAddr: off, TSize: TSizeInt, Count: count}, "INT", nil
 	case strings.HasPrefix(sub, "DINT"):
 		off, err := strconv.Atoi(sub[4:])
 		if err != nil || off < 0 {
-			return S7AddressItem{}, "", fmt.Errorf("无效 DINT 地址: %s", orig)
+			return S7AddressItem{}, "", fmt.Errorf(core.Tr("无效 DINT 地址: %s", "Invalid DINT address: %s"), orig)
 		}
 		return S7AddressItem{Area: area, DBNumber: dbNum, ByteAddr: off, TSize: TSizeDInt, Count: count}, "DINT", nil
 	default:
-		return S7AddressItem{}, "", fmt.Errorf("无法识别的 DB 子地址: %s", orig)
+		return S7AddressItem{}, "", fmt.Errorf(core.Tr("无法识别的 DB 子地址: %s", "Unrecognized DB sub-address: %s"), orig)
 	}
 }
 
 func parseByteBit(s string) (int, int, error) {
 	parts := strings.Split(s, ".")
 	if len(parts) != 2 {
-		return 0, 0, errors.New("格式应为 byte.bit")
+		return 0, 0, errors.New(core.Tr("格式应为 byte.bit", "Format must be byte.bit"))
 	}
 	b, err := strconv.Atoi(parts[0])
 	if err != nil || b < 0 || b > 65535 {
-		return 0, 0, errors.New("byte 偏移无效")
+		return 0, 0, errors.New(core.Tr("byte 偏移无效", "Invalid byte offset"))
 	}
 	bit, err := strconv.Atoi(parts[1])
 	if err != nil || bit < 0 || bit > 7 {
-		return 0, 0, errors.New("bit 范围必须为 0..7")
+		return 0, 0, errors.New(core.Tr("bit 范围必须为 0..7", "Bit index must be in 0..7"))
 	}
 	return b, bit, nil
 }
@@ -934,17 +936,17 @@ func EncodeTypedValue(dataType string, valStr string, item S7AddressItem) ([]byt
 		if low == "0" || low == "false" || low == "off" {
 			return []byte{0}, nil
 		}
-		return nil, fmt.Errorf("无效布尔值: %s (支持 0/1/true/false)", valStr)
+		return nil, fmt.Errorf(core.Tr("无效布尔值: %s (支持 0/1/true/false)", "Invalid boolean value: %s (supports 0/1/true/false)"), valStr)
 	case "BYTE":
 		u, err := strconv.ParseUint(vs, 0, 8)
 		if err != nil {
-			return nil, fmt.Errorf("无效 BYTE 值: %w", err)
+			return nil, fmt.Errorf(core.Tr("无效 BYTE 值: %w", "Invalid BYTE value: %w"), err)
 		}
 		return []byte{byte(u)}, nil
 	case "WORD":
 		u, err := strconv.ParseUint(vs, 0, 16)
 		if err != nil {
-			return nil, fmt.Errorf("无效 WORD 值: %w", err)
+			return nil, fmt.Errorf(core.Tr("无效 WORD 值: %w", "Invalid WORD value: %w"), err)
 		}
 		b := make([]byte, 2)
 		binary.BigEndian.PutUint16(b, uint16(u))
@@ -952,7 +954,7 @@ func EncodeTypedValue(dataType string, valStr string, item S7AddressItem) ([]byt
 	case "INT":
 		v, err := strconv.ParseInt(vs, 0, 16)
 		if err != nil {
-			return nil, fmt.Errorf("无效 INT 值: %w", err)
+			return nil, fmt.Errorf(core.Tr("无效 INT 值: %w", "Invalid INT value: %w"), err)
 		}
 		b := make([]byte, 2)
 		binary.BigEndian.PutUint16(b, uint16(int16(v)))
@@ -960,7 +962,7 @@ func EncodeTypedValue(dataType string, valStr string, item S7AddressItem) ([]byt
 	case "DWORD":
 		u, err := strconv.ParseUint(vs, 0, 32)
 		if err != nil {
-			return nil, fmt.Errorf("无效 DWORD 值: %w", err)
+			return nil, fmt.Errorf(core.Tr("无效 DWORD 值: %w", "Invalid DWORD value: %w"), err)
 		}
 		b := make([]byte, 4)
 		binary.BigEndian.PutUint32(b, uint32(u))
@@ -968,7 +970,7 @@ func EncodeTypedValue(dataType string, valStr string, item S7AddressItem) ([]byt
 	case "DINT":
 		v, err := strconv.ParseInt(vs, 0, 32)
 		if err != nil {
-			return nil, fmt.Errorf("无效 DINT 值: %w", err)
+			return nil, fmt.Errorf(core.Tr("无效 DINT 值: %w", "Invalid DINT value: %w"), err)
 		}
 		b := make([]byte, 4)
 		binary.BigEndian.PutUint32(b, uint32(int32(v)))
@@ -976,7 +978,7 @@ func EncodeTypedValue(dataType string, valStr string, item S7AddressItem) ([]byt
 	case "REAL", "FLOAT":
 		f, err := strconv.ParseFloat(vs, 32)
 		if err != nil {
-			return nil, fmt.Errorf("无效 REAL 值: %w", err)
+			return nil, fmt.Errorf(core.Tr("无效 REAL 值: %w", "Invalid REAL value: %w"), err)
 		}
 		b := make([]byte, 4)
 		binary.BigEndian.PutUint32(b, math.Float32bits(float32(f)))
@@ -984,7 +986,7 @@ func EncodeTypedValue(dataType string, valStr string, item S7AddressItem) ([]byt
 	case "HEX":
 		return ParseHex(vs)
 	default:
-		return nil, fmt.Errorf("不支持的数据类型: %s", dataType)
+		return nil, fmt.Errorf(core.Tr("不支持的数据类型: %s", "Unsupported data type: %s"), dataType)
 	}
 }
 
@@ -1069,7 +1071,7 @@ func EncodeUserdataParamRes(group, subfunc, seq byte, errCode uint16) []byte {
 
 func ParseUserdataParam(params []byte) (UserdataHeader, error) {
 	if len(params) < 8 || params[0] != 0x00 || params[2] != 0x12 {
-		return UserdataHeader{}, fmt.Errorf("非法 Userdata 参数头 (len=%d)", len(params))
+		return UserdataHeader{}, fmt.Errorf(core.Tr("非法 Userdata 参数头 (len=%d)", "Invalid Userdata param header (len=%d)"), len(params))
 	}
 	h := UserdataHeader{
 		Type:    params[5] >> 4,
@@ -1113,13 +1115,13 @@ func EncodeBCDTime10(t time.Time) []byte {
 // DecodeBCDTime10 decodes S7 10-byte BCD clock format into time.Time.
 func DecodeBCDTime10(b []byte) (time.Time, error) {
 	if len(b) < 10 {
-		return time.Time{}, fmt.Errorf("BCD 时间戳长度不足: %d", len(b))
+		return time.Time{}, fmt.Errorf(core.Tr("BCD 时间戳长度不足: %d", "BCD timestamp too short: %d"), len(b))
 	}
 	fromBCD := func(v byte) (int, error) {
 		hi := int(v >> 4)
 		lo := int(v & 0x0F)
 		if hi > 9 || lo > 9 {
-			return 0, fmt.Errorf("非法 BCD 字节: 0x%02X", v)
+			return 0, fmt.Errorf(core.Tr("非法 BCD 字节: 0x%02X", "Invalid BCD byte: 0x%02X"), v)
 		}
 		return hi*10 + lo, nil
 	}
@@ -1249,15 +1251,15 @@ func ErrCodeName(code uint16) string {
 	case ErrCodeOK:
 		return "OK"
 	case ErrCodeNotSupported:
-		return "服务不支持或帧错误 (0x8104)"
+		return core.Tr("服务不支持或帧错误 (0x8104)", "Service not supported or frame error (0x8104)")
 	case ErrCodeInvalidState:
-		return "当前状态不允许执行 (0x8404)"
+		return core.Tr("当前状态不允许执行 (0x8404)", "Not allowed in current state (0x8404)")
 	case ErrCodePDUSize:
-		return "PDU 尺寸错误 (0x8500)"
+		return core.Tr("PDU 尺寸错误 (0x8500)", "PDU size error (0x8500)")
 	case ErrCodeInvalidSZLID:
-		return "无效 SZL ID (0xD401)"
+		return core.Tr("无效 SZL ID (0xD401)", "Invalid SZL ID (0xD401)")
 	case ErrCodeInvalidParam:
-		return "无效参数 (0x0112)"
+		return core.Tr("无效参数 (0x0112)", "Invalid parameter (0x0112)")
 	default:
 		return fmt.Sprintf("0x%04X", code)
 	}

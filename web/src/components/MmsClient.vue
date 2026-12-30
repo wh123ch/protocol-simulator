@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Promotion, Search, Delete, Download, Upload, FolderOpened, Plus } from '@element-plus/icons-vue'
 import { invoke, onEvent, pickOpenFile, pickSaveFile, saveTextFile, openTextFile, formatError } from '../api'
+import { tr } from '../i18n'
 import { mergePollResults } from '../utils/polls'
 
 const props = defineProps({
@@ -91,10 +92,10 @@ const opResult = ref(null)
 
 const statusLabel = computed(() => {
   switch (status.state) {
-    case 'connected': return '已关联'
-    case 'reconnecting': return '重连中'
-    case 'disconnected': return '已断开'
-    default: return '未连接'
+    case 'connected': return tr('已关联', 'Associated')
+    case 'reconnecting': return tr('重连中', 'Reconnecting')
+    case 'disconnected': return tr('已断开', 'Disconnected')
+    default: return tr('未连接', 'Disconnected')
   }
 })
 
@@ -142,18 +143,18 @@ function buildDataValue(type, raw) {
     case 'integer':
     case 'bcd': {
       const n = Number.parseInt(s, 10)
-      if (!Number.isFinite(n)) throw new Error('请输入合法整数')
+      if (!Number.isFinite(n)) throw new Error(tr('请输入合法整数', 'Enter a valid integer'))
       return { type, intVal: n }
     }
     case 'unsigned': {
       const n = Number.parseInt(s, 10)
-      if (!Number.isFinite(n) || n < 0) throw new Error('请输入合法非负整数')
+      if (!Number.isFinite(n) || n < 0) throw new Error(tr('请输入合法非负整数', 'Enter a valid non-negative integer'))
       return { type, uintVal: n }
     }
     case 'float32':
     case 'float64': {
       const n = Number(s)
-      if (!Number.isFinite(n)) throw new Error('请输入合法浮点数')
+      if (!Number.isFinite(n)) throw new Error(tr('请输入合法浮点数', 'Enter a valid float'))
       return { type, floatVal: n }
     }
     default: return { type, strVal: String(raw ?? '') }
@@ -174,13 +175,13 @@ async function loadSnapshot() {
     reports.value = Array.isArray(snap.reports) ? snap.reports : []
     polls.value = Array.isArray(snap.polls) ? snap.polls : []
   } catch (e) {
-    ElMessage.error(`加载 MMS 客户端状态失败: ${formatError(e)}`)
+    ElMessage.error(tr(`加载 MMS 客户端状态失败: ${formatError(e)}`, `Failed to load MMS client status: ${formatError(e)}`))
   }
 }
 
 function requireConnected() {
   if (status.state !== 'connected') {
-    ElMessage.warning('请先点击右上角“启动连接”建立 MMS 关联')
+    ElMessage.warning(tr('请先点击右上角“启动连接”建立 MMS 关联', 'Click "Start Connection" at top-right to establish MMS association'))
     return false
   }
   return true
@@ -213,7 +214,7 @@ async function onBrowse() {
     browsed.vmdDS = res.vmdDS || []
     browsed.domVars = res.domVars || {}
     browsed.domDS = res.domDS || {}
-    ElMessage.success(`发现 ${browsed.domains.length} 个 Domain、${browseVarRows.value.length} 个变量、${browseDSRows.value.length} 个数据集`)
+    ElMessage.success(tr(`发现 ${browsed.domains.length} 个 Domain、${browseVarRows.value.length} 个变量、${browseDSRows.value.length} 个数据集`, `Found ${browsed.domains.length} domain(s), ${browseVarRows.value.length} variable(s), ${browseDSRows.value.length} dataset(s)`))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -290,7 +291,7 @@ async function onDefineDS() {
     })
     const res = await invoke('define_dataset', { listName, members })
     opResult.value = { kind: 'DefineDS', target: opForm.dsName, ...res }
-    ElMessage.success('已发送 DefineNamedVariableList')
+    ElMessage.success(tr('已发送 DefineNamedVariableList', 'Sent DefineNamedVariableList'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -329,7 +330,7 @@ async function onClearStats() {
 function addPollTask() {
   polls.value.push({
     id: `mms-poll-${Date.now()}`,
-    name: `轮询${polls.value.length + 1}`,
+    name: `${tr('轮询', 'Poll ')}${polls.value.length + 1}`,
     enabled: false,
     isListName: false,
     scope: 'domain',
@@ -357,7 +358,7 @@ async function savePolls() {
       intervalMs: Number(t.intervalMs) || 1000,
     }))
     polls.value = (await invoke('set_polls', clean)) || []
-    ElMessage.success('MMS 轮询任务已保存并生效')
+    ElMessage.success(tr('MMS 轮询任务已保存并生效', 'MMS poll tasks saved and applied'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -373,18 +374,18 @@ async function exportPolls() {
     id, name, enabled, isListName, scope, domainId, itemId, intervalMs,
   }))
   const saved = await saveTextFile('mms-poll-tasks.json', JSON.stringify(clean, null, 2))
-  if (saved) ElMessage.success(`已导出到 ${saved}`)
+  if (saved) ElMessage.success(tr(`已导出到 ${saved}`, `Exported to ${saved}`))
 }
 
 async function importPolls() {
   try {
-    const text = await openTextFile('导入 MMS 轮询任务 JSON', '*.json')
+    const text = await openTextFile(tr('导入 MMS 轮询任务 JSON', 'Import MMS Poll Tasks JSON'), '*.json')
     if (!text) return
     const list = JSON.parse(text)
     polls.value = (await invoke('set_polls', list)) || []
-    ElMessage.success('已导入 MMS 轮询任务')
+    ElMessage.success(tr('已导入 MMS 轮询任务', 'MMS poll tasks imported'))
   } catch (e) {
-    ElMessage.error(`导入失败: ${formatError(e)}`)
+    ElMessage.error(tr(`导入失败: ${formatError(e)}`, `Import failed: ${formatError(e)}`))
   }
 }
 
@@ -409,7 +410,7 @@ async function onBrowseFiles() {
   try {
     const res = await invoke('browse_files', { fileSpec: fileSpec.value.trim() })
     remoteFiles.value = Array.isArray(res?.files) ? res.files : []
-    ElMessage.success(`查询到 ${remoteFiles.value.length} 个文件`)
+    ElMessage.success(tr(`查询到 ${remoteFiles.value.length} 个文件`, `Found ${remoteFiles.value.length} file(s)`))
   } catch (e) {
     ElMessage.error(formatError(e))
   } finally {
@@ -419,7 +420,7 @@ async function onBrowseFiles() {
 
 async function onPickUploadFile() {
   try {
-    const chosen = await pickOpenFile('选择要上传到 MMS 服务端的本地文件', '*.*')
+    const chosen = await pickOpenFile(tr('选择要上传到 MMS 服务端的本地文件', 'Select Local File to Upload to MMS Server'), '*.*')
     if (!chosen) return
     uploadLocalPath.value = chosen
     const base = chosen.split(/[\\/]/).pop() || 'upload.bin'
@@ -434,7 +435,7 @@ async function onPickUploadFile() {
 async function onUploadFile() {
   if (!requireConnected()) return
   if (!uploadLocalPath.value.trim()) {
-    ElMessage.warning('请先选择要上传的本地文件')
+    ElMessage.warning(tr('请先选择要上传的本地文件', 'Select a local file to upload first'))
     return
   }
   fileBusy.value = true
@@ -444,8 +445,8 @@ async function onUploadFile() {
       localPath: uploadLocalPath.value.trim(),
       remoteName: uploadRemoteName.value.trim(),
     })
-    lastFileResult.value = { kind: '上传 (ObtainFile)', ...res }
-    ElMessage.success(`上传成功: ${res.remoteName} (${formatFileSize(res.bytes)})`)
+    lastFileResult.value = { kind: tr('上传 (ObtainFile)', 'Upload (ObtainFile)'), ...res }
+    ElMessage.success(tr(`上传成功: ${res.remoteName} (${formatFileSize(res.bytes)})`, `Uploaded: ${res.remoteName} (${formatFileSize(res.bytes)})`))
     await onBrowseFiles()
   } catch (e) {
     ElMessage.error(formatError(e))
@@ -470,8 +471,8 @@ async function onDownloadFile(row) {
   lastFileResult.value = null
   try {
     const res = await invoke('download_file', { remoteName: row.fileName, localPath })
-    lastFileResult.value = { kind: '下载 (Open/Read/Close)', ...res }
-    ElMessage.success(`下载成功: ${formatFileSize(res.bytes)} → ${localPath}`)
+    lastFileResult.value = { kind: tr('下载 (Open/Read/Close)', 'Download (Open/Read/Close)'), ...res }
+    ElMessage.success(tr(`下载成功: ${formatFileSize(res.bytes)} → ${localPath}`, `Downloaded: ${formatFileSize(res.bytes)} → ${localPath}`))
   } catch (e) {
     ElMessage.error(formatError(e))
   } finally {
@@ -482,12 +483,18 @@ async function onDownloadFile(row) {
 async function onRenameRemoteFile(row) {
   if (!requireConnected()) return
   try {
-    const { value: newName } = await ElMessageBox.prompt('请输入新文件名 (MMS 路径)', '远端文件重命名', {
-      inputValue: row.fileName,
-      inputValidator: (v) => (String(v || '').trim() ? true : '不能为空'),
-    })
+    const { value: newName } = await ElMessageBox.prompt(
+      tr('请输入新文件名 (MMS 路径)', 'Enter new file name (MMS path)'),
+      tr('远端文件重命名', 'Rename Remote File'),
+      {
+        confirmButtonText: tr('确定', 'OK'),
+        cancelButtonText: tr('取消', 'Cancel'),
+        inputValue: row.fileName,
+        inputValidator: (v) => (String(v || '').trim() ? true : tr('不能为空', 'Cannot be empty')),
+      },
+    )
     await invoke('rename_file', { oldName: row.fileName, newName: newName.trim() })
-    ElMessage.success('远端文件重命名成功')
+    ElMessage.success(tr('远端文件重命名成功', 'Remote file renamed'))
     await onBrowseFiles()
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') ElMessage.error(formatError(e))
@@ -497,9 +504,13 @@ async function onRenameRemoteFile(row) {
 async function onDeleteRemoteFile(row) {
   if (!requireConnected()) return
   try {
-    await ElMessageBox.confirm(`确认删除服务端文件 "${row.fileName}"？`, '确认', { type: 'warning' })
+    await ElMessageBox.confirm(
+      tr(`确认删除服务端文件 "${row.fileName}"？`, `Delete server file "${row.fileName}"?`),
+      tr('确认', 'Confirm'),
+      { type: 'warning', confirmButtonText: tr('确定', 'OK'), cancelButtonText: tr('取消', 'Cancel') },
+    )
     await invoke('delete_file', { name: row.fileName })
-    ElMessage.success('远端文件已删除')
+    ElMessage.success(tr('远端文件已删除', 'Remote file deleted'))
     await onBrowseFiles()
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') ElMessage.error(formatError(e))
@@ -520,14 +531,14 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
 <template>
   <el-tabs v-model="tab" class="pane-tabs">
     <!-- Tab 1: Connect & Browse -->
-    <el-tab-pane label="关联与对象浏览" name="browse">
+    <el-tab-pane :label="tr('关联与对象浏览', 'Associate & Browse')" name="browse">
       <div style="overflow: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 8px">
         <div class="section-card" style="margin-bottom: 0; padding: 10px 12px">
           <div class="toolbar" style="margin-bottom: 6px">
             <div class="toolbar-group">
-              <span class="muted">服务端IP</span><el-input v-model="config.host" :disabled="running" style="width: 130px" class="mono" />
-              <span class="muted">端口</span><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" controls-position="right" style="width: 84px" />
-              <span class="muted">超时(ms)</span><el-input-number v-model="config.responseTimeoutMs" :min="200" :max="60000" :step="200" :disabled="running" controls-position="right" style="width: 92px" />
+              <span class="muted">{{ tr('服务端IP', 'Server IP') }}</span><el-input v-model="config.host" :disabled="running" style="width: 130px" class="mono" />
+              <span class="muted">{{ tr('端口', 'Port') }}</span><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" controls-position="right" style="width: 84px" />
+              <span class="muted">{{ tr('超时(ms)', 'Timeout(ms)') }}</span><el-input-number v-model="config.responseTimeoutMs" :min="200" :max="60000" :step="200" :disabled="running" controls-position="right" style="width: 92px" />
               <span class="muted">TPDU</span>
               <el-select v-model="config.tpduSize" :disabled="running" style="width: 88px">
                 <el-option :value="128" label="128" />
@@ -536,22 +547,22 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
                 <el-option :value="2048" label="2048" />
                 <el-option :value="4096" label="4096" />
               </el-select>
-              <el-checkbox v-model="config.autoReconnect" :disabled="running" label="自动重连" />
-              <el-button link type="primary" @click="showAdv = !showAdv">{{ showAdv ? '收起 OSI 参数' : '展开 OSI/认证参数' }}</el-button>
+              <el-checkbox v-model="config.autoReconnect" :disabled="running" :label="tr('自动重连', 'Auto Reconnect')" />
+              <el-button link type="primary" @click="showAdv = !showAdv">{{ showAdv ? tr('收起 OSI 参数', 'Hide OSI Params') : tr('展开 OSI/认证参数', 'Show OSI/Auth Params') }}</el-button>
             </div>
           </div>
 
           <div v-if="showAdv" style="padding: 8px 0; border-top: 1px dashed var(--border)">
-            <el-form inline label-width="96px">
+            <el-form inline label-width="112px">
               <el-form-item label="Calling TSAP"><el-input v-model="config.callingTsap" :disabled="running" style="width: 92px" class="mono" /></el-form-item>
               <el-form-item label="Called TSAP"><el-input v-model="config.calledTsap" :disabled="running" style="width: 92px" class="mono" /></el-form-item>
               <el-form-item label="Calling S-SEL"><el-input v-model="config.callingSsel" :disabled="running" style="width: 92px" class="mono" /></el-form-item>
               <el-form-item label="Called S-SEL"><el-input v-model="config.calledSsel" :disabled="running" style="width: 92px" class="mono" /></el-form-item>
               <el-form-item label="Calling P-SEL"><el-input v-model="config.callingPsel" :disabled="running" style="width: 118px" class="mono" /></el-form-item>
               <el-form-item label="Called P-SEL"><el-input v-model="config.calledPsel" :disabled="running" style="width: 118px" class="mono" /></el-form-item>
-              <el-form-item label="密码认证">
+              <el-form-item :label="tr('密码认证', 'Auth')">
                 <el-switch v-model="config.authEnabled" :disabled="running" />
-                <el-input v-if="config.authEnabled" v-model="config.authPassword" :disabled="running" placeholder="密码" style="width: 140px; margin-left: 8px" />
+                <el-input v-if="config.authEnabled" v-model="config.authPassword" :disabled="running" :placeholder="tr('密码', 'Password')" style="width: 140px; margin-left: 8px" />
               </el-form-item>
             </el-form>
           </div>
@@ -565,17 +576,17 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
                 {{ status.lastError }}
               </span>
               <span v-if="status.localAddr" class="muted mono">TPDU={{ status.tpduSize }} MaxPDU={{ status.maxPduSize }}</span>
-              <span class="muted mono">发送: <strong>{{ status.totalSent }}</strong></span>
-              <span class="muted mono">成功: <strong style="color: var(--ok)">{{ status.totalOk }}</strong></span>
-              <span class="muted mono">错误: <strong style="color: var(--err)">{{ status.totalErr }}</strong></span>
-              <span class="muted mono">收到报告: <strong style="color: var(--accent)">{{ status.reports }}</strong></span>
+              <span class="muted mono">{{ tr('发送:', 'TX:') }} <strong>{{ status.totalSent }}</strong></span>
+              <span class="muted mono">{{ tr('成功:', 'OK:') }} <strong style="color: var(--ok)">{{ status.totalOk }}</strong></span>
+              <span class="muted mono">{{ tr('错误:', 'Err:') }} <strong style="color: var(--err)">{{ status.totalErr }}</strong></span>
+              <span class="muted mono">{{ tr('收到报告:', 'Reports:') }} <strong style="color: var(--accent)">{{ status.reports }}</strong></span>
             </div>
             <div class="toolbar-group">
               <el-button @click="onStatus">Status</el-button>
               <el-button @click="onIdentify">Identify</el-button>
-              <el-button type="primary" :icon="Search" @click="onBrowse">浏览模型 (GetNameList)</el-button>
-              <el-button :icon="Refresh" :disabled="!running" @click="onReconnect">重连</el-button>
-              <el-button @click="onClearStats">清零</el-button>
+              <el-button type="primary" :icon="Search" @click="onBrowse">{{ tr('浏览模型 (GetNameList)', 'Browse Model (GetNameList)') }}</el-button>
+              <el-button :icon="Refresh" :disabled="!running" @click="onReconnect">{{ tr('重连', 'Reconnect') }}</el-button>
+              <el-button @click="onClearStats">{{ tr('清零', 'Reset') }}</el-button>
             </div>
           </div>
         </div>
@@ -597,29 +608,29 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
           <div class="toolbar-group">
             <span class="muted">Domain:</span>
             <el-select v-model="selectedDomain" style="width: 170px">
-              <el-option value="__ALL__" label="全部" />
-              <el-option value="__VMD__" label="VMD 级" />
+              <el-option value="__ALL__" :label="tr('全部', 'All')" />
+              <el-option value="__VMD__" :label="tr('VMD 级', 'VMD-level')" />
               <el-option v-for="d in browsed.domains" :key="d" :value="d" :label="d" />
             </el-select>
-            <span class="muted">变量 ({{ browseVarRows.length }})</span>
+            <span class="muted">{{ tr(`变量 (${browseVarRows.length})`, `Variables (${browseVarRows.length})`) }}</span>
           </div>
         </div>
-        <el-table :data="browseVarRows" border stripe size="small" max-height="220" empty-text="连接后点击“浏览模型 (GetNameList)”">
+        <el-table :data="browseVarRows" border stripe size="small" max-height="220" :empty-text="tr('连接后点击“浏览模型 (GetNameList)”', 'Connect and click Browse Model (GetNameList)')">
           <el-table-column label="Domain" width="130" class-name="mono"><template #default="{ row }">{{ row.domainId || '(VMD)' }}</template></el-table-column>
-          <el-table-column prop="itemId" label="变量名 (ItemID)" min-width="260" class-name="mono" />
-          <el-table-column label="操作" width="120" align="center">
-            <template #default="{ row }"><el-button link type="primary" @click="pickAndReadVar(row)">读取该变量</el-button></template>
+          <el-table-column prop="itemId" :label="tr('变量名 (ItemID)', 'ItemID')" min-width="260" class-name="mono" />
+          <el-table-column :label="tr('操作', 'Action')" width="120" align="center">
+            <template #default="{ row }"><el-button link type="primary" @click="pickAndReadVar(row)">{{ tr('读取该变量', 'Read') }}</el-button></template>
           </el-table-column>
         </el-table>
 
-        <div class="section-title" style="margin-bottom: 0">数据集 ({{ browseDSRows.length }})</div>
-        <el-table :data="browseDSRows" border stripe size="small" max-height="160" empty-text="暂无数据集">
+        <div class="section-title" style="margin-bottom: 0">{{ tr(`数据集 (${browseDSRows.length})`, `DataSets (${browseDSRows.length})`) }}</div>
+        <el-table :data="browseDSRows" border stripe size="small" max-height="160" :empty-text="tr('暂无数据集', 'No datasets')">
           <el-table-column label="Domain" width="130" class-name="mono"><template #default="{ row }">{{ row.domainId || '(VMD)' }}</template></el-table-column>
-          <el-table-column prop="itemId" label="数据集名" min-width="220" class-name="mono" />
-          <el-table-column label="操作" width="160" align="center">
+          <el-table-column prop="itemId" :label="tr('数据集名', 'DataSet Name')" min-width="220" class-name="mono" />
+          <el-table-column :label="tr('操作', 'Action')" width="160" align="center">
             <template #default="{ row }">
-              <el-button link type="primary" @click="onReadDS(row)">读取</el-button>
-              <el-button link type="danger" @click="onDeleteDS(row)">删除</el-button>
+              <el-button link type="primary" @click="onReadDS(row)">{{ tr('读取', 'Read') }}</el-button>
+              <el-button link type="danger" @click="onDeleteDS(row)">{{ tr('删除', 'Delete') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -627,11 +638,11 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
     </el-tab-pane>
 
     <!-- Tab 2: Read / Write / DataSet / Raw -->
-    <el-tab-pane label="读写 / 数据集 / 原始PDU" name="ops">
+    <el-tab-pane :label="tr('读写 / 数据集 / 原始PDU', 'Read/Write / DataSet / Raw PDU')" name="ops">
       <div style="overflow: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 8px">
         <div class="section-card" style="margin-bottom: 0">
-          <div class="section-title">变量读写与属性查询</div>
-          <el-form inline label-width="64px">
+          <div class="section-title">{{ tr('变量读写与属性查询', 'Variable Read/Write & Attributes') }}</div>
+          <el-form inline label-width="84px">
             <el-form-item label="Scope">
               <el-select v-model="opForm.scope" style="width: 96px">
                 <el-option value="domain" label="domain" />
@@ -649,13 +660,13 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
               <el-button @click="onVarAttrs">GetVarAttrs</el-button>
             </el-form-item>
           </el-form>
-          <el-form inline label-width="64px" style="margin-top: 6px">
-            <el-form-item label="类型">
+          <el-form inline label-width="84px" style="margin-top: 6px">
+            <el-form-item :label="tr('类型', 'Type')">
               <el-select v-model="opForm.valueType" style="width: 130px">
                 <el-option v-for="t in DATA_TYPES" :key="t" :value="t" :label="t" />
               </el-select>
             </el-form-item>
-            <el-form-item label="写入值">
+            <el-form-item :label="tr('写入值', 'Value')">
               <el-input v-model="opForm.rawValue" style="width: 220px" class="mono" />
             </el-form-item>
             <el-form-item>
@@ -666,25 +677,25 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
 
         <div v-if="opResult" class="section-card" style="margin-bottom: 0">
           <div class="section-title">
-            <span>最近结果: {{ opResult.kind }} — {{ opResult.target || '' }}</span>
-            <span class="muted mono">耗时: {{ (opResult.latencyMs ?? 0).toFixed(2) }}ms</span>
+            <span>{{ tr('最近结果:', 'Latest Result:') }} {{ opResult.kind }} — {{ opResult.target || '' }}</span>
+            <span class="muted mono">{{ tr('耗时:', 'RTT:') }} {{ (opResult.latencyMs ?? 0).toFixed(2) }}ms</span>
           </div>
           <el-table v-if="opResult.results?.length" :data="opResult.results" size="small" border>
             <el-table-column type="index" label="#" width="46" align="center" />
-            <el-table-column label="状态" width="90" align="center">
+            <el-table-column :label="tr('状态', 'Status')" width="90" align="center">
               <template #default="{ row }">
                 <el-tag size="small" :type="row.ok ? 'success' : 'danger'">{{ row.ok ? 'OK' : 'FAIL' }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="类型" width="120" class-name="mono">
+            <el-table-column :label="tr('类型', 'Type')" width="120" class-name="mono">
               <template #default="{ row }">{{ row.value?.type || '-' }}</template>
             </el-table-column>
-            <el-table-column label="值 / 错误" min-width="240" class-name="mono">
+            <el-table-column :label="tr('值 / 错误', 'Value / Error')" min-width="240" class-name="mono">
               <template #default="{ row }">
                 <div style="white-space: normal; word-break: break-word">
                   <span v-if="!row.ok" style="color: var(--err)">{{ row.errorName }}</span>
                   <span v-else-if="row.value">{{ formatDataValue(row.value) }}</span>
-                  <span v-else>写入成功</span>
+                  <span v-else>{{ tr('写入成功', 'Write OK') }}</span>
                 </div>
               </template>
             </el-table-column>
@@ -696,49 +707,49 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
         </div>
 
         <div class="section-card" style="margin-bottom: 0">
-          <div class="section-title">定义动态数据集 / 自定义 MMS PDU</div>
-          <el-form inline label-width="80px">
+          <div class="section-title">{{ tr('定义动态数据集 / 自定义 MMS PDU', 'Define Dynamic DataSet / Raw MMS PDU') }}</div>
+          <el-form inline label-width="102px">
             <el-form-item label="Domain"><el-input v-model="opForm.dsDomain" style="width: 120px" class="mono" /></el-form-item>
-            <el-form-item label="数据集名"><el-input v-model="opForm.dsName" style="width: 170px" class="mono" /></el-form-item>
+            <el-form-item :label="tr('数据集名', 'DataSet')"><el-input v-model="opForm.dsName" style="width: 170px" class="mono" /></el-form-item>
             <el-form-item><el-button @click="onDefineDS">DefineNamedVariableList</el-button></el-form-item>
           </el-form>
-          <el-input v-model="opForm.dsMembers" type="textarea" :rows="2" class="mono" placeholder="成员每行一个: Domain/ItemID" style="margin-bottom: 8px" />
+          <el-input v-model="opForm.dsMembers" type="textarea" :rows="2" class="mono" :placeholder="tr('成员每行一个: Domain/ItemID', 'One member per line: Domain/ItemID')" style="margin-bottom: 8px" />
           <div style="display: flex; gap: 8px; align-items: center">
-            <span class="muted">原始 MMS PDU (Hex):</span>
+            <span class="muted">{{ tr('原始 MMS PDU (Hex):', 'Raw MMS PDU (Hex):') }}</span>
             <el-input v-model="opForm.rawPduHex" class="mono" style="flex: 1" />
-            <el-button @click="onSendRaw">发送 Raw</el-button>
+            <el-button @click="onSendRaw">{{ tr('发送 Raw', 'Send Raw') }}</el-button>
           </div>
         </div>
       </div>
     </el-tab-pane>
 
     <!-- Tab 3: File Services -->
-    <el-tab-pane :label="`文件服务 (${remoteFiles.length})`" name="files">
+    <el-tab-pane :label="tr(`文件服务 (${remoteFiles.length})`, `File Services (${remoteFiles.length})`)" name="files">
       <div style="overflow: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 8px; height: 100%">
         <div class="section-card" style="margin-bottom: 0; padding: 10px 12px">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px">
-            <span class="muted">目录过滤 (FileSpec):</span>
-            <el-input v-model="fileSpec" placeholder="留空查询全部，支持 /COMTRADE/ 或 *.cfg" class="mono" style="width: 280px" />
-            <el-button type="primary" :icon="Search" :loading="fileBusy" @click="onBrowseFiles">查询目录 (FileDirectory)</el-button>
+            <span class="muted">{{ tr('目录过滤 (FileSpec):', 'Filter (FileSpec):') }}</span>
+            <el-input v-model="fileSpec" :placeholder="tr('留空查询全部，支持 /COMTRADE/ 或 *.cfg', 'Blank for all; supports /COMTRADE/ or *.cfg')" class="mono" style="width: 280px" />
+            <el-button type="primary" :icon="Search" :loading="fileBusy" @click="onBrowseFiles">{{ tr('查询目录 (FileDirectory)', 'List Dir (FileDirectory)') }}</el-button>
           </div>
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1px dashed var(--border)">
-            <el-button :icon="FolderOpened" @click="onPickUploadFile">选择本地文件</el-button>
-            <el-input v-model="uploadLocalPath" placeholder="本地文件路径" class="mono" style="flex: 1; min-width: 200px" readonly />
-            <span class="muted">远端路径:</span>
+            <el-button :icon="FolderOpened" @click="onPickUploadFile">{{ tr('选择本地文件', 'Choose Local File') }}</el-button>
+            <el-input v-model="uploadLocalPath" :placeholder="tr('本地文件路径', 'Local file path')" class="mono" style="flex: 1; min-width: 200px" readonly />
+            <span class="muted">{{ tr('远端路径:', 'Remote Path:') }}</span>
             <el-input v-model="uploadRemoteName" placeholder="/COMTRADE/upload.cfg" class="mono" style="width: 210px" />
-            <el-button type="warning" :icon="Upload" :loading="fileBusy" @click="onUploadFile">上传 (ObtainFile)</el-button>
+            <el-button type="warning" :icon="Upload" :loading="fileBusy" @click="onUploadFile">{{ tr('上传 (ObtainFile)', 'Upload (ObtainFile)') }}</el-button>
           </div>
           <div class="muted" style="font-size: 11px; margin-top: 6px">
-            说明：MMS 无 fileWrite 服务，上传通过 ObtainFile [46] 触发服务端反向向当前客户端发起 FileOpen → FileRead → FileClose 拉取完成。
+            {{ tr('说明：MMS 无 fileWrite 服务，上传通过 ObtainFile [46] 触发服务端反向向当前客户端发起 FileOpen → FileRead → FileClose 拉取完成。', 'Note: MMS has no fileWrite service. Upload uses ObtainFile [46] so the server pulls via FileOpen → FileRead → FileClose from this client.') }}
           </div>
         </div>
 
         <el-alert v-if="lastFileResult" type="success" :closable="true" @close="lastFileResult = null">
           <template #title>
             <span class="mono">
-              {{ lastFileResult.kind }} 成功: {{ lastFileResult.remoteName }} — {{ formatFileSize(lastFileResult.bytes) }}
-              <template v-if="lastFileResult.chunks"> ({{ lastFileResult.chunks }} 分片)</template>
-              · 耗时 {{ (lastFileResult.latencyMs ?? 0).toFixed(1) }} ms
+              {{ lastFileResult.kind }} {{ tr('成功:', 'OK:') }} {{ lastFileResult.remoteName }} — {{ formatFileSize(lastFileResult.bytes) }}
+              <template v-if="lastFileResult.chunks"> ({{ lastFileResult.chunks }} {{ tr('分片', 'chunks') }})</template>
+              · {{ tr('耗时', 'RTT') }} {{ (lastFileResult.latencyMs ?? 0).toFixed(1) }} ms
             </span>
           </template>
         </el-alert>
@@ -749,17 +760,17 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
         />
 
         <div class="table-scroll">
-          <el-table :data="remoteFiles" height="100%" border stripe size="small" empty-text="连接后点击“查询目录 (FileDirectory)”">
-            <el-table-column prop="fileName" label="远端 MMS 文件路径" min-width="260" class-name="mono" />
-            <el-table-column label="大小" width="110" align="right" class-name="mono">
+          <el-table :data="remoteFiles" height="100%" border stripe size="small" :empty-text="tr('连接后点击“查询目录 (FileDirectory)”', 'Connect and click List Dir (FileDirectory)')">
+            <el-table-column prop="fileName" :label="tr('远端 MMS 文件路径', 'Remote MMS File Path')" min-width="260" class-name="mono" />
+            <el-table-column :label="tr('大小', 'Size')" width="110" align="right" class-name="mono">
               <template #default="{ row }">{{ formatFileSize(row.sizeOfFile) }}</template>
             </el-table-column>
-            <el-table-column prop="lastModified" label="最后修改 (GeneralizedTime)" width="190" class-name="mono" />
-            <el-table-column label="操作" width="190" align="center">
+            <el-table-column prop="lastModified" :label="tr('最后修改 (GeneralizedTime)', 'Last Modified (GeneralizedTime)')" width="210" class-name="mono" />
+            <el-table-column :label="tr('操作', 'Action')" width="210" align="center">
               <template #default="{ row }">
-                <el-button link type="primary" :icon="Download" :disabled="fileBusy" @click="onDownloadFile(row)">下载</el-button>
-                <el-button link type="warning" :disabled="fileBusy" @click="onRenameRemoteFile(row)">重命名</el-button>
-                <el-button link type="danger" :disabled="fileBusy" @click="onDeleteRemoteFile(row)">删除</el-button>
+                <el-button link type="primary" :icon="Download" :disabled="fileBusy" @click="onDownloadFile(row)">{{ tr('下载', 'Download') }}</el-button>
+                <el-button link type="warning" :disabled="fileBusy" @click="onRenameRemoteFile(row)">{{ tr('重命名', 'Rename') }}</el-button>
+                <el-button link type="danger" :disabled="fileBusy" @click="onDeleteRemoteFile(row)">{{ tr('删除', 'Delete') }}</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -768,53 +779,53 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
     </el-tab-pane>
 
     <!-- Tab 4: Periodic Polling -->
-    <el-tab-pane :label="`周期轮询 (${polls.length})`" name="polls">
+    <el-tab-pane :label="tr(`周期轮询 (${polls.length})`, `Polling (${polls.length})`)" name="polls">
       <div class="toolbar">
         <div class="toolbar-group">
-          <el-button :icon="Plus" @click="addPollTask">新增任务</el-button>
-          <el-button type="primary" @click="savePolls">保存并生效</el-button>
-          <el-button @click="setAllPolls(true)">全部启用</el-button>
-          <el-button @click="setAllPolls(false)">全部暂停</el-button>
+          <el-button :icon="Plus" @click="addPollTask">{{ tr('新增任务', 'Add Task') }}</el-button>
+          <el-button type="primary" @click="savePolls">{{ tr('保存并生效', 'Save & Apply') }}</el-button>
+          <el-button @click="setAllPolls(true)">{{ tr('全部启用', 'Enable All') }}</el-button>
+          <el-button @click="setAllPolls(false)">{{ tr('全部暂停', 'Pause All') }}</el-button>
         </div>
         <div class="toolbar-group">
-          <el-button :icon="Upload" @click="importPolls">导入JSON</el-button>
-          <el-button :icon="Download" @click="exportPolls">导出JSON</el-button>
+          <el-button :icon="Upload" @click="importPolls">{{ tr('导入JSON', 'Import JSON') }}</el-button>
+          <el-button :icon="Download" @click="exportPolls">{{ tr('导出JSON', 'Export JSON') }}</el-button>
         </div>
       </div>
       <div class="table-scroll">
-        <el-table :data="polls" height="100%" border stripe size="small" empty-text="暂无轮询任务，可点击“新增任务”周期读取变量或数据集">
-          <el-table-column label="启用" width="56" align="center">
+        <el-table :data="polls" height="100%" border stripe size="small" :empty-text="tr('暂无轮询任务，可点击“新增任务”周期读取变量或数据集', 'No poll tasks yet. Click Add Task to poll variables or datasets.')">
+          <el-table-column :label="tr('启用', 'On')" width="56" align="center">
             <template #default="{ row }"><el-switch v-model="row.enabled" /></template>
           </el-table-column>
-          <el-table-column label="任务名" width="110">
+          <el-table-column :label="tr('任务名', 'Name')" width="110">
             <template #default="{ row }"><el-input v-model="row.name" /></template>
           </el-table-column>
-          <el-table-column label="类型" width="90">
+          <el-table-column :label="tr('类型', 'Type')" width="96">
             <template #default="{ row }">
               <el-select v-model="row.isListName" style="width: 100%">
-                <el-option :value="false" label="变量" />
-                <el-option :value="true" label="数据集" />
+                <el-option :value="false" :label="tr('变量', 'Var')" />
+                <el-option :value="true" :label="tr('数据集', 'DataSet')" />
               </el-select>
             </template>
           </el-table-column>
           <el-table-column label="Domain" width="115">
-            <template #default="{ row }"><el-input v-model="row.domainId" placeholder="空=VMD" class="mono" /></template>
+            <template #default="{ row }"><el-input v-model="row.domainId" :placeholder="tr('空=VMD', 'empty=VMD')" class="mono" /></template>
           </el-table-column>
-          <el-table-column label="ItemID / 数据集名" min-width="190">
+          <el-table-column :label="tr('ItemID / 数据集名', 'ItemID / DataSet')" min-width="190">
             <template #default="{ row }"><el-input v-model="row.itemId" class="mono" /></template>
           </el-table-column>
-          <el-table-column label="周期(ms)" width="90">
+          <el-table-column :label="tr('周期(ms)', 'Interval(ms)')" width="104">
             <template #default="{ row }"><el-input-number v-model="row.intervalMs" :min="100" :max="60000" :step="200" controls-position="right" style="width: 100%" /></template>
           </el-table-column>
-          <el-table-column label="成功/错误" width="82" align="center" class-name="mono">
+          <el-table-column :label="tr('成功/错误', 'OK / Err')" width="84" align="center" class-name="mono">
             <template #default="{ row }">
               <span style="color: var(--ok)">{{ row.okCount || 0 }}</span> / <span style="color: var(--err)">{{ row.errCount || 0 }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="延时" width="68" align="right" class-name="mono">
+          <el-table-column :label="tr('延时', 'RTT')" width="68" align="right" class-name="mono">
             <template #default="{ row }">{{ row.lastLatencyMs ? `${row.lastLatencyMs.toFixed(1)}ms` : '-' }}</template>
           </el-table-column>
-          <el-table-column label="最新值 / 错误" min-width="220" class-name="mono">
+          <el-table-column :label="tr('最新值 / 错误', 'Latest Value / Error')" min-width="220" class-name="mono">
             <template #default="{ row }">
               <div style="white-space: normal; word-break: break-word; overflow-wrap: anywhere; line-height: 1.45">
                 <span v-if="row.lastError" style="color: var(--err)">{{ row.lastError }}</span>
@@ -830,16 +841,16 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
     </el-tab-pane>
 
     <!-- Tab 5: Unsolicited Reports -->
-    <el-tab-pane :label="`主动报告接收 (${reports.length})`" name="reports">
+    <el-tab-pane :label="tr(`主动报告接收 (${reports.length})`, `Reports (${reports.length})`)" name="reports">
       <div class="toolbar">
-        <span class="muted">实时接收服务端推送的 MMS Unconfirmed InformationReport</span>
-        <el-button :icon="Delete" @click="onClearReports">清空报告</el-button>
+        <span class="muted">{{ tr('实时接收服务端推送的 MMS Unconfirmed InformationReport', 'Live MMS Unconfirmed InformationReports pushed by server') }}</span>
+        <el-button :icon="Delete" @click="onClearReports">{{ tr('清空报告', 'Clear Reports') }}</el-button>
       </div>
       <div class="table-scroll">
-        <el-table :data="reports" height="100%" border stripe empty-text="暂未收到服务端主动报告">
-          <el-table-column prop="time" label="时间" width="96" class-name="mono" />
-          <el-table-column prop="target" label="数据集/目标" width="210" class-name="mono" />
-          <el-table-column label="报告值列表" min-width="320" class-name="mono">
+        <el-table :data="reports" height="100%" border stripe :empty-text="tr('暂未收到服务端主动报告', 'No reports received yet')">
+          <el-table-column prop="time" :label="tr('时间', 'Time')" width="96" class-name="mono" />
+          <el-table-column prop="target" :label="tr('数据集/目标', 'DataSet / Target')" width="210" class-name="mono" />
+          <el-table-column :label="tr('报告值列表', 'Report Values')" min-width="320" class-name="mono">
             <template #default="{ row }">
               <div style="white-space: normal; word-break: break-word; line-height: 1.45">
                 {{ (row.results || []).map((r) => (r.ok ? formatDataValue(r.value) : `ERR:${r.errorName}`)).join(' | ') }}

@@ -186,7 +186,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("TRDP 服务端已在运行中")
+		return errors.New(core.Tr("TRDP 服务端已在运行中", "TRDP server is already running"))
 	}
 	s.cfg = cfg
 	s.loadComIDsLocked(cfg)
@@ -271,7 +271,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.running = true
 	s.mu.Unlock()
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("TRDP 服务端已启动 (%s): PD %s | MD %s", strings.ToUpper(cfg.Transport), s.pdAddr, s.mdAddr)})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf(core.Tr("TRDP 服务端已启动 (%s): PD %s | MD %s", "TRDP server started (%s): PD %s | MD %s"), strings.ToUpper(cfg.Transport), s.pdAddr, s.mdAddr)})
 	if pdConn != nil {
 		s.wg.Add(1)
 		go s.servePD(pdConn)
@@ -322,7 +322,7 @@ func (s *Server) Stop() error {
 		_ = c.Close()
 	}
 	s.wg.Wait()
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "TRDP 服务端已停止"})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("TRDP 服务端已停止", "TRDP server stopped")})
 	return nil
 }
 
@@ -412,7 +412,7 @@ func (s *Server) servePD(conn *net.UDPConn) {
 				if !vok {
 					s.sdtErrors.Add(1)
 					s.mu.Unlock()
-					s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "SDT-ERR", Summary: fmt.Sprintf("PD ComID=%d SDTv2 SC-32 校验失败", p.ComID), RawHex: formatHex(raw), Fields: DescribePDFields(raw), IsError: true})
+					s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "SDT-ERR", Summary: fmt.Sprintf(core.Tr("PD ComID=%d SDTv2 SC-32 校验失败", "PD ComID=%d SDTv2 SC-32 verification failed"), p.ComID), RawHex: formatHex(raw), Fields: DescribePDFields(raw), IsError: true})
 					continue
 				}
 				s.sscMap[p.ComID] = ssc
@@ -499,13 +499,13 @@ func (s *Server) serveMDTCP(ln net.Listener) {
 			}
 			s.mdTCPConns[conn] = true
 			s.mu.Unlock()
-			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "CONNECT", Summary: fmt.Sprintf("TRDP MD/TCP 客户端已连接: %s", peer)})
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("TRDP MD/TCP 客户端已连接: %s", "TRDP MD/TCP client connected: %s"), peer)})
 			defer func() {
 				_ = conn.Close()
 				s.mu.Lock()
 				delete(s.mdTCPConns, conn)
 				s.mu.Unlock()
-				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "DISCONNECT", Summary: fmt.Sprintf("TRDP MD/TCP 客户端已断开: %s", peer)})
+				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "DISCONNECT", Summary: fmt.Sprintf(core.Tr("TRDP MD/TCP 客户端已断开: %s", "TRDP MD/TCP client disconnected: %s"), peer)})
 			}()
 			for {
 				m, _, err := readTCPMD(conn)

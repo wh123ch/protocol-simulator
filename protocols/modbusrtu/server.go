@@ -132,7 +132,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running || s.starting {
 		s.mu.Unlock()
-		return errors.New("Modbus-RTU 服务端已在运行中")
+		return errors.New(core.Tr("Modbus-RTU 服务端已在运行中", "Modbus-RTU server is already running"))
 	}
 	s.starting = true
 	opener := s.openStream
@@ -154,7 +154,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		s.mu.Unlock()
 		reader.close()
 		_ = port.Close()
-		return errors.New("Modbus-RTU 服务端已在运行中")
+		return errors.New(core.Tr("Modbus-RTU 服务端已在运行中", "Modbus-RTU server is already running"))
 	}
 	s.cfg = cfg
 	s.port = port
@@ -168,7 +168,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	go s.notifyLoop(stopCh)
 	s.mu.Unlock()
 
-	s.logSys("START", fmt.Sprintf("Modbus-RTU 服务端已打开串口 %s (%s, t3.5=%.2fms)", cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig), float64(SpecFrameGap(cfg.SerialConfig).Microseconds())/1000.0), false)
+	s.logSys("START", fmt.Sprintf(core.Tr("Modbus-RTU 服务端已打开串口 %s (%s, t3.5=%.2fms)", "Modbus-RTU server opened serial port %s (%s, t3.5=%.2fms)"), cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig), float64(SpecFrameGap(cfg.SerialConfig).Microseconds())/1000.0), false)
 	s.emitStats()
 	return nil
 }
@@ -204,7 +204,7 @@ func (s *Server) Stop() error {
 		}
 	}
 	s.wg.Wait()
-	s.logSys("STOP", "Modbus-RTU 服务端已关闭串口并停止", false)
+	s.logSys("STOP", core.Tr("Modbus-RTU 服务端已关闭串口并停止", "Modbus-RTU server closed serial port and stopped"), false)
 	s.emitStats()
 	return nil
 }
@@ -233,7 +233,7 @@ func (s *Server) serveLoop(port io.ReadWriteCloser, reader *rtuStreamReader, sto
 				return
 			default:
 			}
-			s.logSys("ERROR", fmt.Sprintf("串口 %s 读取异常: %v", peer, err), true)
+			s.logSys("ERROR", fmt.Sprintf(core.Tr("串口 %s 读取异常: %v", "Serial port %s read error: %v"), peer, err), true)
 			return
 		}
 		if len(raw) == 0 {
@@ -332,7 +332,7 @@ func (s *Server) serveLoop(port io.ReadWriteCloser, reader *rtuStreamReader, sto
 			if rule.Mode == "no_response" {
 				s.noResp.Add(1)
 				s.statsDirty.Store(true)
-				s.logSys("FAULT", fmt.Sprintf("异常注入: 对从站=%d FC=0x%02X 静默丢弃(不应答)", unit, fc), true)
+				s.logSys("FAULT", fmt.Sprintf(core.Tr("异常注入: 对从站=%d FC=0x%02X 静默丢弃(不应答)", "Fault injection: silently dropped slave=%d FC=0x%02X (no response)"), unit, fc), true)
 				dropped = true
 				break
 			}
@@ -377,7 +377,7 @@ func (s *Server) serveLoop(port io.ReadWriteCloser, reader *rtuStreamReader, sto
 				return
 			default:
 			}
-			s.logSys("ERROR", fmt.Sprintf("串口 %s 写入应答失败: %v", peer, werr), true)
+			s.logSys("ERROR", fmt.Sprintf(core.Tr("串口 %s 写入应答失败: %v", "Serial port %s response write failed: %v"), peer, werr), true)
 			return
 		}
 		s.responses.Add(1)

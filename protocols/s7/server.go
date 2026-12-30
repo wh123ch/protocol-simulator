@@ -215,7 +215,7 @@ func (s *Server) CPUState() string {
 func (s *Server) SetCPUState(state string) (string, error) {
 	st := strings.ToUpper(strings.TrimSpace(state))
 	if st != "RUN" && st != "STOP" {
-		return "", fmt.Errorf("无效 CPU 状态: %s (仅支持 RUN / STOP)", state)
+		return "", fmt.Errorf(core.Tr("无效 CPU 状态: %s (仅支持 RUN / STOP)", "Invalid CPU state: %s (only RUN / STOP supported)"), state)
 	}
 	s.mu.Lock()
 	s.cpuState = st
@@ -224,7 +224,7 @@ func (s *Server) SetCPUState(state string) (string, error) {
 	s.host.Log(core.FrameLog{
 		Direction: core.DirSYS,
 		FC:        "CPU",
-		Summary:   fmt.Sprintf("PLC CPU 状态已切换为 %s", st),
+		Summary:   fmt.Sprintf(core.Tr("PLC CPU 状态已切换为 %s", "PLC CPU state switched to %s"), st),
 	})
 	return st, nil
 }
@@ -324,7 +324,7 @@ func (s *Server) ReadMemoryView(area string, dbNum, offset, length int) (map[str
 	case "DB":
 		db, ok := s.dbs[dbNum]
 		if !ok {
-			return nil, fmt.Errorf("DB%d 不存在", dbNum)
+			return nil, fmt.Errorf(core.Tr("DB%d 不存在", "DB%d does not exist"), dbNum)
 		}
 		src = db.data
 		totalLen = len(src)
@@ -343,7 +343,7 @@ func (s *Server) ReadMemoryView(area string, dbNum, offset, length int) (map[str
 		src = buf
 		totalLen = len(buf)
 	default:
-		return nil, fmt.Errorf("未知存储区: %s", area)
+		return nil, fmt.Errorf(core.Tr("未知存储区: %s", "Unknown memory area: %s"), area)
 	}
 	if offset > len(src) {
 		offset = len(src)
@@ -399,7 +399,7 @@ func (s *Server) WriteMemoryByAddress(addr, dataType, valStr string) error {
 	rc := s.writeItemLocked(it, raw)
 	s.mu.Unlock()
 	if rc != RetOK {
-		return fmt.Errorf("写入 %s 失败: %s", addr, RetCodeName(rc))
+		return fmt.Errorf(core.Tr("写入 %s 失败: %s", "Failed to write %s: %s"), addr, RetCodeName(rc))
 	}
 	s.host.Emit("s7:memory", map[string]any{"area": AreaShortName(it.Area), "db": it.DBNumber})
 	return nil
@@ -410,7 +410,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("S7 服务端已在运行中")
+		return errors.New(core.Tr("S7 服务端已在运行中", "S7 server is already running"))
 	}
 	s.cfg = cfg
 	s.cpuState = cfg.CpuState
@@ -419,7 +419,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		s.mu.Unlock()
-		return fmt.Errorf("监听 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("监听 %s 失败: %w", "Failed to listen on %s: %w"), addr, err)
 	}
 	s.ln = ln
 	s.listenAddr = ln.Addr().String()
@@ -430,7 +430,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.host.Log(core.FrameLog{
 		Direction: core.DirSYS,
 		FC:        "START",
-		Summary:   fmt.Sprintf("S7comm 服务端已启动，监听 %s (Rack=%d, Slot=%d, PDU=%d, CPU=%s)", s.listenAddr, cfg.Rack, cfg.Slot, cfg.PDULength, cfg.CpuState),
+		Summary:   fmt.Sprintf(core.Tr("S7comm 服务端已启动，监听 %s (Rack=%d, Slot=%d, PDU=%d, CPU=%s)", "S7comm server started, listening on %s (Rack=%d, Slot=%d, PDU=%d, CPU=%s)"), s.listenAddr, cfg.Rack, cfg.Slot, cfg.PDULength, cfg.CpuState),
 	})
 
 	s.wg.Add(1)
@@ -465,7 +465,7 @@ func (s *Server) Stop() error {
 	s.host.Log(core.FrameLog{
 		Direction: core.DirSYS,
 		FC:        "STOP",
-		Summary:   "S7comm 服务端已停止",
+		Summary:   core.Tr("S7comm 服务端已停止", "S7comm server stopped"),
 	})
 	return nil
 }
@@ -483,7 +483,7 @@ func (s *Server) acceptLoop(ln net.Listener) {
 			s.host.Log(core.FrameLog{
 				Direction: core.DirSYS,
 				FC:        "ACCEPT",
-				Summary:   fmt.Sprintf("接收连接失败: %v", err),
+				Summary:   fmt.Sprintf(core.Tr("接收连接失败: %v", "Accept failed: %v"), err),
 				IsError:   true,
 			})
 			return
@@ -496,7 +496,7 @@ func (s *Server) acceptLoop(ln net.Listener) {
 				Direction: core.DirSYS,
 				Peer:      conn.RemoteAddr().String(),
 				FC:        "LIMIT",
-				Summary:   fmt.Sprintf("拒绝连接: 达到最大连接数 %d", maxConns),
+				Summary:   fmt.Sprintf(core.Tr("拒绝连接: 达到最大连接数 %d", "Connection rejected: max connections %d reached"), maxConns),
 				IsError:   true,
 			})
 			_ = conn.Close()
@@ -521,7 +521,7 @@ func (s *Server) acceptLoop(ln net.Listener) {
 			Direction: core.DirSYS,
 			Peer:      sess.remoteAddr,
 			FC:        "CONN",
-			Summary:   fmt.Sprintf("客户端已接入 (%s)", sess.id),
+			Summary:   fmt.Sprintf(core.Tr("客户端已接入 (%s)", "Client connected (%s)"), sess.id),
 		})
 
 		s.wg.Add(1)
@@ -541,7 +541,7 @@ func (s *Server) handleConn(sess *s7Session) {
 			Direction: core.DirSYS,
 			Peer:      sess.remoteAddr,
 			FC:        "DISC",
-			Summary:   fmt.Sprintf("客户端连接已断开 (%s)", sess.id),
+			Summary:   fmt.Sprintf(core.Tr("客户端连接已断开 (%s)", "Client disconnected (%s)"), sess.id),
 		})
 	}()
 
@@ -567,7 +567,7 @@ func (s *Server) handleConn(sess *s7Session) {
 					Direction: core.DirSYS,
 					Peer:      sess.remoteAddr,
 					FC:        "TPKT",
-					Summary:   fmt.Sprintf("读取 TPKT 异常: %v", err),
+					Summary:   fmt.Sprintf(core.Tr("读取 TPKT 异常: %v", "TPKT read error: %v"), err),
 					RawHex:    FormatHex(frame),
 					IsError:   true,
 				})
@@ -582,7 +582,7 @@ func (s *Server) handleConn(sess *s7Session) {
 				Direction: core.DirRX,
 				Peer:      sess.remoteAddr,
 				FC:        "COTP",
-				Summary:   fmt.Sprintf("非法 COTP 报文: %v", err),
+				Summary:   fmt.Sprintf(core.Tr("非法 COTP 报文: %v", "Invalid COTP frame: %v"), err),
 				RawHex:    FormatHex(frame),
 				IsError:   true,
 				Fields:    DescribeTPKTFields(frame),
@@ -604,12 +604,12 @@ func (s *Server) handleConn(sess *s7Session) {
 				Direction: core.DirRX,
 				Peer:      sess.remoteAddr,
 				FC:        "COTP DR",
-				Summary:   fmt.Sprintf("收到 COTP 断开请求 (reason=0x%02X)", cotp.Reason),
+				Summary:   fmt.Sprintf(core.Tr("收到 COTP 断开请求 (reason=0x%02X)", "Received COTP Disconnect Request (reason=0x%02X)"), cotp.Reason),
 				RawHex:    FormatHex(frame),
 				Fields:    DescribeTPKTFields(frame),
 			})
 			dc := BuildTPKT(EncodeCOTPDC(cotp.SrcRef, sess.dstRef))
-			_ = s.sendFrame(sess, "COTP DC", "发送 COTP 断开确认", dc, nil)
+			_ = s.sendFrame(sess, "COTP DC", core.Tr("发送 COTP 断开确认", "Sent COTP Disconnect Confirm"), dc, nil)
 			return
 		case COTPDT:
 			if !sess.cotpReady {
@@ -618,13 +618,13 @@ func (s *Server) handleConn(sess *s7Session) {
 					Direction: core.DirRX,
 					Peer:      sess.remoteAddr,
 					FC:        "COTP DT",
-					Summary:   "协议错误: 未完成 COTP CR/CC 握手即发送 DT 数据",
+					Summary:   core.Tr("协议错误: 未完成 COTP CR/CC 握手即发送 DT 数据", "Protocol error: DT data received before COTP CR/CC handshake"),
 					RawHex:    FormatHex(frame),
 					IsError:   true,
 					Fields:    DescribeTPKTFields(frame),
 				})
 				dr := BuildTPKT(EncodeCOTPDR(sess.srcRef, sess.dstRef, COTPDiscRejected))
-				_ = s.sendFrame(sess, "COTP DR", "拒绝未握手的数据帧", dr, nil)
+				_ = s.sendFrame(sess, "COTP DR", core.Tr("拒绝未握手的数据帧", "Rejected unhandshaked data frame"), dr, nil)
 				return
 			}
 			sess.reasmBuf = append(sess.reasmBuf, cotp.Data...)
@@ -644,7 +644,7 @@ func (s *Server) handleConn(sess *s7Session) {
 				Direction: core.DirRX,
 				Peer:      sess.remoteAddr,
 				FC:        fmt.Sprintf("COTP 0x%02X", cotp.Type),
-				Summary:   fmt.Sprintf("不支持的 COTP 类型: 0x%02X", cotp.Type),
+				Summary:   fmt.Sprintf(core.Tr("不支持的 COTP 类型: 0x%02X", "Unsupported COTP type: 0x%02X"), cotp.Type),
 				RawHex:    FormatHex(frame),
 				IsError:   true,
 				Fields:    DescribeTPKTFields(frame),
@@ -662,7 +662,7 @@ func (s *Server) handleCOTPCR(sess *s7Session, frame []byte, cr COTPPacket) bool
 		Direction: core.DirRX,
 		Peer:      sess.remoteAddr,
 		FC:        "COTP CR",
-		Summary:   fmt.Sprintf("COTP 连接请求 (SrcTSAP=%s DstTSAP=%s TPDU=0x%02X)", FormatHex(cr.SrcTSAP), FormatHex(cr.DstTSAP), cr.TPDUSize),
+		Summary:   fmt.Sprintf(core.Tr("COTP 连接请求 (SrcTSAP=%s DstTSAP=%s TPDU=0x%02X)", "COTP Connect Request (SrcTSAP=%s DstTSAP=%s TPDU=0x%02X)"), FormatHex(cr.SrcTSAP), FormatHex(cr.DstTSAP), cr.TPDUSize),
 		RawHex:    FormatHex(frame),
 		Fields: []core.FieldDetail{
 			{Name: "SrcRef", Raw: fmt.Sprintf("0x%04X", cr.SrcRef), Value: fmt.Sprintf("%d", cr.SrcRef)},
@@ -676,7 +676,7 @@ func (s *Server) handleCOTPCR(sess *s7Session, frame []byte, cr COTPPacket) bool
 		if cr.DstTSAP[1] != expectedByte2 {
 			s.errorCount.Add(1)
 			dr := BuildTPKT(EncodeCOTPDR(cr.SrcRef, sess.dstRef, COTPDiscInvalidTSAP))
-			_ = s.sendFrame(sess, "COTP DR", fmt.Sprintf("TSAP Rack/Slot 不匹配 (期望 0x%02X，实际 0x%02X)", expectedByte2, cr.DstTSAP[1]), dr, nil)
+			_ = s.sendFrame(sess, "COTP DR", fmt.Sprintf(core.Tr("TSAP Rack/Slot 不匹配 (期望 0x%02X，实际 0x%02X)", "TSAP Rack/Slot mismatch (expected 0x%02X, got 0x%02X)"), expectedByte2, cr.DstTSAP[1]), dr, nil)
 			return false
 		}
 	}
@@ -693,7 +693,7 @@ func (s *Server) handleCOTPCR(sess *s7Session, frame []byte, cr COTPPacket) bool
 	s.emitConns()
 
 	cc := BuildTPKT(EncodeCOTPCC(cr.SrcRef, sess.dstRef, cr.DstTSAP, cr.SrcTSAP, tpduExp))
-	return s.sendFrame(sess, "COTP CC", fmt.Sprintf("COTP 连接确认 (TPDU=0x%02X)", tpduExp), cc, nil) == nil
+	return s.sendFrame(sess, "COTP CC", fmt.Sprintf(core.Tr("COTP 连接确认 (TPDU=0x%02X)", "COTP Connect Confirm (TPDU=0x%02X)"), tpduExp), cc, nil) == nil
 }
 
 func (s *Server) handleS7Data(sess *s7Session, fullFrame, s7Raw []byte) {
@@ -704,7 +704,7 @@ func (s *Server) handleS7Data(sess *s7Session, fullFrame, s7Raw []byte) {
 			Direction: core.DirRX,
 			Peer:      sess.remoteAddr,
 			FC:        "S7 ERR",
-			Summary:   fmt.Sprintf("解析 S7 PDU 失败: %v", err),
+			Summary:   fmt.Sprintf(core.Tr("解析 S7 PDU 失败: %v", "Failed to parse S7 PDU: %v"), err),
 			RawHex:    FormatHex(fullFrame),
 			IsError:   true,
 			Fields:    DescribeTPKTFields(fullFrame),
@@ -721,7 +721,7 @@ func (s *Server) handleS7Data(sess *s7Session, fullFrame, s7Raw []byte) {
 	switch pdu.Header.ROSCTR {
 	case ROSCTRJob:
 		if len(pdu.Params) == 0 {
-			s.sendS7(sess, ref, "ERR", "空参数块", EncodeS7ErrorAck(ref, ErrCodeInvalidParam, 0), true)
+			s.sendS7(sess, ref, "ERR", core.Tr("空参数块", "Empty parameter block"), EncodeS7ErrorAck(ref, ErrCodeInvalidParam, 0), true)
 			return
 		}
 		fn := pdu.Params[0]
@@ -732,12 +732,12 @@ func (s *Server) handleS7Data(sess *s7Session, fullFrame, s7Raw []byte) {
 				Peer:      sess.remoteAddr,
 				TxID:      &ref,
 				FC:        fmt.Sprintf("0x%02X", fn),
-				Summary:   "协议错误: 未完成 Setup Communication (0xF0) 协商",
+				Summary:   core.Tr("协议错误: 未完成 Setup Communication (0xF0) 协商", "Protocol error: Setup Communication (0xF0) not negotiated"),
 				RawHex:    FormatHex(fullFrame),
 				IsError:   true,
 				Fields:    DescribeS7PDUFields(pdu),
 			})
-			s.sendS7(sess, ref, "ERR", "未协商 Setup Communication (0x8404)", EncodeS7ErrorAck(ref, ErrCodeInvalidState, fn), true)
+			s.sendS7(sess, ref, "ERR", core.Tr("未协商 Setup Communication (0x8404)", "Setup Communication not negotiated (0x8404)"), EncodeS7ErrorAck(ref, ErrCodeInvalidState, fn), true)
 			return
 		}
 		switch fn {
@@ -758,25 +758,25 @@ func (s *Server) handleS7Data(sess *s7Session, fullFrame, s7Raw []byte) {
 				Peer:      sess.remoteAddr,
 				TxID:      &ref,
 				FC:        fmt.Sprintf("0x%02X", fn),
-				Summary:   fmt.Sprintf("不支持的 S7 功能码: 0x%02X", fn),
+				Summary:   fmt.Sprintf(core.Tr("不支持的 S7 功能码: 0x%02X", "Unsupported S7 function code: 0x%02X"), fn),
 				RawHex:    FormatHex(fullFrame),
 				IsError:   true,
 				Fields:    DescribeS7PDUFields(pdu),
 			})
-			s.sendS7(sess, ref, "ERR", fmt.Sprintf("服务不支持 0x%02X (0x8104)", fn), EncodeS7ErrorAck(ref, ErrCodeNotSupported, fn), true)
+			s.sendS7(sess, ref, "ERR", fmt.Sprintf(core.Tr("服务不支持 0x%02X (0x8104)", "Service not supported 0x%02X (0x8104)"), fn), EncodeS7ErrorAck(ref, ErrCodeNotSupported, fn), true)
 		}
 
 	case ROSCTRUserdata:
 		if !sess.setupDone {
 			s.errorCount.Add(1)
-			s.sendS7(sess, ref, "ERR", "未协商 Setup Communication (0x8404)", EncodeS7ErrorAck(ref, ErrCodeInvalidState, 0), true)
+			s.sendS7(sess, ref, "ERR", core.Tr("未协商 Setup Communication (0x8404)", "Setup Communication not negotiated (0x8404)"), EncodeS7ErrorAck(ref, ErrCodeInvalidState, 0), true)
 			return
 		}
 		s.handleUserdata(sess, fullFrame, pdu)
 
 	default:
 		s.errorCount.Add(1)
-		s.sendS7(sess, ref, "ERR", fmt.Sprintf("不支持的 ROSCTR: 0x%02X", pdu.Header.ROSCTR), EncodeS7ErrorAck(ref, ErrCodeNotSupported, 0), true)
+		s.sendS7(sess, ref, "ERR", fmt.Sprintf(core.Tr("不支持的 ROSCTR: 0x%02X", "Unsupported ROSCTR: 0x%02X"), pdu.Header.ROSCTR), EncodeS7ErrorAck(ref, ErrCodeNotSupported, 0), true)
 	}
 }
 
@@ -818,7 +818,7 @@ func (s *Server) handleSetupComm(sess *s7Session, frame []byte, pdu S7PDU) {
 		Peer:      sess.remoteAddr,
 		TxID:      &ref,
 		FC:        "0xF0",
-		Summary:   fmt.Sprintf("SetupComm 请求 (AmQ=%d/%d, PDU=%d)", req.MaxAmQCaller, req.MaxAmQCallee, req.PDULength),
+		Summary:   fmt.Sprintf(core.Tr("SetupComm 请求 (AmQ=%d/%d, PDU=%d)", "SetupComm request (AmQ=%d/%d, PDU=%d)"), req.MaxAmQCaller, req.MaxAmQCallee, req.PDULength),
 		RawHex:    FormatHex(frame),
 		Fields:    DescribeS7PDUFields(pdu),
 	})
@@ -829,7 +829,7 @@ func (s *Server) handleSetupComm(sess *s7Session, frame []byte, pdu S7PDU) {
 		PDULength:    negPDU,
 	})
 	resp := EncodeS7PDU(ROSCTRAckData, ref, 0, 0, respParams, nil)
-	s.sendS7(sess, ref, "0xF0", fmt.Sprintf("SetupComm 应答 (AmQ=%d/%d, PDU=%d)", negCaller, negCallee, negPDU), resp, false)
+	s.sendS7(sess, ref, "0xF0", fmt.Sprintf(core.Tr("SetupComm 应答 (AmQ=%d/%d, PDU=%d)", "SetupComm resp (AmQ=%d/%d, PDU=%d)"), negCaller, negCallee, negPDU), resp, false)
 }
 
 func (s *Server) handleReadVar(sess *s7Session, frame []byte, pdu S7PDU) {
@@ -843,7 +843,7 @@ func (s *Server) handleReadVar(sess *s7Session, frame []byte, pdu S7PDU) {
 			Peer:      sess.remoteAddr,
 			TxID:      &ref,
 			FC:        "0x04",
-			Summary:   fmt.Sprintf("Read Var 解析失败: %v", err),
+			Summary:   fmt.Sprintf(core.Tr("Read Var 解析失败: %v", "Failed to parse Read Var: %v"), err),
 			RawHex:    FormatHex(frame),
 			IsError:   true,
 			Fields:    DescribeS7PDUFields(pdu),
@@ -861,7 +861,7 @@ func (s *Server) handleReadVar(sess *s7Session, frame []byte, pdu S7PDU) {
 		Peer:      sess.remoteAddr,
 		TxID:      &ref,
 		FC:        "0x04",
-		Summary:   fmt.Sprintf("Read Var (%d 项): %s", len(items), strings.Join(parts, ", ")),
+		Summary:   fmt.Sprintf(core.Tr("Read Var (%d 项): %s", "Read Var (%d items): %s"), len(items), strings.Join(parts, ", ")),
 		RawHex:    FormatHex(frame),
 		Fields:    DescribeS7PDUFields(pdu),
 	})
@@ -885,10 +885,10 @@ func (s *Server) handleReadVar(sess *s7Session, frame []byte, pdu S7PDU) {
 	resp := EncodeS7PDU(ROSCTRAckData, ref, 0, 0, respParams, respData)
 	if int(sess.pduLength) > 0 && len(resp) > int(sess.pduLength) {
 		s.errorCount.Add(1)
-		s.sendS7(sess, ref, "0x04", fmt.Sprintf("Read Var 应答超协商 PDU 长度 (%d > %d)", len(resp), sess.pduLength), EncodeS7ErrorAck(ref, ErrCodePDUSize, FuncReadVar), true)
+		s.sendS7(sess, ref, "0x04", fmt.Sprintf(core.Tr("Read Var 应答超协商 PDU 长度 (%d > %d)", "Read Var response exceeds negotiated PDU length (%d > %d)"), len(resp), sess.pduLength), EncodeS7ErrorAck(ref, ErrCodePDUSize, FuncReadVar), true)
 		return
 	}
-	s.sendS7(sess, ref, "0x04", fmt.Sprintf("Read Var 应答 (%d 项)", len(items)), resp, false)
+	s.sendS7(sess, ref, "0x04", fmt.Sprintf(core.Tr("Read Var 应答 (%d 项)", "Read Var resp (%d items)"), len(items)), resp, false)
 }
 
 func (s *Server) handleWriteVar(sess *s7Session, frame []byte, pdu S7PDU) {
@@ -916,7 +916,7 @@ func (s *Server) handleWriteVar(sess *s7Session, frame []byte, pdu S7PDU) {
 		Peer:      sess.remoteAddr,
 		TxID:      &ref,
 		FC:        "0x05",
-		Summary:   fmt.Sprintf("Write Var (%d 项): %s", len(items), strings.Join(parts, ", ")),
+		Summary:   fmt.Sprintf(core.Tr("Write Var (%d 项): %s", "Write Var (%d items): %s"), len(items), strings.Join(parts, ", ")),
 		RawHex:    FormatHex(frame),
 		Fields:    DescribeS7PDUFields(pdu),
 	})
@@ -935,7 +935,7 @@ func (s *Server) handleWriteVar(sess *s7Session, frame []byte, pdu S7PDU) {
 
 	respParams := []byte{FuncWriteVar, byte(len(items))}
 	resp := EncodeS7PDU(ROSCTRAckData, ref, 0, 0, respParams, retCodes)
-	s.sendS7(sess, ref, "0x05", fmt.Sprintf("Write Var 应答 (%d 项: %s)", len(items), FormatHex(retCodes)), resp, false)
+	s.sendS7(sess, ref, "0x05", fmt.Sprintf(core.Tr("Write Var 应答 (%d 项: %s)", "Write Var resp (%d items: %s)"), len(items), FormatHex(retCodes)), resp, false)
 	s.host.Emit("s7:memory", map[string]any{"updated": true})
 }
 
@@ -1102,7 +1102,7 @@ func (s *Server) handlePLCStop(sess *s7Session, frame []byte, pdu S7PDU) {
 		Peer:      sess.remoteAddr,
 		TxID:      &ref,
 		FC:        "0x29",
-		Summary:   "PLC Stop 控制请求 (P_PROGRAM)",
+		Summary:   core.Tr("PLC Stop 控制请求 (P_PROGRAM)", "PLC Stop request (P_PROGRAM)"),
 		RawHex:    FormatHex(frame),
 		Fields:    DescribeS7PDUFields(pdu),
 	})
@@ -1114,12 +1114,12 @@ func (s *Server) handlePLCStop(sess *s7Session, frame []byte, pdu S7PDU) {
 	s.mu.Unlock()
 	if !allow {
 		s.errorCount.Add(1)
-		s.sendS7(sess, ref, "0x29", "已禁止远程 PLC 控制 (0x8404)", EncodeS7ErrorAck(ref, ErrCodeInvalidState, FuncPLCStop), true)
+		s.sendS7(sess, ref, "0x29", core.Tr("已禁止远程 PLC 控制 (0x8404)", "Remote PLC control disabled (0x8404)"), EncodeS7ErrorAck(ref, ErrCodeInvalidState, FuncPLCStop), true)
 		return
 	}
 	s.host.Emit("s7:state", map[string]any{"cpuState": "STOP"})
 	resp := EncodeS7PDU(ROSCTRAckData, ref, 0, 0, []byte{FuncPLCStop}, nil)
-	s.sendS7(sess, ref, "0x29", "PLC Stop 应答 (CPU=STOP)", resp, false)
+	s.sendS7(sess, ref, "0x29", core.Tr("PLC Stop 应答 (CPU=STOP)", "PLC Stop resp (CPU=STOP)"), resp, false)
 }
 
 func (s *Server) handlePIService(sess *s7Session, frame []byte, pdu S7PDU) {
@@ -1133,13 +1133,13 @@ func (s *Server) handlePIService(sess *s7Session, frame []byte, pdu S7PDU) {
 		Peer:      sess.remoteAddr,
 		TxID:      &ref,
 		FC:        "0x28",
-		Summary:   fmt.Sprintf("PI-Service 请求 (%s)", svcName),
+		Summary:   fmt.Sprintf(core.Tr("PI-Service 请求 (%s)", "PI-Service request (%s)"), svcName),
 		RawHex:    FormatHex(frame),
 		Fields:    DescribeS7PDUFields(pdu),
 	})
 	if svcName != "P_PROGRAM" {
 		s.errorCount.Add(1)
-		s.sendS7(sess, ref, "0x28", "不支持的 PI-Service (0x8104)", EncodeS7ErrorAck(ref, ErrCodeNotSupported, FuncPIService), true)
+		s.sendS7(sess, ref, "0x28", core.Tr("不支持的 PI-Service (0x8104)", "Unsupported PI-Service (0x8104)"), EncodeS7ErrorAck(ref, ErrCodeNotSupported, FuncPIService), true)
 		return
 	}
 	s.mu.Lock()
@@ -1150,12 +1150,12 @@ func (s *Server) handlePIService(sess *s7Session, frame []byte, pdu S7PDU) {
 	s.mu.Unlock()
 	if !allow {
 		s.errorCount.Add(1)
-		s.sendS7(sess, ref, "0x28", "已禁止远程 PLC 控制 (0x8404)", EncodeS7ErrorAck(ref, ErrCodeInvalidState, FuncPIService), true)
+		s.sendS7(sess, ref, "0x28", core.Tr("已禁止远程 PLC 控制 (0x8404)", "Remote PLC control disabled (0x8404)"), EncodeS7ErrorAck(ref, ErrCodeInvalidState, FuncPIService), true)
 		return
 	}
 	s.host.Emit("s7:state", map[string]any{"cpuState": "RUN"})
 	resp := EncodeS7PDU(ROSCTRAckData, ref, 0, 0, []byte{FuncPIService}, nil)
-	s.sendS7(sess, ref, "0x28", "PI-Service P_PROGRAM 应答 (CPU=RUN)", resp, false)
+	s.sendS7(sess, ref, "0x28", core.Tr("PI-Service P_PROGRAM 应答 (CPU=RUN)", "PI-Service P_PROGRAM resp (CPU=RUN)"), resp, false)
 }
 
 func (s *Server) handleUserdata(sess *s7Session, frame []byte, pdu S7PDU) {
@@ -1189,14 +1189,14 @@ func (s *Server) handleUserdata(sess *s7Session, frame []byte, pdu S7PDU) {
 		Peer:      sess.remoteAddr,
 		TxID:      &ref,
 		FC:        "UD",
-		Summary:   fmt.Sprintf("不支持的 Userdata group=0x%02X subfunc=0x%02X", uh.Group, uh.Subfunc),
+		Summary:   fmt.Sprintf(core.Tr("不支持的 Userdata group=0x%02X subfunc=0x%02X", "Unsupported Userdata group=0x%02X subfunc=0x%02X"), uh.Group, uh.Subfunc),
 		RawHex:    FormatHex(frame),
 		IsError:   true,
 		Fields:    DescribeS7PDUFields(pdu),
 	})
 	rp := EncodeUserdataParamRes(uh.Group, uh.Subfunc, uh.SeqNum, ErrCodeNotSupported)
 	rd := []byte{RetObjectNotExist, DataTSizeOctet, 0x00, 0x00}
-	s.sendS7(sess, ref, "UD ERR", "不支持的 Userdata 服务", EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, rd), true)
+	s.sendS7(sess, ref, "UD ERR", core.Tr("不支持的 Userdata 服务", "Unsupported Userdata service"), EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, rd), true)
 }
 
 func (s *Server) handleReadSZL(sess *s7Session, frame []byte, pdu S7PDU, uh UserdataHeader) {
@@ -1205,7 +1205,7 @@ func (s *Server) handleReadSZL(sess *s7Session, frame []byte, pdu S7PDU, uh User
 	if len(pdu.Data) < 8 {
 		s.errorCount.Add(1)
 		rp := EncodeUserdataParamRes(UDGroupCPU, UDSubReadSZL, uh.SeqNum, ErrCodeInvalidParam)
-		s.sendS7(sess, ref, "SZL", "SZL 请求数据过短", EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, []byte{RetOutOfRange, DataTSizeOctet, 0, 0}), true)
+		s.sendS7(sess, ref, "SZL", core.Tr("SZL 请求数据过短", "SZL request data too short"), EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, []byte{RetOutOfRange, DataTSizeOctet, 0, 0}), true)
 		return
 	}
 	szlID := binary.BigEndian.Uint16(pdu.Data[4:6])
@@ -1216,7 +1216,7 @@ func (s *Server) handleReadSZL(sess *s7Session, frame []byte, pdu S7PDU, uh User
 		Peer:      sess.remoteAddr,
 		TxID:      &ref,
 		FC:        "SZL",
-		Summary:   fmt.Sprintf("读取 SZL 请求 ID=0x%04X Index=0x%04X", szlID, szlIdx),
+		Summary:   fmt.Sprintf(core.Tr("读取 SZL 请求 ID=0x%04X Index=0x%04X", "Read SZL request ID=0x%04X Index=0x%04X"), szlID, szlIdx),
 		RawHex:    FormatHex(frame),
 		Fields:    DescribeS7PDUFields(pdu),
 	})
@@ -1292,7 +1292,7 @@ func (s *Server) handleReadSZL(sess *s7Session, frame []byte, pdu S7PDU, uh User
 		s.errorCount.Add(1)
 		rp := EncodeUserdataParamRes(UDGroupCPU, UDSubReadSZL, uh.SeqNum, ErrCodeInvalidSZLID)
 		rd := []byte{RetObjectNotExist, DataTSizeOctet, 0x00, 0x00}
-		s.sendS7(sess, ref, "SZL", fmt.Sprintf("未知 SZL ID=0x%04X (0xD401)", szlID), EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, rd), true)
+		s.sendS7(sess, ref, "SZL", fmt.Sprintf(core.Tr("未知 SZL ID=0x%04X (0xD401)", "Unknown SZL ID=0x%04X (0xD401)"), szlID), EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, rd), true)
 		return
 	}
 
@@ -1305,7 +1305,7 @@ func (s *Server) handleReadSZL(sess *s7Session, frame []byte, pdu S7PDU, uh User
 
 	rp := EncodeUserdataParamRes(UDGroupCPU, UDSubReadSZL, uh.SeqNum, ErrCodeOK)
 	rd := EncodeDataItem(RetOK, DataTSizeOctet, szlPayload, false)
-	s.sendS7(sess, ref, "SZL", fmt.Sprintf("SZL 0x%04X 应答 (LENTHDR=%d, N_DR=%d)", szlID, lenthdr, ndr), EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, rd), false)
+	s.sendS7(sess, ref, "SZL", fmt.Sprintf(core.Tr("SZL 0x%04X 应答 (LENTHDR=%d, N_DR=%d)", "SZL 0x%04X resp (LENTHDR=%d, N_DR=%d)"), szlID, lenthdr, ndr), EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, rd), false)
 }
 
 func (s *Server) handleReadClock(sess *s7Session, frame []byte, pdu S7PDU, uh UserdataHeader) {
@@ -1319,13 +1319,13 @@ func (s *Server) handleReadClock(sess *s7Session, frame []byte, pdu S7PDU, uh Us
 		Peer:      sess.remoteAddr,
 		TxID:      &ref,
 		FC:        "TIME RD",
-		Summary:   "读取 PLC 时钟请求",
+		Summary:   core.Tr("读取 PLC 时钟请求", "Read PLC clock request"),
 		RawHex:    FormatHex(frame),
 		Fields:    DescribeS7PDUFields(pdu),
 	})
 	rp := EncodeUserdataParamRes(UDGroupTime, UDSubReadClock, uh.SeqNum, ErrCodeOK)
 	rd := EncodeDataItem(RetOK, DataTSizeOctet, EncodeBCDTime10(clk), false)
-	s.sendS7(sess, ref, "TIME RD", fmt.Sprintf("PLC 时钟应答: %s", clk.Format(time.RFC3339)), EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, rd), false)
+	s.sendS7(sess, ref, "TIME RD", fmt.Sprintf(core.Tr("PLC 时钟应答: %s", "PLC clock resp: %s"), clk.Format(time.RFC3339)), EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, rd), false)
 }
 
 func (s *Server) handleSetClock(sess *s7Session, frame []byte, pdu S7PDU, uh UserdataHeader) {
@@ -1336,13 +1336,13 @@ func (s *Server) handleSetClock(sess *s7Session, frame []byte, pdu S7PDU, uh Use
 	if !allow {
 		s.errorCount.Add(1)
 		rp := EncodeUserdataParamRes(UDGroupTime, UDSubSetClock, uh.SeqNum, ErrCodeInvalidState)
-		s.sendS7(sess, ref, "TIME WR", "已禁止远程校时", EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, []byte{RetAccessNotAllowed, DataTSizeOctet, 0, 0}), true)
+		s.sendS7(sess, ref, "TIME WR", core.Tr("已禁止远程校时", "Remote clock sync disabled"), EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, []byte{RetAccessNotAllowed, DataTSizeOctet, 0, 0}), true)
 		return
 	}
 	if len(pdu.Data) < 14 {
 		s.errorCount.Add(1)
 		rp := EncodeUserdataParamRes(UDGroupTime, UDSubSetClock, uh.SeqNum, ErrCodeInvalidParam)
-		s.sendS7(sess, ref, "TIME WR", "校时数据长度不足", EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, []byte{RetSizeMismatch, DataTSizeOctet, 0, 0}), true)
+		s.sendS7(sess, ref, "TIME WR", core.Tr("校时数据长度不足", "Clock data too short"), EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, []byte{RetSizeMismatch, DataTSizeOctet, 0, 0}), true)
 		return
 	}
 	t, err := DecodeBCDTime10(pdu.Data[4:14])
@@ -1360,13 +1360,13 @@ func (s *Server) handleSetClock(sess *s7Session, frame []byte, pdu S7PDU, uh Use
 		Peer:      sess.remoteAddr,
 		TxID:      &ref,
 		FC:        "TIME WR",
-		Summary:   fmt.Sprintf("设置 PLC 时钟: %s", t.Format(time.RFC3339)),
+		Summary:   fmt.Sprintf(core.Tr("设置 PLC 时钟: %s", "Set PLC clock: %s"), t.Format(time.RFC3339)),
 		RawHex:    FormatHex(frame),
 		Fields:    DescribeS7PDUFields(pdu),
 	})
 	rp := EncodeUserdataParamRes(UDGroupTime, UDSubSetClock, uh.SeqNum, ErrCodeOK)
 	rd := []byte{RetOK, DataTSizeNull, 0x00, 0x00}
-	s.sendS7(sess, ref, "TIME WR", "设置 PLC 时钟成功", EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, rd), false)
+	s.sendS7(sess, ref, "TIME WR", core.Tr("设置 PLC 时钟成功", "PLC clock updated"), EncodeS7PDU(ROSCTRUserdata, ref, 0, 0, rp, rd), false)
 }
 
 func (s *Server) sendS7(sess *s7Session, pduRef uint16, fc, summary string, s7Bytes []byte, isErr bool) {

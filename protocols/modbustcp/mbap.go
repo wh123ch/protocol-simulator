@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"protosim/core"
 )
 
 const (
@@ -40,7 +42,7 @@ type ADU struct {
 // EncodeADU wraps a PDU in a 7-byte big-endian MBAP header.
 func EncodeADU(txID uint16, unitID uint8, pdu []byte) ([]byte, error) {
 	if len(pdu) == 0 {
-		return nil, errors.New("PDU 不能为空")
+		return nil, errors.New(core.Tr("PDU 不能为空", "PDU cannot be empty"))
 	}
 	if len(pdu) > MaxPDUSize {
 		return nil, fmt.Errorf("%w: %d", ErrPDUTooLarge, len(pdu))
@@ -75,7 +77,7 @@ func ReadADU(r io.Reader) (ADU, []byte, error) {
 			ProtocolID:    protoID,
 			Length:        length,
 			UnitID:        unitID,
-		}, hdr[:], fmt.Errorf("%w: %d (合法范围 %d..%d)", ErrInvalidMBAPLength, length, MinMBAPLength, MaxMBAPLength)
+		}, hdr[:], fmt.Errorf(core.Tr("%w: %d (合法范围 %d..%d)", "%w: %d (valid range %d..%d)"), ErrInvalidMBAPLength, length, MinMBAPLength, MaxMBAPLength)
 	}
 
 	pduLen := int(length) - 1
@@ -121,10 +123,10 @@ func ParseHexString(input string) ([]byte, error) {
 	replacer := strings.NewReplacer(" ", "", "\t", "", "\r", "", "\n", "", "-", "", ":", "", ",", "", "0x", "", "0X", "")
 	cleaned = replacer.Replace(cleaned)
 	if len(cleaned) == 0 {
-		return nil, errors.New("十六进制报文不能为空")
+		return nil, errors.New(core.Tr("十六进制报文不能为空", "Hex payload cannot be empty"))
 	}
 	if len(cleaned)%2 != 0 {
-		return nil, errors.New("十六进制字符串长度必须为偶数")
+		return nil, errors.New(core.Tr("十六进制字符串长度必须为偶数", "Hex string length must be even"))
 	}
 	return hex.DecodeString(cleaned)
 }

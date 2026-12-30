@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math/bits"
+
+	"protosim/core"
 )
 
 const MaxVarInt uint64 = (1 << 62) - 1
@@ -57,12 +59,12 @@ func AppendVarInt(dst []byte, v uint64) []byte {
 // ReadVarInt decodes a QUIC variable-length integer starting at b[0].
 func ReadVarInt(b []byte) (val uint64, n int, err error) {
 	if len(b) == 0 {
-		return 0, 0, errors.New("变长整数缓冲区为空")
+		return 0, 0, errors.New(core.Tr("变长整数缓冲区为空", "Varint buffer is empty"))
 	}
 	prefix := b[0] >> 6
 	length := 1 << prefix
 	if len(b) < length {
-		return 0, 0, fmt.Errorf("变长整数被截断: 需要 %dB, 实际 %dB", length, len(b))
+		return 0, 0, fmt.Errorf(core.Tr("变长整数被截断: 需要 %dB, 实际 %dB", "Varint truncated: need %dB, got %dB"), length, len(b))
 	}
 	v := uint64(b[0] & 0x3f)
 	for i := 1; i < length; i++ {
@@ -226,21 +228,21 @@ func DecodeTransportParams(raw []byte, peerIsServer bool) (TransportParams, erro
 	for pos < len(raw) {
 		id, n, err := ReadVarInt(raw[pos:])
 		if err != nil {
-			return tp, fmt.Errorf("传输参数 ID 解析失败: %w", err)
+			return tp, fmt.Errorf(core.Tr("传输参数 ID 解析失败: %w", "Failed to parse transport parameter ID: %w"), err)
 		}
 		pos += n
 		if seen[id] {
-			return tp, fmt.Errorf("重复传输参数 ID 0x%X", id)
+			return tp, fmt.Errorf(core.Tr("重复传输参数 ID 0x%X", "Duplicate transport parameter ID 0x%X"), id)
 		}
 		seen[id] = true
 
 		l, ln, err := ReadVarInt(raw[pos:])
 		if err != nil {
-			return tp, fmt.Errorf("传输参数 0x%X 长度解析失败: %w", id, err)
+			return tp, fmt.Errorf(core.Tr("传输参数 0x%X 长度解析失败: %w", "Failed to parse transport parameter 0x%X length: %w"), id, err)
 		}
 		pos += ln
 		if uint64(len(raw)-pos) < l {
-			return tp, fmt.Errorf("传输参数 0x%X 值被截断", id)
+			return tp, fmt.Errorf(core.Tr("传输参数 0x%X 值被截断", "Transport parameter 0x%X value truncated"), id)
 		}
 		val := raw[pos : pos+int(l)]
 		pos += int(l)
@@ -248,14 +250,14 @@ func DecodeTransportParams(raw []byte, peerIsServer bool) (TransportParams, erro
 		if !peerIsServer {
 			switch id {
 			case TPOriginalDestConnID, TPPreferredAddress, TPRetrySourceConnID, TPStatelessResetToken:
-				return tp, fmt.Errorf("客户端禁止发送服务端专属传输参数 0x%X", id)
+				return tp, fmt.Errorf(core.Tr("客户端禁止发送服务端专属传输参数 0x%X", "Client must not send server-only transport parameter 0x%X"), id)
 			}
 		}
 
 		readExactVarInt := func() (uint64, error) {
 			v, vn, verr := ReadVarInt(val)
 			if verr != nil || vn != len(val) {
-				return 0, fmt.Errorf("传输参数 0x%X 整数编码非法", id)
+				return 0, fmt.Errorf(core.Tr("传输参数 0x%X 整数编码非法", "Invalid integer encoding for transport parameter 0x%X"), id)
 			}
 			return v, nil
 		}
@@ -272,13 +274,13 @@ func DecodeTransportParams(raw []byte, peerIsServer bool) (TransportParams, erro
 			tp.MaxIdleTimeoutMs = v
 		case TPStatelessResetToken:
 			if len(val) != 16 {
-				return tp, errors.New("stateless_reset_token 长度必须为 16 字节")
+				return tp, errors.New(core.Tr("stateless_reset_token 长度必须为 16 字节", "stateless_reset_token must be 16 bytes"))
 			}
 			tp.StatelessResetToken = append([]byte(nil), val...)
 		case TPMaxUDPPayloadSize:
 			v, verr := readExactVarInt()
 			if verr != nil || v < 1200 {
-				return tp, errors.New("max_udp_payload_size 必须 >= 1200")
+				return tp, errors.New(core.Tr("max_udp_payload_size 必须 >= 1200", "max_udp_payload_size must be >= 1200"))
 			}
 			tp.MaxUDPPayloadSize = v
 			tp.HasMaxUDPPayloadSize = true
@@ -309,38 +311,38 @@ func DecodeTransportParams(raw []byte, peerIsServer bool) (TransportParams, erro
 		case TPInitialMaxStreamsBidi:
 			v, verr := readExactVarInt()
 			if verr != nil || v > (1<<60) {
-				return tp, errors.New("initial_max_streams_bidi 超出范围")
+				return tp, errors.New(core.Tr("initial_max_streams_bidi 超出范围", "initial_max_streams_bidi out of range"))
 			}
 			tp.InitialMaxStreamsBidi = v
 		case TPInitialMaxStreamsUni:
 			v, verr := readExactVarInt()
 			if verr != nil || v > (1<<60) {
-				return tp, errors.New("initial_max_streams_uni 超出范围")
+				return tp, errors.New(core.Tr("initial_max_streams_uni 超出范围", "initial_max_streams_uni out of range"))
 			}
 			tp.InitialMaxStreamsUni = v
 		case TPAckDelayExponent:
 			v, verr := readExactVarInt()
 			if verr != nil || v > 20 {
-				return tp, errors.New("ack_delay_exponent 必须 <= 20")
+				return tp, errors.New(core.Tr("ack_delay_exponent 必须 <= 20", "ack_delay_exponent must be <= 20"))
 			}
 			tp.AckDelayExponent = v
 			tp.HasAckDelayExponent = true
 		case TPMaxAckDelay:
 			v, verr := readExactVarInt()
 			if verr != nil || v >= (1<<14) {
-				return tp, errors.New("max_ack_delay 必须 < 16384")
+				return tp, errors.New(core.Tr("max_ack_delay 必须 < 16384", "max_ack_delay must be < 16384"))
 			}
 			tp.MaxAckDelayMs = v
 			tp.HasMaxAckDelay = true
 		case TPDisableActiveMigration:
 			if len(val) != 0 {
-				return tp, errors.New("disable_active_migration 必须为空值")
+				return tp, errors.New(core.Tr("disable_active_migration 必须为空值", "disable_active_migration must be empty"))
 			}
 			tp.DisableActiveMigration = true
 		case TPActiveConnIDLimit:
 			v, verr := readExactVarInt()
 			if verr != nil || v < 2 {
-				return tp, errors.New("active_connection_id_limit 必须 >= 2")
+				return tp, errors.New(core.Tr("active_connection_id_limit 必须 >= 2", "active_connection_id_limit must be >= 2"))
 			}
 			tp.ActiveConnIDLimit = v
 			tp.HasActiveConnIDLimit = true
@@ -565,7 +567,7 @@ func EncodeFrames(frames []Frame) []byte {
 // DecodeFrames parses all QUIC frames inside a decrypted packet payload.
 func DecodeFrames(payload []byte) ([]Frame, error) {
 	if len(payload) == 0 {
-		return nil, errors.New("空帧载荷（PROTOCOL_VIOLATION）")
+		return nil, errors.New(core.Tr("空帧载荷（PROTOCOL_VIOLATION）", "Empty frame payload (PROTOCOL_VIOLATION)"))
 	}
 	var frames []Frame
 	pos := 0
@@ -581,7 +583,7 @@ func DecodeFrames(payload []byte) ([]Frame, error) {
 		}
 		ft, fn, err := ReadVarInt(payload[pos:])
 		if err != nil {
-			return frames, fmt.Errorf("帧类型解析失败: %w", err)
+			return frames, fmt.Errorf(core.Tr("帧类型解析失败: %w", "Failed to parse frame type: %w"), err)
 		}
 		pos += fn
 		f := Frame{Type: ft}
@@ -593,49 +595,49 @@ func DecodeFrames(payload []byte) ([]Frame, error) {
 		case ft == FrameAck || ft == FrameAckECN:
 			largest, n1, err := ReadVarInt(payload[pos:])
 			if err != nil {
-				return frames, fmt.Errorf("ACK Largest 解析失败: %w", err)
+				return frames, fmt.Errorf(core.Tr("ACK Largest 解析失败: %w", "Failed to parse ACK Largest: %w"), err)
 			}
 			pos += n1
 			delay, n2, err := ReadVarInt(payload[pos:])
 			if err != nil {
-				return frames, fmt.Errorf("ACK Delay 解析失败: %w", err)
+				return frames, fmt.Errorf(core.Tr("ACK Delay 解析失败: %w", "Failed to parse ACK Delay: %w"), err)
 			}
 			pos += n2
 			rcnt, n3, err := ReadVarInt(payload[pos:])
 			if err != nil {
-				return frames, fmt.Errorf("ACK RangeCount 解析失败: %w", err)
+				return frames, fmt.Errorf(core.Tr("ACK RangeCount 解析失败: %w", "Failed to parse ACK RangeCount: %w"), err)
 			}
 			pos += n3
 			first, n4, err := ReadVarInt(payload[pos:])
 			if err != nil {
-				return frames, fmt.Errorf("ACK FirstRange 解析失败: %w", err)
+				return frames, fmt.Errorf(core.Tr("ACK FirstRange 解析失败: %w", "Failed to parse ACK FirstRange: %w"), err)
 			}
 			pos += n4
 			if first > largest {
-				return frames, errors.New("ACK FirstRange 大于 LargestAck")
+				return frames, errors.New(core.Tr("ACK FirstRange 大于 LargestAck", "ACK FirstRange exceeds LargestAck"))
 			}
 			f.LargestAck, f.AckDelay, f.FirstRange = largest, delay, first
 			if rcnt > 256 {
-				return frames, errors.New("ACK RangeCount 过多")
+				return frames, errors.New(core.Tr("ACK RangeCount 过多", "Too many ACK ranges"))
 			}
 			smallest := largest - first
 			for i := uint64(0); i < rcnt; i++ {
 				gap, ng, err := ReadVarInt(payload[pos:])
 				if err != nil {
-					return frames, fmt.Errorf("ACK Gap 解析失败: %w", err)
+					return frames, fmt.Errorf(core.Tr("ACK Gap 解析失败: %w", "Failed to parse ACK Gap: %w"), err)
 				}
 				pos += ng
 				rlen, nr, err := ReadVarInt(payload[pos:])
 				if err != nil {
-					return frames, fmt.Errorf("ACK RangeLen 解析失败: %w", err)
+					return frames, fmt.Errorf(core.Tr("ACK RangeLen 解析失败: %w", "Failed to parse ACK RangeLen: %w"), err)
 				}
 				pos += nr
 				if smallest < gap+2 {
-					return frames, errors.New("ACK Gap 越界（负包号）")
+					return frames, errors.New(core.Tr("ACK Gap 越界（负包号）", "ACK Gap out of range (negative PN)"))
 				}
 				rLargest := smallest - gap - 2
 				if rlen > rLargest {
-					return frames, errors.New("ACK RangeLen 越界（负包号）")
+					return frames, errors.New(core.Tr("ACK RangeLen 越界（负包号）", "ACK RangeLen out of range (negative PN)"))
 				}
 				smallest = rLargest - rlen
 				f.AckRanges = append(f.AckRanges, AckRange{Gap: gap, Length: rlen})
@@ -645,7 +647,7 @@ func DecodeFrames(payload []byte) ([]Frame, error) {
 				for _, dstPtr := range []*uint64{&f.ECT0, &f.ECT1, &f.ECNCE} {
 					v, vn, verr := ReadVarInt(payload[pos:])
 					if verr != nil {
-						return frames, fmt.Errorf("ACK ECN 计数解析失败: %w", verr)
+						return frames, fmt.Errorf(core.Tr("ACK ECN 计数解析失败: %w", "Failed to parse ACK ECN counter: %w"), verr)
 					}
 					pos += vn
 					*dstPtr = v
@@ -689,16 +691,16 @@ func DecodeFrames(payload []byte) ([]Frame, error) {
 		case ft == FrameCrypto:
 			off, n1, err := ReadVarInt(payload[pos:])
 			if err != nil {
-				return frames, fmt.Errorf("CRYPTO Offset 解析失败: %w", err)
+				return frames, fmt.Errorf(core.Tr("CRYPTO Offset 解析失败: %w", "Failed to parse CRYPTO Offset: %w"), err)
 			}
 			pos += n1
 			ln, n2, err := ReadVarInt(payload[pos:])
 			if err != nil {
-				return frames, fmt.Errorf("CRYPTO Length 解析失败: %w", err)
+				return frames, fmt.Errorf(core.Tr("CRYPTO Length 解析失败: %w", "Failed to parse CRYPTO Length: %w"), err)
 			}
 			pos += n2
 			if uint64(len(payload)-pos) < ln {
-				return frames, fmt.Errorf("CRYPTO 数据截断: 需要 %dB, 剩余 %dB", ln, len(payload)-pos)
+				return frames, fmt.Errorf(core.Tr("CRYPTO 数据截断: 需要 %dB, 剩余 %dB", "CRYPTO data truncated: need %dB, remaining %dB"), ln, len(payload)-pos)
 			}
 			f.Offset = off
 			f.Data = append([]byte(nil), payload[pos:pos+int(ln)]...)
@@ -708,7 +710,7 @@ func DecodeFrames(payload []byte) ([]Frame, error) {
 		case ft == FrameNewToken:
 			ln, n1, err := ReadVarInt(payload[pos:])
 			if err != nil || ln == 0 || uint64(len(payload)-pos-n1) < ln {
-				return frames, errors.New("NEW_TOKEN 编码非法")
+				return frames, errors.New(core.Tr("NEW_TOKEN 编码非法", "Invalid NEW_TOKEN encoding"))
 			}
 			pos += n1
 			f.Data = append([]byte(nil), payload[pos:pos+int(ln)]...)
@@ -721,14 +723,14 @@ func DecodeFrames(payload []byte) ([]Frame, error) {
 			f.Fin = (ft & 0x01) != 0
 			sid, n1, err := ReadVarInt(payload[pos:])
 			if err != nil {
-				return frames, fmt.Errorf("STREAM ID 解析失败: %w", err)
+				return frames, fmt.Errorf(core.Tr("STREAM ID 解析失败: %w", "Failed to parse STREAM ID: %w"), err)
 			}
 			pos += n1
 			f.StreamID = sid
 			if f.HasOff {
 				off, n2, err := ReadVarInt(payload[pos:])
 				if err != nil {
-					return frames, fmt.Errorf("STREAM Offset 解析失败: %w", err)
+					return frames, fmt.Errorf(core.Tr("STREAM Offset 解析失败: %w", "Failed to parse STREAM Offset: %w"), err)
 				}
 				pos += n2
 				f.Offset = off
@@ -737,11 +739,11 @@ func DecodeFrames(payload []byte) ([]Frame, error) {
 			if f.HasLen {
 				ln, n3, err := ReadVarInt(payload[pos:])
 				if err != nil {
-					return frames, fmt.Errorf("STREAM Length 解析失败: %w", err)
+					return frames, fmt.Errorf(core.Tr("STREAM Length 解析失败: %w", "Failed to parse STREAM Length: %w"), err)
 				}
 				pos += n3
 				if uint64(len(payload)-pos) < ln {
-					return frames, fmt.Errorf("STREAM 数据截断: 需要 %dB, 剩余 %dB", ln, len(payload)-pos)
+					return frames, fmt.Errorf(core.Tr("STREAM 数据截断: 需要 %dB, 剩余 %dB", "STREAM data truncated: need %dB, remaining %dB"), ln, len(payload)-pos)
 				}
 				dataLen = int(ln)
 			} else {
@@ -783,16 +785,16 @@ func DecodeFrames(payload []byte) ([]Frame, error) {
 			pos += n1
 			ret, n2, err := ReadVarInt(payload[pos:])
 			if err != nil || ret > seq {
-				return frames, errors.New("NEW_CONNECTION_ID retire_prior_to 非法")
+				return frames, errors.New(core.Tr("NEW_CONNECTION_ID retire_prior_to 非法", "Invalid NEW_CONNECTION_ID retire_prior_to"))
 			}
 			pos += n2
 			if pos >= len(payload) {
-				return frames, errors.New("NEW_CONNECTION_ID 缺少 CID 长度")
+				return frames, errors.New(core.Tr("NEW_CONNECTION_ID 缺少 CID 长度", "NEW_CONNECTION_ID missing CID length"))
 			}
 			clen := int(payload[pos])
 			pos++
 			if clen < 1 || clen > MaxCIDLen || len(payload)-pos < clen+16 {
-				return frames, errors.New("NEW_CONNECTION_ID CID/Token 非法")
+				return frames, errors.New(core.Tr("NEW_CONNECTION_ID CID/Token 非法", "Invalid NEW_CONNECTION_ID CID/Token"))
 			}
 			f.SeqNum, f.RetirePriorTo = seq, ret
 			f.ConnID = append([]byte(nil), payload[pos:pos+clen]...)
@@ -812,7 +814,7 @@ func DecodeFrames(payload []byte) ([]Frame, error) {
 
 		case ft == FramePathChallenge, ft == FramePathResponse:
 			if len(payload)-pos < 8 {
-				return frames, fmt.Errorf("%s 长度不足 8 字节", FrameTypeName(ft))
+				return frames, fmt.Errorf(core.Tr("%s 长度不足 8 字节", "%s shorter than 8 bytes"), FrameTypeName(ft))
 			}
 			copy(f.PathData[:], payload[pos:pos+8])
 			pos += 8
@@ -836,7 +838,7 @@ func DecodeFrames(payload []byte) ([]Frame, error) {
 			}
 			rlen, n3, err := ReadVarInt(payload[pos:])
 			if err != nil || uint64(len(payload)-pos-n3) < rlen {
-				return frames, errors.New("CONNECTION_CLOSE Reason 截断")
+				return frames, errors.New(core.Tr("CONNECTION_CLOSE Reason 截断", "CONNECTION_CLOSE Reason truncated"))
 			}
 			pos += n3
 			f.Reason = string(payload[pos : pos+int(rlen)])
@@ -844,7 +846,7 @@ func DecodeFrames(payload []byte) ([]Frame, error) {
 			frames = append(frames, f)
 
 		default:
-			return frames, fmt.Errorf("未知帧类型 0x%X (FRAME_ENCODING_ERROR)", ft)
+			return frames, fmt.Errorf(core.Tr("未知帧类型 0x%X (FRAME_ENCODING_ERROR)", "Unknown frame type 0x%X (FRAME_ENCODING_ERROR)"), ft)
 		}
 	}
 	return frames, nil
@@ -874,7 +876,7 @@ type ParsedHeader struct {
 func ParsePacketHeader(datagram []byte, shortDCIDLen int) (ParsedHeader, error) {
 	var h ParsedHeader
 	if len(datagram) < 1 {
-		return h, errors.New("QUIC 数据报为空")
+		return h, errors.New(core.Tr("QUIC 数据报为空", "QUIC datagram is empty"))
 	}
 	h.FirstByte = datagram[0]
 	h.IsLong = (datagram[0] & 0x80) != 0
@@ -882,10 +884,10 @@ func ParsePacketHeader(datagram []byte, shortDCIDLen int) (ParsedHeader, error) 
 
 	if !h.IsLong {
 		if !h.FixedBit {
-			return h, errors.New("Short Header Fixed Bit 为 0")
+			return h, errors.New(core.Tr("Short Header Fixed Bit 为 0", "Short Header Fixed Bit is 0"))
 		}
 		if len(datagram) < 1+shortDCIDLen {
-			return h, fmt.Errorf("Short Header 长度不足 DCID (%dB)", shortDCIDLen)
+			return h, fmt.Errorf(core.Tr("Short Header 长度不足 DCID (%dB)", "Short Header shorter than DCID (%dB)"), shortDCIDLen)
 		}
 		h.SpinBit = (datagram[0] & 0x20) != 0
 		h.DCID = append([]byte(nil), datagram[1:1+shortDCIDLen]...)
@@ -895,27 +897,27 @@ func ParsePacketHeader(datagram []byte, shortDCIDLen int) (ParsedHeader, error) 
 	}
 
 	if len(datagram) < 6 {
-		return h, fmt.Errorf("Long Header 过短 (%dB)", len(datagram))
+		return h, fmt.Errorf(core.Tr("Long Header 过短 (%dB)", "Long Header too short (%dB)"), len(datagram))
 	}
 	h.Version = binary.BigEndian.Uint32(datagram[1:5])
 	pos := 5
 	dcidLen := int(datagram[pos])
 	pos++
 	if h.Version == QUICVersion1 && dcidLen > MaxCIDLen {
-		return h, fmt.Errorf("DCID 长度 %d 超过 RFC 9000 上限 20", dcidLen)
+		return h, fmt.Errorf(core.Tr("DCID 长度 %d 超过 RFC 9000 上限 20", "DCID length %d exceeds RFC 9000 limit 20"), dcidLen)
 	}
 	if len(datagram)-pos < dcidLen+1 {
-		return h, errors.New("Long Header DCID/SCID 截断")
+		return h, errors.New(core.Tr("Long Header DCID/SCID 截断", "Long Header DCID/SCID truncated"))
 	}
 	h.DCID = append([]byte(nil), datagram[pos:pos+dcidLen]...)
 	pos += dcidLen
 	scidLen := int(datagram[pos])
 	pos++
 	if h.Version == QUICVersion1 && scidLen > MaxCIDLen {
-		return h, fmt.Errorf("SCID 长度 %d 超过 RFC 9000 上限 20", scidLen)
+		return h, fmt.Errorf(core.Tr("SCID 长度 %d 超过 RFC 9000 上限 20", "SCID length %d exceeds RFC 9000 limit 20"), scidLen)
 	}
 	if len(datagram)-pos < scidLen {
-		return h, errors.New("Long Header SCID 截断")
+		return h, errors.New(core.Tr("Long Header SCID 截断", "Long Header SCID truncated"))
 	}
 	h.SCID = append([]byte(nil), datagram[pos:pos+scidLen]...)
 	pos += scidLen
@@ -931,14 +933,14 @@ func ParsePacketHeader(datagram []byte, shortDCIDLen int) (ParsedHeader, error) 
 	}
 
 	if !h.FixedBit {
-		return h, errors.New("Long Header Fixed Bit 为 0")
+		return h, errors.New(core.Tr("Long Header Fixed Bit 为 0", "Long Header Fixed Bit is 0"))
 	}
 	h.LongType = (datagram[0] & 0x30) >> 4
 	if h.LongType == LongTypeRetry {
 		h.IsRetry = true
 		h.PacketLen = len(datagram)
 		if len(datagram)-pos < 16 {
-			return h, errors.New("Retry 包缺少 16B Integrity Tag")
+			return h, errors.New(core.Tr("Retry 包缺少 16B Integrity Tag", "Retry packet missing 16B Integrity Tag"))
 		}
 		h.Token = append([]byte(nil), datagram[pos:len(datagram)-16]...)
 		copy(h.RetryTag[:], datagram[len(datagram)-16:])
@@ -948,11 +950,11 @@ func ParsePacketHeader(datagram []byte, shortDCIDLen int) (ParsedHeader, error) 
 	if h.LongType == LongTypeInitial {
 		tlen, tn, err := ReadVarInt(datagram[pos:])
 		if err != nil {
-			return h, fmt.Errorf("Initial Token 长度解析失败: %w", err)
+			return h, fmt.Errorf(core.Tr("Initial Token 长度解析失败: %w", "Failed to parse Initial Token length: %w"), err)
 		}
 		pos += tn
 		if uint64(len(datagram)-pos) < tlen {
-			return h, errors.New("Initial Token 被截断")
+			return h, errors.New(core.Tr("Initial Token 被截断", "Initial Token truncated"))
 		}
 		h.Token = append([]byte(nil), datagram[pos:pos+int(tlen)]...)
 		pos += int(tlen)
@@ -960,13 +962,13 @@ func ParsePacketHeader(datagram []byte, shortDCIDLen int) (ParsedHeader, error) 
 
 	plen, pln, err := ReadVarInt(datagram[pos:])
 	if err != nil {
-		return h, fmt.Errorf("Long Header Length 解析失败: %w", err)
+		return h, fmt.Errorf(core.Tr("Long Header Length 解析失败: %w", "Failed to parse Long Header Length: %w"), err)
 	}
 	pos += pln
 	h.Length = plen
 	h.PNOffset = pos
 	if uint64(len(datagram)-pos) < plen {
-		return h, fmt.Errorf("Long Header 载荷截断: 声明 %dB, 剩余 %dB", plen, len(datagram)-pos)
+		return h, fmt.Errorf(core.Tr("Long Header 载荷截断: 声明 %dB, 剩余 %dB", "Long Header payload truncated: declared %dB, remaining %dB"), plen, len(datagram)-pos)
 	}
 	h.PacketLen = pos + int(plen)
 	return h, nil

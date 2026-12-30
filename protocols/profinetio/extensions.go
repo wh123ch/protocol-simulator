@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"protosim/core"
 )
 
 const (
@@ -316,7 +319,7 @@ func parseConnectBlocks(pnioIn []byte) (arUUID [16]byte, sessKey uint16, station
 		off += next
 	}
 	if !foundAR {
-		err = fmt.Errorf("缺少 ARBlockReq (0x0101)")
+		err = errors.New(core.Tr("缺少 ARBlockReq (0x0101)", "Missing ARBlockReq (0x0101)"))
 	}
 	return
 }

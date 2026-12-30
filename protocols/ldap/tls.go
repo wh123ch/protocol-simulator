@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"protosim/core"
 )
 
 // loadOrCreateServerTLS loads explicit cert/key if provided, otherwise reuses or
@@ -24,7 +26,7 @@ func loadOrCreateServerTLS(certDir, certFile, keyFile, listenHost string) (*tls.
 	if strings.TrimSpace(certFile) != "" && strings.TrimSpace(keyFile) != "" {
 		cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 		if err != nil {
-			return nil, "", fmt.Errorf("加载自定义 TLS 证书失败: %w", err)
+			return nil, "", fmt.Errorf(core.Tr("加载自定义 TLS 证书失败: %w", "Failed to load custom TLS certificate: %w"), err)
 		}
 		return &tls.Config{
 			Certificates: []tls.Certificate{cert},
@@ -46,13 +48,13 @@ func loadOrCreateServerTLS(certDir, certFile, keyFile, listenHost string) (*tls.
 			return nil, "", err
 		}
 		if err := os.MkdirAll(certDir, 0o755); err != nil {
-			return nil, "", fmt.Errorf("创建证书目录失败: %w", err)
+			return nil, "", fmt.Errorf(core.Tr("创建证书目录失败: %w", "Failed to create certificate directory: %w"), err)
 		}
 		if err := os.WriteFile(cp, certPEM, 0o644); err != nil {
-			return nil, "", fmt.Errorf("写入证书失败: %w", err)
+			return nil, "", fmt.Errorf(core.Tr("写入证书失败: %w", "Failed to write certificate: %w"), err)
 		}
 		if err := os.WriteFile(kp, keyPEM, 0o600); err != nil {
-			return nil, "", fmt.Errorf("写入私钥失败: %w", err)
+			return nil, "", fmt.Errorf(core.Tr("写入私钥失败: %w", "Failed to write private key: %w"), err)
 		}
 		cert, err := tls.X509KeyPair(certPEM, keyPEM)
 		if err != nil {
@@ -97,7 +99,7 @@ func tryLoadValidCert(certPath, keyPath string) (tls.Certificate, bool) {
 func generateSelfSignedCert(listenHost string) (certPEM, keyPEM []byte, err error) {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, nil, fmt.Errorf("生成 ECDSA 私钥失败: %w", err)
+		return nil, nil, fmt.Errorf(core.Tr("生成 ECDSA 私钥失败: %w", "Failed to generate ECDSA private key: %w"), err)
 	}
 	serialLimit := new(big.Int).Lsh(big.NewInt(1), 128)
 	serial, err := rand.Int(rand.Reader, serialLimit)
@@ -131,7 +133,7 @@ func generateSelfSignedCert(listenHost string) (certPEM, keyPEM []byte, err erro
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
 	if err != nil {
-		return nil, nil, fmt.Errorf("签发自签名证书失败: %w", err)
+		return nil, nil, fmt.Errorf(core.Tr("签发自签名证书失败: %w", "Failed to sign self-signed certificate: %w"), err)
 	}
 	keyDER, err := x509.MarshalECPrivateKey(priv)
 	if err != nil {

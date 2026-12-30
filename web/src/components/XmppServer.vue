@@ -3,6 +3,7 @@ import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, DocumentChecked, FolderOpened, Download, Plus, Delete, Promotion } from '@element-plus/icons-vue'
 import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
+import { tr, mapStatus } from '../i18n'
 import ServerConnStatsPane from './ServerConnStatsPane.vue'
 import ServerFaultSimPane from './ServerFaultSimPane.vue'
 
@@ -67,33 +68,33 @@ const config = reactive({
 const userForm = reactive({ username: '', password: '', displayName: '' })
 const msgForm = reactive({ to: '', type: 'headline', subject: '系统通知', body: '' })
 
-const opOptions = [
-  { value: 'AUTH', label: 'AUTH (SASL 认证)' },
+const opOptions = computed(() => [
+  { value: 'AUTH', label: tr('AUTH (SASL 认证)', 'AUTH (SASL Auth)') },
   { value: 'IQ_PING', label: 'IQ_PING (XEP-0199 Ping)' },
-  { value: 'IQ_ROSTER', label: 'IQ_ROSTER (名册 get/set)' },
+  { value: 'IQ_ROSTER', label: tr('IQ_ROSTER (名册 get/set)', 'IQ_ROSTER (get/set)') },
   { value: 'IQ_DISCO', label: 'IQ_DISCO (disco#info/items)' },
-  { value: 'MESSAGE', label: 'MESSAGE (即时消息路由)' },
-  { value: 'PRESENCE', label: 'PRESENCE (在线状态)' },
-]
+  { value: 'MESSAGE', label: tr('MESSAGE (即时消息路由)', 'MESSAGE (IM Routing)') },
+  { value: 'PRESENCE', label: tr('PRESENCE (在线状态)', 'PRESENCE (Status)') },
+])
 
-const errorCodeOptions = [
-  { value: 'service-unavailable', label: 'service-unavailable (服务不可用)' },
-  { value: 'not-authorized', label: 'not-authorized (未授权/密码错)' },
-  { value: 'forbidden', label: 'forbidden (权限不足)' },
-  { value: 'item-not-found', label: 'item-not-found (目标不存在)' },
-  { value: 'bad-request', label: 'bad-request (请求错误)' },
-  { value: 'conflict', label: 'conflict (资源冲突)' },
-  { value: 'internal-server-error', label: 'internal-server-error (内部错误)' },
-]
+const errorCodeOptions = computed(() => [
+  { value: 'service-unavailable', label: tr('service-unavailable (服务不可用)', 'service-unavailable') },
+  { value: 'not-authorized', label: tr('not-authorized (未授权/密码错)', 'not-authorized') },
+  { value: 'forbidden', label: tr('forbidden (权限不足)', 'forbidden') },
+  { value: 'item-not-found', label: tr('item-not-found (目标不存在)', 'item-not-found') },
+  { value: 'bad-request', label: tr('bad-request (请求错误)', 'bad-request') },
+  { value: 'conflict', label: tr('conflict (资源冲突)', 'conflict') },
+  { value: 'internal-server-error', label: tr('internal-server-error (内部错误)', 'internal-server-error') },
+])
 
 const extraStats = computed(() => [
-  { label: '认证成功', value: stats.authOk ?? 0, tone: 'ok' },
-  { label: '认证失败', value: stats.authFail ?? 0, tone: (stats.authFail ?? 0) > 0 ? 'warn' : '' },
-  { label: '消息数', value: stats.messages ?? 0 },
-  { label: 'IQ 数', value: stats.iqs ?? 0 },
+  { label: tr('认证成功', 'Auth OK'), value: stats.authOk ?? 0, tone: 'ok' },
+  { label: tr('认证失败', 'Auth Fail'), value: stats.authFail ?? 0, tone: (stats.authFail ?? 0) > 0 ? 'warn' : '' },
+  { label: tr('消息数', 'Messages'), value: stats.messages ?? 0 },
+  { label: tr('IQ 数', 'IQs'), value: stats.iqs ?? 0 },
   { label: 'Presence', value: stats.presences ?? 0 },
-  { label: '流错误', value: stats.streamErrors ?? 0, tone: (stats.streamErrors ?? 0) > 0 ? 'err' : '' },
-  { label: '离线队列', value: stats.offlineQueued ?? 0 },
+  { label: tr('流错误', 'Stream Errors'), value: stats.streamErrors ?? 0, tone: (stats.streamErrors ?? 0) > 0 ? 'err' : '' },
+  { label: tr('离线队列', 'Offline Queue'), value: stats.offlineQueued ?? 0 },
 ])
 
 function syncGov(g) {
@@ -170,7 +171,7 @@ async function loadSnapshot(includeConfig = false) {
 async function saveCfg() {
   try {
     applyData(await invoke('save_config_file', { path: configPath.value.trim(), config: buildConfigPayload() }), false)
-    ElMessage.success('XMPP 配置已保存并实时生效')
+    ElMessage.success(tr('XMPP 配置已保存并实时生效', 'XMPP config saved and applied live'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function saveGovernance() {
@@ -178,39 +179,39 @@ async function saveGovernance() {
     const s = await invoke('save_governance', buildGovernancePayload())
     if (s?.config?.governance) syncGov(s.config.governance)
     applyData(s, false)
-    ElMessage.success('连接控制与异常注入已保存并生效')
+    ElMessage.success(tr('连接控制与异常注入已保存并生效', 'Connection controls & fault rules saved'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
-async function resetStats() { try { applyData(await invoke('reset_stats'), false); ElMessage.success('统计已清零') } catch (e) { ElMessage.error(formatError(e)) } }
+async function resetStats() { try { applyData(await invoke('reset_stats'), false); ElMessage.success(tr('统计已清零', 'Statistics reset')) } catch (e) { ElMessage.error(formatError(e)) } }
 async function disconnectConn(id) { try { applyData(await invoke('disconnect_conn', { id }), false) } catch (e) { ElMessage.error(formatError(e)) } }
 async function reloadCfg() { try { applyData(await invoke('load_config_file', { path: configPath.value.trim() }), true) } catch (e) { ElMessage.error(formatError(e)) } }
-async function browseCfg() { try { const c = await pickOpenFile('选择 XMPP 配置文件', '*.json'); if (c) applyData(await invoke('load_config_file', { path: c }), true) } catch (e) { ElMessage.error(formatError(e)) } }
-async function saveAsCfg() { try { const c = await pickSaveFile('xmpp-server.json', '*.json'); if (c) { applyData(await invoke('save_config_file', { path: c, config: buildConfigPayload() }), false); ElMessage.success('已另存为') } } catch (e) { ElMessage.error(formatError(e)) } }
-async function resetCfg() { try { applyData(await invoke('reset_config_path'), true); ElMessage.success('已恢复默认') } catch (e) { ElMessage.error(formatError(e)) } }
+async function browseCfg() { try { const c = await pickOpenFile(tr('选择 XMPP 配置文件', 'Select XMPP Config File'), '*.json'); if (c) applyData(await invoke('load_config_file', { path: c }), true) } catch (e) { ElMessage.error(formatError(e)) } }
+async function saveAsCfg() { try { const c = await pickSaveFile('xmpp-server.json', '*.json'); if (c) { applyData(await invoke('save_config_file', { path: c, config: buildConfigPayload() }), false); ElMessage.success(tr('已另存为', 'Saved as new file')) } } catch (e) { ElMessage.error(formatError(e)) } }
+async function resetCfg() { try { applyData(await invoke('reset_config_path'), true); ElMessage.success(tr('已恢复默认', 'Restored default')) } catch (e) { ElMessage.error(formatError(e)) } }
 
 async function upsertUser() {
-  if (!userForm.username.trim() || !userForm.password) return ElMessage.warning('请填写用户名和密码')
+  if (!userForm.username.trim() || !userForm.password) return ElMessage.warning(tr('请填写用户名和密码', 'Username and password are required'))
   try {
     applyData(await invoke('upsert_user', { ...userForm }), false)
     userForm.username = ''
     userForm.password = ''
     userForm.displayName = ''
-    ElMessage.success('用户已保存')
+    ElMessage.success(tr('用户已保存', 'User saved'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function deleteUser(username) {
   try {
     applyData(await invoke('delete_user', { username }), false)
-    ElMessage.success(`已删除用户 ${username}`)
+    ElMessage.success(tr(`已删除用户 ${username}`, `Deleted user ${username}`))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function sendServerMsg() {
-  if (!msgForm.body.trim()) return ElMessage.warning('请输入消息内容')
+  if (!msgForm.body.trim()) return ElMessage.warning(tr('请输入消息内容', 'Message body is required'))
   try {
     const r = await invoke('send_message', { ...msgForm })
     applyData(r, false)
     msgForm.body = ''
-    ElMessage.success(`已发往 ${r?.sentCount ?? 0} 个在线会话`)
+    ElMessage.success(tr(`已发往 ${r?.sentCount ?? 0} 个在线会话`, `Sent to ${r?.sentCount ?? 0} active session(s)`))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function clearMessages() {
@@ -233,30 +234,30 @@ onBeforeUnmount(() => {
 
 <template>
   <el-tabs v-model="tab" class="pane-tabs">
-    <el-tab-pane label="用户、在线会话与消息" name="users">
+    <el-tab-pane :label="tr('用户、在线会话与消息', 'Users, Sessions & Messages')" name="users">
       <div style="display: flex; flex-direction: column; gap: 10px; height: 100%; overflow: auto; padding-right: 4px">
         <div class="section-card" style="margin-bottom: 0">
           <div class="section-title">
-            <span>账户列表（域名：{{ config.domain }}）</span>
+            <span>{{ tr(`账户列表（域名：${config.domain}）`, `Accounts (Domain: ${config.domain})`) }}</span>
             <div class="toolbar-group">
-              <el-input v-model="userForm.username" placeholder="用户名" class="mono" style="width: 110px" size="small" />
-              <el-input v-model="userForm.password" placeholder="密码" show-password class="mono" style="width: 120px" size="small" />
-              <el-input v-model="userForm.displayName" placeholder="显示名" style="width: 110px" size="small" />
-              <el-button size="small" type="primary" :icon="Plus" @click="upsertUser">添加/更新</el-button>
+              <el-input v-model="userForm.username" :placeholder="tr('用户名', 'Username')" class="mono" style="width: 110px" size="small" />
+              <el-input v-model="userForm.password" :placeholder="tr('密码', 'Password')" show-password class="mono" style="width: 120px" size="small" />
+              <el-input v-model="userForm.displayName" :placeholder="tr('显示名', 'Display Name')" style="width: 115px" size="small" />
+              <el-button size="small" type="primary" :icon="Plus" @click="upsertUser">{{ tr('添加/更新', 'Add / Update') }}</el-button>
             </div>
           </div>
-          <el-table :data="config.users" border stripe size="small" max-height="145" empty-text="暂无账户">
-            <el-table-column prop="username" label="用户名" width="140" class-name="mono" />
+          <el-table :data="config.users" border stripe size="small" max-height="145" :empty-text="tr('暂无账户', 'No accounts')">
+            <el-table-column prop="username" :label="tr('用户名', 'Username')" width="140" class-name="mono" />
             <el-table-column label="Bare JID" min-width="200" class-name="mono">
               <template #default="{ row }">{{ row.username }}@{{ config.domain }}</template>
             </el-table-column>
-            <el-table-column prop="displayName" label="显示名" width="130" />
-            <el-table-column label="密码" width="120" class-name="mono">
+            <el-table-column prop="displayName" :label="tr('显示名', 'Display Name')" width="130" />
+            <el-table-column :label="tr('密码', 'Password')" width="120" class-name="mono">
               <template #default>••••••</template>
             </el-table-column>
-            <el-table-column label="操作" width="70" align="center">
+            <el-table-column :label="tr('操作', 'Act')" width="70" align="center">
               <template #default="{ row }">
-                <el-button link type="danger" size="small" :icon="Delete" @click="deleteUser(row.username)">删</el-button>
+                <el-button link type="danger" size="small" :icon="Delete" @click="deleteUser(row.username)">{{ tr('删', 'Del') }}</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -264,66 +265,70 @@ onBeforeUnmount(() => {
 
         <div class="section-card" style="margin-bottom: 0">
           <div class="section-title">
-            <span>在线会话（{{ sessions.length }}）</span>
-            <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button>
+            <span>{{ tr(`在线会话（${sessions.length}）`, `Online Sessions (${sessions.length})`) }}</span>
+            <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">{{ tr('刷新', 'Refresh') }}</el-button>
           </div>
-          <el-table :data="sessions" border stripe size="small" max-height="155" empty-text="暂无客户端会话">
+          <el-table :data="sessions" border stripe size="small" max-height="155" :empty-text="tr('暂无客户端会话', 'No client sessions')">
             <el-table-column prop="jid" label="Full JID" min-width="200" class-name="mono">
-              <template #default="{ row }">{{ row.jid || row.bareJid || '(未认证)' }}</template>
+              <template #default="{ row }">{{ row.jid || row.bareJid || tr('(未认证)', '(unauth)') }}</template>
             </el-table-column>
-            <el-table-column prop="remoteAddr" label="对端地址" width="150" class-name="mono" />
-            <el-table-column prop="stage" label="阶段" width="96" align="center" />
+            <el-table-column prop="remoteAddr" :label="tr('对端地址', 'Remote Address')" width="150" class-name="mono" />
+            <el-table-column prop="stage" :label="tr('阶段', 'Stage')" width="102" align="center">
+              <template #default="{ row }">{{ mapStatus(row.stage) }}</template>
+            </el-table-column>
             <el-table-column label="TLS / SASL" width="130" align="center" class-name="mono">
               <template #default="{ row }">
-                <el-tag :type="row.tlsActive ? 'success' : 'info'" size="small">{{ row.tlsActive ? 'TLS' : '明文' }}</el-tag>
+                <el-tag :type="row.tlsActive ? 'success' : 'info'" size="small">{{ row.tlsActive ? 'TLS' : tr('明文', 'Plain') }}</el-tag>
                 <span v-if="row.saslMechanism" style="margin-left: 4px; font-size: 11px">{{ row.saslMechanism }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="状态" width="120" align="center">
+            <el-table-column :label="tr('状态', 'Status')" width="128" align="center">
               <template #default="{ row }">
-                <el-tag :type="row.available ? 'success' : 'info'" size="small">{{ row.available ? (row.show || '在线') : '未上线' }}</el-tag>
+                <el-tag :type="row.available ? 'success' : 'info'" size="small">{{ row.available ? (row.show || tr('在线', 'Online')) : tr('未上线', 'Offline') }}</el-tag>
                 <span v-if="row.statusText" class="muted" style="font-size: 11px; margin-left: 4px">{{ row.statusText }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="64" align="center">
-              <template #default="{ row }"><el-button link type="danger" size="small" @click="disconnectConn(row.id)">断开</el-button></template>
+            <el-table-column :label="tr('操作', 'Act')" width="90" align="center">
+              <template #default="{ row }"><el-button link type="danger" size="small" @click="disconnectConn(row.id)">{{ tr('断开', 'Disconnect') }}</el-button></template>
             </el-table-column>
           </el-table>
         </div>
 
         <div class="section-card" style="margin-bottom: 0">
           <div class="section-title">
-            <span>消息路由记录与服务端推送（{{ messages.length }}）</span>
-            <el-button size="small" :icon="Delete" @click="clearMessages">清空记录</el-button>
+            <span>{{ tr(`消息路由记录与服务端推送（${messages.length}）`, `Routed Messages & Server Push (${messages.length})`) }}</span>
+            <el-button size="small" :icon="Delete" @click="clearMessages">{{ tr('清空记录', 'Clear') }}</el-button>
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px">
-            <el-input v-model="msgForm.to" placeholder="目标 JID（留空广播全部在线会话）" class="mono" style="width: 240px" size="small" />
+            <el-input v-model="msgForm.to" :placeholder="tr('目标 JID（留空广播全部在线会话）', 'Target JID (blank = broadcast)')" class="mono" style="width: 245px" size="small" />
             <el-select v-model="msgForm.type" style="width: 108px" size="small">
               <el-option value="headline" label="headline" />
               <el-option value="chat" label="chat" />
               <el-option value="normal" label="normal" />
             </el-select>
-            <el-input v-model="msgForm.subject" placeholder="主题(可选)" style="width: 130px" size="small" />
-            <el-input v-model="msgForm.body" placeholder="输入推送消息正文" style="flex: 1; min-width: 180px" size="small" @keyup.enter="sendServerMsg" />
-            <el-button size="small" type="primary" :icon="Promotion" :disabled="!running" @click="sendServerMsg">发送</el-button>
+            <el-input v-model="msgForm.subject" :placeholder="tr('主题(可选)', 'Subject (opt.)')" style="width: 130px" size="small" />
+            <el-input v-model="msgForm.body" :placeholder="tr('输入推送消息正文', 'Enter message body')" style="flex: 1; min-width: 180px" size="small" @keyup.enter="sendServerMsg" />
+            <el-button size="small" type="primary" :icon="Promotion" :disabled="!running" @click="sendServerMsg">{{ tr('发送', 'Send') }}</el-button>
           </div>
-          <el-table :data="messages" border stripe size="small" max-height="190" empty-text="暂无消息记录">
-            <el-table-column prop="time" label="时间" width="78" class-name="mono" />
-            <el-table-column prop="type" label="类型" width="80" align="center" class-name="mono" />
+          <el-table :data="messages" border stripe size="small" max-height="190" :empty-text="tr('暂无消息记录', 'No message records')">
+            <el-table-column prop="time" :label="tr('时间', 'Time')" width="78" class-name="mono" />
+            <el-table-column prop="type" :label="tr('类型', 'Type')" width="80" align="center" class-name="mono" />
             <el-table-column prop="from" label="From" min-width="150" class-name="mono" />
             <el-table-column prop="to" label="To" min-width="150" class-name="mono" />
-            <el-table-column label="正文" min-width="200">
+            <el-table-column :label="tr('正文', 'Body')" min-width="200">
               <template #default="{ row }">
                 <div style="white-space: normal; word-break: break-word">{{ row.body }}</div>
               </template>
             </el-table-column>
-            <el-table-column prop="status" label="状态" width="96" align="center" />
+            <el-table-column prop="status" :label="tr('状态', 'Status')" width="102" align="center">
+              <template #default="{ row }">{{ mapStatus(row.status) }}</template>
+            </el-table-column>
           </el-table>
         </div>
       </div>
     </el-tab-pane>
 
-    <el-tab-pane label="连接与统计" name="conns">
+    <el-tab-pane :label="tr('连接与统计', 'Connections & Stats')" name="conns">
       <ServerConnStatsPane
         mode="tcp"
         :running="running"
@@ -331,7 +336,7 @@ onBeforeUnmount(() => {
         :stats="stats"
         :conns="conns"
         :governance="config.governance"
-        identity-label="JID / 认证状态"
+        :identity-label="tr('JID / 认证状态', 'JID / Auth Status')"
         :extra-stats="extraStats"
         @reset-stats="resetStats"
         @disconnect-conn="disconnectConn"
@@ -339,55 +344,55 @@ onBeforeUnmount(() => {
       />
     </el-tab-pane>
 
-    <el-tab-pane label="仿真 / 异常注入" name="fault">
+    <el-tab-pane :label="tr('仿真 / 异常注入', 'Fault Injection')" name="fault">
       <ServerFaultSimPane
         mode="tcp"
         :governance="config.governance"
         :op-options="opOptions"
         :error-code-options="errorCodeOptions"
-        target-placeholder="JID/机制名或空=全部"
+        :target-placeholder="tr('JID/机制名或空=全部', 'JID/mechanism or blank = all')"
         :show-sim="false"
         @save-governance="saveGovernance"
       />
     </el-tab-pane>
 
-    <el-tab-pane label="服务配置" name="config">
+    <el-tab-pane :label="tr('服务配置', 'Server Config')" name="config">
       <div class="section-card">
-        <div class="section-title"><span>配置文件</span><span class="muted" style="font-weight: 400">默认位于程序同级 protocolSim 目录 (xmpp-server.json)</span></div>
+        <div class="section-title"><span>{{ tr('配置文件', 'Config File') }}</span><span class="muted" style="font-weight: 400">{{ tr('默认位于程序同级 protocolSim 目录 (xmpp-server.json)', 'Defaults to protocolSim/xmpp-server.json next to executable') }}</span></div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap">
           <el-input v-model="configPath" class="mono" style="flex: 1; min-width: 260px" />
-          <el-button type="primary" :icon="DocumentChecked" @click="saveCfg">保存</el-button>
-          <el-button :icon="Refresh" @click="reloadCfg">重新加载</el-button>
-          <el-button :icon="FolderOpened" @click="browseCfg">打开</el-button>
-          <el-button :icon="Download" @click="saveAsCfg">另存为</el-button>
-          <el-button @click="resetCfg">恢复默认</el-button>
+          <el-button type="primary" :icon="DocumentChecked" @click="saveCfg">{{ tr('保存', 'Save') }}</el-button>
+          <el-button :icon="Refresh" @click="reloadCfg">{{ tr('重新加载', 'Reload') }}</el-button>
+          <el-button :icon="FolderOpened" @click="browseCfg">{{ tr('打开', 'Open') }}</el-button>
+          <el-button :icon="Download" @click="saveAsCfg">{{ tr('另存为', 'Save As') }}</el-button>
+          <el-button @click="resetCfg">{{ tr('恢复默认', 'Reset Default') }}</el-button>
         </div>
-        <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px; margin-top: 4px">默认路径：{{ defaultConfigPath }}</div>
+        <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px; margin-top: 4px">{{ tr('默认路径：', 'Default path: ') }}{{ defaultConfigPath }}</div>
       </div>
 
       <div class="section-card">
-        <div class="section-title">监听与安全策略（RFC 6120 / RFC 6121 / RFC 7590）</div>
-        <el-form inline label-width="120px">
-          <el-form-item label="监听地址"><el-input v-model="config.host" :disabled="running" style="width: 145px" class="mono" /></el-form-item>
-          <el-form-item label="传输层协议">
+        <div class="section-title">{{ tr('监听与安全策略（RFC 6120 / RFC 6121 / RFC 7590）', 'Listen & Security Policy (RFC 6120 / 6121 / 7590)') }}</div>
+        <el-form inline label-width="156px">
+          <el-form-item :label="tr('监听地址', 'Listen Host')"><el-input v-model="config.host" :disabled="running" style="width: 145px" class="mono" /></el-form-item>
+          <el-form-item :label="tr('传输层协议', 'Transport')">
             <el-select v-model="config.transport" :disabled="running" style="width: 96px">
               <el-option value="tcp" label="TCP" />
             </el-select>
           </el-form-item>
-          <el-form-item label="监听端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 105px" /></el-form-item>
-          <el-form-item label="域名 (Domain)"><el-input v-model="config.domain" :disabled="running" class="mono" style="width: 165px" /></el-form-item>
-          <el-form-item label="STARTTLS 策略">
-            <el-select v-model="config.tlsPolicy" :disabled="running" style="width: 150px">
-              <el-option value="optional" label="optional (可选)" />
-              <el-option value="required" label="required (强制)" />
-              <el-option value="disabled" label="disabled (禁用)" />
+          <el-form-item :label="tr('监听端口', 'Listen Port')"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 105px" /></el-form-item>
+          <el-form-item :label="tr('域名 (Domain)', 'Domain')"><el-input v-model="config.domain" :disabled="running" class="mono" style="width: 165px" /></el-form-item>
+          <el-form-item :label="tr('STARTTLS 策略', 'STARTTLS Policy')">
+            <el-select v-model="config.tlsPolicy" :disabled="running" style="width: 160px">
+              <el-option value="optional" :label="tr('optional (可选)', 'optional')" />
+              <el-option value="required" :label="tr('required (强制)', 'required')" />
+              <el-option value="disabled" :label="tr('disabled (禁用)', 'disabled')" />
             </el-select>
           </el-form-item>
-          <el-form-item label="明文允许 PLAIN"><el-switch v-model="config.allowPlainWithoutTLS" /></el-form-item>
-          <el-form-item label="证书目录"><el-input v-model="config.certsDir" :disabled="running" class="mono" style="width: 280px" /></el-form-item>
+          <el-form-item :label="tr('明文允许 PLAIN', 'Allow PLAIN w/o TLS')"><el-switch v-model="config.allowPlainWithoutTLS" /></el-form-item>
+          <el-form-item :label="tr('证书目录', 'Certs Directory')"><el-input v-model="config.certsDir" :disabled="running" class="mono" style="width: 280px" /></el-form-item>
         </el-form>
-        <div v-if="certPath" class="muted mono" style="font-size: 11px; margin-bottom: 8px">当前 TLS 证书：{{ certPath }}（TLS 1.2+ 自签名 ECDSA P-256，启动时自动生成并复用）</div>
-        <el-button type="primary" @click="saveCfg">保存并应用</el-button>
+        <div v-if="certPath" class="muted mono" style="font-size: 11px; margin-bottom: 8px">{{ tr(`当前 TLS 证书：${certPath}（TLS 1.2+ 自签名 ECDSA P-256，启动时自动生成并复用）`, `Current TLS cert: ${certPath} (TLS 1.2+ self-signed ECDSA P-256, auto-generated & reused)`) }}</div>
+        <el-button type="primary" @click="saveCfg">{{ tr('保存并应用', 'Save & Apply') }}</el-button>
       </div>
     </el-tab-pane>
   </el-tabs>

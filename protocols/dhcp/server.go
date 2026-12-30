@@ -197,7 +197,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("DHCP 服务端已在运行")
+		return errors.New(core.Tr("DHCP 服务端已在运行", "DHCP server is already running"))
 	}
 	s.cfg = cfg
 	s.gov.SetConfig(cfg.Governance)
@@ -215,7 +215,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		lh, lerr := core.OpenL2(cfg.L2Adapter, 1600, true, 50, bpf)
 		if lerr != nil {
 			l2LogFC = "WARN"
-			l2LogMsg = fmt.Sprintf("开启 Npcap L2 全双工通道失败，回退为 UDP 模式: %v", lerr)
+			l2LogMsg = fmt.Sprintf(core.Tr("开启 Npcap L2 全双工通道失败，回退为 UDP 模式: %v", "Failed to open Npcap L2 full-duplex channel, falling back to UDP: %v"), lerr)
 			l2LogErr = true
 		} else {
 			var srcMAC [6]byte
@@ -239,8 +239,8 @@ func (s *Server) Start(cfg ServerConfig) error {
 			s.wg.Add(2)
 			s.mu.Unlock()
 
-			s.logSys("L2", fmt.Sprintf("已开启 Npcap L2 全双工通道 (%s, SrcMAC=%s, BPF=%q)；收请求与单播/广播(B=1/NAK)应答均经该网卡直发，不受多网卡路由与防火墙影响", cfg.L2Adapter, core.FormatMAC(srcMAC), bpf), false)
-			s.logSys("START", fmt.Sprintf("DHCPv4 服务启动，监听 l2://%s (udp/%d, Pool=%s~%s, ServerID=%s)", cfg.L2Adapter, cfg.Port, cfg.PoolStart, cfg.PoolEnd, cfg.ServerID), false)
+			s.logSys("L2", fmt.Sprintf(core.Tr("已开启 Npcap L2 全双工通道 (%s, SrcMAC=%s, BPF=%q)；收请求与单播/广播(B=1/NAK)应答均经该网卡直发，不受多网卡路由与防火墙影响", "Npcap L2 full-duplex channel opened (%s, SrcMAC=%s, BPF=%q); requests and unicast/broadcast (B=1/NAK) replies bypass multi-NIC routing and firewall"), cfg.L2Adapter, core.FormatMAC(srcMAC), bpf), false)
+			s.logSys("START", fmt.Sprintf(core.Tr("DHCPv4 服务启动，监听 l2://%s (udp/%d, Pool=%s~%s, ServerID=%s)", "DHCPv4 server started on l2://%s (udp/%d, Pool=%s~%s, ServerID=%s)"), cfg.L2Adapter, cfg.Port, cfg.PoolStart, cfg.PoolEnd, cfg.ServerID), false)
 			go s.readLoopL2(lh, cfg.Port, srcMAC, stopCh)
 			go s.expireLoop(stopCh)
 			s.emitSnapshot()
@@ -258,7 +258,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		if l2LogMsg != "" {
 			s.logSys(l2LogFC, l2LogMsg, l2LogErr)
 		}
-		s.logSys("ERROR", fmt.Sprintf("UDP 监听 %s 失败: %v", addrStr, err), true)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("UDP 监听 %s 失败: %v", "UDP listen on %s failed: %v"), addrStr, err), true)
 		return err
 	}
 	if berr := enableBroadcast(conn); berr != nil {
@@ -266,7 +266,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		if l2LogMsg != "" {
 			s.logSys(l2LogFC, l2LogMsg, l2LogErr)
 		}
-		s.logSys("ERROR", fmt.Sprintf("启用 UDP SO_BROADCAST 失败: %v", berr), true)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("启用 UDP SO_BROADCAST 失败: %v", "Failed to enable UDP SO_BROADCAST: %v"), berr), true)
 		return berr
 	}
 	s.mu.Lock()
@@ -279,7 +279,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	if l2LogMsg != "" {
 		s.logSys(l2LogFC, l2LogMsg, l2LogErr)
 	}
-	s.logSys("START", fmt.Sprintf("DHCPv4 服务启动，监听 udp://%s (Pool=%s~%s, ServerID=%s)", conn.LocalAddr().String(), cfg.PoolStart, cfg.PoolEnd, cfg.ServerID), false)
+	s.logSys("START", fmt.Sprintf(core.Tr("DHCPv4 服务启动，监听 udp://%s (Pool=%s~%s, ServerID=%s)", "DHCPv4 server started on udp://%s (Pool=%s~%s, ServerID=%s)"), conn.LocalAddr().String(), cfg.PoolStart, cfg.PoolEnd, cfg.ServerID), false)
 	go s.readLoop(conn, stopCh)
 	go s.expireLoop(stopCh)
 	s.emitSnapshot()
@@ -311,7 +311,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.logSys("STOP", "DHCPv4 服务已停止", false)
+	s.logSys("STOP", core.Tr("DHCPv4 服务已停止", "DHCPv4 server stopped"), false)
 	s.emitSnapshot()
 	return nil
 }
@@ -351,7 +351,7 @@ func (s *Server) ReleaseLease(ipStr string) {
 		l.RemainingSec = 0
 	}
 	s.mu.Unlock()
-	s.logSys("RELEASE", fmt.Sprintf("管理员释放租约 %s", ipStr), false)
+	s.logSys("RELEASE", fmt.Sprintf(core.Tr("管理员释放租约 %s", "Admin released lease %s"), ipStr), false)
 	s.emitSnapshot()
 }
 
@@ -366,7 +366,7 @@ func (s *Server) MarkDeclined(ipStr string) {
 	}
 	s.mu.Unlock()
 	s.declines.Add(1)
-	s.logSys("DECLINE", fmt.Sprintf("管理员将 IP %s 标记为冲突隔离 (DECLINED)", ipStr), true)
+	s.logSys("DECLINE", fmt.Sprintf(core.Tr("管理员将 IP %s 标记为冲突隔离 (DECLINED)", "Admin marked IP %s as conflicted (DECLINED)"), ipStr), true)
 	s.emitSnapshot()
 }
 
@@ -375,7 +375,7 @@ func (s *Server) ClearLeases() {
 	s.leases = make(map[string]*LeaseEntry)
 	s.clientIP = make(map[string]string)
 	s.mu.Unlock()
-	s.logSys("CLEAR", "已清空全部租约记录", false)
+	s.logSys("CLEAR", core.Tr("已清空全部租约记录", "Cleared all lease records"), false)
 	s.emitSnapshot()
 }
 
@@ -508,12 +508,12 @@ func (s *Server) handlePacketWithMeta(raw []byte, raddr *net.UDPAddr, rxMeta srv
 
 	if pkt.Op != OpBootRequest {
 		s.gov.IncError()
-		s.logSys("ERROR", fmt.Sprintf("方向违规: 收到非 BOOTREQUEST 报文 (op=%d)", pkt.Op), true)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("方向违规: 收到非 BOOTREQUEST 报文 (op=%d)", "Direction violation: received non-BOOTREQUEST packet (op=%d)"), pkt.Op), true)
 		return
 	}
 	if s.gov.IsOpDisabled(opKey) {
 		s.gov.IncDropped()
-		s.logSys("DISABLED", fmt.Sprintf("消息类型 %s 已被禁用，已忽略", opKey), true)
+		s.logSys("DISABLED", fmt.Sprintf(core.Tr("消息类型 %s 已被禁用，已忽略", "Message type %s is disabled, ignored"), opKey), true)
 		return
 	}
 	if delay := s.gov.ResponseDelay(); delay > 0 {
@@ -521,7 +521,7 @@ func (s *Server) handlePacketWithMeta(raw []byte, raddr *net.UDPAddr, rxMeta srv
 	}
 	fo, hit := s.gov.MatchFault(opKey, strings.ToUpper(pkt.MAC().String()))
 	if hit {
-		s.logSys("FAULT", fmt.Sprintf("命中异常注入规则 %s: op=%s action=%s", fo.RuleID, opKey, fo.Action), true)
+		s.logSys("FAULT", fmt.Sprintf(core.Tr("命中异常注入规则 %s: op=%s action=%s", "Fault injection rule %s matched: op=%s action=%s"), fo.RuleID, opKey, fo.Action), true)
 		switch fo.Action {
 		case core.FaultDelay:
 			time.Sleep(fo.Delay)
@@ -534,7 +534,7 @@ func (s *Server) handlePacketWithMeta(raw []byte, raddr *net.UDPAddr, rxMeta srv
 				msg = "fault-injected NAK"
 			}
 			nak := s.buildNAK(pkt, msg)
-			s.sendReplyWithMeta(pkt, raddr, rxMeta, nak, "NAK-FAULT", "异常注入: "+msg, true, fo)
+			s.sendReplyWithMeta(pkt, raddr, rxMeta, nak, "NAK-FAULT", core.Tr("异常注入: ", "Fault injection: ")+msg, true, fo)
 			return
 		}
 	}
@@ -552,7 +552,7 @@ func (s *Server) handlePacketWithMeta(raw []byte, raddr *net.UDPAddr, rxMeta srv
 		s.handleInform(pkt, raddr, rxMeta, fo)
 	default:
 		s.gov.IncError()
-		s.logSys("ERROR", fmt.Sprintf("未支持的 DHCP 消息类型 Option 53=%d", msgType), true)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("未支持的 DHCP 消息类型 Option 53=%d", "Unsupported DHCP message type Option 53=%d"), msgType), true)
 	}
 }
 
@@ -628,7 +628,7 @@ func (s *Server) allocateIPLocked(pkt *Packet) (string, error) {
 			return cand, nil
 		}
 	}
-	return "", errors.New("DHCP 地址池已耗尽")
+	return "", errors.New(core.Tr("DHCP 地址池已耗尽", "DHCP IP pool exhausted"))
 }
 
 func (s *Server) handleDiscover(pkt *Packet, raddr *net.UDPAddr, rxMeta srvL2Meta, fo core.FaultOutcome) {
@@ -637,7 +637,7 @@ func (s *Server) handleDiscover(pkt *Packet, raddr *net.UDPAddr, rxMeta srvL2Met
 	if err != nil {
 		s.exhausted.Add(1)
 		s.mu.Unlock()
-		s.logSys("EXHAUSTED", fmt.Sprintf("DISCOVER 分配失败 (MAC=%s): %v", strings.ToUpper(pkt.MAC().String()), err), true)
+		s.logSys("EXHAUSTED", fmt.Sprintf(core.Tr("DISCOVER 分配失败 (MAC=%s): %v", "DISCOVER allocation failed (MAC=%s): %v"), strings.ToUpper(pkt.MAC().String()), err), true)
 		return
 	}
 	now := time.Now()
@@ -663,7 +663,7 @@ func (s *Server) handleDiscover(pkt *Packet, raddr *net.UDPAddr, rxMeta srvL2Met
 	offer := s.buildOfferOrAckLocked(pkt, MsgOffer, net.ParseIP(ipStr).To4(), true, uint32(leaseSec))
 	s.mu.Unlock()
 
-	s.logSys("OFFER", fmt.Sprintf("向 %s 提供候选地址 %s (XID=0x%08X)", strings.ToUpper(pkt.MAC().String()), ipStr, pkt.XID), false)
+	s.logSys("OFFER", fmt.Sprintf(core.Tr("向 %s 提供候选地址 %s (XID=0x%08X)", "Offering %s to %s (XID=0x%08X)"), strings.ToUpper(pkt.MAC().String()), ipStr, pkt.XID), false)
 	s.sendReplyWithMeta(pkt, raddr, rxMeta, offer, "OFFER", fmt.Sprintf("OFFER %s → %s", ipStr, strings.ToUpper(pkt.MAC().String())), false, fo)
 	s.emitSnapshot()
 }
@@ -689,9 +689,9 @@ func (s *Server) handleRequest(pkt *Packet, raddr *net.UDPAddr, rxMeta srvL2Meta
 			return
 		}
 		if reqIP == nil || isZeroIP(reqIP) {
-			nak := s.buildNAKLocked(pkt, "缺少 Option 50 Requested IP")
+			nak := s.buildNAKLocked(pkt, core.Tr("缺少 Option 50 Requested IP", "Missing Option 50 Requested IP"))
 			s.mu.Unlock()
-			s.sendReplyWithMeta(pkt, raddr, rxMeta, nak, "NAK", "NAK: 缺少 Requested IP", true, fo)
+			s.sendReplyWithMeta(pkt, raddr, rxMeta, nak, "NAK", core.Tr("NAK: 缺少 Requested IP", "NAK: missing Requested IP"), true, fo)
 			return
 		}
 	}
@@ -707,9 +707,9 @@ func (s *Server) handleRequest(pkt *Packet, raddr *net.UDPAddr, rxMeta srvL2Meta
 		mode = "RENEW/REBIND"
 		targetIP = pkt.CIAddr
 	} else {
-		nak := s.buildNAKLocked(pkt, "非法 DHCPREQUEST (无 ciaddr 且无 Option 50)")
+		nak := s.buildNAKLocked(pkt, core.Tr("非法 DHCPREQUEST (无 ciaddr 且无 Option 50)", "Invalid DHCPREQUEST (no ciaddr and no Option 50)"))
 		s.mu.Unlock()
-		s.sendReplyWithMeta(pkt, raddr, rxMeta, nak, "NAK", "NAK: 无效请求参数", true, fo)
+		s.sendReplyWithMeta(pkt, raddr, rxMeta, nak, "NAK", core.Tr("NAK: 无效请求参数", "NAK: invalid request parameters"), true, fo)
 		return
 	}
 
@@ -719,9 +719,9 @@ func (s *Server) handleRequest(pkt *Packet, raddr *net.UDPAddr, rxMeta srvL2Meta
 			s.mu.Unlock()
 			return // RFC 2131 §4.3.2: non-authoritative silent ignore on unknown INIT-REBOOT
 		}
-		nak := s.buildNAKLocked(pkt, fmt.Sprintf("请求地址 %s 不在当前子网或地址池中", targetIP.String()))
+		nak := s.buildNAKLocked(pkt, fmt.Sprintf(core.Tr("请求地址 %s 不在当前子网或地址池中", "Requested IP %s is not in current subnet or pool"), targetIP.String()))
 		s.mu.Unlock()
-		s.logSys("NAK", fmt.Sprintf("拒绝 %s (%s): 地址 %s 不在有效池", mac, mode, targetIP.String()), true)
+		s.logSys("NAK", fmt.Sprintf(core.Tr("拒绝 %s (%s): 地址 %s 不在有效池", "Rejected %s (%s): IP %s not in active pool"), mac, mode, targetIP.String()), true)
 		s.sendReplyWithMeta(pkt, raddr, rxMeta, nak, "NAK", fmt.Sprintf("NAK %s (%s)", targetIP.String(), mode), true, fo)
 		s.emitSnapshot()
 		return
@@ -729,15 +729,15 @@ func (s *Server) handleRequest(pkt *Packet, raddr *net.UDPAddr, rxMeta srvL2Meta
 
 	ipStr := targetIP.String()
 	if l, exists := s.leases[ipStr]; exists && l.State == "DECLINED" {
-		nak := s.buildNAKLocked(pkt, fmt.Sprintf("地址 %s 已被标记冲突 (DECLINED)", ipStr))
+		nak := s.buildNAKLocked(pkt, fmt.Sprintf(core.Tr("地址 %s 已被标记冲突 (DECLINED)", "IP %s is marked conflicted (DECLINED)"), ipStr))
 		s.mu.Unlock()
-		s.sendReplyWithMeta(pkt, raddr, rxMeta, nak, "NAK", "NAK: 地址冲突隔离", true, fo)
+		s.sendReplyWithMeta(pkt, raddr, rxMeta, nak, "NAK", core.Tr("NAK: 地址冲突隔离", "NAK: IP quarantined (conflict)"), true, fo)
 		return
 	}
 	if l, exists := s.leases[ipStr]; exists && l.State == "BOUND" && l.ClientKey != ck {
-		nak := s.buildNAKLocked(pkt, fmt.Sprintf("地址 %s 已被其他客户端占用", ipStr))
+		nak := s.buildNAKLocked(pkt, fmt.Sprintf(core.Tr("地址 %s 已被其他客户端占用", "IP %s is already leased to another client"), ipStr))
 		s.mu.Unlock()
-		s.sendReplyWithMeta(pkt, raddr, rxMeta, nak, "NAK", "NAK: 地址已被占用", true, fo)
+		s.sendReplyWithMeta(pkt, raddr, rxMeta, nak, "NAK", core.Tr("NAK: 地址已被占用", "NAK: IP already in use"), true, fo)
 		return
 	}
 
@@ -762,7 +762,7 @@ func (s *Server) handleRequest(pkt *Packet, raddr *net.UDPAddr, rxMeta srvL2Meta
 	ack := s.buildOfferOrAckLocked(pkt, MsgAck, targetIP, true, uint32(leaseSec))
 	s.mu.Unlock()
 
-	s.logSys("LEASE", fmt.Sprintf("已分配/续租 %s → %s (%s, 租期 %ds)", ipStr, mac, mode, leaseSec), false)
+	s.logSys("LEASE", fmt.Sprintf(core.Tr("已分配/续租 %s → %s (%s, 租期 %ds)", "Leased/renewed %s → %s (%s, lease %ds)"), ipStr, mac, mode, leaseSec), false)
 	s.sendReplyWithMeta(pkt, raddr, rxMeta, ack, "ACK", fmt.Sprintf("ACK %s (%s) lease=%ds", ipStr, mode, leaseSec), false, fo)
 	s.emitSnapshot()
 }
@@ -792,7 +792,7 @@ func (s *Server) handleDecline(pkt *Packet) {
 	}
 	s.mu.Unlock()
 	s.declines.Add(1)
-	s.logSys("DECLINE", fmt.Sprintf("收到 DHCPDECLINE，已将 %s 标记为冲突不可用 (%s)", ipStr, pkt.GetString(OptMessage)), true)
+	s.logSys("DECLINE", fmt.Sprintf(core.Tr("收到 DHCPDECLINE，已将 %s 标记为冲突不可用 (%s)", "Received DHCPDECLINE, marked %s unavailable due to conflict (%s)"), ipStr, pkt.GetString(OptMessage)), true)
 	s.emitSnapshot()
 }
 
@@ -810,7 +810,7 @@ func (s *Server) handleRelease(pkt *Packet) {
 		l.RemainingSec = 0
 	}
 	s.mu.Unlock()
-	s.logSys("RELEASE", fmt.Sprintf("客户端 %s 已释放租约 %s", strings.ToUpper(pkt.MAC().String()), ipStr), false)
+	s.logSys("RELEASE", fmt.Sprintf(core.Tr("客户端 %s 已释放租约 %s", "Client %s released lease %s"), strings.ToUpper(pkt.MAC().String()), ipStr), false)
 	s.emitSnapshot()
 }
 
@@ -827,7 +827,7 @@ func (s *Server) handleInform(pkt *Packet, raddr *net.UDPAddr, rxMeta srvL2Meta,
 	// Per RFC 2131 §4.3.5: ACK to DHCPINFORM MUST NOT include lease time and yiaddr MUST be 0.0.0.0!
 	ack := s.buildOfferOrAckLocked(pkt, MsgAck, net.IPv4zero, false, 0)
 	s.mu.RUnlock()
-	s.sendReplyWithMeta(pkt, raddr, rxMeta, ack, "ACK", fmt.Sprintf("ACK (INFORM 响应，无租期) → %s", pkt.CIAddr.String()), false, fo)
+	s.sendReplyWithMeta(pkt, raddr, rxMeta, ack, "ACK", fmt.Sprintf(core.Tr("ACK (INFORM 响应，无租期) → %s", "ACK (INFORM reply, no lease) → %s"), pkt.CIAddr.String()), false, fo)
 }
 
 func (s *Server) buildOfferOrAckLocked(req *Packet, msgType byte, yiaddr net.IP, includeLease bool, leaseSec uint32) *Packet {
@@ -968,7 +968,7 @@ func (s *Server) sendReplyWithMeta(req *Packet, _ *net.UDPAddr, rxMeta srvL2Meta
 	if fo.Action == core.FaultCorruptChecksum || fo.Action == core.FaultTruncate {
 		raw = core.ApplyFrameFault(fo.Action, raw, 236) // corrupt magic cookie byte 0
 		fc = fc + "-FAULT"
-		summary = fmt.Sprintf("异常注入(%s): %s", fo.Action, summary)
+		summary = fmt.Sprintf(core.Tr("异常注入(%s): %s", "Fault injection(%s): %s"), fo.Action, summary)
 		isErr = true
 	}
 	dst := serverReplyAddr(req, resp)
@@ -1004,13 +1004,13 @@ func (s *Server) sendReplyWithMeta(req *Packet, _ *net.UDPAddr, rxMeta srvL2Meta
 			} else {
 				dstMAC = core.BroadcastMAC
 			}
-			modeTag = "L2中继"
+			modeTag = core.Tr("L2中继", "L2 Relay")
 		case resp.GetMsgType() == MsgNak:
 			// Direct DHCPNAK -> MUST broadcast 255.255.255.255:68 on the bound adapter.
 			dstIP = net.IPv4bcast.To4()
 			dstPort = DefaultClientPort
 			dstMAC = core.BroadcastMAC
-			modeTag = "L2广播"
+			modeTag = core.Tr("L2广播", "L2 Bcast")
 		case !isZeroIP(req.CIAddr):
 			// RENEWING / REBINDING / INFORM -> unicast ciaddr:68.
 			dstIP = req.CIAddr.To4()
@@ -1020,29 +1020,29 @@ func (s *Server) sendReplyWithMeta(req *Packet, _ *net.UDPAddr, rxMeta srvL2Meta
 			} else {
 				copy(dstMAC[:], req.CHAddr[0:6])
 			}
-			modeTag = "L2单播"
+			modeTag = core.Tr("L2单播", "L2 Unicast")
 		case (req.Flags & FlagBroadcast) != 0:
 			// B=1 -> MUST broadcast 255.255.255.255:68 on the bound adapter.
 			dstIP = net.IPv4bcast.To4()
 			dstPort = DefaultClientPort
 			dstMAC = core.BroadcastMAC
-			modeTag = "L2广播"
+			modeTag = core.Tr("L2广播", "L2 Bcast")
 		case !isZeroIP(resp.YIAddr):
 			// B=0, giaddr=0, ciaddr=0 -> L2 unicast directly to client chaddr / yiaddr:68.
 			dstIP = resp.YIAddr.To4()
 			dstPort = DefaultClientPort
 			copy(dstMAC[:], req.CHAddr[0:6])
-			modeTag = "L2单播"
+			modeTag = core.Tr("L2单播", "L2 Unicast")
 		default:
 			dstIP = net.IPv4bcast.To4()
 			dstPort = DefaultClientPort
 			dstMAC = core.BroadcastMAC
-			modeTag = "L2广播"
+			modeTag = core.Tr("L2广播", "L2 Bcast")
 		}
 		ethFrame, berr := core.BuildEthIPv4UDPFrame(dstMAC, srcMAC, serverID, dstIP, uint16(srcPort), dstPort, raw)
 		if berr != nil {
 			s.gov.IncError()
-			s.logSys("ERROR", fmt.Sprintf("构造 L2 应答帧失败: %v", berr), true)
+			s.logSys("ERROR", fmt.Sprintf(core.Tr("构造 L2 应答帧失败: %v", "Failed to build L2 reply frame: %v"), berr), true)
 			return
 		}
 		if serr := l2.SendPacket(ethFrame); serr == nil {
@@ -1057,10 +1057,10 @@ func (s *Server) sendReplyWithMeta(req *Packet, _ *net.UDPAddr, rxMeta srvL2Meta
 		} else {
 			if conn == nil {
 				s.gov.IncError()
-				s.logSys("ERROR", fmt.Sprintf("L2 发送失败: %v", serr), true)
+				s.logSys("ERROR", fmt.Sprintf(core.Tr("L2 发送失败: %v", "L2 send failed: %v"), serr), true)
 				return
 			}
-			s.logSys("WARN", fmt.Sprintf("L2 发送失败，回退 UDP: %v", serr), true)
+			s.logSys("WARN", fmt.Sprintf(core.Tr("L2 发送失败，回退 UDP: %v", "L2 send failed, falling back to UDP: %v"), serr), true)
 		}
 	}
 
@@ -1068,7 +1068,7 @@ func (s *Server) sendReplyWithMeta(req *Packet, _ *net.UDPAddr, rxMeta srvL2Meta
 		if hook != nil {
 			if err := hook(dst, raw); err != nil {
 				s.gov.IncError()
-				s.logSys("ERROR", fmt.Sprintf("发送应答到 %s 失败: %v", dst.String(), err), true)
+				s.logSys("ERROR", fmt.Sprintf(core.Tr("发送应答到 %s 失败: %v", "Failed to send reply to %s: %v"), dst.String(), err), true)
 				return
 			}
 		} else {
@@ -1077,7 +1077,7 @@ func (s *Server) sendReplyWithMeta(req *Packet, _ *net.UDPAddr, rxMeta srvL2Meta
 			}
 			if _, err := conn.WriteToUDP(raw, dst); err != nil {
 				s.gov.IncError()
-				s.logSys("ERROR", fmt.Sprintf("发送应答到 %s 失败: %v", dst.String(), err), true)
+				s.logSys("ERROR", fmt.Sprintf(core.Tr("发送应答到 %s 失败: %v", "Failed to send reply to %s: %v"), dst.String(), err), true)
 				return
 			}
 		}

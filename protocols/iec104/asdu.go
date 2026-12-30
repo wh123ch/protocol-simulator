@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"protosim/core"
 )
 
 // IEC 60870-5-101/104 Type Identifiers (aligned with lib60870 iec60870_common.h).
@@ -226,167 +228,167 @@ type ASDU struct {
 func TypeIDName(id uint8) string {
 	switch id {
 	case M_SP_NA_1:
-		return "M_SP_NA_1 (单点信息)"
+		return core.Tr("M_SP_NA_1 (单点信息)", "M_SP_NA_1 (Single-point info)")
 	case M_SP_TA_1:
-		return "M_SP_TA_1 (短时标单点)"
+		return core.Tr("M_SP_TA_1 (短时标单点)", "M_SP_TA_1 (Single-point CP24Time2a)")
 	case M_DP_NA_1:
-		return "M_DP_NA_1 (双点信息)"
+		return core.Tr("M_DP_NA_1 (双点信息)", "M_DP_NA_1 (Double-point info)")
 	case M_DP_TA_1:
-		return "M_DP_TA_1 (短时标双点)"
+		return core.Tr("M_DP_TA_1 (短时标双点)", "M_DP_TA_1 (Double-point CP24Time2a)")
 	case M_ST_NA_1:
-		return "M_ST_NA_1 (步位置信息)"
+		return core.Tr("M_ST_NA_1 (步位置信息)", "M_ST_NA_1 (Step position info)")
 	case M_ST_TA_1:
-		return "M_ST_TA_1 (短时标步位置)"
+		return core.Tr("M_ST_TA_1 (短时标步位置)", "M_ST_TA_1 (Step position CP24Time2a)")
 	case M_BO_NA_1:
-		return "M_BO_NA_1 (32位比特串)"
+		return core.Tr("M_BO_NA_1 (32位比特串)", "M_BO_NA_1 (32-bit bitstring)")
 	case M_BO_TA_1:
-		return "M_BO_TA_1 (短时标比特串)"
+		return core.Tr("M_BO_TA_1 (短时标比特串)", "M_BO_TA_1 (Bitstring CP24Time2a)")
 	case M_ME_NA_1:
-		return "M_ME_NA_1 (归一化测量值)"
+		return core.Tr("M_ME_NA_1 (归一化测量值)", "M_ME_NA_1 (Normalized measured value)")
 	case M_ME_TA_1:
-		return "M_ME_TA_1 (短时标归一化)"
+		return core.Tr("M_ME_TA_1 (短时标归一化)", "M_ME_TA_1 (Normalized CP24Time2a)")
 	case M_ME_NB_1:
-		return "M_ME_NB_1 (标度化测量值)"
+		return core.Tr("M_ME_NB_1 (标度化测量值)", "M_ME_NB_1 (Scaled measured value)")
 	case M_ME_TB_1:
-		return "M_ME_TB_1 (短时标标度化)"
+		return core.Tr("M_ME_TB_1 (短时标标度化)", "M_ME_TB_1 (Scaled CP24Time2a)")
 	case M_ME_NC_1:
-		return "M_ME_NC_1 (短浮点数测量值)"
+		return core.Tr("M_ME_NC_1 (短浮点数测量值)", "M_ME_NC_1 (Short float measured value)")
 	case M_ME_TC_1:
-		return "M_ME_TC_1 (短时标短浮点)"
+		return core.Tr("M_ME_TC_1 (短时标短浮点)", "M_ME_TC_1 (Short float CP24Time2a)")
 	case M_IT_NA_1:
-		return "M_IT_NA_1 (累计量)"
+		return core.Tr("M_IT_NA_1 (累计量)", "M_IT_NA_1 (Integrated totals)")
 	case M_IT_TA_1:
-		return "M_IT_TA_1 (短时标累计量)"
+		return core.Tr("M_IT_TA_1 (短时标累计量)", "M_IT_TA_1 (Integrated totals CP24Time2a)")
 	case M_EP_TA_1:
-		return "M_EP_TA_1 (短时标继电保护事件)"
+		return core.Tr("M_EP_TA_1 (短时标继电保护事件)", "M_EP_TA_1 (Protection event CP24Time2a)")
 	case M_EP_TB_1:
-		return "M_EP_TB_1 (短时标保护启动成组)"
+		return core.Tr("M_EP_TB_1 (短时标保护启动成组)", "M_EP_TB_1 (Packed protection start CP24Time2a)")
 	case M_EP_TC_1:
-		return "M_EP_TC_1 (短时标保护输出成组)"
+		return core.Tr("M_EP_TC_1 (短时标保护输出成组)", "M_EP_TC_1 (Packed protection output CP24Time2a)")
 	case M_PS_NA_1:
-		return "M_PS_NA_1 (成组单点带变位检出)"
+		return core.Tr("M_PS_NA_1 (成组单点带变位检出)", "M_PS_NA_1 (Packed single-point with SCD)")
 	case M_ME_ND_1:
-		return "M_ME_ND_1 (无品质归一化值)"
+		return core.Tr("M_ME_ND_1 (无品质归一化值)", "M_ME_ND_1 (Normalized without quality)")
 	case M_SP_TB_1:
-		return "M_SP_TB_1 (带时标单点)"
+		return core.Tr("M_SP_TB_1 (带时标单点)", "M_SP_TB_1 (Single-point CP56Time2a)")
 	case M_DP_TB_1:
-		return "M_DP_TB_1 (带时标双点)"
+		return core.Tr("M_DP_TB_1 (带时标双点)", "M_DP_TB_1 (Double-point CP56Time2a)")
 	case M_ST_TB_1:
-		return "M_ST_TB_1 (带时标步位置)"
+		return core.Tr("M_ST_TB_1 (带时标步位置)", "M_ST_TB_1 (Step position CP56Time2a)")
 	case M_BO_TB_1:
-		return "M_BO_TB_1 (带时标比特串)"
+		return core.Tr("M_BO_TB_1 (带时标比特串)", "M_BO_TB_1 (Bitstring CP56Time2a)")
 	case M_ME_TD_1:
-		return "M_ME_TD_1 (带时标归一化)"
+		return core.Tr("M_ME_TD_1 (带时标归一化)", "M_ME_TD_1 (Normalized CP56Time2a)")
 	case M_ME_TE_1:
-		return "M_ME_TE_1 (带时标标度化)"
+		return core.Tr("M_ME_TE_1 (带时标标度化)", "M_ME_TE_1 (Scaled CP56Time2a)")
 	case M_ME_TF_1:
-		return "M_ME_TF_1 (带时标短浮点)"
+		return core.Tr("M_ME_TF_1 (带时标短浮点)", "M_ME_TF_1 (Short float CP56Time2a)")
 	case M_IT_TB_1:
-		return "M_IT_TB_1 (带时标累计量)"
+		return core.Tr("M_IT_TB_1 (带时标累计量)", "M_IT_TB_1 (Integrated totals CP56Time2a)")
 	case M_EP_TD_1:
-		return "M_EP_TD_1 (带时标继电保护事件)"
+		return core.Tr("M_EP_TD_1 (带时标继电保护事件)", "M_EP_TD_1 (Protection event CP56Time2a)")
 	case M_EP_TE_1:
-		return "M_EP_TE_1 (带时标保护启动成组)"
+		return core.Tr("M_EP_TE_1 (带时标保护启动成组)", "M_EP_TE_1 (Packed protection start CP56Time2a)")
 	case M_EP_TF_1:
-		return "M_EP_TF_1 (带时标保护输出成组)"
+		return core.Tr("M_EP_TF_1 (带时标保护输出成组)", "M_EP_TF_1 (Packed protection output CP56Time2a)")
 	case S_IT_TC_1:
-		return "S_IT_TC_1 (安全统计累计量)"
+		return core.Tr("S_IT_TC_1 (安全统计累计量)", "S_IT_TC_1 (Security stats totals)")
 	case C_SC_NA_1:
-		return "C_SC_NA_1 (单点遥控)"
+		return core.Tr("C_SC_NA_1 (单点遥控)", "C_SC_NA_1 (Single command)")
 	case C_DC_NA_1:
-		return "C_DC_NA_1 (双点遥控)"
+		return core.Tr("C_DC_NA_1 (双点遥控)", "C_DC_NA_1 (Double command)")
 	case C_RC_NA_1:
-		return "C_RC_NA_1 (升降步命令)"
+		return core.Tr("C_RC_NA_1 (升降步命令)", "C_RC_NA_1 (Regulating step command)")
 	case C_SE_NA_1:
-		return "C_SE_NA_1 (归一化设点)"
+		return core.Tr("C_SE_NA_1 (归一化设点)", "C_SE_NA_1 (Normalized set-point)")
 	case C_SE_NB_1:
-		return "C_SE_NB_1 (标度化设点)"
+		return core.Tr("C_SE_NB_1 (标度化设点)", "C_SE_NB_1 (Scaled set-point)")
 	case C_SE_NC_1:
-		return "C_SE_NC_1 (短浮点设点)"
+		return core.Tr("C_SE_NC_1 (短浮点设点)", "C_SE_NC_1 (Short float set-point)")
 	case C_BO_NA_1:
-		return "C_BO_NA_1 (32位比特串命令)"
+		return core.Tr("C_BO_NA_1 (32位比特串命令)", "C_BO_NA_1 (32-bit bitstring command)")
 	case C_SC_TA_1:
-		return "C_SC_TA_1 (带时标单点遥控)"
+		return core.Tr("C_SC_TA_1 (带时标单点遥控)", "C_SC_TA_1 (Single command CP56Time2a)")
 	case C_DC_TA_1:
-		return "C_DC_TA_1 (带时标双点遥控)"
+		return core.Tr("C_DC_TA_1 (带时标双点遥控)", "C_DC_TA_1 (Double command CP56Time2a)")
 	case C_RC_TA_1:
-		return "C_RC_TA_1 (带时标升降步命令)"
+		return core.Tr("C_RC_TA_1 (带时标升降步命令)", "C_RC_TA_1 (Regulating step CP56Time2a)")
 	case C_SE_TA_1:
-		return "C_SE_TA_1 (带时标归一化设点)"
+		return core.Tr("C_SE_TA_1 (带时标归一化设点)", "C_SE_TA_1 (Normalized set-point CP56Time2a)")
 	case C_SE_TB_1:
-		return "C_SE_TB_1 (带时标标度化设点)"
+		return core.Tr("C_SE_TB_1 (带时标标度化设点)", "C_SE_TB_1 (Scaled set-point CP56Time2a)")
 	case C_SE_TC_1:
-		return "C_SE_TC_1 (带时标短浮点设点)"
+		return core.Tr("C_SE_TC_1 (带时标短浮点设点)", "C_SE_TC_1 (Short float set-point CP56Time2a)")
 	case C_BO_TA_1:
-		return "C_BO_TA_1 (带时标比特串命令)"
+		return core.Tr("C_BO_TA_1 (带时标比特串命令)", "C_BO_TA_1 (Bitstring command CP56Time2a)")
 	case M_EI_NA_1:
-		return "M_EI_NA_1 (初始化结束)"
+		return core.Tr("M_EI_NA_1 (初始化结束)", "M_EI_NA_1 (End of initialization)")
 	case S_CH_NA_1:
-		return "S_CH_NA_1 (安全质询)"
+		return core.Tr("S_CH_NA_1 (安全质询)", "S_CH_NA_1 (Security challenge)")
 	case S_RP_NA_1:
-		return "S_RP_NA_1 (安全响应)"
+		return core.Tr("S_RP_NA_1 (安全响应)", "S_RP_NA_1 (Security reply)")
 	case S_AR_NA_1:
-		return "S_AR_NA_1 (安全主动模式)"
+		return core.Tr("S_AR_NA_1 (安全主动模式)", "S_AR_NA_1 (Security aggressive mode)")
 	case S_KR_NA_1:
-		return "S_KR_NA_1 (会话密钥状态请求)"
+		return core.Tr("S_KR_NA_1 (会话密钥状态请求)", "S_KR_NA_1 (Session key status req)")
 	case S_KS_NA_1:
-		return "S_KS_NA_1 (会话密钥状态)"
+		return core.Tr("S_KS_NA_1 (会话密钥状态)", "S_KS_NA_1 (Session key status)")
 	case S_KC_NA_1:
-		return "S_KC_NA_1 (会话密钥变更)"
+		return core.Tr("S_KC_NA_1 (会话密钥变更)", "S_KC_NA_1 (Session key change)")
 	case S_ER_NA_1:
-		return "S_ER_NA_1 (安全认证错误)"
+		return core.Tr("S_ER_NA_1 (安全认证错误)", "S_ER_NA_1 (Security error)")
 	case S_US_NA_1:
-		return "S_US_NA_1 (用户状态变更)"
+		return core.Tr("S_US_NA_1 (用户状态变更)", "S_US_NA_1 (User status change)")
 	case S_UQ_NA_1:
-		return "S_UQ_NA_1 (更新密钥变更请求)"
+		return core.Tr("S_UQ_NA_1 (更新密钥变更请求)", "S_UQ_NA_1 (Update key change req)")
 	case S_UR_NA_1:
-		return "S_UR_NA_1 (更新密钥变更响应)"
+		return core.Tr("S_UR_NA_1 (更新密钥变更响应)", "S_UR_NA_1 (Update key change reply)")
 	case S_UK_NA_1:
-		return "S_UK_NA_1 (对称更新密钥)"
+		return core.Tr("S_UK_NA_1 (对称更新密钥)", "S_UK_NA_1 (Symmetric update key)")
 	case S_UA_NA_1:
-		return "S_UA_NA_1 (非对称更新密钥)"
+		return core.Tr("S_UA_NA_1 (非对称更新密钥)", "S_UA_NA_1 (Asymmetric update key)")
 	case S_UC_NA_1:
-		return "S_UC_NA_1 (更新密钥确认)"
+		return core.Tr("S_UC_NA_1 (更新密钥确认)", "S_UC_NA_1 (Update key confirm)")
 	case C_IC_NA_1:
-		return "C_IC_NA_1 (总召唤)"
+		return core.Tr("C_IC_NA_1 (总召唤)", "C_IC_NA_1 (Interrogation command)")
 	case C_CI_NA_1:
-		return "C_CI_NA_1 (计数量召唤)"
+		return core.Tr("C_CI_NA_1 (计数量召唤)", "C_CI_NA_1 (Counter interrogation)")
 	case C_RD_NA_1:
-		return "C_RD_NA_1 (读命令)"
+		return core.Tr("C_RD_NA_1 (读命令)", "C_RD_NA_1 (Read command)")
 	case C_CS_NA_1:
-		return "C_CS_NA_1 (时钟同步)"
+		return core.Tr("C_CS_NA_1 (时钟同步)", "C_CS_NA_1 (Clock synchronization)")
 	case C_TS_NA_1:
-		return "C_TS_NA_1 (测试命令)"
+		return core.Tr("C_TS_NA_1 (测试命令)", "C_TS_NA_1 (Test command)")
 	case C_RP_NA_1:
-		return "C_RP_NA_1 (复位进程)"
+		return core.Tr("C_RP_NA_1 (复位进程)", "C_RP_NA_1 (Reset process)")
 	case C_CD_NA_1:
-		return "C_CD_NA_1 (延时获得命令)"
+		return core.Tr("C_CD_NA_1 (延时获得命令)", "C_CD_NA_1 (Delay acquisition)")
 	case C_TS_TA_1:
-		return "C_TS_TA_1 (带时标测试)"
+		return core.Tr("C_TS_TA_1 (带时标测试)", "C_TS_TA_1 (Test command CP56Time2a)")
 	case P_ME_NA_1:
-		return "P_ME_NA_1 (归一化参数)"
+		return core.Tr("P_ME_NA_1 (归一化参数)", "P_ME_NA_1 (Normalized parameter)")
 	case P_ME_NB_1:
-		return "P_ME_NB_1 (标度化参数)"
+		return core.Tr("P_ME_NB_1 (标度化参数)", "P_ME_NB_1 (Scaled parameter)")
 	case P_ME_NC_1:
-		return "P_ME_NC_1 (短浮点参数)"
+		return core.Tr("P_ME_NC_1 (短浮点参数)", "P_ME_NC_1 (Short float parameter)")
 	case P_AC_NA_1:
-		return "P_AC_NA_1 (参数激活)"
+		return core.Tr("P_AC_NA_1 (参数激活)", "P_AC_NA_1 (Parameter activation)")
 	case F_FR_NA_1:
-		return "F_FR_NA_1 (文件就绪)"
+		return core.Tr("F_FR_NA_1 (文件就绪)", "F_FR_NA_1 (File ready)")
 	case F_SR_NA_1:
-		return "F_SR_NA_1 (节就绪)"
+		return core.Tr("F_SR_NA_1 (节就绪)", "F_SR_NA_1 (Section ready)")
 	case F_SC_NA_1:
-		return "F_SC_NA_1 (召唤/选择文件)"
+		return core.Tr("F_SC_NA_1 (召唤/选择文件)", "F_SC_NA_1 (Select/call file/dir)")
 	case F_LS_NA_1:
-		return "F_LS_NA_1 (最后段/节)"
+		return core.Tr("F_LS_NA_1 (最后段/节)", "F_LS_NA_1 (Last section/segment)")
 	case F_AF_NA_1:
-		return "F_AF_NA_1 (认可文件/节)"
+		return core.Tr("F_AF_NA_1 (认可文件/节)", "F_AF_NA_1 (Ack file/section)")
 	case F_SG_NA_1:
-		return "F_SG_NA_1 (文件段)"
+		return core.Tr("F_SG_NA_1 (文件段)", "F_SG_NA_1 (File segment)")
 	case F_DR_TA_1:
-		return "F_DR_TA_1 (文件目录)"
+		return core.Tr("F_DR_TA_1 (文件目录)", "F_DR_TA_1 (File directory)")
 	case F_SC_NB_1:
-		return "F_SC_NB_1 (查询日志)"
+		return core.Tr("F_SC_NB_1 (查询日志)", "F_SC_NB_1 (Query log)")
 	default:
 		return fmt.Sprintf("TYPE_%d", id)
 	}
@@ -395,49 +397,49 @@ func TypeIDName(id uint8) string {
 func COTName(cot uint8) string {
 	switch cot {
 	case COTPeriodic:
-		return "周期/循环 (1)"
+		return core.Tr("周期/循环 (1)", "Periodic/cyclic (1)")
 	case COTBackground:
-		return "背景扫描 (2)"
+		return core.Tr("背景扫描 (2)", "Background scan (2)")
 	case COTSpontaneous:
-		return "突发/自发 (3)"
+		return core.Tr("突发/自发 (3)", "Spontaneous (3)")
 	case COTInitialized:
-		return "初始化 (4)"
+		return core.Tr("初始化 (4)", "Initialized (4)")
 	case COTRequest:
-		return "请求/被请求 (5)"
+		return core.Tr("请求/被请求 (5)", "Request (5)")
 	case COTActivation:
-		return "激活 (6)"
+		return core.Tr("激活 (6)", "Activation (6)")
 	case COTActivationCon:
-		return "激活确认 (7)"
+		return core.Tr("激活确认 (7)", "Activation confirm (7)")
 	case COTDeactivation:
-		return "停止激活 (8)"
+		return core.Tr("停止激活 (8)", "Deactivation (8)")
 	case COTDeactCon:
-		return "停止激活确认 (9)"
+		return core.Tr("停止激活确认 (9)", "Deactivation confirm (9)")
 	case COTActTerm:
-		return "激活终止 (10)"
+		return core.Tr("激活终止 (10)", "Activation termination (10)")
 	case COTReturnRemote:
-		return "远方命令反馈 (11)"
+		return core.Tr("远方命令反馈 (11)", "Return info remote cmd (11)")
 	case COTReturnLocal:
-		return "当地命令反馈 (12)"
+		return core.Tr("当地命令反馈 (12)", "Return info local cmd (12)")
 	case COTFileTransfer:
-		return "文件传输 (13)"
+		return core.Tr("文件传输 (13)", "File transfer (13)")
 	case COTInterrogated:
-		return "响应站召唤 (20)"
+		return core.Tr("响应站召唤 (20)", "Station interrogation (20)")
 	case COTCounterGI:
-		return "响应计数量总召 (37)"
+		return core.Tr("响应计数量总召 (37)", "Counter interrogation (37)")
 	case COTUnknownTypeID:
-		return "未知类型标识 (44)"
+		return core.Tr("未知类型标识 (44)", "Unknown type ID (44)")
 	case COTUnknownCOT:
-		return "未知传送原因 (45)"
+		return core.Tr("未知传送原因 (45)", "Unknown COT (45)")
 	case COTUnknownCA:
-		return "未知公共地址 (46)"
+		return core.Tr("未知公共地址 (46)", "Unknown common addr (46)")
 	case COTUnknownIOA:
-		return "未知信息体地址 (47)"
+		return core.Tr("未知信息体地址 (47)", "Unknown IOA (47)")
 	default:
 		if cot >= 21 && cot <= 36 {
-			return fmt.Sprintf("响应第%d组召唤 (%d)", cot-20, cot)
+			return fmt.Sprintf(core.Tr("响应第%d组召唤 (%d)", "Group %d interrogation (%d)"), cot-20, cot)
 		}
 		if cot >= 38 && cot <= 41 {
-			return fmt.Sprintf("响应第%d组计数 (%d)", cot-37, cot)
+			return fmt.Sprintf(core.Tr("响应第%d组计数 (%d)", "Group %d counter (%d)"), cot-37, cot)
 		}
 		return fmt.Sprintf("COT(%d)", cot)
 	}
@@ -880,7 +882,7 @@ func encodeObjectData(buf []byte, typeID uint8, o InfoObject) ([]byte, error) {
 		), nil
 	case F_SG_NA_1:
 		if len(o.SegData) > 236 {
-			return nil, fmt.Errorf("F_SG_NA_1 段长度超限: %d", len(o.SegData))
+			return nil, fmt.Errorf(core.Tr("F_SG_NA_1 段长度超限: %d", "F_SG_NA_1 segment length exceeds limit: %d"), len(o.SegData))
 		}
 		buf = append(buf,
 			byte(o.NOF&0xFF), byte((o.NOF>>8)&0xFF),
@@ -896,7 +898,7 @@ func encodeObjectData(buf []byte, typeID uint8, o InfoObject) ([]byte, error) {
 		)
 		return append(buf, ts()...), nil
 	default:
-		return nil, fmt.Errorf("暂不支持编码 ASDU 类型 %d (%s)", typeID, TypeIDName(typeID))
+		return nil, fmt.Errorf(core.Tr("暂不支持编码 ASDU 类型 %d (%s)", "Encoding ASDU type %d (%s) not yet supported"), typeID, TypeIDName(typeID))
 	}
 }
 
@@ -1155,7 +1157,7 @@ func decodeObjectData(typeID uint8, data []byte, ioa uint32) (InfoObject, error)
 func EncodeASDU(a ASDU, p AppParams) ([]byte, error) {
 	p = p.normalized()
 	if len(a.Objects) > 127 {
-		return nil, fmt.Errorf("ASDU 对象数超过 127: %d", len(a.Objects))
+		return nil, fmt.Errorf(core.Tr("ASDU 对象数超过 127: %d", "ASDU object count exceeds 127: %d"), len(a.Objects))
 	}
 	buf := make([]byte, 0, MaxASDULen)
 	buf = append(buf, a.TypeID)
@@ -1190,7 +1192,7 @@ func EncodeASDU(a ASDU, p AppParams) ([]byte, error) {
 		}
 	}
 	if len(buf) > MaxASDULen {
-		return nil, fmt.Errorf("ASDU 长度超出 %d 字节: %d", MaxASDULen, len(buf))
+		return nil, fmt.Errorf(core.Tr("ASDU 长度超出 %d 字节: %d", "ASDU length exceeds %d bytes: %d"), MaxASDULen, len(buf))
 	}
 	return buf, nil
 }
@@ -1203,12 +1205,12 @@ func PackASDUs(typeID, cot uint8, ca uint16, p AppParams, objs []InfoObject) ([]
 	}
 	elemSize := ElementDataSize(typeID)
 	if elemSize < 0 {
-		return nil, fmt.Errorf("未知对象大小: typeID=%d", typeID)
+		return nil, fmt.Errorf(core.Tr("未知对象大小: typeID=%d", "Unknown object size: typeID=%d"), typeID)
 	}
 	perObj := p.SizeIOA + elemSize
 	maxPerASDU := (MaxASDULen - p.headerLen()) / perObj
 	if maxPerASDU < 1 {
-		return nil, errors.New("ASDU 空间不足")
+		return nil, errors.New(core.Tr("ASDU 空间不足", "Insufficient ASDU space"))
 	}
 	if maxPerASDU > 127 {
 		maxPerASDU = 127
@@ -1239,7 +1241,7 @@ func DecodeASDU(raw []byte, p AppParams) (ASDU, error) {
 	p = p.normalized()
 	hLen := p.headerLen()
 	if len(raw) < hLen {
-		return ASDU{}, fmt.Errorf("ASDU 长度不足头部 %d 字节: %d", hLen, len(raw))
+		return ASDU{}, fmt.Errorf(core.Tr("ASDU 长度不足头部 %d 字节: %d", "ASDU length less than %d-byte header: %d"), hLen, len(raw))
 	}
 	a := ASDU{
 		TypeID:     raw[0],
@@ -1266,7 +1268,7 @@ func DecodeASDU(raw []byte, p AppParams) (ASDU, error) {
 	// Variable-length F_SG_NA_1 (File Segment) per lib60870 FileSegment_getFromBuffer.
 	if a.TypeID == F_SG_NA_1 && count > 0 {
 		if off+p.SizeIOA+4 > len(raw) {
-			return a, fmt.Errorf("F_SG_NA_1 头部越界")
+			return a, errors.New(core.Tr("F_SG_NA_1 头部越界", "F_SG_NA_1 header out of bounds"))
 		}
 		ioa := readIOA(raw, off, p.SizeIOA)
 		off += p.SizeIOA
@@ -1275,7 +1277,7 @@ func DecodeASDU(raw []byte, p AppParams) (ASDU, error) {
 		los := int(raw[off+3])
 		off += 4
 		if off+los > len(raw) {
-			return a, fmt.Errorf("F_SG_NA_1 段数据越界: need=%d avail=%d", los, len(raw)-off)
+			return a, fmt.Errorf(core.Tr("F_SG_NA_1 段数据越界: need=%d avail=%d", "F_SG_NA_1 segment data out of bounds: need=%d avail=%d"), los, len(raw)-off)
 		}
 		seg := make([]byte, los)
 		copy(seg, raw[off:off+los])
@@ -1300,7 +1302,7 @@ func DecodeASDU(raw []byte, p AppParams) (ASDU, error) {
 		var ioa uint32
 		if !a.IsSequence || i == 0 {
 			if off+p.SizeIOA > len(raw) {
-				return a, fmt.Errorf("ASDU IOA 越界 (type=%d idx=%d)", a.TypeID, i)
+				return a, fmt.Errorf(core.Tr("ASDU IOA 越界 (type=%d idx=%d)", "ASDU IOA out of bounds (type=%d idx=%d)"), a.TypeID, i)
 			}
 			ioa = readIOA(raw, off, p.SizeIOA)
 			off += p.SizeIOA
@@ -1309,7 +1311,7 @@ func DecodeASDU(raw []byte, p AppParams) (ASDU, error) {
 			ioa = baseIOA + uint32(i)
 		}
 		if off+elemSize > len(raw) {
-			return a, fmt.Errorf("ASDU 对象数据越界 (type=%d idx=%d)", a.TypeID, i)
+			return a, fmt.Errorf(core.Tr("ASDU 对象数据越界 (type=%d idx=%d)", "ASDU object data out of bounds (type=%d idx=%d)"), a.TypeID, i)
 		}
 		obj, err := decodeObjectData(a.TypeID, raw[off:off+elemSize], ioa)
 		if err != nil {

@@ -1,6 +1,10 @@
 package nfs
 
-import "fmt"
+import (
+	"fmt"
+
+	"protosim/core"
+)
 
 const (
 	ProtocolID           = "nfs"
@@ -329,9 +333,9 @@ func OpKey(prog, proc uint32) string {
 func AuthFlavorName(flavor uint32) string {
 	switch flavor {
 	case AuthNone:
-		return "AUTH_NONE (无认证)"
+		return core.Tr("AUTH_NONE (无认证)", "AUTH_NONE (no auth)")
 	case AuthSys:
-		return "AUTH_SYS/AUTH_UNIX (系统凭证)"
+		return core.Tr("AUTH_SYS/AUTH_UNIX (系统凭证)", "AUTH_SYS/AUTH_UNIX (system creds)")
 	case AuthShort:
 		return "AUTH_SHORT"
 	case AuthDH:
@@ -346,17 +350,17 @@ func AuthFlavorName(flavor uint32) string {
 func AcceptStatText(stat uint32) string {
 	switch stat {
 	case AcceptSuccess:
-		return "SUCCESS (0 成功)"
+		return core.Tr("SUCCESS (0 成功)", "SUCCESS (0)")
 	case AcceptProgUnavail:
-		return "PROG_UNAVAIL (1 程序未导出)"
+		return core.Tr("PROG_UNAVAIL (1 程序未导出)", "PROG_UNAVAIL (1 program unavailable)")
 	case AcceptProgMismatch:
-		return "PROG_MISMATCH (2 程序版本不匹配)"
+		return core.Tr("PROG_MISMATCH (2 程序版本不匹配)", "PROG_MISMATCH (2 version mismatch)")
 	case AcceptProcUnavail:
-		return "PROC_UNAVAIL (3 过程不支持)"
+		return core.Tr("PROC_UNAVAIL (3 过程不支持)", "PROC_UNAVAIL (3 procedure unavailable)")
 	case AcceptGarbageArgs:
-		return "GARBAGE_ARGS (4 参数解码失败)"
+		return core.Tr("GARBAGE_ARGS (4 参数解码失败)", "GARBAGE_ARGS (4 garbage arguments)")
 	case AcceptSystemErr:
-		return "SYSTEM_ERR (5 系统错误)"
+		return core.Tr("SYSTEM_ERR (5 系统错误)", "SYSTEM_ERR (5 system error)")
 	default:
 		return fmt.Sprintf("ACCEPT_STAT_%d", stat)
 	}
@@ -365,9 +369,9 @@ func AcceptStatText(stat uint32) string {
 func RejectStatText(stat uint32) string {
 	switch stat {
 	case RejectRPCMismatch:
-		return "RPC_MISMATCH (0 RPC版本不匹配)"
+		return core.Tr("RPC_MISMATCH (0 RPC版本不匹配)", "RPC_MISMATCH (0 RPC version mismatch)")
 	case RejectAuthError:
-		return "AUTH_ERROR (1 认证失败)"
+		return core.Tr("AUTH_ERROR (1 认证失败)", "AUTH_ERROR (1 authentication error)")
 	default:
 		return fmt.Sprintf("REJECT_STAT_%d", stat)
 	}
@@ -378,19 +382,19 @@ func AuthStatText(stat uint32) string {
 	case AuthOK:
 		return "AUTH_OK (0)"
 	case AuthBadCred:
-		return "AUTH_BADCRED (1 凭证损坏)"
+		return core.Tr("AUTH_BADCRED (1 凭证损坏)", "AUTH_BADCRED (1 bad credential)")
 	case AuthRejectedCred:
-		return "AUTH_REJECTEDCRED (2 凭证被拒)"
+		return core.Tr("AUTH_REJECTEDCRED (2 凭证被拒)", "AUTH_REJECTEDCRED (2 rejected credential)")
 	case AuthBadVerf:
-		return "AUTH_BADVERF (3 校验器损坏)"
+		return core.Tr("AUTH_BADVERF (3 校验器损坏)", "AUTH_BADVERF (3 bad verifier)")
 	case AuthRejectedVerf:
-		return "AUTH_REJECTEDVERF (4 校验器失效)"
+		return core.Tr("AUTH_REJECTEDVERF (4 校验器失效)", "AUTH_REJECTEDVERF (4 rejected verifier)")
 	case AuthTooWeak:
-		return "AUTH_TOOWEAK (5 认证强度不足)"
+		return core.Tr("AUTH_TOOWEAK (5 认证强度不足)", "AUTH_TOOWEAK (5 too weak)")
 	case AuthInvalidResp:
-		return "AUTH_INVALIDRESP (6 响应校验无效)"
+		return core.Tr("AUTH_INVALIDRESP (6 响应校验无效)", "AUTH_INVALIDRESP (6 invalid response verifier)")
 	case AuthFailed:
-		return "AUTH_FAILED (7 未知认证错误)"
+		return core.Tr("AUTH_FAILED (7 未知认证错误)", "AUTH_FAILED (7 authentication failed)")
 	default:
 		return fmt.Sprintf("AUTH_STAT_%d", stat)
 	}
@@ -399,63 +403,63 @@ func AuthStatText(stat uint32) string {
 func NFSStatText(stat uint32) string {
 	switch stat {
 	case NFS3OK:
-		return "NFS3_OK (0/0x00 成功)"
+		return core.Tr("NFS3_OK (0/0x00 成功)", "NFS3_OK (0/0x00)")
 	case NFS3ErrPerm:
-		return "NFS3ERR_PERM (1/0x01 非属主/无特权)"
+		return core.Tr("NFS3ERR_PERM (1/0x01 非属主/无特权)", "NFS3ERR_PERM (1/0x01 not owner/no privilege)")
 	case NFS3ErrNoEnt:
-		return "NFS3ERR_NOENT (2/0x02 文件或目录不存在)"
+		return core.Tr("NFS3ERR_NOENT (2/0x02 文件或目录不存在)", "NFS3ERR_NOENT (2/0x02 no such file or directory)")
 	case NFS3ErrIO:
-		return "NFS3ERR_IO (5/0x05 I/O错误)"
+		return core.Tr("NFS3ERR_IO (5/0x05 I/O错误)", "NFS3ERR_IO (5/0x05 I/O error)")
 	case NFS3ErrNXIO:
-		return "NFS3ERR_NXIO (6/0x06 设备或地址不存在)"
+		return core.Tr("NFS3ERR_NXIO (6/0x06 设备或地址不存在)", "NFS3ERR_NXIO (6/0x06 no such device or address)")
 	case NFS3ErrAcces:
-		return "NFS3ERR_ACCES (13/0x0D 权限拒绝)"
+		return core.Tr("NFS3ERR_ACCES (13/0x0D 权限拒绝)", "NFS3ERR_ACCES (13/0x0D permission denied)")
 	case NFS3ErrExist:
-		return "NFS3ERR_EXIST (17/0x11 文件或目录已存在)"
+		return core.Tr("NFS3ERR_EXIST (17/0x11 文件或目录已存在)", "NFS3ERR_EXIST (17/0x11 already exists)")
 	case NFS3ErrXDev:
-		return "NFS3ERR_XDEV (18/0x12 跨设备操作)"
+		return core.Tr("NFS3ERR_XDEV (18/0x12 跨设备操作)", "NFS3ERR_XDEV (18/0x12 cross-device link)")
 	case NFS3ErrNoDev:
-		return "NFS3ERR_NODEV (19/0x13 无此设备)"
+		return core.Tr("NFS3ERR_NODEV (19/0x13 无此设备)", "NFS3ERR_NODEV (19/0x13 no such device)")
 	case NFS3ErrNotDir:
-		return "NFS3ERR_NOTDIR (20/0x14 不是目录)"
+		return core.Tr("NFS3ERR_NOTDIR (20/0x14 不是目录)", "NFS3ERR_NOTDIR (20/0x14 not a directory)")
 	case NFS3ErrIsDir:
-		return "NFS3ERR_ISDIR (21/0x15 目标是目录)"
+		return core.Tr("NFS3ERR_ISDIR (21/0x15 目标是目录)", "NFS3ERR_ISDIR (21/0x15 is a directory)")
 	case NFS3ErrInval:
-		return "NFS3ERR_INVAL (22/0x16 参数非法)"
+		return core.Tr("NFS3ERR_INVAL (22/0x16 参数非法)", "NFS3ERR_INVAL (22/0x16 invalid argument)")
 	case NFS3ErrFBig:
-		return "NFS3ERR_FBIG (27/0x1B 文件过大)"
+		return core.Tr("NFS3ERR_FBIG (27/0x1B 文件过大)", "NFS3ERR_FBIG (27/0x1B file too large)")
 	case NFS3ErrNoSpc:
-		return "NFS3ERR_NOSPC (28/0x1C 空间不足)"
+		return core.Tr("NFS3ERR_NOSPC (28/0x1C 空间不足)", "NFS3ERR_NOSPC (28/0x1C no space left)")
 	case NFS3ErrROFS:
-		return "NFS3ERR_ROFS (30/0x1E 只读文件系统)"
+		return core.Tr("NFS3ERR_ROFS (30/0x1E 只读文件系统)", "NFS3ERR_ROFS (30/0x1E read-only filesystem)")
 	case NFS3ErrMLink:
-		return "NFS3ERR_MLINK (31/0x1F 硬链接过多)"
+		return core.Tr("NFS3ERR_MLINK (31/0x1F 硬链接过多)", "NFS3ERR_MLINK (31/0x1F too many links)")
 	case NFS3ErrNameTooLong:
-		return "NFS3ERR_NAMETOOLONG (63/0x3F 文件名过长)"
+		return core.Tr("NFS3ERR_NAMETOOLONG (63/0x3F 文件名过长)", "NFS3ERR_NAMETOOLONG (63/0x3F filename too long)")
 	case NFS3ErrNotEmpty:
-		return "NFS3ERR_NOTEMPTY (66/0x42 目录非空)"
+		return core.Tr("NFS3ERR_NOTEMPTY (66/0x42 目录非空)", "NFS3ERR_NOTEMPTY (66/0x42 directory not empty)")
 	case NFS3ErrDQuot:
-		return "NFS3ERR_DQUOT (69/0x45 超出配额)"
+		return core.Tr("NFS3ERR_DQUOT (69/0x45 超出配额)", "NFS3ERR_DQUOT (69/0x45 quota exceeded)")
 	case NFS3ErrStale:
-		return "NFS3ERR_STALE (70/0x46 文件句柄已失效)"
+		return core.Tr("NFS3ERR_STALE (70/0x46 文件句柄已失效)", "NFS3ERR_STALE (70/0x46 stale file handle)")
 	case NFS3ErrRemote:
-		return "NFS3ERR_REMOTE (71/0x47 远程层级过深)"
+		return core.Tr("NFS3ERR_REMOTE (71/0x47 远程层级过深)", "NFS3ERR_REMOTE (71/0x47 too many remote levels)")
 	case NFS3ErrBadHandle:
-		return "NFS3ERR_BADHANDLE (10001/0x2711 非法文件句柄)"
+		return core.Tr("NFS3ERR_BADHANDLE (10001/0x2711 非法文件句柄)", "NFS3ERR_BADHANDLE (10001/0x2711 illegal file handle)")
 	case NFS3ErrNotSync:
-		return "NFS3ERR_NOT_SYNC (10002/0x2712 更新同步校验不匹配)"
+		return core.Tr("NFS3ERR_NOT_SYNC (10002/0x2712 更新同步校验不匹配)", "NFS3ERR_NOT_SYNC (10002/0x2712 update sync mismatch)")
 	case NFS3ErrBadCookie:
-		return "NFS3ERR_BAD_COOKIE (10003/0x2713 READDIR Cookie 失效)"
+		return core.Tr("NFS3ERR_BAD_COOKIE (10003/0x2713 READDIR Cookie 失效)", "NFS3ERR_BAD_COOKIE (10003/0x2713 stale READDIR cookie)")
 	case NFS3ErrNotSupp:
-		return "NFS3ERR_NOTSUPP (10004/0x2714 操作不支持)"
+		return core.Tr("NFS3ERR_NOTSUPP (10004/0x2714 操作不支持)", "NFS3ERR_NOTSUPP (10004/0x2714 not supported)")
 	case NFS3ErrTooSmall:
-		return "NFS3ERR_TOOSMALL (10005/0x2715 缓冲区过小)"
+		return core.Tr("NFS3ERR_TOOSMALL (10005/0x2715 缓冲区过小)", "NFS3ERR_TOOSMALL (10005/0x2715 buffer too small)")
 	case NFS3ErrServerFault:
-		return "NFS3ERR_SERVERFAULT (10006/0x2716 服务端内部错误)"
+		return core.Tr("NFS3ERR_SERVERFAULT (10006/0x2716 服务端内部错误)", "NFS3ERR_SERVERFAULT (10006/0x2716 server fault)")
 	case NFS3ErrBadType:
-		return "NFS3ERR_BADTYPE (10007/0x2717 对象类型不支持)"
+		return core.Tr("NFS3ERR_BADTYPE (10007/0x2717 对象类型不支持)", "NFS3ERR_BADTYPE (10007/0x2717 unsupported object type)")
 	case NFS3ErrJukebox:
-		return "NFS3ERR_JUKEBOX (10008/0x2718 资源暂不可用)"
+		return core.Tr("NFS3ERR_JUKEBOX (10008/0x2718 资源暂不可用)", "NFS3ERR_JUKEBOX (10008/0x2718 resource temporarily unavailable)")
 	default:
 		return fmt.Sprintf("NFS3ERR_%d (0x%X)", stat, stat)
 	}
@@ -464,25 +468,25 @@ func NFSStatText(stat uint32) string {
 func MountStatText(stat uint32) string {
 	switch stat {
 	case Mnt3OK:
-		return "MNT3_OK (0/0x00 挂载成功)"
+		return core.Tr("MNT3_OK (0/0x00 挂载成功)", "MNT3_OK (0/0x00)")
 	case Mnt3ErrPerm:
-		return "MNT3ERR_PERM (1/0x01 无特权)"
+		return core.Tr("MNT3ERR_PERM (1/0x01 无特权)", "MNT3ERR_PERM (1/0x01 not owner)")
 	case Mnt3ErrNoEnt:
-		return "MNT3ERR_NOENT (2/0x02 导出目录不存在)"
+		return core.Tr("MNT3ERR_NOENT (2/0x02 导出目录不存在)", "MNT3ERR_NOENT (2/0x02 export not found)")
 	case Mnt3ErrIO:
-		return "MNT3ERR_IO (5/0x05 I/O错误)"
+		return core.Tr("MNT3ERR_IO (5/0x05 I/O错误)", "MNT3ERR_IO (5/0x05 I/O error)")
 	case Mnt3ErrAcces:
-		return "MNT3ERR_ACCES (13/0x0D 访问被拒)"
+		return core.Tr("MNT3ERR_ACCES (13/0x0D 访问被拒)", "MNT3ERR_ACCES (13/0x0D access denied)")
 	case Mnt3ErrNotDir:
-		return "MNT3ERR_NOTDIR (20/0x14 不是目录)"
+		return core.Tr("MNT3ERR_NOTDIR (20/0x14 不是目录)", "MNT3ERR_NOTDIR (20/0x14 not a directory)")
 	case Mnt3ErrInval:
-		return "MNT3ERR_INVAL (22/0x16 参数非法)"
+		return core.Tr("MNT3ERR_INVAL (22/0x16 参数非法)", "MNT3ERR_INVAL (22/0x16 invalid argument)")
 	case Mnt3ErrNameTooLong:
-		return "MNT3ERR_NAMETOOLONG (63/0x3F 路径过长)"
+		return core.Tr("MNT3ERR_NAMETOOLONG (63/0x3F 路径过长)", "MNT3ERR_NAMETOOLONG (63/0x3F path too long)")
 	case Mnt3ErrNotSupp:
-		return "MNT3ERR_NOTSUPP (10004/0x2714 操作不支持)"
+		return core.Tr("MNT3ERR_NOTSUPP (10004/0x2714 操作不支持)", "MNT3ERR_NOTSUPP (10004/0x2714 not supported)")
 	case Mnt3ErrServerFault:
-		return "MNT3ERR_SERVERFAULT (10006/0x2716 服务端内部错误)"
+		return core.Tr("MNT3ERR_SERVERFAULT (10006/0x2716 服务端内部错误)", "MNT3ERR_SERVERFAULT (10006/0x2716 server fault)")
 	default:
 		return fmt.Sprintf("MNT3ERR_%d (0x%X)", stat, stat)
 	}
@@ -491,19 +495,19 @@ func MountStatText(stat uint32) string {
 func FTypeName(ft uint32) string {
 	switch ft {
 	case NF3Reg:
-		return "NF3REG(文件)"
+		return core.Tr("NF3REG(文件)", "NF3REG(file)")
 	case NF3Dir:
-		return "NF3DIR(目录)"
+		return core.Tr("NF3DIR(目录)", "NF3DIR(dir)")
 	case NF3Blk:
-		return "NF3BLK(块设备)"
+		return core.Tr("NF3BLK(块设备)", "NF3BLK(block)")
 	case NF3Chr:
-		return "NF3CHR(字符设备)"
+		return core.Tr("NF3CHR(字符设备)", "NF3CHR(char)")
 	case NF3Lnk:
-		return "NF3LNK(符号链接)"
+		return core.Tr("NF3LNK(符号链接)", "NF3LNK(symlink)")
 	case NF3Sock:
-		return "NF3SOCK(套接字)"
+		return core.Tr("NF3SOCK(套接字)", "NF3SOCK(socket)")
 	case NF3FIFO:
-		return "NF3FIFO(管道)"
+		return core.Tr("NF3FIFO(管道)", "NF3FIFO(fifo)")
 	default:
 		return fmt.Sprintf("FTYPE_%d", ft)
 	}
@@ -512,11 +516,11 @@ func FTypeName(ft uint32) string {
 func StableHowName(how uint32) string {
 	switch how {
 	case UnstableHow:
-		return "UNSTABLE (0 异步缓存)"
+		return core.Tr("UNSTABLE (0 异步缓存)", "UNSTABLE (0 async cache)")
 	case DataSyncHow:
-		return "DATA_SYNC (1 数据落盘)"
+		return core.Tr("DATA_SYNC (1 数据落盘)", "DATA_SYNC (1 data sync)")
 	case FileSyncHow:
-		return "FILE_SYNC (2 数据与元数据同步落盘)"
+		return core.Tr("FILE_SYNC (2 数据与元数据同步落盘)", "FILE_SYNC (2 data & metadata sync)")
 	default:
 		return fmt.Sprintf("STABLE_%d", how)
 	}
@@ -525,11 +529,11 @@ func StableHowName(how uint32) string {
 func CreateModeName(m uint32) string {
 	switch m {
 	case CreateUnchecked:
-		return "UNCHECKED (0 覆盖创建)"
+		return core.Tr("UNCHECKED (0 覆盖创建)", "UNCHECKED (0 overwrite)")
 	case CreateGuarded:
-		return "GUARDED (1 防覆盖创建)"
+		return core.Tr("GUARDED (1 防覆盖创建)", "GUARDED (1 fail if exists)")
 	case CreateExclusive:
-		return "EXCLUSIVE (2 排他创建)"
+		return core.Tr("EXCLUSIVE (2 排他创建)", "EXCLUSIVE (2 exclusive)")
 	default:
 		return fmt.Sprintf("MODE_%d", m)
 	}

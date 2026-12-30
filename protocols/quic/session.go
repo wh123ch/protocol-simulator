@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"protosim/core"
 )
 
 func randomBytes(n int) []byte {
@@ -209,7 +211,7 @@ func newQuicConn(
 	cb sessionCallbacks,
 ) (*quicConn, error) {
 	if len(origClientDCID) == 0 {
-		return nil, errors.New("origClientDCID 不能为空")
+		return nil, errors.New(core.Tr("origClientDCID 不能为空", "origClientDCID must not be empty"))
 	}
 	cliInitSec, srvInitSec := DeriveInitialSecrets(origClientDCID)
 	var readSec, writeSec []byte
@@ -437,7 +439,7 @@ pktLoop:
 					dir:    "RX",
 					raw:    pktRaw,
 					enc:    longTypeName(hdr.LongType),
-					errMsg: fmt.Sprintf("不支持的 QUIC 版本 0x%08X", hdr.Version),
+					errMsg: fmt.Sprintf(core.Tr("不支持的 QUIC 版本 0x%08X", "Unsupported QUIC version 0x%08X"), hdr.Version),
 				})
 				continue
 			}
@@ -449,7 +451,7 @@ pktLoop:
 						dir:    "RX",
 						raw:    pktRaw,
 						enc:    "Initial",
-						errMsg: fmt.Sprintf("客户端 Initial 数据报不足 1200B (%dB, RFC 9000 §14.1)", len(datagram)),
+						errMsg: fmt.Sprintf(core.Tr("客户端 Initial 数据报不足 1200B (%dB, RFC 9000 §14.1)", "Client Initial datagram shorter than 1200B (%dB, RFC 9000 §14.1)"), len(datagram)),
 					})
 					continue pktLoop
 				}
@@ -460,7 +462,7 @@ pktLoop:
 					dir:    "RX",
 					raw:    pktRaw,
 					enc:    longTypeName(hdr.LongType),
-					errMsg: "暂不支持 0-RTT 数据包处理",
+					errMsg: core.Tr("暂不支持 0-RTT 数据包处理", "0-RTT packet processing is not supported"),
 				})
 				continue
 			}
@@ -635,7 +637,7 @@ func (c *quicConn) processSinglePacketLocked(
 			contig, _ := c.cryptoIn[lvl].push(f.Offset, f.Data, false)
 			if len(contig) > 0 {
 				if herr := c.tlsConn.HandleData(encToTLSLevel(lvl), contig); herr != nil {
-					return fmt.Errorf("TLS HandleData(%s) 失败: %w", lvl.String(), herr)
+					return fmt.Errorf(core.Tr("TLS HandleData(%s) 失败: %w", "TLS HandleData(%s) failed: %w"), lvl.String(), herr)
 				}
 				if derr := c.drainTLSEventsLocked(); derr != nil {
 					return derr
@@ -929,7 +931,7 @@ func (c *quicConn) queueStreamData(streamID uint64, data []byte, fin bool) error
 	c.mu.Lock()
 	if c.closed || c.protWrite[EncApplication] == nil {
 		c.mu.Unlock()
-		return errors.New("QUIC 1-RTT 会话未就绪")
+		return errors.New(core.Tr("QUIC 1-RTT 会话未就绪", "QUIC 1-RTT session is not ready"))
 	}
 	st := c.getOrCreateStreamLocked(streamID)
 	off := st.outOffset
@@ -982,7 +984,7 @@ func (c *quicConn) sendPing() (uint64, error) {
 	c.mu.Lock()
 	if c.closed || c.protWrite[EncApplication] == nil {
 		c.mu.Unlock()
-		return 0, errors.New("QUIC 1-RTT 会话未就绪")
+		return 0, errors.New(core.Tr("QUIC 1-RTT 会话未就绪", "QUIC 1-RTT session is not ready"))
 	}
 	pkt, ev, pn, err := c.buildOnePacketLocked(EncApplication, []Frame{{Type: FramePing}}, 0, time.Now())
 	c.mu.Unlock()
@@ -997,7 +999,7 @@ func (c *quicConn) sendPathChallenge(data [8]byte) error {
 	c.mu.Lock()
 	if c.closed || c.protWrite[EncApplication] == nil {
 		c.mu.Unlock()
-		return errors.New("QUIC 1-RTT 会话未就绪")
+		return errors.New(core.Tr("QUIC 1-RTT 会话未就绪", "QUIC 1-RTT session is not ready"))
 	}
 	pkt, ev, _, err := c.buildOnePacketLocked(EncApplication, []Frame{{Type: FramePathChallenge, PathData: data}}, 0, time.Now())
 	c.mu.Unlock()
@@ -1058,9 +1060,10 @@ func (c *quicConn) tickPTO(now time.Time) (idleExpired bool) {
 		return false
 	}
 	if c.idleTimeout > 0 && now.Sub(c.lastActive) > c.idleTimeout {
+		reason := core.Tr("空闲超时", "Idle timeout")
 		c.closed = true
-		c.closeReason = "空闲超时"
-		closeInfo = pendingCloseInfo{fire: true, code: ErrNoError, reason: "空闲超时"}
+		c.closeReason = reason
+		closeInfo = pendingCloseInfo{fire: true, code: ErrNoError, reason: reason}
 		c.mu.Unlock()
 		if c.cb.onClosed != nil {
 			c.cb.onClosed(closeInfo.code, closeInfo.reason)
@@ -1086,9 +1089,10 @@ func (c *quicConn) tickPTO(now time.Time) (idleExpired bool) {
 			continue
 		}
 		if c.rtt.ptoCount >= 6 {
+			reason := core.Tr("PTO 重传超限", "PTO retransmission limit exceeded")
 			c.closed = true
-			c.closeReason = "PTO 重传超限"
-			closeInfo = pendingCloseInfo{fire: true, code: ErrNoViablePath, reason: "PTO 重传超限"}
+			c.closeReason = reason
+			closeInfo = pendingCloseInfo{fire: true, code: ErrNoViablePath, reason: reason}
 			break
 		}
 		c.rtt.ptoCount++

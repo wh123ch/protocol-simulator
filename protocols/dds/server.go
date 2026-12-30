@@ -278,7 +278,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("DDS 服务端已在运行")
+		return errors.New(core.Tr("DDS 服务端已在运行", "DDS server is already running"))
 	}
 	s.cfg = cfg
 	s.prefix = NewGuidPrefix(byte(cfg.ParticipantID))
@@ -296,7 +296,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	conn, err := net.ListenUDP("udp4", uaddr)
 	if err != nil {
 		s.mu.Unlock()
-		s.logSys("ERROR", fmt.Sprintf("UDP 监听 %s 失败: %v", addrStr, err), true)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("UDP 监听 %s 失败: %v", "UDP listen on %s failed: %v"), addrStr, err), true)
 		return err
 	}
 	s.conn = conn
@@ -314,7 +314,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 				mconn = mc
 				s.mconn = mc
 			} else {
-				mcastWarn = fmt.Sprintf("加入组播 %s:%d 失败（已降级单播）: %v", cfg.MulticastGroup, cfg.Port, lerr)
+				mcastWarn = fmt.Sprintf(core.Tr("加入组播 %s:%d 失败（已降级单播）: %v", "Failed to join multicast %s:%d (fallback to unicast): %v"), cfg.MulticastGroup, cfg.Port, lerr)
 			}
 		}
 	}
@@ -328,7 +328,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		s.logSys("WARN", mcastWarn, false)
 	}
 
-	s.logSys("START", fmt.Sprintf("DDS/RTPS 2.5 服务启动，监听 udp://%s (Domain=%d Participant=%d)", conn.LocalAddr().String(), cfg.DomainID, cfg.ParticipantID), false)
+	s.logSys("START", fmt.Sprintf(core.Tr("DDS/RTPS 2.5 服务启动，监听 udp://%s (Domain=%d Participant=%d)", "DDS/RTPS 2.5 server started, listening on udp://%s (Domain=%d Participant=%d)"), conn.LocalAddr().String(), cfg.DomainID, cfg.ParticipantID), false)
 	go s.readLoop(conn, stopCh)
 	if mconn != nil {
 		go s.readLoop(mconn, stopCh)
@@ -362,7 +362,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.logSys("STOP", "DDS/RTPS 服务已停止", false)
+	s.logSys("STOP", core.Tr("DDS/RTPS 服务已停止", "DDS/RTPS server stopped"), false)
 	s.emitSnapshot()
 	return nil
 }
@@ -429,7 +429,7 @@ func (s *Server) handleDatagram(raw []byte, raddr *net.UDPAddr) {
 		opKey := subOpKey(sm.ID)
 		if s.gov.IsOpDisabled(opKey) {
 			s.gov.IncDropped()
-			s.logSys("DISABLED", fmt.Sprintf("子消息 %s 已被禁用，已忽略", opKey), true)
+			s.logSys("DISABLED", fmt.Sprintf(core.Tr("子消息 %s 已被禁用，已忽略", "Submessage %s is disabled, ignored"), opKey), true)
 			continue
 		}
 		if delay := s.gov.ResponseDelay(); delay > 0 {
@@ -437,7 +437,7 @@ func (s *Server) handleDatagram(raw []byte, raddr *net.UDPAddr) {
 		}
 		fo, hit := s.gov.MatchFault(opKey, peer)
 		if hit {
-			s.logSys("FAULT", fmt.Sprintf("命中异常注入规则 %s: op=%s action=%s", fo.RuleID, opKey, fo.Action), true)
+			s.logSys("FAULT", fmt.Sprintf(core.Tr("命中异常注入规则 %s: op=%s action=%s", "Fault rule %s matched: op=%s action=%s"), fo.RuleID, opKey, fo.Action), true)
 			switch fo.Action {
 			case core.FaultDelay:
 				time.Sleep(fo.Delay)
@@ -446,7 +446,7 @@ func (s *Server) handleDatagram(raw []byte, raddr *net.UDPAddr) {
 				continue
 			case core.FaultErrorCode:
 				gap := EncodeMessage(s.prefix, MakeGap(EntityIDUnknown, UserWriterEntityID(1), 1, nil))
-				s.sendTo(raddr, gap, "GAP-FAULT", "异常注入: 发送 GAP", true)
+				s.sendTo(raddr, gap, "GAP-FAULT", core.Tr("异常注入: 发送 GAP", "Fault injection: sent GAP"), true)
 				continue
 			}
 		}
@@ -556,7 +556,7 @@ func (s *Server) handleSPDP(hdr Header, payload []byte, raddr *net.UDPAddr, fo c
 	s.mu.Unlock()
 	s.gov.SetPeerIdentity(raddr.String(), "Guid="+pfxHex[:8])
 	if !existed {
-		s.logSys("DISCOVER", fmt.Sprintf("SPDP 发现远程参与者 %s (%s)", pfxHex[:12], raddr.String()), false)
+		s.logSys("DISCOVER", fmt.Sprintf(core.Tr("SPDP 发现远程参与者 %s (%s)", "SPDP discovered remote participant %s (%s)"), pfxHex[:12], raddr.String()), false)
 	}
 	// Reply with our SPDP + SEDP publication announcements
 	s.sendSPDPTo(raddr, fo)
@@ -631,7 +631,7 @@ func (s *Server) handleSEDP(kind string, hdr Header, payload []byte, raddr *net.
 			ep.Compat = reason
 			if !okCompat {
 				s.qosErrors.Add(1)
-				qosWarn = fmt.Sprintf("主题 %s 订阅端 QoS 不兼容: %s", ep.Topic, reason)
+				qosWarn = fmt.Sprintf(core.Tr("主题 %s 订阅端 QoS 不兼容: %s", "Topic %s subscriber QoS incompatible: %s"), ep.Topic, reason)
 			} else if strings.EqualFold(ts.cfg.QoS.Durability, "TRANSIENT_LOCAL") && len(ts.cache) > 0 {
 				wid := UserWriterEntityID(ts.cfg.WriterIdx)
 				for _, cs := range ts.cache {
@@ -658,7 +658,7 @@ func (s *Server) handleSEDP(kind string, hdr Header, payload []byte, raddr *net.
 	}
 
 	for _, f := range replayFrames {
-		s.sendToWithFault(raddr, f, "DATA", fmt.Sprintf("TRANSIENT_LOCAL 重放 %s", ep.Topic), fo)
+		s.sendToWithFault(raddr, f, "DATA", fmt.Sprintf(core.Tr("TRANSIENT_LOCAL 重放 %s", "TRANSIENT_LOCAL replay %s"), ep.Topic), fo)
 	}
 	s.emitSnapshot()
 }
@@ -732,7 +732,7 @@ func (s *Server) handleAckNack(wid, rid [4]byte, sns SequenceNumberSet, raddr *n
 	}
 	s.mu.RUnlock()
 	for _, f := range frames {
-		s.sendToWithFault(raddr, f, "RETRANS", fmt.Sprintf("ACKNACK 重传/GAP %X", wid), fo)
+		s.sendToWithFault(raddr, f, "RETRANS", fmt.Sprintf(core.Tr("ACKNACK 重传/GAP %X", "ACKNACK retransmit/GAP %X"), wid), fo)
 	}
 }
 
@@ -783,7 +783,7 @@ func (s *Server) PublishSample(topicName, payload string, dispose bool) error {
 	ts, ok := s.topics[topicName]
 	if !ok {
 		s.mu.Unlock()
-		return fmt.Errorf("未找到主题 %q", topicName)
+		return fmt.Errorf(core.Tr("未找到主题 %q", "Topic %q not found"), topicName)
 	}
 	sn := ts.nextSN
 	ts.nextSN++
@@ -859,7 +859,7 @@ func (s *Server) sendTo(raddr *net.UDPAddr, raw []byte, fc, summary string, isEr
 func (s *Server) sendToWithFault(raddr *net.UDPAddr, raw []byte, fc, summary string, fo core.FaultOutcome) {
 	if fo.Action == core.FaultCorruptChecksum || fo.Action == core.FaultTruncate {
 		corrupted := core.ApplyFrameFault(fo.Action, raw, 0)
-		s.sendTo(raddr, corrupted, fc+"-FAULT", fmt.Sprintf("异常注入(%s): %s", fo.Action, summary), true)
+		s.sendTo(raddr, corrupted, fc+"-FAULT", fmt.Sprintf(core.Tr("异常注入(%s): %s", "Fault injection(%s): %s"), fo.Action, summary), true)
 		return
 	}
 	s.sendTo(raddr, raw, fc, summary, false)
@@ -914,10 +914,10 @@ func (s *Server) housekeepLoop(stopCh <-chan struct{}) {
 			}
 			s.mu.Unlock()
 			for _, k := range expired {
-				s.logSys("LEAVE", fmt.Sprintf("参与者 %s 租约超时离线", k[:12]), false)
+				s.logSys("LEAVE", fmt.Sprintf(core.Tr("参与者 %s 租约超时离线", "Participant %s lease expired, offline"), k[:12]), false)
 			}
 			for _, hb := range hbBatch {
-				s.sendTo(hb.addr, hb.raw, "HEARTBEAT", "周期 HEARTBEAT", false)
+				s.sendTo(hb.addr, hb.raw, "HEARTBEAT", core.Tr("周期 HEARTBEAT", "Periodic HEARTBEAT"), false)
 			}
 
 			// Run governance simRules

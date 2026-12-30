@@ -52,12 +52,12 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 				if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
 					cfg := s.GetConfig()
 					if werr := core.WriteJSONFileAtomic(p, cfg); werr != nil {
-						s.logSys("ERROR", "创建默认配置失败: "+werr.Error(), true)
+						s.logSys("ERROR", core.Tr("创建默认配置失败: ", "Failed to create default config: ")+werr.Error(), true)
 					}
 				} else if err == nil {
 					var loaded ServerConfig
 					if rerr := core.ReadJSONFile(p, &loaded); rerr != nil {
-						s.logSys("ERROR", "读取配置文件失败: "+rerr.Error(), true)
+						s.logSys("ERROR", core.Tr("读取配置文件失败: ", "Failed to read config file: ")+rerr.Error(), true)
 					} else {
 						s.ApplyConfig(loaded)
 					}
@@ -195,7 +195,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		si.server.ClearSessions()
 		return si.snapshot(), nil
 	default:
-		return nil, fmt.Errorf("未知 SOCKS5 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 SOCKS5 服务端指令: %s", "Unknown SOCKS5 server command: %s"), method)
 	}
 }
 
@@ -265,6 +265,6 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 		ci.client.ClearHistory()
 		return ci.client.SnapshotMap(), nil
 	default:
-		return nil, fmt.Errorf("未知 SOCKS5 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 SOCKS5 客户端指令: %s", "Unknown SOCKS5 client command: %s"), method)
 	}
 }

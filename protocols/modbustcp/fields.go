@@ -21,13 +21,13 @@ func DescribeMBAPFields(raw []byte) []core.FieldDetail {
 		pid := binary.BigEndian.Uint16(raw[2:4])
 		note := "Modbus TCP (0)"
 		if pid != 0 {
-			note = fmt.Sprintf("非 Modbus 协议ID=%d", pid)
+			note = fmt.Sprintf(core.Tr("非 Modbus 协议ID=%d", "Non-Modbus ProtocolID=%d"), pid)
 		}
 		out = append(out, core.FieldDetail{Name: "ProtocolID", Raw: fmt.Sprintf("%02X %02X", raw[2], raw[3]), Value: note})
 	}
 	if len(raw) >= 6 {
 		ln := binary.BigEndian.Uint16(raw[4:6])
-		out = append(out, core.FieldDetail{Name: "Length", Raw: fmt.Sprintf("%02X %02X", raw[4], raw[5]), Value: fmt.Sprintf("%d 字节", ln)})
+		out = append(out, core.FieldDetail{Name: "Length", Raw: fmt.Sprintf("%02X %02X", raw[4], raw[5]), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), ln)})
 	}
 	if len(raw) >= 7 {
 		out = append(out, core.FieldDetail{Name: "UnitID", Raw: fmt.Sprintf("%02X", raw[6]), Value: fmt.Sprintf("%d", raw[6])})

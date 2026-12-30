@@ -77,7 +77,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("IPsec 客户端已在运行")
+		return errors.New(core.Tr("IPsec 客户端已在运行", "IPsec client is already running"))
 	}
 	c.cfg = cfg
 	c.running = true
@@ -86,7 +86,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.lastErr = ""
 	c.mu.Unlock()
 
-	c.logSys("CONNECT", fmt.Sprintf("IPsec 多隧道客户端已启动（配置 %d 条）", len(cfg.Profiles)), false)
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("IPsec 多隧道客户端已启动（配置 %d 条）", "IPsec multi-tunnel client started (%d profile(s))"), len(cfg.Profiles)), false)
 	for _, p := range cfg.Profiles {
 		if p.Enabled && p.AutoStart {
 			if err := c.ConnectTunnel(p.ID); err != nil {
@@ -104,7 +104,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 			if p.Enabled {
 				if err := c.ConnectTunnel(p.ID); err != nil {
 					c.lastErr = err.Error()
-					c.logSys("ERROR", fmt.Sprintf("隧道 %s 启动失败: %v", p.Name, err), true)
+					c.logSys("ERROR", fmt.Sprintf(core.Tr("隧道 %s 启动失败: %v", "Tunnel %s failed to start: %v"), p.Name, err), true)
 					_ = c.Stop()
 					return err
 				}
@@ -139,7 +139,7 @@ func (c *Client) Stop() error {
 		c.stopRuntime(tr, true)
 	}
 	c.wg.Wait()
-	c.logSys("STOP", "IPsec 多隧道客户端已停止", false)
+	c.logSys("STOP", core.Tr("IPsec 多隧道客户端已停止", "IPsec multi-tunnel client stopped"), false)
 	c.emitSnapshot()
 	return nil
 }
@@ -158,13 +158,13 @@ func (c *Client) findProfile(id string) (TunnelProfile, bool) {
 func (c *Client) ConnectTunnel(profileID string) error {
 	prof, ok := c.findProfile(profileID)
 	if !ok {
-		return fmt.Errorf("未找到隧道配置 %q", profileID)
+		return fmt.Errorf(core.Tr("未找到隧道配置 %q", "Tunnel profile %q not found"), profileID)
 	}
 	prof.Normalize(profileID)
 	c.mu.Lock()
 	if !c.running {
 		c.mu.Unlock()
-		return errors.New("IPsec 客户端引擎未启动")
+		return errors.New(core.Tr("IPsec 客户端引擎未启动", "IPsec client engine is not started"))
 	}
 	if old, ex := c.tunnels[prof.ID]; ex {
 		delete(c.tunnels, prof.ID)
@@ -177,7 +177,7 @@ func (c *Client) ConnectTunnel(profileID string) error {
 	tr := &tunnelRuntime{profile: prof, stopCh: make(chan struct{}), active: true}
 	if err := c.dialAndStart(tr); err != nil {
 		tr.lastErr = err.Error()
-		c.logSys("ERROR", fmt.Sprintf("[%s] 建立传输失败: %v", prof.Name, err), true)
+		c.logSys("ERROR", fmt.Sprintf(core.Tr("[%s] 建立传输失败: %v", "[%s] failed to establish transport: %v"), prof.Name, err), true)
 		return err
 	}
 	c.mu.Lock()
@@ -210,7 +210,7 @@ func (c *Client) DisconnectTunnel(profileID string) error {
 		return nil
 	}
 	c.stopRuntime(tr, true)
-	c.logSys("DISCONNECT", fmt.Sprintf("[%s] 隧道已手动断开", tr.profile.Name), false)
+	c.logSys("DISCONNECT", fmt.Sprintf(core.Tr("[%s] 隧道已手动断开", "[%s] tunnel manually disconnected"), tr.profile.Name), false)
 	c.emitSnapshot()
 	return nil
 }
@@ -277,7 +277,7 @@ func (c *Client) dialAndStart(tr *tunnelRuntime) error {
 			return err
 		}
 		c.totalTx.Add(1)
-		c.logFrame(core.DirTX, addr, "IKETCP", `发送 RFC 9329 流前缀 "IKETCP"`, []byte(TCPMagicText), false)
+		c.logFrame(core.DirTX, addr, "IKETCP", core.Tr(`发送 RFC 9329 流前缀 "IKETCP"`, `Send RFC 9329 stream prefix "IKETCP"`), []byte(TCPMagicText), false)
 		tr.mu.Lock()
 		tr.tconn = conn
 		tr.peer = &net.UDPAddr{IP: net.ParseIP(host), Port: port}
@@ -335,7 +335,7 @@ func (c *Client) sendIKE(tr *tunnelRuntime, ike []byte, fc, summary string) erro
 		return nil
 	}
 	if uc == nil || peer == nil {
-		return errors.New("传输未连接")
+		return errors.New(core.Tr("传输未连接", "Transport not connected"))
 	}
 	wire := ike
 	if useMarker {
@@ -421,7 +421,7 @@ func (c *Client) readTCP(tr *tunnelRuntime, conn net.Conn, stopCh <-chan struct{
 				return
 			default:
 			}
-			c.logSys("DISCONNECT", fmt.Sprintf("[%s] TCP 连接已断开: %v", tr.profile.Name, err), true)
+			c.logSys("DISCONNECT", fmt.Sprintf(core.Tr("[%s] TCP 连接已断开: %v", "[%s] TCP connection disconnected: %v"), tr.profile.Name, err), true)
 			if tr.sa != nil {
 				tr.sa.state = "DISCONNECTED"
 				tr.sa.lastError = err.Error()
@@ -434,7 +434,7 @@ func (c *Client) readTCP(tr *tunnelRuntime, conn net.Conn, stopCh <-chan struct{
 		}
 		switch kind {
 		case KindEmpty, KindKeepalive:
-			c.logFrame(core.DirRX, peer, "KEEPALIVE", "RFC 9329 空帧/保活", rawFrame, false)
+			c.logFrame(core.DirRX, peer, "KEEPALIVE", core.Tr("RFC 9329 空帧/保活", "RFC 9329 empty frame/keepalive"), rawFrame, false)
 		case KindESP:
 			c.handleESP(tr, payload, peer)
 		case KindIKE:
@@ -455,9 +455,9 @@ func (c *Client) reconnectLoop(profileID string, intervalMs int) {
 		if !stillRunning {
 			return
 		}
-		c.logSys("RECONNECT", fmt.Sprintf("正在重连 IPsec 隧道 %s ...", profileID), false)
+		c.logSys("RECONNECT", fmt.Sprintf(core.Tr("正在重连 IPsec 隧道 %s ...", "Reconnecting IPsec tunnel %s ..."), profileID), false)
 		if err := c.ConnectTunnel(profileID); err == nil {
-			c.logSys("RECONNECT", fmt.Sprintf("IPsec 隧道 %s 重新连接成功", profileID), false)
+			c.logSys("RECONNECT", fmt.Sprintf(core.Tr("IPsec 隧道 %s 重新连接成功", "IPsec tunnel %s reconnected successfully"), profileID), false)
 			return
 		}
 	}
@@ -494,7 +494,7 @@ func (c *Client) handleIKE(tr *tunnelRuntime, ike []byte, rawLog []byte, peer st
 	c.totalRx.Add(1)
 	if len(ike) < HeaderLen {
 		c.totalErr.Add(1)
-		c.logFrame(core.DirRX, peer, "BAD", "IKE 报文不足 28B", rawLog, true)
+		c.logFrame(core.DirRX, peer, "BAD", core.Tr("IKE 报文不足 28B", "IKE packet shorter than 28B"), rawLog, true)
 		return
 	}
 	ver := ike[17] >> 4
@@ -529,7 +529,7 @@ func (c *Client) startV2Init(tr *tunnelRuntime, cookie []byte, ps []byte) error 
 	p := tr.profile
 	keSpec, ok := LookupKEByName(p.KEGroups[0])
 	if !ok {
-		return fmt.Errorf("不支持的 KE 组: %s", p.KEGroups[0])
+		return fmt.Errorf(core.Tr("不支持的 KE 组: %s", "Unsupported KE group: %s"), p.KEGroups[0])
 	}
 	keInit, err := NewKEInitiator(keSpec.ID)
 	if err != nil {
@@ -670,7 +670,7 @@ func (c *Client) handleV2InitResp(tr *tunnelRuntime, sa *ikeSA, raw []byte, h V2
 		case NNoProposalChosen, NAuthenticationFailed, NInvalidSyntax:
 			sa.state = "ERROR"
 			sa.lastError = NotifyName(n.Type, false)
-			c.logSys("ERROR", fmt.Sprintf("[%s] IKE_SA_INIT 失败: %s", sa.profile.Name, sa.lastError), true)
+			c.logSys("ERROR", fmt.Sprintf(core.Tr("[%s] IKE_SA_INIT 失败: %s", "[%s] IKE_SA_INIT failed: %s"), sa.profile.Name, sa.lastError), true)
 			c.emitSnapshot()
 			return
 		}
@@ -683,7 +683,7 @@ func (c *Client) handleV2InitResp(tr *tunnelRuntime, sa *ikeSA, raw []byte, h V2
 			if pspec, ok := LookupPRFByID(prfID); ok {
 				if solved, serr := SolvePuzzle(pspec, cookie, zbc); serr == nil {
 					ps = solved
-					c.logSys("PUZZLE", fmt.Sprintf("[%s] 已求解 RFC 8019 Puzzle (PRF=%s, ZBC=%d)", sa.profile.Name, pspec.Name, zbc), false)
+					c.logSys("PUZZLE", fmt.Sprintf(core.Tr("[%s] 已求解 RFC 8019 Puzzle (PRF=%s, ZBC=%d)", "[%s] Solved RFC 8019 puzzle (PRF=%s, ZBC=%d)"), sa.profile.Name, pspec.Name, zbc), false)
 				}
 			}
 		}
@@ -696,7 +696,7 @@ func (c *Client) handleV2InitResp(tr *tunnelRuntime, sa *ikeSA, raw []byte, h V2
 	nrP, okNr := msg.Find(V2PayloadNonce)
 	if !okSA || !okKE || !okNr {
 		sa.state = "ERROR"
-		sa.lastError = "IKE_SA_INIT 响应缺少 SA/KE/Nr"
+		sa.lastError = core.Tr("IKE_SA_INIT 响应缺少 SA/KE/Nr", "IKE_SA_INIT response missing SA/KE/Nr")
 		return
 	}
 	props, err := DecodeV2SA(saP.Data)
@@ -885,7 +885,7 @@ func (c *Client) handleV2AuthResp(tr *tunnelRuntime, sa *ikeSA, raw []byte, h V2
 	if err != nil {
 		sa.state = "ERROR"
 		sa.lastError = err.Error()
-		c.logSys("ERROR", fmt.Sprintf("[%s] IKE_AUTH 解密失败: %v", sa.profile.Name, err), true)
+		c.logSys("ERROR", fmt.Sprintf(core.Tr("[%s] IKE_AUTH 解密失败: %v", "[%s] IKE_AUTH decryption failed: %v"), sa.profile.Name, err), true)
 		c.emitSnapshot()
 		return
 	}
@@ -913,7 +913,7 @@ func (c *Client) handleV2AuthResp(tr *tunnelRuntime, sa *ikeSA, raw []byte, h V2
 				case NAuthenticationFailed, NNoProposalChosen, NTSUnacceptable:
 					sa.state = "ERROR"
 					sa.lastError = NotifyName(n.Type, false)
-					c.logSys("ERROR", fmt.Sprintf("[%s] IKE_AUTH 失败: %s", sa.profile.Name, sa.lastError), true)
+					c.logSys("ERROR", fmt.Sprintf(core.Tr("[%s] IKE_AUTH 失败: %s", "[%s] IKE_AUTH failed: %s"), sa.profile.Name, sa.lastError), true)
 					c.emitSnapshot()
 					return
 				case NPPKIdentity:
@@ -951,8 +951,8 @@ func (c *Client) handleV2AuthResp(tr *tunnelRuntime, sa *ikeSA, raw []byte, h V2
 	wantR, err := ComputeV2AuthPSK(sa.prf, []byte(sa.profile.PSK), sa.realMsg2, sa.ni, sa.keysV2.SKpr, idr.Body(), intAuth)
 	if err != nil || !ctEqual(wantR, authObj.Data) {
 		sa.state = "ERROR"
-		sa.lastError = "响应方 AUTH 验证失败"
-		c.logSys("ERROR", fmt.Sprintf("[%s] 响应方 AUTH 验签失败", sa.profile.Name), true)
+		sa.lastError = core.Tr("响应方 AUTH 验证失败", "Responder AUTH verification failed")
+		c.logSys("ERROR", fmt.Sprintf(core.Tr("[%s] 响应方 AUTH 验签失败", "[%s] Responder AUTH verification failed"), sa.profile.Name), true)
 		c.emitSnapshot()
 		return
 	}
@@ -999,7 +999,7 @@ func (c *Client) handleV2AuthResp(tr *tunnelRuntime, sa *ikeSA, raw []byte, h V2
 	sa.state = "ESTABLISHED"
 	sa.establishedAt = now
 	sa.expiresAt = now.Add(time.Duration(sa.ikeLifetimeS) * time.Second)
-	c.logSys("CONNECT", fmt.Sprintf("[%s] IKEv2 SA 建立成功 (IDr=%s, %s, Child=%d, PPK=%v, MOBIKE=%v)", sa.profile.Name, FormatV2ID(idr), sa.encr.Name, len(sa.children), sa.ppkActive, sa.mobikeSupp), false)
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("[%s] IKEv2 SA 建立成功 (IDr=%s, %s, Child=%d, PPK=%v, MOBIKE=%v)", "[%s] IKEv2 SA established (IDr=%s, %s, Child=%d, PPK=%v, MOBIKE=%v)"), sa.profile.Name, FormatV2ID(idr), sa.encr.Name, len(sa.children), sa.ppkActive, sa.mobikeSupp), false)
 	c.emitSnapshot()
 }
 
@@ -1008,7 +1008,7 @@ func (c *Client) RekeyIKE(profileID string) error {
 	tr := c.tunnels[profileID]
 	c.mu.RUnlock()
 	if tr == nil || tr.sa == nil || tr.sa.ikeVersion != "ikev2" || tr.sa.state != "ESTABLISHED" {
-		return errors.New("仅已建立的 IKEv2 隧道支持 IKE SA Rekey")
+		return errors.New(core.Tr("仅已建立的 IKEv2 隧道支持 IKE SA Rekey", "IKE SA Rekey is only supported on established IKEv2 tunnels"))
 	}
 	sa := tr.sa
 	ke, err := NewKEInitiator(sa.keSpec.ID)
@@ -1026,7 +1026,7 @@ func (c *Client) RekeyIKE(profileID string) error {
 		{Type: V2PayloadNonce, Data: ni},
 		{Type: V2PayloadKE, Data: EncodeV2KE(sa.keSpec.ID, ke.PublicData())},
 	}
-	return c.sendV2Fragments(tr, sa, nil, inner, V2Header{SPIi: sa.spii, SPIr: sa.spir, ExchType: V2ExchCreateChildSA, Flags: sa.v2HeaderFlags(false), MsgID: mid}, "CREATE_CHILD_SA", fmt.Sprintf("[%s] 发起 IKE SA Rekey", sa.profile.Name))
+	return c.sendV2Fragments(tr, sa, nil, inner, V2Header{SPIi: sa.spii, SPIr: sa.spir, ExchType: V2ExchCreateChildSA, Flags: sa.v2HeaderFlags(false), MsgID: mid}, "CREATE_CHILD_SA", fmt.Sprintf(core.Tr("[%s] 发起 IKE SA Rekey", "[%s] initiating IKE SA Rekey"), sa.profile.Name))
 }
 
 func (c *Client) RekeyChild(profileID string) error {
@@ -1034,7 +1034,7 @@ func (c *Client) RekeyChild(profileID string) error {
 	tr := c.tunnels[profileID]
 	c.mu.RUnlock()
 	if tr == nil || tr.sa == nil || tr.sa.state != "ESTABLISHED" {
-		return errors.New("隧道未建立")
+		return errors.New(core.Tr("隧道未建立", "Tunnel is not established"))
 	}
 	if tr.sa.ikeVersion == "ikev1" {
 		return c.startV1QuickMode(tr)
@@ -1069,7 +1069,7 @@ func (c *Client) RekeyChild(profileID string) error {
 		V2Payload{Type: V2PayloadTSi, Data: EncodeV2TS(tsi)},
 		V2Payload{Type: V2PayloadTSr, Data: EncodeV2TS(tsr)},
 	)
-	return c.sendV2Fragments(tr, sa, nil, inner, V2Header{SPIi: sa.spii, SPIr: sa.spir, ExchType: V2ExchCreateChildSA, Flags: sa.v2HeaderFlags(false), MsgID: mid}, "CREATE_CHILD_SA", fmt.Sprintf("[%s] 发起 Child SA Rekey", sa.profile.Name))
+	return c.sendV2Fragments(tr, sa, nil, inner, V2Header{SPIi: sa.spii, SPIr: sa.spir, ExchType: V2ExchCreateChildSA, Flags: sa.v2HeaderFlags(false), MsgID: mid}, "CREATE_CHILD_SA", fmt.Sprintf(core.Tr("[%s] 发起 Child SA Rekey", "[%s] initiating Child SA Rekey"), sa.profile.Name))
 }
 
 func (c *Client) handleV2CreateChildResp(tr *tunnelRuntime, sa *ikeSA, raw []byte, h V2Header) {
@@ -1122,7 +1122,7 @@ func (c *Client) handleV2CreateChildResp(tr *tunnelRuntime, sa *ikeSA, raw []byt
 		sa.nextMsgID = 1
 		sa.origInitiator = true
 		sa.expiresAt = time.Now().Add(time.Duration(sa.ikeLifetimeS) * time.Second)
-		c.logSys("REKEY", fmt.Sprintf("[%s] IKE SA Rekey 完成 -> SPIi=%X", sa.profile.Name, newSPIr[:4]), false)
+		c.logSys("REKEY", fmt.Sprintf(core.Tr("[%s] IKE SA Rekey 完成 -> SPIi=%X", "[%s] IKE SA Rekey complete -> SPIi=%X"), sa.profile.Name, newSPIr[:4]), false)
 		c.emitSnapshot()
 		return
 	}
@@ -1150,7 +1150,7 @@ func (c *Client) handleV2CreateChildResp(tr *tunnelRuntime, sa *ikeSA, raw []byt
 		LocalTS: pc.tsi, RemoteTS: pc.tsr, EncKeyIn: encR, IntKeyIn: intR, EncKeyOut: encI, IntKeyOut: intI,
 		InReplay: NewReplayWindow(chosenC.ESN, 64), CreatedAt: now, ExpiresAt: now.Add(time.Duration(sa.profile.ChildLifetimeS) * time.Second),
 	}
-	c.logSys("REKEY", fmt.Sprintf("[%s] Child SA Rekey 完成 SPI=0x%08X", sa.profile.Name, pc.inSPI), false)
+	c.logSys("REKEY", fmt.Sprintf(core.Tr("[%s] Child SA Rekey 完成 SPI=0x%08X", "[%s] Child SA Rekey complete SPI=0x%08X"), sa.profile.Name, pc.inSPI), false)
 	c.emitSnapshot()
 }
 
@@ -1159,7 +1159,7 @@ func (c *Client) SendDPD(profileID string) error {
 	tr := c.tunnels[profileID]
 	c.mu.RUnlock()
 	if tr == nil || tr.sa == nil || tr.sa.state != "ESTABLISHED" {
-		return errors.New("隧道未建立")
+		return errors.New(core.Tr("隧道未建立", "Tunnel is not established"))
 	}
 	sa := tr.sa
 	if sa.ikeVersion == "ikev1" {
@@ -1186,7 +1186,7 @@ func (c *Client) SendDPD(profileID string) error {
 	sa.nextMsgID++
 	sa.dpdPendingMID = mid
 	sa.dpdSentAt = time.Now()
-	return c.sendV2Fragments(tr, sa, nil, nil, V2Header{SPIi: sa.spii, SPIr: sa.spir, ExchType: V2ExchInformational, Flags: sa.v2HeaderFlags(false), MsgID: mid}, "INFORMATIONAL", fmt.Sprintf("[%s] DPD 活性探测", sa.profile.Name))
+	return c.sendV2Fragments(tr, sa, nil, nil, V2Header{SPIi: sa.spii, SPIr: sa.spir, ExchType: V2ExchInformational, Flags: sa.v2HeaderFlags(false), MsgID: mid}, "INFORMATIONAL", fmt.Sprintf(core.Tr("[%s] DPD 活性探测", "[%s] DPD liveness probe"), sa.profile.Name))
 }
 
 func (c *Client) TriggerMobike(profileID string) error {
@@ -1194,7 +1194,7 @@ func (c *Client) TriggerMobike(profileID string) error {
 	tr := c.tunnels[profileID]
 	c.mu.RUnlock()
 	if tr == nil || tr.sa == nil || tr.sa.ikeVersion != "ikev2" || !tr.sa.mobikeSupp {
-		return errors.New("仅已协商 MOBIKE 的 IKEv2 隧道支持地址切换")
+		return errors.New(core.Tr("仅已协商 MOBIKE 的 IKEv2 隧道支持地址切换", "Address update is only supported on IKEv2 tunnels with MOBIKE negotiated"))
 	}
 	sa := tr.sa
 	mid := sa.nextMsgID
@@ -1218,9 +1218,9 @@ func (c *Client) handleV2InfoResp(tr *tunnelRuntime, sa *ikeSA, raw []byte, h V2
 		if p.Type == V2PayloadNotify {
 			if n, nerr := DecodeV2Notify(p.Data); nerr == nil && n.Type == NCookie2 && len(sa.cookie2Sent) > 0 {
 				if !ctEqual(n.Data, sa.cookie2Sent) {
-					c.logSys("ERROR", fmt.Sprintf("[%s] MOBIKE COOKIE2 不匹配!", sa.profile.Name), true)
+					c.logSys("ERROR", fmt.Sprintf(core.Tr("[%s] MOBIKE COOKIE2 不匹配!", "[%s] MOBIKE COOKIE2 mismatch!"), sa.profile.Name), true)
 				} else {
-					c.logSys("MOBIKE", fmt.Sprintf("[%s] MOBIKE COOKIE2 校验通过", sa.profile.Name), false)
+					c.logSys("MOBIKE", fmt.Sprintf(core.Tr("[%s] MOBIKE COOKIE2 校验通过", "[%s] MOBIKE COOKIE2 verified"), sa.profile.Name), false)
 				}
 				sa.cookie2Sent = nil
 			}
@@ -1416,7 +1416,7 @@ func (c *Client) handleV1MMResp(tr *tunnelRuntime, sa *ikeSA, raw []byte, h V1He
 	wantR, err := ComputeV1HashR(sa.prf, sa.keysV1.SKEYID, sa.gxi, sa.gxr, sa.spii, sa.spir, sa.saiBody, idP.Data)
 	if err != nil || !ctEqual(wantR, hP.Data) {
 		sa.state = "ERROR"
-		sa.lastError = "IKEv1 HASH_R 验证失败"
+		sa.lastError = core.Tr("IKEv1 HASH_R 验证失败", "IKEv1 HASH_R verification failed")
 		c.emitSnapshot()
 		return
 	}
@@ -1425,7 +1425,7 @@ func (c *Client) handleV1MMResp(tr *tunnelRuntime, sa *ikeSA, raw []byte, h V1He
 	sa.state = "ESTABLISHED"
 	sa.establishedAt = time.Now()
 	sa.expiresAt = sa.establishedAt.Add(time.Duration(sa.ikeLifetimeS) * time.Second)
-	c.logSys("CONNECT", fmt.Sprintf("[%s] IKEv1 Main Mode 完成 (%s/%s)", sa.profile.Name, sa.encr.Name, sa.prf.Name), false)
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("[%s] IKEv1 Main Mode 完成 (%s/%s)", "[%s] IKEv1 Main Mode complete (%s/%s)"), sa.profile.Name, sa.encr.Name, sa.prf.Name), false)
 	// Proceed immediately to Quick Mode!
 	_ = c.startV1QuickMode(tr)
 }
@@ -1433,7 +1433,7 @@ func (c *Client) handleV1MMResp(tr *tunnelRuntime, sa *ikeSA, raw []byte, h V1He
 func (c *Client) startV1QuickMode(tr *tunnelRuntime) error {
 	sa := tr.sa
 	if sa == nil || sa.keysV1 == nil || len(sa.p1LastBlock) == 0 {
-		return errors.New("IKEv1 Phase 1 未建立")
+		return errors.New(core.Tr("IKEv1 Phase 1 未建立", "IKEv1 Phase 1 is not established"))
 	}
 	mid := binary.BigEndian.Uint32(RandBytes(4))
 	if mid == 0 {
@@ -1499,7 +1499,7 @@ func (c *Client) handleV1QMResp(tr *tunnelRuntime, sa *ikeSA, raw []byte, h V1He
 	}
 	wantH2, err := ComputeV1QMHash2(sa.prf, sa.keysV1.SKEYIDa, h.MsgID, qm.ni, after)
 	if err != nil || !ctEqual(wantH2, msg.Payloads[0].Data) {
-		c.logSys("ERROR", fmt.Sprintf("[%s] IKEv1 QM Msg2 HASH(2) 校验失败", sa.profile.Name), true)
+		c.logSys("ERROR", fmt.Sprintf(core.Tr("[%s] IKEv1 QM Msg2 HASH(2) 校验失败", "[%s] IKEv1 QM Msg2 HASH(2) verification failed"), sa.profile.Name), true)
 		return
 	}
 	saP, okSA := msg.Find(V1PayloadSA)
@@ -1557,7 +1557,7 @@ func (c *Client) handleV1QMResp(tr *tunnelRuntime, sa *ikeSA, raw []byte, h V1He
 		InReplay: NewReplayWindow(false, 64), CreatedAt: now, ExpiresAt: now.Add(time.Duration(chosen.Life) * time.Second),
 	}
 	delete(sa.qms, h.MsgID)
-	c.logSys("CONNECT", fmt.Sprintf("[%s] IKEv1 Quick Mode 完成 SPI=0x%08X (%s/%s)", sa.profile.Name, qm.inSPI, chosen.Mode, chosen.Encr.Name), false)
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("[%s] IKEv1 Quick Mode 完成 SPI=0x%08X (%s/%s)", "[%s] IKEv1 Quick Mode complete SPI=0x%08X (%s/%s)"), sa.profile.Name, qm.inSPI, chosen.Mode, chosen.Encr.Name), false)
 	c.emitSnapshot()
 }
 
@@ -1573,7 +1573,7 @@ func (c *Client) handleV1InfoResp(tr *tunnelRuntime, sa *ikeSA, raw []byte, h V1
 	for _, p := range msg.Payloads {
 		if p.Type == V1PayloadN {
 			if n, nerr := DecodeV1Notify(p.Data); nerr == nil && n.Type == V1NRUThereAck {
-				c.logSys("DPD", fmt.Sprintf("[%s] 收到 IKEv1 DPD R-U-THERE-ACK", sa.profile.Name), false)
+				c.logSys("DPD", fmt.Sprintf(core.Tr("[%s] 收到 IKEv1 DPD R-U-THERE-ACK", "[%s] Received IKEv1 DPD R-U-THERE-ACK"), sa.profile.Name), false)
 			}
 		}
 	}

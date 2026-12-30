@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"protosim/core"
 )
 
 // DCE/RPC v4 connectionless constants & PROFINET-IO UUIDs/OpNums (packet-dcerpc-pn-io.c:1341-1359, 20984-20991).
@@ -177,7 +179,7 @@ func parseUUID(s string) ([16]byte, error) {
 	}
 	b, err := hex.DecodeString(clean)
 	if err != nil || len(b) != 16 {
-		return u, errors.New("UUID 必须为 16 字节十六进制")
+		return u, errors.New(core.Tr("UUID 必须为 16 字节十六进制", "UUID must be 16 hex bytes"))
 	}
 	copy(u[:], b)
 	return u, nil
@@ -245,21 +247,21 @@ func statusText(st uint32) string {
 	switch ed {
 	case ErrDecodePNIORW:
 		rwMap := map[byte]string{
-			0xA0: "读取错误 (read error)",
-			0xA1: "写入错误 (write error)",
-			0xA2: "模块故障 (module failure)",
-			0xA7: "设备忙 (busy)",
-			0xA9: "不支持特性 (feature not supported)",
-			0xB0: "无效索引 (invalid index)",
-			0xB1: "写长度错误 (write length error)",
-			0xB2: "无效槽位/子槽位 (invalid slot/subslot)",
-			0xB3: "类型冲突 (type conflict)",
-			0xB5: "状态冲突 (state conflict)",
-			0xB6: "拒绝访问/只读 (access denied)",
-			0xB7: "范围非法 (invalid range)",
-			0xB8: "参数非法 (invalid parameter)",
-			0xC2: "资源忙 (resource busy)",
-			0xC3: "资源不可用 (resource unavailable)",
+			0xA0: core.Tr("读取错误 (read error)", "read error"),
+			0xA1: core.Tr("写入错误 (write error)", "write error"),
+			0xA2: core.Tr("模块故障 (module failure)", "module failure"),
+			0xA7: core.Tr("设备忙 (busy)", "busy"),
+			0xA9: core.Tr("不支持特性 (feature not supported)", "feature not supported"),
+			0xB0: core.Tr("无效索引 (invalid index)", "invalid index"),
+			0xB1: core.Tr("写长度错误 (write length error)", "write length error"),
+			0xB2: core.Tr("无效槽位/子槽位 (invalid slot/subslot)", "invalid slot/subslot"),
+			0xB3: core.Tr("类型冲突 (type conflict)", "type conflict"),
+			0xB5: core.Tr("状态冲突 (state conflict)", "state conflict"),
+			0xB6: core.Tr("拒绝访问/只读 (access denied)", "access denied"),
+			0xB7: core.Tr("范围非法 (invalid range)", "invalid range"),
+			0xB8: core.Tr("参数非法 (invalid parameter)", "invalid parameter"),
+			0xC2: core.Tr("资源忙 (resource busy)", "resource busy"),
+			0xC3: core.Tr("资源不可用 (resource unavailable)", "resource unavailable"),
 		}
 		if d, ok := rwMap[c1]; ok {
 			detail = "PNIORW " + d
@@ -283,19 +285,19 @@ func statusText(st uint32) string {
 		case c1 == 0x28:
 			detail = "PNIO Faulty ReleaseBlock"
 		case c1 == 0x40 && c2 == 0x00:
-			detail = "CMRPC ArgsLength 无效"
+			detail = core.Tr("CMRPC ArgsLength 无效", "CMRPC invalid ArgsLength")
 		case c1 == 0x40 && c2 == 0x01:
-			detail = "CMRPC 未知 Block"
+			detail = core.Tr("CMRPC 未知 Block", "CMRPC unknown Block")
 		case c1 == 0x40 && c2 == 0x02:
-			detail = "CMRPC 缺少 IOCRBlockReq"
+			detail = core.Tr("CMRPC 缺少 IOCRBlockReq", "CMRPC missing IOCRBlockReq")
 		case c1 == 0x40 && c2 == 0x04:
-			detail = "CMRPC AR 资源耗尽"
+			detail = core.Tr("CMRPC AR 资源耗尽", "CMRPC out of AR resources")
 		case c1 == 0x40 && c2 == 0x05:
-			detail = "CMRPC 未知 ARUUID (AR UUID unknown)"
+			detail = core.Tr("CMRPC 未知 ARUUID (AR UUID unknown)", "CMRPC AR UUID unknown")
 		case c1 == 0x40 && c2 == 0x06:
-			detail = "CMRPC 状态冲突"
+			detail = core.Tr("CMRPC 状态冲突", "CMRPC state conflict")
 		case c1 == 0xFD && c2 == 0x01:
-			detail = "RTA 序号错误 (RTA_ERR_CODE_SEQ)"
+			detail = core.Tr("RTA 序号错误 (RTA_ERR_CODE_SEQ)", "RTA sequence error (RTA_ERR_CODE_SEQ)")
 		default:
 			detail = fmt.Sprintf("PNIO Code1=0x%02X Code2=0x%02X", c1, c2)
 		}
@@ -307,7 +309,7 @@ func statusText(st uint32) string {
 
 func encodeDCERPC(p DCERPCPacket) ([]byte, error) {
 	if len(p.Stub) > 0xFFFF {
-		return nil, errors.New("DCE/RPC stub 过长")
+		return nil, errors.New(core.Tr("DCE/RPC stub 过长", "DCE/RPC stub too long"))
 	}
 	var bo binary.ByteOrder = binary.BigEndian
 	drep0 := byte(0x00)
@@ -341,10 +343,10 @@ func encodeDCERPC(p DCERPCPacket) ([]byte, error) {
 
 func decodeDCERPC(raw []byte) (DCERPCPacket, error) {
 	if len(raw) < DCERPCHeaderLen {
-		return DCERPCPacket{}, errors.New("DCE/RPC 报文不足 80 字节")
+		return DCERPCPacket{}, errors.New(core.Tr("DCE/RPC 报文不足 80 字节", "DCE/RPC packet shorter than 80 bytes"))
 	}
 	if raw[0] != DCERPCVersion {
-		return DCERPCPacket{}, fmt.Errorf("不支持的 DCE/RPC 版本: %d", raw[0])
+		return DCERPCPacket{}, fmt.Errorf(core.Tr("不支持的 DCE/RPC 版本: %d", "Unsupported DCE/RPC version: %d"), raw[0])
 	}
 	le := (raw[4] & 0x10) != 0
 	var bo binary.ByteOrder = binary.BigEndian
@@ -353,7 +355,7 @@ func decodeDCERPC(raw []byte) (DCERPCPacket, error) {
 	}
 	stubLen := int(bo.Uint16(raw[74:76]))
 	if DCERPCHeaderLen+stubLen > len(raw) {
-		return DCERPCPacket{}, errors.New("DCE/RPC stub 长度越界")
+		return DCERPCPacket{}, errors.New(core.Tr("DCE/RPC stub 长度越界", "DCE/RPC stub length out of bounds"))
 	}
 	var p DCERPCPacket
 	p.PType = raw[1]
@@ -400,12 +402,12 @@ func decodeReqStub(stub []byte) ([]byte, error) {
 
 func decodeReqStubOrder(stub []byte, le bool) ([]byte, error) {
 	if len(stub) < 20 {
-		return nil, errors.New("PNIO 请求 Stub 不足 20 字节")
+		return nil, errors.New(core.Tr("PNIO 请求 Stub 不足 20 字节", "PNIO request stub shorter than 20 bytes"))
 	}
 	bo := stubOrder(le)
 	actual := int(bo.Uint32(stub[16:20]))
 	if actual < 0 || 20+actual > len(stub) {
-		return nil, errors.New("PNIO 请求 NDR 数据越界")
+		return nil, errors.New(core.Tr("PNIO 请求 NDR 数据越界", "PNIO request NDR data out of bounds"))
 	}
 	return stub[20 : 20+actual], nil
 }
@@ -436,13 +438,13 @@ func decodeResStub(stub []byte) (uint32, []byte, error) {
 
 func decodeResStubOrder(stub []byte, le bool) (uint32, []byte, error) {
 	if len(stub) < 20 {
-		return 0, nil, errors.New("PNIO 应答 Stub 不足 20 字节")
+		return 0, nil, errors.New(core.Tr("PNIO 应答 Stub 不足 20 字节", "PNIO response stub shorter than 20 bytes"))
 	}
 	bo := stubOrder(le)
 	st := bo.Uint32(stub[0:4])
 	actual := int(bo.Uint32(stub[16:20]))
 	if actual < 0 || 20+actual > len(stub) {
-		return st, nil, errors.New("PNIO 应答 NDR 数据越界")
+		return st, nil, errors.New(core.Tr("PNIO 应答 NDR 数据越界", "PNIO response NDR data out of bounds"))
 	}
 	return st, stub[20 : 20+actual], nil
 }
@@ -460,12 +462,12 @@ func wrapBlock(blkType uint16, body []byte) []byte {
 
 func parseBlock(b []byte) (blkType uint16, body []byte, next int, err error) {
 	if len(b) < 6 {
-		return 0, nil, 0, errors.New("PNIO Block 不足 6 字节")
+		return 0, nil, 0, errors.New(core.Tr("PNIO Block 不足 6 字节", "PNIO Block shorter than 6 bytes"))
 	}
 	blkType = binary.BigEndian.Uint16(b[0:2])
 	blen := int(binary.BigEndian.Uint16(b[2:4]))
 	if blen < 2 || 4+blen > len(b) {
-		return 0, nil, 0, fmt.Errorf("PNIO Block 0x%04X 长度非法: %d", blkType, blen)
+		return 0, nil, 0, fmt.Errorf(core.Tr("PNIO Block 0x%04X 长度非法: %d", "Invalid PNIO Block 0x%04X length: %d"), blkType, blen)
 	}
 	return blkType, b[6 : 4+blen], 4 + blen, nil
 }
@@ -493,13 +495,13 @@ func encodeARBlockReq(arUUID [16]byte, sessionKey uint16, stationName string) []
 
 func decodeARBlockReq(body []byte) (arUUID [16]byte, sessionKey uint16, stationName string, err error) {
 	if len(body) < 2+16+2+6+16+4+2+2+2 {
-		return arUUID, 0, "", errors.New("ARBlockReq 长度不足")
+		return arUUID, 0, "", errors.New(core.Tr("ARBlockReq 长度不足", "ARBlockReq too short"))
 	}
 	copy(arUUID[:], body[2:18])
 	sessionKey = binary.BigEndian.Uint16(body[18:20])
 	nameLen := int(binary.BigEndian.Uint16(body[50:52]))
 	if 52+nameLen > len(body) {
-		return arUUID, 0, "", errors.New("ARBlockReq StationName 越界")
+		return arUUID, 0, "", errors.New(core.Tr("ARBlockReq StationName 越界", "ARBlockReq StationName out of bounds"))
 	}
 	stationName = string(body[52 : 52+nameLen])
 	return arUUID, sessionKey, stationName, nil
@@ -528,7 +530,7 @@ func encodeControlBlock(blkType uint16, arUUID [16]byte, sessionKey uint16, cmd 
 
 func decodeControlBlock(body []byte) (arUUID [16]byte, sessionKey uint16, cmd uint16, err error) {
 	if len(body) < 26 {
-		return arUUID, 0, 0, errors.New("ControlBlock 长度不足")
+		return arUUID, 0, 0, errors.New(core.Tr("ControlBlock 长度不足", "ControlBlock too short"))
 	}
 	copy(arUUID[:], body[2:18])
 	sessionKey = binary.BigEndian.Uint16(body[18:20])
@@ -581,7 +583,7 @@ func encodeRWHeader(blkType uint16, h rwHeader) []byte {
 
 func decodeRWHeader(body []byte) (rwHeader, error) {
 	if len(body) < 58 {
-		return rwHeader{}, errors.New("IODRead/WriteHeader 长度不足 58 字节")
+		return rwHeader{}, errors.New(core.Tr("IODRead/WriteHeader 长度不足 58 字节", "IODRead/WriteHeader shorter than 58 bytes"))
 	}
 	var h rwHeader
 	h.SeqNum = binary.BigEndian.Uint16(body[0:2])
@@ -635,7 +637,7 @@ func decodeIM0(data []byte) (map[string]any, error) {
 		return nil, err
 	}
 	if blkType != BlkIM0 || len(body) < 54 {
-		return nil, fmt.Errorf("非有效 I&M0 块 (type=0x%04X len=%d)", blkType, len(body))
+		return nil, fmt.Errorf(core.Tr("非有效 I&M0 块 (type=0x%04X len=%d)", "Invalid I&M0 block (type=0x%04X len=%d)"), blkType, len(body))
 	}
 	return map[string]any{
 		"vendorId":     fmt.Sprintf("0x%04X", binary.BigEndian.Uint16(body[0:2])),
@@ -684,7 +686,7 @@ func parseHexBytes(s string) ([]byte, error) {
 		return nil, nil
 	}
 	if len(cleaned)%2 != 0 {
-		return nil, errors.New("十六进制长度必须为偶数")
+		return nil, errors.New(core.Tr("十六进制长度必须为偶数", "Hex string length must be even"))
 	}
 	return hex.DecodeString(cleaned)
 }
@@ -712,7 +714,7 @@ func encodeRTUDPFrame(f RTUDPFrame) []byte {
 
 func decodeRTUDPFrame(raw []byte) (RTUDPFrame, error) {
 	if len(raw) < 6 {
-		return RTUDPFrame{}, errors.New("RT_CLASS_UDP 帧不足 6 字节")
+		return RTUDPFrame{}, errors.New(core.Tr("RT_CLASS_UDP 帧不足 6 字节", "RT_CLASS_UDP frame shorter than 6 bytes"))
 	}
 	var f RTUDPFrame
 	f.FrameID = binary.BigEndian.Uint16(raw[0:2])
@@ -760,7 +762,7 @@ func encodeRTAPDU(p RTAPDU) []byte {
 
 func decodeRTAPDU(raw []byte) (RTAPDU, error) {
 	if len(raw) < 14 {
-		return RTAPDU{}, errors.New("RTA-PDU 帧不足 14 字节")
+		return RTAPDU{}, errors.New(core.Tr("RTA-PDU 帧不足 14 字节", "RTA-PDU frame shorter than 14 bytes"))
 	}
 	var p RTAPDU
 	p.FrameID = binary.BigEndian.Uint16(raw[0:2])
@@ -772,7 +774,7 @@ func decodeRTAPDU(raw []byte) (RTAPDU, error) {
 	p.AckSeqNum = binary.BigEndian.Uint16(raw[10:12])
 	vlen := int(binary.BigEndian.Uint16(raw[12:14]))
 	if 14+vlen > len(raw) {
-		return RTAPDU{}, errors.New("RTA-PDU VarPartLen 越界")
+		return RTAPDU{}, errors.New(core.Tr("RTA-PDU VarPartLen 越界", "RTA-PDU VarPartLen out of bounds"))
 	}
 	if p.PDUType == RTAPDUErr && vlen >= 4 {
 		p.PNIOStatus = binary.BigEndian.Uint32(raw[14:18])

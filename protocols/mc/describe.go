@@ -24,7 +24,7 @@ func DescribeCommandFields(req []byte) []core.FieldDetail {
 		fields = append(fields,
 			core.FieldDetail{Name: "MC.HeadDevice", Raw: fmt.Sprintf("%02X%02X%02X", req[4], req[5], req[6]), Value: fmt.Sprintf("%d", head)},
 			core.FieldDetail{Name: "MC.DeviceCode", Raw: fmt.Sprintf("0x%02X", req[7]), Value: mcDevName(req[7])},
-			core.FieldDetail{Name: "MC.Points", Raw: fmt.Sprintf("%d", pts), Value: fmt.Sprintf("%d 点", pts)},
+			core.FieldDetail{Name: "MC.Points", Raw: fmt.Sprintf("%d", pts), Value: fmt.Sprintf(core.Tr("%d 点", "%d pts"), pts)},
 		)
 	}
 	return fields

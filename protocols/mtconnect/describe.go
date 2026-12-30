@@ -10,6 +10,6 @@ func DescribeHTTPFields(endpoint, url, contentType, size string) []core.FieldDet
 		{Name: "MTConnect.Endpoint", Raw: endpoint, Value: endpoint},
 		{Name: "HTTP.URI", Raw: url, Value: url},
 		{Name: "HTTP.ContentType", Raw: contentType, Value: contentType},
-		{Name: "HTTP.Length", Raw: size, Value: size + " 字节"},
+		{Name: "HTTP.Length", Raw: size, Value: size + core.Tr(" 字节", " bytes")},
 	}
 }

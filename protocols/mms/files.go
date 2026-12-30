@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"protosim/core"
 )
 
 const (
@@ -55,14 +57,14 @@ func (s *FileStore) RootDir() string {
 func (s *FileStore) SetRootDir(dir string) error {
 	cleaned := strings.TrimSpace(dir)
 	if cleaned == "" {
-		return errors.New("文件目录不能为空")
+		return errors.New(core.Tr("文件目录不能为空", "File directory cannot be empty"))
 	}
 	abs, err := filepath.Abs(cleaned)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(abs, 0o755); err != nil {
-		return fmt.Errorf("创建 MMS 文件目录失败: %w", err)
+		return fmt.Errorf(core.Tr("创建 MMS 文件目录失败: %w", "Failed to create MMS file directory: %w"), err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -78,17 +80,17 @@ func (s *FileStore) SetRootDir(dir string) error {
 // It rejects traversal segments (".."), Windows drive prefixes, colons, and NUL bytes.
 func NormalizeMMSFileName(raw string) (string, error) {
 	if strings.ContainsRune(raw, 0) {
-		return "", errors.New("文件名包含非法 NUL 字符")
+		return "", errors.New(core.Tr("文件名包含非法 NUL 字符", "File name contains invalid NUL char"))
 	}
 	norm := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
 	if norm == "" {
-		return "", errors.New("文件名不能为空")
+		return "", errors.New(core.Tr("文件名不能为空", "File name cannot be empty"))
 	}
 	if len(norm) >= 2 && norm[1] == ':' {
-		return "", errors.New("不允许使用驱动器绝对路径")
+		return "", errors.New(core.Tr("不允许使用驱动器绝对路径", "Drive absolute path is not allowed"))
 	}
 	if strings.Contains(norm, ":") {
-		return "", errors.New("文件名不允许包含冒号")
+		return "", errors.New(core.Tr("文件名不允许包含冒号", "File name cannot contain colons"))
 	}
 	parts := strings.Split(norm, "/")
 	cleanParts := make([]string, 0, len(parts))
@@ -97,19 +99,19 @@ func NormalizeMMSFileName(raw string) (string, error) {
 			continue
 		}
 		if p == ".." {
-			return "", errors.New("文件名不允许包含路径穿越 '..'")
+			return "", errors.New(core.Tr("文件名不允许包含路径穿越 '..'", "File name cannot contain path traversal '..'"))
 		}
 		cleanParts = append(cleanParts, p)
 	}
 	if len(cleanParts) == 0 {
-		return "", errors.New("文件名不能为空")
+		return "", errors.New(core.Tr("文件名不能为空", "File name cannot be empty"))
 	}
 	return "/" + strings.Join(cleanParts, "/"), nil
 }
 
 func (s *FileStore) resolveLocked(raw string) (absPath string, norm string, err error) {
 	if s.rootDir == "" {
-		return "", "", errors.New("未配置 MMS 文件目录")
+		return "", "", errors.New(core.Tr("未配置 MMS 文件目录", "MMS file directory not configured"))
 	}
 	norm, err = NormalizeMMSFileName(raw)
 	if err != nil {
@@ -123,7 +125,7 @@ func (s *FileStore) resolveLocked(raw string) (absPath string, norm string, err 
 	}
 	relCheck, err := filepath.Rel(s.rootDir, absTarget)
 	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
-		return "", "", errors.New("路径超出允许的根目录")
+		return "", "", errors.New(core.Tr("路径超出允许的根目录", "Path escapes allowed root directory"))
 	}
 	return absTarget, norm, nil
 }
@@ -144,7 +146,7 @@ func (s *FileStore) EnsureDemoFiles() error {
 	root := s.rootDir
 	s.mu.Unlock()
 	if root == "" {
-		return errors.New("未配置 MMS 文件目录")
+		return errors.New(core.Tr("未配置 MMS 文件目录", "MMS file directory not configured"))
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return err
@@ -171,7 +173,7 @@ func (s *FileStore) EnsureDemoFiles() error {
 	}
 	for name, content := range demos {
 		if code, msg := s.WriteFileAtomic(name, []byte(content)); code >= 0 {
-			return fmt.Errorf("写入示例文件 %s 失败: %s", name, msg)
+			return fmt.Errorf(core.Tr("写入示例文件 %s 失败: %s", "Failed to write sample file %s: %s"), name, msg)
 		}
 	}
 	return nil
@@ -183,7 +185,7 @@ func (s *FileStore) ForceSeedDemoFiles() error {
 	root := s.rootDir
 	s.mu.Unlock()
 	if root == "" {
-		return errors.New("未配置 MMS 文件目录")
+		return errors.New(core.Tr("未配置 MMS 文件目录", "MMS file directory not configured"))
 	}
 	demos := map[string]string{
 		"/README.txt": "ProtoSim IEC 61850 MMS File Store\n" +
@@ -203,7 +205,7 @@ func (s *FileStore) ForceSeedDemoFiles() error {
 	}
 	for name, content := range demos {
 		if code, msg := s.WriteFileAtomic(name, []byte(content)); code >= 0 {
-			return fmt.Errorf("写入示例文件 %s 失败: %s", name, msg)
+			return fmt.Errorf(core.Tr("写入示例文件 %s 失败: %s", "Failed to write sample file %s: %s"), name, msg)
 		}
 	}
 	return nil
@@ -241,7 +243,7 @@ func (s *FileStore) List(fileSpec, continueAfter string, maxEntries int) ([]File
 	root := s.rootDir
 	s.mu.Unlock()
 	if root == "" {
-		return nil, false, errors.New("未配置 MMS 文件目录")
+		return nil, false, errors.New(core.Tr("未配置 MMS 文件目录", "MMS file directory not configured"))
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, false, err
@@ -321,21 +323,21 @@ func (s *FileStore) Open(rawName string, initialPos uint64) (int32, FileAttribut
 		return 0, FileAttributes{}, FileErrFilenameSyntaxError, err.Error()
 	}
 	if len(s.openFiles) >= maxConcurrentOpenFiles {
-		return 0, FileAttributes{}, FileErrFileBusy, "打开文件数已达上限"
+		return 0, FileAttributes{}, FileErrFileBusy, core.Tr("打开文件数已达上限", "Max open files reached")
 	}
 	info, err := os.Stat(absPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return 0, FileAttributes{}, FileErrFileNonExistent, "文件不存在: " + norm
+			return 0, FileAttributes{}, FileErrFileNonExistent, core.Tr("文件不存在: ", "File not found: ") + norm
 		}
 		return 0, FileAttributes{}, FileErrFileAccessDenied, err.Error()
 	}
 	if info.IsDir() {
-		return 0, FileAttributes{}, FileErrFileNonExistent, "目标为目录而非文件: " + norm
+		return 0, FileAttributes{}, FileErrFileNonExistent, core.Tr("目标为目录而非文件: ", "Target is a directory, not a file: ") + norm
 	}
 	size := uint64(info.Size())
 	if initialPos > size {
-		return 0, FileAttributes{}, FileErrPositionInvalid, fmt.Sprintf("initialPosition (%d) 超出文件大小 (%d)", initialPos, size)
+		return 0, FileAttributes{}, FileErrPositionInvalid, fmt.Sprintf(core.Tr("initialPosition (%d) 超出文件大小 (%d)", "initialPosition (%d) exceeds file size (%d)"), initialPos, size)
 	}
 	f, err := os.Open(absPath)
 	if err != nil {
@@ -377,7 +379,7 @@ func (s *FileStore) Read(frsmID int32, chunkSize int) ([]byte, bool, int64, stri
 	ent, ok := s.openFiles[frsmID]
 	if !ok {
 		s.mu.Unlock()
-		return nil, false, FileErrFileNonExistent, fmt.Sprintf("无效的 frsmID: %d", frsmID)
+		return nil, false, FileErrFileNonExistent, fmt.Sprintf(core.Tr("无效的 frsmID: %d", "Invalid frsmID: %d"), frsmID)
 	}
 	ent.lastActive = time.Now()
 	buf := make([]byte, chunkSize)
@@ -404,7 +406,7 @@ func (s *FileStore) Close(frsmID int32) (int64, string) {
 	}
 	s.mu.Unlock()
 	if !ok {
-		return FileErrFileNonExistent, fmt.Sprintf("无效的 frsmID: %d", frsmID)
+		return FileErrFileNonExistent, fmt.Sprintf(core.Tr("无效的 frsmID: %d", "Invalid frsmID: %d"), frsmID)
 	}
 	_ = ent.file.Close()
 	return -1, ""
@@ -438,7 +440,7 @@ func (s *FileStore) Rename(oldRaw, newRaw string) (int64, int64, string) {
 	}
 	if _, err := os.Stat(oldAbs); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return FileErrFileNonExistent, 0, "源文件不存在: " + oldNorm
+			return FileErrFileNonExistent, 0, core.Tr("源文件不存在: ", "Source file not found: ") + oldNorm
 		}
 		return FileErrFileAccessDenied, 0, err.Error()
 	}
@@ -446,7 +448,7 @@ func (s *FileStore) Rename(oldRaw, newRaw string) (int64, int64, string) {
 		return -1, 0, ""
 	}
 	if _, err := os.Stat(newAbs); err == nil {
-		return FileErrDuplicateFilename, 1, "目标文件已存在: " + newNorm
+		return FileErrDuplicateFilename, 1, core.Tr("目标文件已存在: ", "Destination file already exists: ") + newNorm
 	}
 	if err := os.MkdirAll(filepath.Dir(newAbs), 0o755); err != nil {
 		return FileErrFileAccessDenied, 1, err.Error()
@@ -468,16 +470,16 @@ func (s *FileStore) Delete(rawName string) (int64, string) {
 	info, err := os.Stat(absPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return FileErrFileNonExistent, "文件不存在: " + norm
+			return FileErrFileNonExistent, core.Tr("文件不存在: ", "File not found: ") + norm
 		}
 		return FileErrFileAccessDenied, err.Error()
 	}
 	if info.IsDir() {
-		return FileErrFileAccessDenied, "不允许删除目录: " + norm
+		return FileErrFileAccessDenied, core.Tr("不允许删除目录: ", "Cannot delete directory: ") + norm
 	}
 	for _, ent := range s.openFiles {
 		if ent.mmsName == norm {
-			return FileErrFileBusy, "文件正在被读取: " + norm
+			return FileErrFileBusy, core.Tr("文件正在被读取: ", "File is currently open for reading: ") + norm
 		}
 	}
 	if err := os.Remove(absPath); err != nil {
@@ -489,7 +491,7 @@ func (s *FileStore) Delete(rawName string) (int64, string) {
 // WriteFileAtomic writes data to an MMS file atomically. fileErr is -1 on success.
 func (s *FileStore) WriteFileAtomic(rawName string, data []byte) (int64, string) {
 	if len(data) > maxMMSFileSizeBytes {
-		return FileErrInsufficientSpace, "文件大小超过限制"
+		return FileErrInsufficientSpace, core.Tr("文件大小超过限制", "File size exceeds limit")
 	}
 	absPath, _, err := s.ResolvePath(rawName)
 	if err != nil {
@@ -544,7 +546,7 @@ func (s *FileStore) CommitTempTarget(tmpPath, finalPath string) (int64, string) 
 func (s *FileStore) ImportLocalFile(srcLocalPath, destMMSName string) (FileDirectoryEntry, error) {
 	srcPath := strings.TrimSpace(srcLocalPath)
 	if srcPath == "" {
-		return FileDirectoryEntry{}, errors.New("本地源文件路径不能为空")
+		return FileDirectoryEntry{}, errors.New(core.Tr("本地源文件路径不能为空", "Local source file path cannot be empty"))
 	}
 	destName := strings.TrimSpace(destMMSName)
 	if destName == "" {
@@ -576,7 +578,7 @@ func (s *FileStore) ImportLocalFile(srcLocalPath, destMMSName string) (FileDirec
 	}
 	if written > maxMMSFileSizeBytes {
 		_ = os.Remove(tmpPath)
-		return FileDirectoryEntry{}, errors.New("文件大小超过 256MB 限制")
+		return FileDirectoryEntry{}, errors.New(core.Tr("文件大小超过 256MB 限制", "File size exceeds 256MB limit"))
 	}
 	if code, msg := s.CommitTempTarget(tmpPath, finalPath); code >= 0 {
 		return FileDirectoryEntry{}, errors.New(msg)
@@ -600,11 +602,11 @@ func (s *FileStore) ExportToLocalFile(mmsName, dstLocalPath string) error {
 	}
 	dstPath := strings.TrimSpace(dstLocalPath)
 	if dstPath == "" {
-		return errors.New("导出路径不能为空")
+		return errors.New(core.Tr("导出路径不能为空", "Export path cannot be empty"))
 	}
 	src, err := os.Open(absPath)
 	if err != nil {
-		return fmt.Errorf("打开 %s 失败: %w", norm, err)
+		return fmt.Errorf(core.Tr("打开 %s 失败: %w", "Failed to open %s: %w"), norm, err)
 	}
 	defer src.Close()
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {

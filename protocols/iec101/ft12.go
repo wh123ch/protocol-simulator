@@ -7,6 +7,8 @@ package iec101
 import (
 	"errors"
 	"fmt"
+
+	"protosim/core"
 )
 
 const (
@@ -142,46 +144,46 @@ func LinkFCName(prm bool, fc byte) string {
 	if prm {
 		switch fc {
 		case FCResetRemoteLink:
-			return "复位远方链路 (FC=0)"
+			return core.Tr("复位远方链路 (FC=0)", "Reset remote link (FC=0)")
 		case FCResetUserProcess:
-			return "复位用户进程 (FC=1)"
+			return core.Tr("复位用户进程 (FC=1)", "Reset user process (FC=1)")
 		case FCTestLink:
-			return "测试链路 (FC=2)"
+			return core.Tr("测试链路 (FC=2)", "Test link (FC=2)")
 		case FCUserDataConfirmed:
-			return "发送/确认用户数据 (FC=3)"
+			return core.Tr("发送/确认用户数据 (FC=3)", "Send/confirm user data (FC=3)")
 		case FCUserDataNoReply:
-			return "发送/无回答用户数据 (FC=4)"
+			return core.Tr("发送/无回答用户数据 (FC=4)", "Send/no-reply user data (FC=4)")
 		case FCResetFCB:
-			return "复位FCB (FC=7)"
+			return core.Tr("复位FCB (FC=7)", "Reset FCB (FC=7)")
 		case FCRequestAccessDem:
-			return "请求访问需求 (FC=8)"
+			return core.Tr("请求访问需求 (FC=8)", "Request access demand (FC=8)")
 		case FCRequestLinkStatus:
-			return "请求链路状态 (FC=9)"
+			return core.Tr("请求链路状态 (FC=9)", "Request link status (FC=9)")
 		case FCRequestClass1:
-			return "召唤1级用户数据 (FC=10)"
+			return core.Tr("召唤1级用户数据 (FC=10)", "Request Class 1 data (FC=10)")
 		case FCRequestClass2:
-			return "召唤2级用户数据 (FC=11)"
+			return core.Tr("召唤2级用户数据 (FC=11)", "Request Class 2 data (FC=11)")
 		default:
-			return fmt.Sprintf("主站FC=%d", fc)
+			return fmt.Sprintf(core.Tr("主站FC=%d", "Master FC=%d"), fc)
 		}
 	}
 	switch fc {
 	case FCACK:
-		return "肯定认可 ACK (FC=0)"
+		return core.Tr("肯定认可 ACK (FC=0)", "Positive ACK (FC=0)")
 	case FCNACK:
-		return "否定认可/忙 NACK (FC=1)"
+		return core.Tr("否定认可/忙 NACK (FC=1)", "NACK/busy (FC=1)")
 	case FCRespUserData:
-		return "响应用户数据 (FC=8)"
+		return core.Tr("响应用户数据 (FC=8)", "Respond user data (FC=8)")
 	case FCRespNoData:
-		return "无所请求数据 (FC=9)"
+		return core.Tr("无所请求数据 (FC=9)", "No requested data (FC=9)")
 	case FCStatusOfLink:
-		return "链路状态 (FC=11)"
+		return core.Tr("链路状态 (FC=11)", "Link status (FC=11)")
 	case FCNotFunctioning:
-		return "链路服务未工作 (FC=14)"
+		return core.Tr("链路服务未工作 (FC=14)", "Link service not functioning (FC=14)")
 	case FCNotImplemented:
-		return "链路服务未实现 (FC=15)"
+		return core.Tr("链路服务未实现 (FC=15)", "Link service not implemented (FC=15)")
 	default:
-		return fmt.Sprintf("从站FC=%d", fc)
+		return fmt.Sprintf(core.Tr("从站FC=%d", "Slave FC=%d"), fc)
 	}
 }
 
@@ -199,7 +201,7 @@ func EncodeSingleCharACK() []byte {
 
 func EncodeFixedFrame(ctrl byte, addr uint16, addrLen int) ([]byte, error) {
 	if addrLen < 0 || addrLen > 2 {
-		return nil, fmt.Errorf("无效链路地址长度: %d", addrLen)
+		return nil, fmt.Errorf(core.Tr("无效链路地址长度: %d", "Invalid link address length: %d"), addrLen)
 	}
 	out := make([]byte, 0, 4+addrLen)
 	out = append(out, FT12FixedStart, ctrl)
@@ -216,11 +218,11 @@ func EncodeFixedFrame(ctrl byte, addr uint16, addrLen int) ([]byte, error) {
 
 func EncodeVarFrame(ctrl byte, addr uint16, addrLen int, asdu []byte) ([]byte, error) {
 	if addrLen < 0 || addrLen > 2 {
-		return nil, fmt.Errorf("无效链路地址长度: %d", addrLen)
+		return nil, fmt.Errorf(core.Tr("无效链路地址长度: %d", "Invalid link address length: %d"), addrLen)
 	}
 	l := 1 + addrLen + len(asdu)
 	if l > 255 {
-		return nil, fmt.Errorf("FT1.2 可变帧长度 L=%d 超过上限 255", l)
+		return nil, fmt.Errorf(core.Tr("FT1.2 可变帧长度 L=%d 超过上限 255", "FT1.2 variable frame length L=%d exceeds 255"), l)
 	}
 	out := make([]byte, 0, l+6)
 	out = append(out, FT12VarStart, byte(l), byte(l), FT12VarStart, ctrl)
@@ -238,15 +240,15 @@ func EncodeVarFrame(ctrl byte, addr uint16, addrLen int, asdu []byte) ([]byte, e
 
 func DecodeFT12Frame(raw []byte, addrLen int) (FT12Frame, error) {
 	if len(raw) == 0 {
-		return FT12Frame{}, errors.New("空 FT1.2 帧")
+		return FT12Frame{}, errors.New(core.Tr("空 FT1.2 帧", "Empty FT1.2 frame"))
 	}
 	if addrLen < 0 || addrLen > 2 {
-		return FT12Frame{}, fmt.Errorf("无效链路地址长度: %d", addrLen)
+		return FT12Frame{}, fmt.Errorf(core.Tr("无效链路地址长度: %d", "Invalid link address length: %d"), addrLen)
 	}
 	switch raw[0] {
 	case FT12SingleCharACK:
 		if len(raw) != 1 {
-			return FT12Frame{Raw: raw}, fmt.Errorf("单字符确认帧长度异常: %d", len(raw))
+			return FT12Frame{Raw: raw}, fmt.Errorf(core.Tr("单字符确认帧长度异常: %d", "Invalid single-char ACK length: %d"), len(raw))
 		}
 		return FT12Frame{
 			Kind: FT12KindSingleChar,
@@ -258,14 +260,14 @@ func DecodeFT12Frame(raw []byte, addrLen int) (FT12Frame, error) {
 	case FT12FixedStart:
 		want := 4 + addrLen
 		if len(raw) != want {
-			return FT12Frame{Raw: raw}, fmt.Errorf("固定帧长度错误: got %d, want %d", len(raw), want)
+			return FT12Frame{Raw: raw}, fmt.Errorf(core.Tr("固定帧长度错误: got %d, want %d", "Invalid fixed frame length: got %d, want %d"), len(raw), want)
 		}
 		if raw[want-1] != FT12End {
-			return FT12Frame{Raw: raw}, fmt.Errorf("固定帧结束符错误: 0x%02X", raw[want-1])
+			return FT12Frame{Raw: raw}, fmt.Errorf(core.Tr("固定帧结束符错误: 0x%02X", "Invalid fixed frame end byte: 0x%02X"), raw[want-1])
 		}
 		csWant := ft12Checksum(raw[1 : want-2])
 		if raw[want-2] != csWant {
-			return FT12Frame{Raw: raw}, fmt.Errorf("CS 校验错: got 0x%02X, want 0x%02X", raw[want-2], csWant)
+			return FT12Frame{Raw: raw}, fmt.Errorf(core.Tr("CS 校验错: got 0x%02X, want 0x%02X", "Checksum mismatch: got 0x%02X, want 0x%02X"), raw[want-2], csWant)
 		}
 		c := raw[1]
 		var addr uint16
@@ -291,25 +293,25 @@ func DecodeFT12Frame(raw []byte, addrLen int) (FT12Frame, error) {
 
 	case FT12VarStart:
 		if len(raw) < 6 {
-			return FT12Frame{Raw: raw}, fmt.Errorf("可变帧过短: %d", len(raw))
+			return FT12Frame{Raw: raw}, fmt.Errorf(core.Tr("可变帧过短: %d", "Variable frame too short: %d"), len(raw))
 		}
 		if raw[1] != raw[2] || raw[3] != FT12VarStart {
-			return FT12Frame{Raw: raw}, fmt.Errorf("可变帧头校验失败: L1=%d L2=%d start2=0x%02X", raw[1], raw[2], raw[3])
+			return FT12Frame{Raw: raw}, fmt.Errorf(core.Tr("可变帧头校验失败: L1=%d L2=%d start2=0x%02X", "Variable frame header mismatch: L1=%d L2=%d start2=0x%02X"), raw[1], raw[2], raw[3])
 		}
 		l := int(raw[1])
 		want := l + 6
 		if len(raw) != want {
-			return FT12Frame{Raw: raw}, fmt.Errorf("可变帧长度不匹配: got %d, want %d", len(raw), want)
+			return FT12Frame{Raw: raw}, fmt.Errorf(core.Tr("可变帧长度不匹配: got %d, want %d", "Variable frame length mismatch: got %d, want %d"), len(raw), want)
 		}
 		if l < 1+addrLen {
-			return FT12Frame{Raw: raw}, fmt.Errorf("可变帧 L=%d 小于控制域+地址(%d)", l, 1+addrLen)
+			return FT12Frame{Raw: raw}, fmt.Errorf(core.Tr("可变帧 L=%d 小于控制域+地址(%d)", "Variable frame L=%d smaller than ctrl+addr (%d)"), l, 1+addrLen)
 		}
 		if raw[want-1] != FT12End {
-			return FT12Frame{Raw: raw}, fmt.Errorf("可变帧结束符错误: 0x%02X", raw[want-1])
+			return FT12Frame{Raw: raw}, fmt.Errorf(core.Tr("可变帧结束符错误: 0x%02X", "Invalid variable frame end byte: 0x%02X"), raw[want-1])
 		}
 		csWant := ft12Checksum(raw[4 : 4+l])
 		if raw[want-2] != csWant {
-			return FT12Frame{Raw: raw}, fmt.Errorf("CS 校验错: got 0x%02X, want 0x%02X", raw[want-2], csWant)
+			return FT12Frame{Raw: raw}, fmt.Errorf(core.Tr("CS 校验错: got 0x%02X, want 0x%02X", "Checksum mismatch: got 0x%02X, want 0x%02X"), raw[want-2], csWant)
 		}
 		c := raw[4]
 		var addr uint16
@@ -336,7 +338,7 @@ func DecodeFT12Frame(raw []byte, addrLen int) (FT12Frame, error) {
 		}, nil
 
 	default:
-		return FT12Frame{Raw: raw}, fmt.Errorf("未知 FT1.2 起始字节: 0x%02X", raw[0])
+		return FT12Frame{Raw: raw}, fmt.Errorf(core.Tr("未知 FT1.2 起始字节: 0x%02X", "Unknown FT1.2 start byte: 0x%02X"), raw[0])
 	}
 }
 
@@ -400,14 +402,14 @@ func (p *FT12StreamParser) Feed(chunk []byte) (frames []FT12Frame, bad []BadFT12
 				return frames, bad
 			}
 			if p.buf[1] != p.buf[2] || p.buf[3] != FT12VarStart {
-				bad = append(bad, BadFT12Frame{Raw: []byte{p.buf[0]}, Err: "FT1.2 可变帧头同步失败"})
+				bad = append(bad, BadFT12Frame{Raw: []byte{p.buf[0]}, Err: core.Tr("FT1.2 可变帧头同步失败", "FT1.2 variable frame header sync failed")})
 				p.buf = p.buf[1:]
 				continue
 			}
 			l := int(p.buf[1])
 			need := l + 6
 			if l < 1+p.addrLen {
-				bad = append(bad, BadFT12Frame{Raw: append([]byte(nil), p.buf[:4]...), Err: fmt.Sprintf("可变帧 L=%d 非法", l)})
+				bad = append(bad, BadFT12Frame{Raw: append([]byte(nil), p.buf[:4]...), Err: fmt.Sprintf(core.Tr("可变帧 L=%d 非法", "Invalid variable frame L=%d"), l)})
 				p.buf = p.buf[1:]
 				continue
 			}
@@ -430,7 +432,7 @@ func (p *FT12StreamParser) Feed(chunk []byte) (frames []FT12Frame, bad []BadFT12
 			for idx < len(p.buf) && p.buf[idx] != FT12SingleCharACK && p.buf[idx] != FT12FixedStart && p.buf[idx] != FT12VarStart {
 				idx++
 			}
-			bad = append(bad, BadFT12Frame{Raw: append([]byte(nil), p.buf[:idx]...), Err: fmt.Sprintf("丢弃非 FT1.2 同步字节 (%dB)", idx)})
+			bad = append(bad, BadFT12Frame{Raw: append([]byte(nil), p.buf[:idx]...), Err: fmt.Sprintf(core.Tr("丢弃非 FT1.2 同步字节 (%dB)", "Discarded non-FT1.2 sync bytes (%dB)"), idx)})
 			p.buf = p.buf[idx:]
 		}
 	}

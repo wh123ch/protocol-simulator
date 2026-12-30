@@ -156,12 +156,12 @@ func (c *Client) Start(cfg ClientConfig) error {
 	}
 	raddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))
 	if err != nil {
-		c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf("解析 PROFINET-IO 地址失败: %v", err), IsError: true})
+		c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("解析 PROFINET-IO 地址失败: %v", "Failed to resolve PROFINET-IO address: %v"), err), IsError: true})
 		return err
 	}
 	conn, err := net.DialUDP("udp", nil, raddr)
 	if err != nil {
-		c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf("连接 PROFINET-IO RPC UDP 失败: %v", err), IsError: true})
+		c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("连接 PROFINET-IO RPC UDP 失败: %v", "Failed to connect PROFINET-IO RPC UDP: %v"), err), IsError: true})
 		return err
 	}
 	var rtConn *net.UDPConn
@@ -170,13 +170,13 @@ func (c *Client) Start(cfg ClientConfig) error {
 		rtAddr, err = net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.RTPort)))
 		if err != nil {
 			_ = conn.Close()
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf("解析 PROFINET-IO RT 地址失败: %v", err), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("解析 PROFINET-IO RT 地址失败: %v", "Failed to resolve PROFINET-IO RT address: %v"), err), IsError: true})
 			return err
 		}
 		rtConn, err = net.DialUDP("udp", nil, rtAddr)
 		if err != nil {
 			_ = conn.Close()
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf("连接 PROFINET-IO RT UDP 失败: %v", err), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("连接 PROFINET-IO RT UDP 失败: %v", "Failed to connect PROFINET-IO RT UDP: %v"), err), IsError: true})
 			return err
 		}
 	}
@@ -197,11 +197,11 @@ func (c *Client) Start(cfg ClientConfig) error {
 	stopCh := c.stopCh
 	c.mu.Unlock()
 
-	rtDesc := "未启用"
+	rtDesc := core.Tr("未启用", "disabled")
 	if rtAddr != nil {
 		rtDesc = rtAddr.String()
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: raddr.String(), FC: "START", Summary: fmt.Sprintf("PROFINET-IO 客户端已启动 (RPC %s | RT_CLASS_UDP %s)", raddr, rtDesc)})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: raddr.String(), FC: "START", Summary: fmt.Sprintf(core.Tr("PROFINET-IO 客户端已启动 (RPC %s | RT_CLASS_UDP %s)", "PROFINET-IO client started (RPC %s | RT_CLASS_UDP %s)"), raddr, rtDesc)})
 	c.host.Emit("pnio:client_status", c.Status())
 	c.wg.Add(1)
 	go c.pollLoop(stopCh)
@@ -233,7 +233,7 @@ func (c *Client) Stop() error {
 		_ = rtConn.Close()
 	}
 	c.wg.Wait()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "PROFINET-IO 客户端已停止"})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("PROFINET-IO 客户端已停止", "PROFINET-IO client stopped")})
 	c.host.Emit("pnio:client_status", c.Status())
 	return nil
 }
@@ -271,7 +271,7 @@ func (c *Client) rtReadLoop(conn *net.UDPConn, stopCh <-chan struct{}) {
 			}
 			c.host.Log(core.FrameLog{
 				Direction: core.DirRX, Peer: peer, FC: "RTA-ALM",
-				Summary: fmt.Sprintf("收到 RTA FrameID=0x%04X PDUType=0x%02X Seq=%d", pdu.FrameID, pdu.PDUType, pdu.SendSeqNum),
+				Summary: fmt.Sprintf(core.Tr("收到 RTA FrameID=0x%04X PDUType=0x%02X Seq=%d", "Received RTA FrameID=0x%04X PDUType=0x%02X Seq=%d"), pdu.FrameID, pdu.PDUType, pdu.SendSeqNum),
 				RawHex:  formatHex(raw), Fields: DescribeRTAPDUFields(pdu), IsError: pdu.PDUType == RTAPDUData,
 			})
 			if pdu.PDUType == RTAPDUData && len(pdu.Block) >= 6 {
@@ -332,7 +332,7 @@ func (c *Client) AckAlarm(seq, slot, sub, alarmType uint16) error {
 	conn := c.rtConn
 	c.mu.RUnlock()
 	if conn == nil {
-		return errors.New("RT/RTA 通道未建立")
+		return errors.New(core.Tr("RT/RTA 通道未建立", "RT/RTA channel is not established"))
 	}
 	fid := RTAFrameIDLow
 	blkType := BlkAlarmAckLow
@@ -364,7 +364,7 @@ func (c *Client) AckAlarm(seq, slot, sub, alarmType uint16) error {
 	c.host.Emit("pnio:client_alarms", c.ListAlarms())
 	c.host.Log(core.FrameLog{
 		Direction: core.DirTX, Peer: conn.RemoteAddr().String(), FC: "RTA-ACK",
-		Summary: fmt.Sprintf("确认 Alarm seq=%d Slot=%d/%d", seq, slot, sub),
+		Summary: fmt.Sprintf(core.Tr("确认 Alarm seq=%d Slot=%d/%d", "Ack Alarm seq=%d Slot=%d/%d"), seq, slot, sub),
 		RawHex:  formatHex(raw), Fields: DescribeRTAPDUFields(pdu),
 	})
 	return nil
@@ -376,7 +376,7 @@ func (c *Client) callRPC(op uint16, pnioReq []byte) (uint32, []byte, error) {
 	timeout := time.Duration(c.cfg.RequestTimeoutMs) * time.Millisecond
 	c.mu.RUnlock()
 	if conn == nil {
-		return 0, nil, errors.New("PROFINET-IO 客户端未启动")
+		return 0, nil, errors.New(core.Tr("PROFINET-IO 客户端未启动", "PROFINET-IO client is not started"))
 	}
 	seq := c.seq.Add(1)
 	pkt := DCERPCPacket{
@@ -423,7 +423,7 @@ func (c *Client) callRPC(op uint16, pnioReq []byte) (uint32, []byte, error) {
 		Direction: core.DirRX,
 		Peer:      conn.RemoteAddr().String(),
 		FC:        opName(op),
-		Summary:   fmt.Sprintf("DCE/RPC %s 应答 %s", opName(op), statusText(st)),
+		Summary:   fmt.Sprintf(core.Tr("DCE/RPC %s 应答 %s", "DCE/RPC %s reply %s"), opName(op), statusText(st)),
 		RawHex:    formatHex(buf[:n]),
 		Fields:    DescribeDCERPCFields(buf[:n], st, true),
 		IsError:   st != StatusOK,
@@ -466,7 +466,7 @@ func (c *Client) ConnectAR() (map[string]any, error) {
 		return nil, err
 	}
 	if st != StatusOK {
-		return nil, fmt.Errorf("Connect 失败: %s", statusText(st))
+		return nil, fmt.Errorf(core.Tr("Connect 失败: %s", "Connect failed: %s"), statusText(st))
 	}
 	var devRTPort uint16
 	if bt, body, _, perr := parseBlock(res); perr == nil && bt == BlkARBlockRes && len(body) >= 28 {
@@ -510,7 +510,7 @@ func (c *Client) ControlPrmEnd() (map[string]any, error) {
 	c.mu.RLock()
 	if !c.hasAR {
 		c.mu.RUnlock()
-		return nil, errors.New("请先执行 AR Connect")
+		return nil, errors.New(core.Tr("请先执行 AR Connect", "Run AR Connect first"))
 	}
 	arUUID, sessKey := c.arUUID, c.sessKey
 	c.mu.RUnlock()
@@ -519,7 +519,7 @@ func (c *Client) ControlPrmEnd() (map[string]any, error) {
 		return nil, err
 	}
 	if st != StatusOK {
-		return nil, fmt.Errorf("Control PrmEnd 失败: %s", statusText(st))
+		return nil, fmt.Errorf(core.Tr("Control PrmEnd 失败: %s", "Control PrmEnd failed: %s"), statusText(st))
 	}
 	c.mu.Lock()
 	c.arState = "ParamEnded"
@@ -532,7 +532,7 @@ func (c *Client) ReleaseAR() (map[string]any, error) {
 	c.mu.RLock()
 	if !c.hasAR {
 		c.mu.RUnlock()
-		return map[string]any{"status": "无活动 AR"}, nil
+		return map[string]any{"status": core.Tr("无活动 AR", "No active AR")}, nil
 	}
 	arUUID, sessKey := c.arUUID, c.sessKey
 	c.mu.RUnlock()
@@ -554,7 +554,7 @@ func (c *Client) ReadRecord(api uint32, slot, sub, idx uint16, implicit bool) (m
 	if !implicit {
 		if !c.hasAR {
 			c.mu.RUnlock()
-			return nil, errors.New("显式 Read 需要先执行 AR Connect（或勾选 ReadImplicit）")
+			return nil, errors.New(core.Tr("显式 Read 需要先执行 AR Connect（或勾选 ReadImplicit）", "Explicit Read requires AR Connect first (or check ReadImplicit)"))
 		}
 		arUUID = c.arUUID
 	}
@@ -581,7 +581,7 @@ func (c *Client) ReadRecord(api uint32, slot, sub, idx uint16, implicit bool) (m
 	}
 	_, _, next, perr := parseBlock(res)
 	if perr != nil || next > len(res) {
-		return nil, errors.New("解析 IODReadResHeader 失败")
+		return nil, errors.New(core.Tr("解析 IODReadResHeader 失败", "Failed to parse IODReadResHeader"))
 	}
 	payload := res[next:]
 	out := map[string]any{
@@ -602,7 +602,7 @@ func (c *Client) WriteRecord(api uint32, slot, sub, idx uint16, textVal, dataHex
 	c.mu.RLock()
 	if !c.hasAR {
 		c.mu.RUnlock()
-		return nil, errors.New("Write 需要先执行 AR Connect")
+		return nil, errors.New(core.Tr("Write 需要先执行 AR Connect", "Write requires AR Connect first"))
 	}
 	arUUID := c.arUUID
 	c.mu.RUnlock()
@@ -639,7 +639,7 @@ func (c *Client) RTExchange(api uint32, slot, sub uint16, outputHex string) (map
 	timeout := time.Duration(c.cfg.RequestTimeoutMs) * time.Millisecond
 	c.mu.RUnlock()
 	if conn == nil {
-		return nil, errors.New("PROFINET-IO RT_CLASS_UDP 通道未启动")
+		return nil, errors.New(core.Tr("PROFINET-IO RT_CLASS_UDP 通道未启动", "PROFINET-IO RT_CLASS_UDP channel is not started"))
 	}
 	outData, err := parseHexBytes(outputHex)
 	if err != nil {
@@ -685,7 +685,7 @@ func (c *Client) RTExchange(api uint32, slot, sub uint16, outputHex string) (map
 			"csduHex":        formatHex(resp.CSDU),
 		}, nil
 	case <-time.After(timeout):
-		return nil, errors.New("RT_CLASS_UDP 交换超时")
+		return nil, errors.New(core.Tr("RT_CLASS_UDP 交换超时", "RT_CLASS_UDP exchange timed out"))
 	}
 }
 

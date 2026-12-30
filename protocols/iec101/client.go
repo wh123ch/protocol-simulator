@@ -114,7 +114,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("IEC101 客户端已在运行")
+		return errors.New(core.Tr("IEC101 客户端已在运行", "IEC101 client is already running"))
 	}
 	openFn := c.openSerial
 	c.mu.Unlock()
@@ -145,7 +145,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.wg.Add(2)
 	c.mu.Unlock()
 
-	c.logSys("CONNECT", fmt.Sprintf("IEC101 串口已打开: %s (%s, %s, 目标链路地址=%d/%dB)",
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("IEC101 串口已打开: %s (%s, %s, 目标链路地址=%d/%dB)", "IEC101 serial port opened: %s (%s, %s, target link addr=%d/%dB)"),
 		cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig), cfg.LinkMode, cfg.LinkAddr, cfg.LinkAddrLen), false)
 	c.emitStatus()
 
@@ -155,7 +155,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.AutoInitLink {
 		go func() {
 			if err := c.InitLink(); err != nil {
-				c.logSys("ERROR", "自动建链失败: "+err.Error(), true)
+				c.logSys("ERROR", core.Tr("自动建链失败: ", "Auto link init failed: ")+err.Error(), true)
 				return
 			}
 			if cfg.AutoGI {
@@ -193,7 +193,7 @@ func (c *Client) Stop() error {
 	}
 	c.inFlightMu.Unlock()
 	c.wg.Wait()
-	c.logSys("STOP", "IEC101 串口客户端已停止", false)
+	c.logSys("STOP", core.Tr("IEC101 串口客户端已停止", "IEC101 serial client stopped"), false)
 	c.emitStatus()
 	return nil
 }
@@ -379,7 +379,7 @@ func (c *Client) sendPrimaryLocked(frame []byte) (FT12Frame, error) {
 	c.mu.RLock()
 	if !c.running || c.port == nil {
 		c.mu.RUnlock()
-		return FT12Frame{}, errors.New("IEC101 串口未打开")
+		return FT12Frame{}, errors.New(core.Tr("IEC101 串口未打开", "IEC101 serial port not open"))
 	}
 	ackDur := time.Duration(c.cfg.AckTimeoutMs) * time.Millisecond
 	repDur := time.Duration(c.cfg.RepeatTimeoutMs) * time.Millisecond
@@ -405,7 +405,7 @@ func (c *Client) sendPrimaryLocked(frame []byte) (FT12Frame, error) {
 		case resp, ok := <-po.done:
 			timer.Stop()
 			if !ok {
-				return FT12Frame{}, errors.New("串口已关闭")
+				return FT12Frame{}, errors.New(core.Tr("串口已关闭", "Serial port closed"))
 			}
 			return resp, nil
 		case <-timer.C:
@@ -415,7 +415,7 @@ func (c *Client) sendPrimaryLocked(frame []byte) (FT12Frame, error) {
 					c.pending = nil
 				}
 				c.inFlightMu.Unlock()
-				return FT12Frame{}, fmt.Errorf("等待链路响应超时 (%dms)", repDur.Milliseconds())
+				return FT12Frame{}, fmt.Errorf(core.Tr("等待链路响应超时 (%dms)", "Timed out waiting for link response (%dms)"), repDur.Milliseconds())
 			}
 		}
 	}
@@ -433,7 +433,7 @@ func (c *Client) writeRaw(raw []byte) error {
 	cfg := c.cfg
 	c.mu.RUnlock()
 	if p == nil {
-		return errors.New("串口未打开")
+		return errors.New(core.Tr("串口未打开", "Serial port not open"))
 	}
 	c.writeMu.Lock()
 	_, err := p.Write(raw)
@@ -469,7 +469,7 @@ func (c *Client) logRaw(dir core.Direction, raw []byte, fc, summary string, isEr
 		Summary:   summary,
 		RawHex:    strings.ToUpper(hex.EncodeToString(raw)),
 		Fields: []core.FieldDetail{
-			{Name: "FT1.2.Raw", Raw: iec104.FormatHex(raw), Value: fmt.Sprintf("%d 字节", len(raw))},
+			{Name: "FT1.2.Raw", Raw: iec104.FormatHex(raw), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(raw))},
 			{Name: "FT1.2.Error", Raw: fc, Value: summary},
 		},
 		IsError: isErr,
@@ -515,7 +515,7 @@ func (c *Client) ResetLink() error {
 		return err
 	}
 	if resp.Kind != FT12KindSingleChar && resp.FC != FCACK {
-		return fmt.Errorf("复位远方链路被拒绝: FC=%d", resp.FC)
+		return fmt.Errorf(core.Tr("复位远方链路被拒绝: FC=%d", "Reset remote link rejected: FC=%d"), resp.FC)
 	}
 	c.mu.Lock()
 	c.txFCB = true
@@ -524,7 +524,7 @@ func (c *Client) ResetLink() error {
 	c.linkState = "ready"
 	c.lastError = ""
 	c.mu.Unlock()
-	c.logSys("LINK", "链路复位成功，进入就绪态 (FCB=1)", false)
+	c.logSys("LINK", core.Tr("链路复位成功，进入就绪态 (FCB=1)", "Link reset succeeded; ready (FCB=1)"), false)
 	c.emitStatus()
 	return nil
 }
@@ -741,7 +741,7 @@ func (c *Client) SendRawHex(hexStr string) error {
 	clean := strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(hexStr), " ", ""), "0x", "")
 	raw, err := hex.DecodeString(clean)
 	if err != nil {
-		return fmt.Errorf("HEX 解析失败: %w", err)
+		return fmt.Errorf(core.Tr("HEX 解析失败: %w", "Failed to parse HEX: %w"), err)
 	}
 	return c.writeRaw(raw)
 }
@@ -798,7 +798,7 @@ func (c *Client) DownloadFile(ca uint16, nof uint16) ([]byte, error) {
 		c.mu.Lock()
 		c.dlState = nil
 		c.mu.Unlock()
-		return nil, errors.New("文件下载超时")
+		return nil, errors.New(core.Tr("文件下载超时", "File download timed out"))
 	}
 }
 
@@ -875,7 +875,7 @@ func (c *Client) stepPolls(now time.Time) {
 				c.polls[idx].ErrCount++
 			} else {
 				c.polls[idx].LastError = ""
-				c.polls[idx].LastValue = "已下发"
+				c.polls[idx].LastValue = core.Tr("已下发", "Sent")
 				c.polls[idx].OkCount++
 			}
 		}
@@ -899,7 +899,7 @@ func (c *Client) handleASDU(raw []byte) {
 		if len(a.Objects) > 0 {
 			coi = a.Objects[0].Qualifier
 		}
-		c.addEvent(fmt.Sprintf("%s 初始化结束 (CA=%d, COI=%d)", now, a.CA, coi))
+		c.addEvent(fmt.Sprintf(core.Tr("%s 初始化结束 (CA=%d, COI=%d)", "%s End of initialization (CA=%d, COI=%d)"), now, a.CA, coi))
 	case iec104.F_DR_TA_1:
 		if len(a.Objects) > 0 {
 			o := a.Objects[0]
@@ -924,7 +924,7 @@ func (c *Client) handleASDU(raw []byte) {
 		}
 	case iec104.F_FR_NA_1:
 		if len(a.Objects) > 0 && a.Negative {
-			c.finishDL(fmt.Errorf("文件 NOF=%d 不可用", a.Objects[0].NOF))
+			c.finishDL(fmt.Errorf(core.Tr("文件 NOF=%d 不可用", "File NOF=%d unavailable"), a.Objects[0].NOF))
 		}
 	case iec104.F_SG_NA_1:
 		if len(a.Objects) > 0 {
@@ -943,7 +943,7 @@ func (c *Client) handleASDU(raw []byte) {
 		iec104.C_IC_NA_1, iec104.C_CI_NA_1, iec104.C_CS_NA_1, iec104.C_TS_NA_1, iec104.C_CD_NA_1, iec104.C_RP_NA_1:
 		neg := ""
 		if a.Negative {
-			neg = " [否定]"
+			neg = core.Tr(" [否定]", " [NEG]")
 		}
 		c.addEvent(fmt.Sprintf("%s %s%s CA=%d COT=%s", now, a.TypeName, neg, a.CA, a.COTName))
 	default:
@@ -958,7 +958,7 @@ func (c *Client) handleASDU(raw []byte) {
 		}
 		c.mu.Unlock()
 		if a.COT == iec104.COTSpontaneous {
-			c.addEvent(fmt.Sprintf("%s 突发上报 %s CA=%d (%d项)", now, a.TypeName, a.CA, len(a.Objects)))
+			c.addEvent(fmt.Sprintf(core.Tr("%s 突发上报 %s CA=%d (%d项)", "%s Spontaneous %s CA=%d (%d items)"), now, a.TypeName, a.CA, len(a.Objects)))
 		}
 	}
 	c.emitData(false)

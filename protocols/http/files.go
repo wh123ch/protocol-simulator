@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"protosim/core"
 )
 
 // FileInfo describes a file stored in the HTTP server fileStoreDir.
@@ -40,24 +42,24 @@ func resolveFileStoreDir(dir string) string {
 // resolveSafeFilePath prevents path traversal outside root.
 func resolveSafeFilePath(root, relRaw string) (string, string, error) {
 	if root == "" {
-		return "", "", errors.New("文件目录未配置")
+		return "", "", errors.New(core.Tr("文件目录未配置", "File directory is not configured"))
 	}
 	decoded, err := url.PathUnescape(relRaw)
 	if err != nil {
-		return "", "", fmt.Errorf("非法文件名编码: %w", err)
+		return "", "", fmt.Errorf(core.Tr("非法文件名编码: %w", "Invalid filename encoding: %w"), err)
 	}
 	if strings.ContainsRune(decoded, '\x00') {
-		return "", "", errors.New("文件名包含空字符")
+		return "", "", errors.New(core.Tr("文件名包含空字符", "Filename contains NUL character"))
 	}
 	decoded = strings.TrimSpace(strings.ReplaceAll(decoded, "\\", "/"))
 	decoded = strings.TrimPrefix(decoded, "/")
 	if decoded == "" || decoded == "." || decoded == ".." {
-		return "", "", errors.New("文件名不能为空")
+		return "", "", errors.New(core.Tr("文件名不能为空", "Filename cannot be empty"))
 	}
 	// Restrict to single flat filename or safe relative path inside root without "..".
 	for _, seg := range strings.Split(decoded, "/") {
 		if seg == "" || seg == "." || seg == ".." {
-			return "", "", fmt.Errorf("非法文件路径: %s", decoded)
+			return "", "", fmt.Errorf(core.Tr("非法文件路径: %s", "Invalid file path: %s"), decoded)
 		}
 	}
 	absRoot, err := filepath.Abs(root)
@@ -71,7 +73,7 @@ func resolveSafeFilePath(root, relRaw string) (string, string, error) {
 	}
 	rel, err := filepath.Rel(absRoot, absTarget)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", "", fmt.Errorf("拒绝越界路径访问: %s", decoded)
+		return "", "", fmt.Errorf(core.Tr("拒绝越界路径访问: %s", "Rejected out-of-bounds path access: %s"), decoded)
 	}
 	return absTarget, filepath.ToSlash(rel), nil
 }
@@ -404,7 +406,7 @@ func (s *Server) handleFileUploadPOST(cfg ServerConfig, req HTTPRequest) (int, [
 				break
 			}
 			if perr != nil {
-				return 400, []HeaderKV{{Key: "Content-Type", Value: "application/json"}}, []byte(fmt.Sprintf(`{"error":%q}`, "multipart 解析失败: "+perr.Error())), false
+				return 400, []HeaderKV{{Key: "Content-Type", Value: "application/json"}}, []byte(fmt.Sprintf(`{"error":%q}`, core.Tr("multipart 解析失败: ", "Failed to parse multipart: ")+perr.Error())), false
 			}
 			fn := part.FileName()
 			if fn == "" {
@@ -434,7 +436,7 @@ func (s *Server) handleFileUploadPOST(cfg ServerConfig, req HTTPRequest) (int, [
 			})
 		}
 		if len(saved) == 0 {
-			return 400, []HeaderKV{{Key: "Content-Type", Value: "application/json"}}, []byte(`{"error":"multipart 中未找到文件字段"}`), false
+			return 400, []HeaderKV{{Key: "Content-Type", Value: "application/json"}}, []byte(fmt.Sprintf(`{"error":%q}`, core.Tr("multipart 中未找到文件字段", "No file field found in multipart payload"))), false
 		}
 	} else {
 		name := req.Query.Get("name")

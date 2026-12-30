@@ -109,7 +109,7 @@ func (c *Client) StartWithIO(cfg ClientConfig, rwc io.ReadWriteCloser, initSLCAN
 	if c.running {
 		c.mu.Unlock()
 		_ = rwc.Close()
-		return errors.New("DeviceNet 客户端已打开")
+		return errors.New(core.Tr("DeviceNet 客户端已打开", "DeviceNet client is already open"))
 	}
 	c.cfg = cfg
 	c.running = true
@@ -122,7 +122,7 @@ func (c *Client) StartWithIO(cfg ClientConfig, rwc io.ReadWriteCloser, initSLCAN
 	if initSLCAN {
 		_, _ = bus.InitSLCAN(cfg.CanBitrate, false)
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CONNECT", Summary: fmt.Sprintf("已打开 DeviceNet 主站串口 %s", cfg.PortName)})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("已打开 DeviceNet 主站串口 %s", "Opened DeviceNet master serial port %s"), cfg.PortName)})
 	c.host.Emit("dn:client_status", c.Status())
 	c.wg.Add(1)
 	go c.pollLoop(stopCh)
@@ -147,7 +147,7 @@ func (c *Client) Stop() error {
 		_ = bus.Close()
 	}
 	c.wg.Wait()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "DeviceNet 主站串口已关闭"})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("DeviceNet 主站串口已关闭", "DeviceNet master serial port closed")})
 	c.host.Emit("dn:client_status", c.Status())
 	return nil
 }
@@ -180,7 +180,7 @@ func (c *Client) send(f can.Frame, fc string) error {
 	bfmt := c.cfg.BodyFormat
 	c.mu.RUnlock()
 	if bus == nil {
-		return errors.New("DeviceNet 串口未打开")
+		return errors.New(core.Tr("DeviceNet 串口未打开", "DeviceNet serial port is not open"))
 	}
 	line, err := bus.SendFrame(f)
 	if err != nil {
@@ -200,7 +200,7 @@ func (c *Client) waitForID(want uint32, timeout time.Duration) (can.Frame, error
 	for {
 		rem := time.Until(deadline)
 		if rem <= 0 {
-			return can.Frame{}, fmt.Errorf("等待 CAN ID 0x%03X 超时", want)
+			return can.Frame{}, fmt.Errorf(core.Tr("等待 CAN ID 0x%03X 超时", "Timed out waiting for CAN ID 0x%03X"), want)
 		}
 		select {
 		case f := <-c.rxCh:
@@ -208,7 +208,7 @@ func (c *Client) waitForID(want uint32, timeout time.Duration) (can.Frame, error
 				return f, nil
 			}
 		case <-time.After(rem):
-			return can.Frame{}, fmt.Errorf("等待 CAN ID 0x%03X 超时", want)
+			return can.Frame{}, fmt.Errorf(core.Tr("等待 CAN ID 0x%03X 超时", "Timed out waiting for CAN ID 0x%03X"), want)
 		}
 	}
 }
@@ -268,7 +268,7 @@ func (c *Client) Explicit(svc byte, class, instance uint16, hasAttr bool, attr u
 	cfg := c.GetConfig()
 	reqBytes := EncodeExplicitReq(cfg.MasterMAC, bodyFmt, svc, class, instance, hasAttr, attr, data)
 	if len(reqBytes) > 8 {
-		return nil, fmt.Errorf("非分片显式报文超过 8B (%dB)", len(reqBytes))
+		return nil, fmt.Errorf(core.Tr("非分片显式报文超过 8B (%dB)", "Unfragmented explicit message exceeds 8B (%dB)"), len(reqBytes))
 	}
 	if err := c.send(can.Frame{ID: MakeGroup2ID(cfg.SlaveMAC, 4), DLC: byte(len(reqBytes)), Data: reqBytes}, "EXP_REQ"); err != nil {
 		return nil, err

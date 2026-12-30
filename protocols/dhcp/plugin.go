@@ -51,12 +51,12 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 				si.defPath, si.cfgPath = p, p
 				if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
 					if werr := core.WriteJSONFileAtomic(p, s.GetConfig()); werr != nil {
-						s.logSys("ERROR", "创建默认配置失败: "+werr.Error(), true)
+						s.logSys("ERROR", core.Tr("创建默认配置失败: ", "Failed to create default config: ")+werr.Error(), true)
 					}
 				} else if err == nil {
 					var cfg ServerConfig
 					if rerr := core.ReadJSONFile(p, &cfg); rerr != nil {
-						s.logSys("ERROR", "读取配置文件失败: "+rerr.Error(), true)
+						s.logSys("ERROR", core.Tr("读取配置文件失败: ", "Failed to read config file: ")+rerr.Error(), true)
 					} else {
 						s.ApplyConfig(cfg)
 					}
@@ -193,7 +193,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		si.server.ClearLeases()
 		return si.snapshot(), nil
 	default:
-		return nil, fmt.Errorf("未知 DHCP 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 DHCP 服务端指令: %s", "unknown DHCP server command: %s"), method)
 	}
 }
 
@@ -317,6 +317,6 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 		}
 		return ci.client.SnapshotMap(), nil
 	default:
-		return nil, fmt.Errorf("未知 DHCP 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 DHCP 客户端指令: %s", "unknown DHCP client command: %s"), method)
 	}
 }

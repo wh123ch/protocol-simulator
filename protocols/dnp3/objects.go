@@ -2,8 +2,11 @@ package dnp3
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
+
+	"protosim/core"
 )
 
 // DecodedObject represents a parsed static/event/time/delay object for client UI & logs.
@@ -95,7 +98,7 @@ func EncodeStaticPointBytes(group, variation byte, p PointDef) ([]byte, error) {
 			}
 			return []byte{f}, nil
 		}
-		return nil, fmt.Errorf("请使用 packed 编码处理 G%dV%d", group, variation)
+		return nil, fmt.Errorf(core.Tr("请使用 packed 编码处理 G%dV%d", "Use packed encoding for G%dV%d"), group, variation)
 
 	case 3: // DBI
 		if variation == 0 {
@@ -105,7 +108,7 @@ func EncodeStaticPointBytes(group, variation byte, p PointDef) ([]byte, error) {
 			f := (p.Flags & 0x3F) | ((p.DbiVal & 0x03) << 6)
 			return []byte{f}, nil
 		}
-		return nil, fmt.Errorf("请使用 packed 编码处理 G3V%d", variation)
+		return nil, fmt.Errorf(core.Tr("请使用 packed 编码处理 G3V%d", "Use packed encoding for G3V%d"), variation)
 
 	case 20: // Counter
 		if variation == 0 {
@@ -273,7 +276,7 @@ func EncodeStaticPointBytes(group, variation byte, p PointDef) ([]byte, error) {
 			return b, nil
 		}
 	}
-	return nil, fmt.Errorf("不支持编码静态对象 G%dV%d", group, variation)
+	return nil, fmt.Errorf(core.Tr("不支持编码静态对象 G%dV%d", "Unsupported static object encoding G%dV%d"), group, variation)
 }
 
 // EncodeStaticGroup serializes a slice of static points as one DNP3 object block.
@@ -471,7 +474,7 @@ func EncodeEventItem(ev EventItem, forceVar byte) (group, variation byte, payloa
 			return group, 8, b, nil
 		}
 	}
-	return 0, 0, nil, fmt.Errorf("无法编码事件 %s G%dV%d", ev.Kind, group, variation)
+	return 0, 0, nil, fmt.Errorf(core.Tr("无法编码事件 %s G%dV%d", "Cannot encode event %s G%dV%d"), ev.Kind, group, variation)
 }
 
 // EncodeEventList packs heterogeneous event items grouped by (group, variation) with QualIdx16Cnt16.
@@ -528,7 +531,7 @@ func DecodeResponseObjects(data []byte) ([]DecodedObject, error) {
 			}
 			nBytes := (n + 7) / 8
 			if off+nBytes > len(data) {
-				return out, fmt.Errorf("G%dV1 packed 数据越界", g)
+				return out, fmt.Errorf(core.Tr("G%dV1 packed 数据越界", "G%dV1 packed data out of bounds"), g)
 			}
 			for i := 0; i < n; i++ {
 				bv := (data[off+i/8] & (1 << uint(i%8))) != 0
@@ -545,9 +548,9 @@ func DecodeResponseObjects(data []byte) ([]DecodedObject, error) {
 			n := int(stop - start + 1)
 			nBytes := (n + 3) / 4
 			if off+nBytes > len(data) {
-				return out, fmt.Errorf("G3V1 packed 数据越界")
+				return out, errors.New(core.Tr("G3V1 packed 数据越界", "G3V1 packed data out of bounds"))
 			}
-			names := []string{"中间态(0)", "分位(1)", "合位(2)", "故障(3)"}
+			names := []string{core.Tr("中间态(0)", "Intermediate(0)"), core.Tr("分位(1)", "Off(1)"), core.Tr("合位(2)", "On(2)"), core.Tr("故障(3)", "Fault(3)")}
 			for i := 0; i < n; i++ {
 				dv := (data[off+i/4] >> uint((i%4)*2)) & 0x03
 				out = append(out, DecodedObject{Group: g, Variation: v, Kind: "dbi", Index: uint16(start + uint32(i)), DbiVal: dv, ValueText: names[dv]})
@@ -557,7 +560,7 @@ func DecodeResponseObjects(data []byte) ([]DecodedObject, error) {
 		}
 		objSize, ok := StaticObjectSize(g, v)
 		if !ok {
-			return out, fmt.Errorf("暂不支持解析响应对象 G%dV%d", g, v)
+			return out, fmt.Errorf(core.Tr("暂不支持解析响应对象 G%dV%d", "Unsupported response object decoding G%dV%d"), g, v)
 		}
 		idxSz := PrefixIndexSize(q)
 		for i := uint32(0); i < count; i++ {
@@ -570,7 +573,7 @@ func DecodeResponseObjects(data []byte) ([]DecodedObject, error) {
 				}
 			}
 			if off+objSize > len(data) {
-				return out, fmt.Errorf("对象 G%dV%d 数据越界", g, v)
+				return out, fmt.Errorf(core.Tr("对象 G%dV%d 数据越界", "Object G%dV%d data out of bounds"), g, v)
 			}
 			raw := data[off : off+objSize]
 			off += objSize
@@ -606,12 +609,12 @@ func decodeSingleObject(g, v byte, idx uint16, raw []byte) DecodedObject {
 	case 3:
 		obj.Flags = raw[0]
 		obj.DbiVal = (raw[0] >> 6) & 0x03
-		names := []string{"中间态(0)", "分位(1)", "合位(2)", "故障(3)"}
+		names := []string{core.Tr("中间态(0)", "Intermediate(0)"), core.Tr("分位(1)", "Off(1)"), core.Tr("合位(2)", "On(2)"), core.Tr("故障(3)", "Fault(3)")}
 		obj.ValueText = names[obj.DbiVal]
 	case 4:
 		obj.Flags = raw[0]
 		obj.DbiVal = (raw[0] >> 6) & 0x03
-		names := []string{"中间态(0)", "分位(1)", "合位(2)", "故障(3)"}
+		names := []string{core.Tr("中间态(0)", "Intermediate(0)"), core.Tr("分位(1)", "Off(1)"), core.Tr("合位(2)", "On(2)"), core.Tr("故障(3)", "Fault(3)")}
 		obj.ValueText = names[obj.DbiVal]
 		if v == 2 {
 			obj.TimeMs = DecodeDNPTime(raw[1:7])

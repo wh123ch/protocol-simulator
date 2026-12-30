@@ -17,7 +17,7 @@ func DescribeFields(raw []byte) []core.FieldDetail {
 	fields = append(fields,
 		core.FieldDetail{Name: "BVLC.Type", Raw: fmt.Sprintf("0x%02X", raw[0]), Value: "BACnet/IP (Annex J)"},
 		core.FieldDetail{Name: "BVLC.Function", Raw: fmt.Sprintf("0x%02X", raw[1]), Value: BVLCFuncName(raw[1])},
-		core.FieldDetail{Name: "BVLC.Length", Raw: fmt.Sprintf("0x%04X", bvlcLen), Value: fmt.Sprintf("%d 字节", bvlcLen)},
+		core.FieldDetail{Name: "BVLC.Length", Raw: fmt.Sprintf("0x%04X", bvlcLen), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), bvlcLen)},
 	)
 	bf, err := DecodeBVLC(raw)
 	if err != nil {
@@ -34,7 +34,7 @@ func DescribeFields(raw []byte) []core.FieldDetail {
 	case BVLCRegisterForeignDevice:
 		if len(bf.Payload) >= 2 {
 			ttl := binary.BigEndian.Uint16(bf.Payload[:2])
-			fields = append(fields, core.FieldDetail{Name: "FDT.TTL", Raw: fmt.Sprintf("0x%04X", ttl), Value: fmt.Sprintf("%d 秒", ttl)})
+			fields = append(fields, core.FieldDetail{Name: "FDT.TTL", Raw: fmt.Sprintf("0x%04X", ttl), Value: fmt.Sprintf(core.Tr("%d 秒", "%d s"), ttl)})
 		}
 		return fields
 	case BVLCForwardedNPDU:

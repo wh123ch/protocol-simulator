@@ -69,7 +69,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("QUIC 客户端已在运行")
+		return errors.New(core.Tr("QUIC 客户端已在运行", "QUIC client is already running"))
 	}
 	c.cfg = cfg
 	c.state = "connecting"
@@ -91,7 +91,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	udpConn, err := net.ListenUDP(network, &net.UDPAddr{Port: 0})
 	if err != nil {
 		c.setErrState(err.Error())
-		c.logSys("ERROR", "创建 QUIC 客户端 UDP 套接字失败: "+err.Error(), true)
+		c.logSys("ERROR", core.Tr("创建 QUIC 客户端 UDP 套接字失败: ", "Failed to create QUIC client UDP socket: ")+err.Error(), true)
 		return err
 	}
 
@@ -148,7 +148,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 			c.state = "connected"
 			c.lastError = ""
 			c.mu.Unlock()
-			c.logSys("CONNECT", fmt.Sprintf("QUIC v1 握手成功: udp://%s (ALPN=%s, 套件=%s, maxData=%d)",
+			c.logSys("CONNECT", fmt.Sprintf(core.Tr("QUIC v1 握手成功: udp://%s (ALPN=%s, 套件=%s, maxData=%d)", "QUIC v1 handshake succeeded: udp://%s (ALPN=%s, suite=%s, maxData=%d)"),
 				peerStr, alpn, CipherSuiteName(suite), peerTP.InitialMaxData), false)
 			notifyHS(nil)
 			c.emitStatus(true)
@@ -179,7 +179,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 			}
 		},
 		onClosed: func(code uint64, reason string) {
-			msg := fmt.Sprintf("连接已关闭: %s %s", ErrorCodeText(code), reason)
+			msg := fmt.Sprintf(core.Tr("连接已关闭: %s %s", "Connection closed: %s %s"), ErrorCodeText(code), reason)
 			notifyHS(errors.New(msg))
 			c.mu.Lock()
 			c.state = "stopped"
@@ -226,13 +226,13 @@ func (c *Client) Start(cfg ClientConfig) error {
 		if herr != nil {
 			_ = c.Stop()
 			c.setErrState(herr.Error())
-			c.logSys("ERROR", "QUIC 握手失败: "+herr.Error(), true)
+			c.logSys("ERROR", core.Tr("QUIC 握手失败: ", "QUIC handshake failed: ")+herr.Error(), true)
 			return herr
 		}
 		return nil
 	case <-time.After(hsTimeout):
 		_ = c.Stop()
-		terr := fmt.Errorf("QUIC 握手超时 (%s)", hsTimeout)
+		terr := fmt.Errorf(core.Tr("QUIC 握手超时 (%s)", "QUIC handshake timed out (%s)"), hsTimeout)
 		c.setErrState(terr.Error())
 		c.logSys("ERROR", terr.Error(), true)
 		return terr
@@ -255,7 +255,7 @@ func (c *Client) Stop() error {
 	c.mu.Unlock()
 
 	if qc != nil {
-		qc.sendConnectionClose(ErrNoError, "客户端主动断开")
+		qc.sendConnectionClose(ErrNoError, core.Tr("客户端主动断开", "Client initiated disconnect"))
 		qc.closeLocal()
 	}
 	if stopCh != nil {
@@ -265,8 +265,8 @@ func (c *Client) Stop() error {
 		_ = conn.Close()
 	}
 	c.wg.Wait()
-	c.logSys("DISCONNECT", "QUIC 会话已断开", false)
-	c.logSys("STOP", "QUIC 客户端已停止", false)
+	c.logSys("DISCONNECT", core.Tr("QUIC 会话已断开", "QUIC session disconnected"), false)
+	c.logSys("STOP", core.Tr("QUIC 客户端已停止", "QUIC client stopped"), false)
 	c.emitStatus(true)
 	return nil
 }
@@ -330,7 +330,7 @@ func (c *Client) SendStream(payload []byte, explicitStreamID *uint64) (StreamMes
 	}
 	c.mu.RUnlock()
 	if qc == nil || qc.isClosed() {
-		return StreamMessageRecord{}, nil, errors.New("QUIC 会话未连接")
+		return StreamMessageRecord{}, nil, errors.New(core.Tr("QUIC 会话未连接", "QUIC session is not connected"))
 	}
 	var sid uint64
 	if explicitStreamID != nil {
@@ -385,7 +385,7 @@ func (c *Client) SendStream(payload []byte, explicitStreamID *uint64) (StreamMes
 		c.mu.Lock()
 		delete(c.waiters, sid)
 		c.mu.Unlock()
-		return StreamMessageRecord{}, nil, fmt.Errorf("等待流 #%d 响应超时 (%s)", sid, timeout)
+		return StreamMessageRecord{}, nil, fmt.Errorf(core.Tr("等待流 #%d 响应超时 (%s)", "Timed out waiting for stream #%d response (%s)"), sid, timeout)
 	}
 }
 
@@ -395,7 +395,7 @@ func (c *Client) Ping() (float64, error) {
 	cfg := c.cfg
 	c.mu.RUnlock()
 	if qc == nil || qc.isClosed() {
-		return 0, errors.New("QUIC 会话未连接")
+		return 0, errors.New(core.Tr("QUIC 会话未连接", "QUIC session is not connected"))
 	}
 	// Reserve waiter before sending so ultra-fast loopback ACKs aren't missed.
 	qc.mu.Lock()
@@ -429,7 +429,7 @@ func (c *Client) Ping() (float64, error) {
 		c.mu.Lock()
 		delete(c.ackWaiters, pn)
 		c.mu.Unlock()
-		return 0, errors.New("等待 PING ACK 超时")
+		return 0, errors.New(core.Tr("等待 PING ACK 超时", "Timed out waiting for PING ACK"))
 	}
 }
 
@@ -439,7 +439,7 @@ func (c *Client) PathChallenge(dataHex string) (string, float64, error) {
 	cfg := c.cfg
 	c.mu.RUnlock()
 	if qc == nil || qc.isClosed() {
-		return "", 0, errors.New("QUIC 会话未连接")
+		return "", 0, errors.New(core.Tr("QUIC 会话未连接", "QUIC session is not connected"))
 	}
 	var token [8]byte
 	clean := strings.ReplaceAll(strings.TrimSpace(dataHex), " ", "")
@@ -448,7 +448,7 @@ func (c *Client) PathChallenge(dataHex string) (string, float64, error) {
 	} else {
 		b, err := hex.DecodeString(clean)
 		if err != nil || len(b) != 8 {
-			return "", 0, errors.New("PATH_CHALLENGE 数据必须为 8 字节 (16 位十六进制)")
+			return "", 0, errors.New(core.Tr("PATH_CHALLENGE 数据必须为 8 字节 (16 位十六进制)", "PATH_CHALLENGE data must be 8 bytes (16 hex chars)"))
 		}
 		copy(token[:], b)
 	}
@@ -472,7 +472,7 @@ func (c *Client) PathChallenge(dataHex string) (string, float64, error) {
 		c.mu.Lock()
 		delete(c.pathWaiters, token)
 		c.mu.Unlock()
-		return "", 0, errors.New("等待 PATH_RESPONSE 超时")
+		return "", 0, errors.New(core.Tr("等待 PATH_RESPONSE 超时", "Timed out waiting for PATH_RESPONSE"))
 	}
 }
 

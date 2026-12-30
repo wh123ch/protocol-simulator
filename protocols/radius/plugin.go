@@ -52,12 +52,12 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 				cfg := s.GetConfig()
 				if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
 					if werr := core.WriteJSONFileAtomic(p, cfg); werr != nil {
-						s.logSys("ERROR", "创建默认 RADIUS 配置失败: "+werr.Error(), true)
+						s.logSys("ERROR", core.Tr("创建默认 RADIUS 配置失败: ", "Failed to create default RADIUS config: ")+werr.Error(), true)
 					}
 				} else if err == nil {
 					loaded := DefaultServerConfig()
 					if rerr := core.ReadJSONFile(p, &loaded); rerr != nil {
-						s.logSys("ERROR", "读取 RADIUS 配置文件失败: "+rerr.Error(), true)
+						s.logSys("ERROR", core.Tr("读取 RADIUS 配置文件失败: ", "Failed to read RADIUS config file: ")+rerr.Error(), true)
 					} else {
 						s.ApplyConfig(loaded)
 					}
@@ -245,7 +245,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		si.server.ClearAcct()
 		return si.snapshot(), nil
 	default:
-		return nil, fmt.Errorf("未知 RADIUS 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 RADIUS 服务端指令: %s", "unknown RADIUS server command: %s"), method)
 	}
 }
 
@@ -330,6 +330,6 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 		ci.client.ClearHistory()
 		return ci.client.SnapshotMap(), nil
 	default:
-		return nil, fmt.Errorf("未知 RADIUS 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 RADIUS 客户端指令: %s", "unknown RADIUS client command: %s"), method)
 	}
 }

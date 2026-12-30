@@ -218,7 +218,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("S7 客户端已在运行中")
+		return errors.New(core.Tr("S7 客户端已在运行中", "S7 client is already running"))
 	}
 	c.cfg = cfg
 	c.running = true
@@ -265,13 +265,13 @@ func (c *Client) Stop() error {
 		_, _ = conn.Write(dr)
 		_ = conn.Close()
 	}
-	c.failAllPending(errors.New("客户端已停止"))
+	c.failAllPending(errors.New(core.Tr("客户端已停止", "Client stopped")))
 	c.wg.Wait()
 	c.emitStatus()
 	c.host.Log(core.FrameLog{
 		Direction: core.DirSYS,
 		FC:        "STOP",
-		Summary:   "S7comm 客户端已断开连接",
+		Summary:   core.Tr("S7comm 客户端已断开连接", "S7comm client disconnected"),
 	})
 	return nil
 }
@@ -282,7 +282,7 @@ func (c *Client) Reconnect() error {
 	ch := c.reconnectCh
 	c.mu.RUnlock()
 	if !running {
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "Client is not running"))
 	}
 	c.mu.Lock()
 	conn := c.conn
@@ -292,7 +292,7 @@ func (c *Client) Reconnect() error {
 	if conn != nil {
 		_ = conn.Close()
 	}
-	c.failAllPending(errors.New("手动重连中"))
+	c.failAllPending(errors.New(core.Tr("手动重连中", "Manual reconnect in progress")))
 	select {
 	case ch <- struct{}{}:
 	default:
@@ -318,7 +318,7 @@ func (c *Client) dialAndHandshake() error {
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.ConnectTimeoutMs)*time.Millisecond)
 	if err != nil {
-		return fmt.Errorf("连接 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("连接 %s 失败: %w", "Failed to connect to %s: %w"), addr, err)
 	}
 
 	// Step 1: COTP CR -> CC
@@ -328,13 +328,13 @@ func (c *Client) dialAndHandshake() error {
 	_ = conn.SetDeadline(time.Now().Add(time.Duration(cfg.RequestTimeoutMs) * time.Millisecond))
 	if _, err := conn.Write(cr); err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("发送 COTP CR 失败: %w", err)
+		return fmt.Errorf(core.Tr("发送 COTP CR 失败: %w", "Failed to send COTP CR: %w"), err)
 	}
 	c.host.Log(core.FrameLog{
 		Direction: core.DirTX,
 		Peer:      addr,
 		FC:        "COTP CR",
-		Summary:   fmt.Sprintf("发送 COTP 连接请求 (Rack=%d, Slot=%d, DstTSAP=%s)", cfg.Rack, cfg.Slot, FormatHex(dstTSAP)),
+		Summary:   fmt.Sprintf(core.Tr("发送 COTP 连接请求 (Rack=%d, Slot=%d, DstTSAP=%s)", "Sent COTP Connect Request (Rack=%d, Slot=%d, DstTSAP=%s)"), cfg.Rack, cfg.Slot, FormatHex(dstTSAP)),
 		RawHex:    FormatHex(cr),
 		Fields:    DescribeTPKTFields(cr),
 	})
@@ -342,21 +342,21 @@ func (c *Client) dialAndHandshake() error {
 	ccFrame, ccRaw, err := ReadTPKT(conn)
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("等待 COTP CC 失败: %w", err)
+		return fmt.Errorf(core.Tr("等待 COTP CC 失败: %w", "Failed waiting for COTP CC: %w"), err)
 	}
 	cc, err := ParseCOTP(ccRaw)
 	if err != nil || cc.Type != COTPCC {
 		_ = conn.Close()
 		if err != nil {
-			return fmt.Errorf("COTP CC 解析失败: %w", err)
+			return fmt.Errorf(core.Tr("COTP CC 解析失败: %w", "Failed to parse COTP CC: %w"), err)
 		}
-		return fmt.Errorf("COTP 握手被拒绝 (type=0x%02X reason=0x%02X)", cc.Type, cc.Reason)
+		return fmt.Errorf(core.Tr("COTP 握手被拒绝 (type=0x%02X reason=0x%02X)", "COTP handshake rejected (type=0x%02X reason=0x%02X)"), cc.Type, cc.Reason)
 	}
 	c.host.Log(core.FrameLog{
 		Direction: core.DirRX,
 		Peer:      addr,
 		FC:        "COTP CC",
-		Summary:   fmt.Sprintf("收到 COTP 连接确认 (TPDU=0x%02X)", cc.TPDUSize),
+		Summary:   fmt.Sprintf(core.Tr("收到 COTP 连接确认 (TPDU=0x%02X)", "Received COTP Connect Confirm (TPDU=0x%02X)"), cc.TPDUSize),
 		RawHex:    FormatHex(ccFrame),
 		Fields:    DescribeTPKTFields(ccFrame),
 	})
@@ -372,14 +372,14 @@ func (c *Client) dialAndHandshake() error {
 	setupFrame := BuildTPKT(EncodeCOTPDT(setupS7, true))
 	if _, err := conn.Write(setupFrame); err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("发送 SetupComm 失败: %w", err)
+		return fmt.Errorf(core.Tr("发送 SetupComm 失败: %w", "Failed to send SetupComm: %w"), err)
 	}
 	c.host.Log(core.FrameLog{
 		Direction: core.DirTX,
 		Peer:      addr,
 		TxID:      &ref,
 		FC:        "0xF0",
-		Summary:   fmt.Sprintf("SetupComm 请求 (AmQ=%d/%d, PDU=%d)", cfg.MaxAmQCaller, cfg.MaxAmQCallee, cfg.PDULength),
+		Summary:   fmt.Sprintf(core.Tr("SetupComm 请求 (AmQ=%d/%d, PDU=%d)", "SetupComm request (AmQ=%d/%d, PDU=%d)"), cfg.MaxAmQCaller, cfg.MaxAmQCallee, cfg.PDULength),
 		RawHex:    FormatHex(setupFrame),
 		Fields:    DescribeTPKTFields(setupFrame),
 	})
@@ -387,22 +387,22 @@ func (c *Client) dialAndHandshake() error {
 	respFrame, respCOTP, err := ReadTPKT(conn)
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("等待 SetupComm 应答失败: %w", err)
+		return fmt.Errorf(core.Tr("等待 SetupComm 应答失败: %w", "Failed waiting for SetupComm response: %w"), err)
 	}
 	dt, err := ParseCOTP(respCOTP)
 	if err != nil || dt.Type != COTPDT {
 		_ = conn.Close()
-		return fmt.Errorf("SetupComm 响应 COTP 异常: %v", err)
+		return fmt.Errorf(core.Tr("SetupComm 响应 COTP 异常: %v", "SetupComm response COTP error: %v"), err)
 	}
 	respPDU, err := ParseS7PDU(dt.Data)
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("SetupComm 响应 S7 解析失败: %w", err)
+		return fmt.Errorf(core.Tr("SetupComm 响应 S7 解析失败: %w", "Failed to parse SetupComm S7 response: %w"), err)
 	}
 	if respPDU.Header.ErrClass != 0 || respPDU.Header.ErrCode != 0 {
 		_ = conn.Close()
 		code := uint16(respPDU.Header.ErrClass)<<8 | uint16(respPDU.Header.ErrCode)
-		return fmt.Errorf("SetupComm 被拒绝: %s", ErrCodeName(code))
+		return fmt.Errorf(core.Tr("SetupComm 被拒绝: %s", "SetupComm rejected: %s"), ErrCodeName(code))
 	}
 	neg, err := ParseSetupComm(respPDU.Params)
 	if err != nil {
@@ -416,7 +416,7 @@ func (c *Client) dialAndHandshake() error {
 		Peer:      addr,
 		TxID:      &ref,
 		FC:        "0xF0",
-		Summary:   fmt.Sprintf("SetupComm 协商完成 (AmQ=%d/%d, PDU=%d)", neg.MaxAmQCaller, neg.MaxAmQCallee, neg.PDULength),
+		Summary:   fmt.Sprintf(core.Tr("SetupComm 协商完成 (AmQ=%d/%d, PDU=%d)", "SetupComm negotiated (AmQ=%d/%d, PDU=%d)"), neg.MaxAmQCaller, neg.MaxAmQCallee, neg.PDULength),
 		RawHex:    FormatHex(respFrame),
 		Fields:    DescribeTPKTFields(respFrame),
 	})
@@ -455,7 +455,7 @@ func (c *Client) readLoop(conn net.Conn, peer string) {
 			break
 		}
 		if cotp.Type == COTPDR {
-			discErr = fmt.Errorf("服务端发送 COTP DR 断开 (reason=0x%02X)", cotp.Reason)
+			discErr = fmt.Errorf(core.Tr("服务端发送 COTP DR 断开 (reason=0x%02X)", "Server sent COTP DR disconnect (reason=0x%02X)"), cotp.Reason)
 			c.host.Log(core.FrameLog{
 				Direction: core.DirRX,
 				Peer:      peer,
@@ -483,7 +483,7 @@ func (c *Client) readLoop(conn net.Conn, peer string) {
 				Direction: core.DirRX,
 				Peer:      peer,
 				FC:        "S7 ERR",
-				Summary:   fmt.Sprintf("解析响应 S7 PDU 失败: %v", err),
+				Summary:   fmt.Sprintf(core.Tr("解析响应 S7 PDU 失败: %v", "Failed to parse response S7 PDU: %v"), err),
 				RawHex:    FormatHex(frame),
 				IsError:   true,
 				Fields:    DescribeTPKTFields(frame),
@@ -519,7 +519,7 @@ func (c *Client) readLoop(conn net.Conn, peer string) {
 	}
 
 	_ = conn.Close()
-	c.failAllPending(errors.New("连接已断开"))
+	c.failAllPending(errors.New(core.Tr("连接已断开", "Connection closed")))
 
 	c.mu.Lock()
 	if c.conn != conn {
@@ -530,9 +530,9 @@ func (c *Client) readLoop(conn net.Conn, peer string) {
 	running := c.running
 	autoRec := c.cfg.AutoReconnect
 	if running {
-		msg := fmt.Sprintf("与服务端 %s 的连接已断开", peer)
+		msg := fmt.Sprintf(core.Tr("与服务端 %s 的连接已断开", "Disconnected from server %s"), peer)
 		if discErr != nil {
-			msg = fmt.Sprintf("与服务端 %s 的连接已断开: %v", peer, discErr)
+			msg = fmt.Sprintf(core.Tr("与服务端 %s 的连接已断开: %v", "Disconnected from server %s: %v"), peer, discErr)
 		}
 		c.lastError = msg
 		if autoRec {
@@ -608,7 +608,7 @@ func (c *Client) connManagerLoop() {
 				c.host.Log(core.FrameLog{
 					Direction: core.DirSYS,
 					FC:        "RECONN",
-					Summary:   fmt.Sprintf("S7 重连失败: %v", err),
+					Summary:   fmt.Sprintf(core.Tr("S7 重连失败: %v", "S7 reconnect failed: %v"), err),
 					IsError:   true,
 				})
 				c.emitStatus()
@@ -617,7 +617,7 @@ func (c *Client) connManagerLoop() {
 			c.host.Log(core.FrameLog{
 				Direction: core.DirSYS,
 				FC:        "RECONN",
-				Summary:   "S7 重新连接并完成握手",
+				Summary:   core.Tr("S7 重新连接并完成握手", "S7 reconnected and completed handshake"),
 			})
 			break
 		}
@@ -631,7 +631,7 @@ func (c *Client) sendRequest(rosctr byte, fc, summary string, params, data []byt
 	reqTimeout := time.Duration(c.cfg.RequestTimeoutMs) * time.Millisecond
 	c.mu.RUnlock()
 	if conn == nil {
-		return S7PDU{}, errors.New("未连接至 S7 服务端")
+		return S7PDU{}, errors.New(core.Tr("未连接至 S7 服务端", "Not connected to S7 server"))
 	}
 
 	ref := uint16(c.nextRef.Add(1))
@@ -651,7 +651,7 @@ func (c *Client) sendRequest(rosctr byte, fc, summary string, params, data []byt
 		c.pendMu.Lock()
 		delete(c.pending, ref)
 		c.pendMu.Unlock()
-		return S7PDU{}, fmt.Errorf("发送请求失败: %w", err)
+		return S7PDU{}, fmt.Errorf(core.Tr("发送请求失败: %w", "Failed to send request: %w"), err)
 	}
 	c.requests.Add(1)
 	c.host.Log(core.FrameLog{
@@ -669,7 +669,7 @@ func (c *Client) sendRequest(rosctr byte, fc, summary string, params, data []byt
 	select {
 	case resp, ok := <-pr.ch:
 		if !ok {
-			return S7PDU{}, errors.New("连接已断开，未收到应答")
+			return S7PDU{}, errors.New(core.Tr("连接已断开，未收到应答", "Connection closed before receiving response"))
 		}
 		return resp, nil
 	case <-timer.C:
@@ -677,9 +677,9 @@ func (c *Client) sendRequest(rosctr byte, fc, summary string, params, data []byt
 		delete(c.pending, ref)
 		c.pendMu.Unlock()
 		c.errCount.Add(1)
-		return S7PDU{}, fmt.Errorf("等待应答超时 (%s)", reqTimeout)
+		return S7PDU{}, fmt.Errorf(core.Tr("等待应答超时 (%s)", "Response timeout (%s)"), reqTimeout)
 	case <-c.stopCh:
-		return S7PDU{}, errors.New("客户端已停止")
+		return S7PDU{}, errors.New(core.Tr("客户端已停止", "Client stopped"))
 	}
 }
 
@@ -702,14 +702,14 @@ func (c *Client) ReadVar(addr string, count uint16, dataType string) (map[string
 		return nil, err
 	}
 	if code := uint16(resp.Header.ErrClass)<<8 | uint16(resp.Header.ErrCode); code != 0 {
-		return nil, fmt.Errorf("S7 错误: %s", ErrCodeName(code))
+		return nil, fmt.Errorf(core.Tr("S7 错误: %s", "S7 error: %s"), ErrCodeName(code))
 	}
 	items, err := ParseDataItems(resp.Data, 1)
 	if err != nil {
 		return nil, err
 	}
 	if items[0].RetCode != RetOK {
-		return nil, fmt.Errorf("读取 %s 失败: %s", addr, RetCodeName(items[0].RetCode))
+		return nil, fmt.Errorf(core.Tr("读取 %s 失败: %s", "Failed to read %s: %s"), addr, RetCodeName(items[0].RetCode))
 	}
 	raw := items[0].Data
 	valStr := DecodeTypedValue(dataType, raw)
@@ -750,14 +750,14 @@ func (c *Client) WriteVar(addr, dataType, valStr string) (map[string]any, error)
 		return nil, err
 	}
 	if code := uint16(resp.Header.ErrClass)<<8 | uint16(resp.Header.ErrCode); code != 0 {
-		return nil, fmt.Errorf("S7 错误: %s", ErrCodeName(code))
+		return nil, fmt.Errorf(core.Tr("S7 错误: %s", "S7 error: %s"), ErrCodeName(code))
 	}
 	if len(resp.Data) < 1 {
-		return nil, errors.New("Write Var 应答缺少返回码")
+		return nil, errors.New(core.Tr("Write Var 应答缺少返回码", "Write Var response missing return code"))
 	}
 	rc := resp.Data[0]
 	if rc != RetOK {
-		return nil, fmt.Errorf("写入 %s 失败: %s", addr, RetCodeName(rc))
+		return nil, fmt.Errorf(core.Tr("写入 %s 失败: %s", "Failed to write %s: %s"), addr, RetCodeName(rc))
 	}
 	return map[string]any{
 		"address": addr,
@@ -775,7 +775,7 @@ func (c *Client) ReadSZL(szlID, szlIndex uint16) (map[string]any, error) {
 	binary.BigEndian.PutUint16(data[2:4], 4)
 	binary.BigEndian.PutUint16(data[4:6], szlID)
 	binary.BigEndian.PutUint16(data[6:8], szlIndex)
-	resp, err := c.sendRequest(ROSCTRUserdata, "SZL", fmt.Sprintf("读取 SZL ID=0x%04X Index=0x%04X", szlID, szlIndex), params, data)
+	resp, err := c.sendRequest(ROSCTRUserdata, "SZL", fmt.Sprintf(core.Tr("读取 SZL ID=0x%04X Index=0x%04X", "Read SZL ID=0x%04X Index=0x%04X"), szlID, szlIndex), params, data)
 	if err != nil {
 		return nil, err
 	}
@@ -784,10 +784,10 @@ func (c *Client) ReadSZL(szlID, szlIndex uint16) (map[string]any, error) {
 		return nil, err
 	}
 	if uh.ErrorCode != 0 {
-		return nil, fmt.Errorf("SZL 错误: %s", ErrCodeName(uh.ErrorCode))
+		return nil, fmt.Errorf(core.Tr("SZL 错误: %s", "SZL error: %s"), ErrCodeName(uh.ErrorCode))
 	}
 	if len(resp.Data) < 12 || resp.Data[0] != RetOK {
-		return nil, fmt.Errorf("SZL 数据异常 (ret=0x%02X len=%d)", resp.Data[0], len(resp.Data))
+		return nil, fmt.Errorf(core.Tr("SZL 数据异常 (ret=0x%02X len=%d)", "Invalid SZL data (ret=0x%02X len=%d)"), resp.Data[0], len(resp.Data))
 	}
 	payload := resp.Data[4:]
 	rid := binary.BigEndian.Uint16(payload[0:2])
@@ -843,7 +843,7 @@ func (c *Client) ReadSZL(szlID, szlIndex uint16) (map[string]any, error) {
 				}
 				decoded = append(decoded, map[string]any{
 					"index": "0x0000",
-					"name":  "CPU 状态",
+					"name":  core.Tr("CPU 状态", "CPU State"),
 					"value": stateText,
 				})
 			}
@@ -869,7 +869,7 @@ func (c *Client) ReadClock() (map[string]any, error) {
 	seq := byte(c.nextSeq.Add(1))
 	params := EncodeUserdataParamReq(UDGroupTime, UDSubReadClock, seq)
 	data := []byte{RetObjectNotExist, DataTSizeNull, 0x00, 0x00}
-	resp, err := c.sendRequest(ROSCTRUserdata, "TIME RD", "读取 PLC 时钟", params, data)
+	resp, err := c.sendRequest(ROSCTRUserdata, "TIME RD", core.Tr("读取 PLC 时钟", "Read PLC clock"), params, data)
 	if err != nil {
 		return nil, err
 	}
@@ -878,10 +878,10 @@ func (c *Client) ReadClock() (map[string]any, error) {
 		return nil, err
 	}
 	if uh.ErrorCode != 0 {
-		return nil, fmt.Errorf("读取时钟失败: %s", ErrCodeName(uh.ErrorCode))
+		return nil, fmt.Errorf(core.Tr("读取时钟失败: %s", "Failed to read clock: %s"), ErrCodeName(uh.ErrorCode))
 	}
 	if len(resp.Data) < 14 || resp.Data[0] != RetOK {
-		return nil, fmt.Errorf("时钟应答无效 (ret=0x%02X len=%d)", resp.Data[0], len(resp.Data))
+		return nil, fmt.Errorf(core.Tr("时钟应答无效 (ret=0x%02X len=%d)", "Invalid clock response (ret=0x%02X len=%d)"), resp.Data[0], len(resp.Data))
 	}
 	t, err := DecodeBCDTime10(resp.Data[4:14])
 	if err != nil {
@@ -903,14 +903,14 @@ func (c *Client) SetClock(iso string) (map[string]any, error) {
 		if err != nil {
 			t, err = time.Parse(time.RFC3339, strings.TrimSpace(iso))
 			if err != nil {
-				return nil, fmt.Errorf("时间格式无效 (支持 2006-01-02 15:04:05 或 RFC3339): %w", err)
+				return nil, fmt.Errorf(core.Tr("时间格式无效 (支持 2006-01-02 15:04:05 或 RFC3339): %w", "Invalid time format (supports 2006-01-02 15:04:05 or RFC3339): %w"), err)
 			}
 		}
 	}
 	seq := byte(c.nextSeq.Add(1))
 	params := EncodeUserdataParamReq(UDGroupTime, UDSubSetClock, seq)
 	data := EncodeDataItem(RetOK, DataTSizeOctet, EncodeBCDTime10(t), false)
-	resp, err := c.sendRequest(ROSCTRUserdata, "TIME WR", fmt.Sprintf("设置 PLC 时钟: %s", t.Format("2006-01-02 15:04:05")), params, data)
+	resp, err := c.sendRequest(ROSCTRUserdata, "TIME WR", fmt.Sprintf(core.Tr("设置 PLC 时钟: %s", "Set PLC clock: %s"), t.Format("2006-01-02 15:04:05")), params, data)
 	if err != nil {
 		return nil, err
 	}
@@ -919,29 +919,29 @@ func (c *Client) SetClock(iso string) (map[string]any, error) {
 		return nil, err
 	}
 	if uh.ErrorCode != 0 {
-		return nil, fmt.Errorf("设置时钟失败: %s", ErrCodeName(uh.ErrorCode))
+		return nil, fmt.Errorf(core.Tr("设置时钟失败: %s", "Failed to set clock: %s"), ErrCodeName(uh.ErrorCode))
 	}
 	return map[string]any{"ok": true, "time": t.Format("2006-01-02 15:04:05")}, nil
 }
 
 func (c *Client) PLCStop() (map[string]any, error) {
-	resp, err := c.sendRequest(ROSCTRJob, "0x29", "发送 PLC Stop 控制命令", EncodePLCStopParams(), nil)
+	resp, err := c.sendRequest(ROSCTRJob, "0x29", core.Tr("发送 PLC Stop 控制命令", "Send PLC Stop command"), EncodePLCStopParams(), nil)
 	if err != nil {
 		return nil, err
 	}
 	if code := uint16(resp.Header.ErrClass)<<8 | uint16(resp.Header.ErrCode); code != 0 {
-		return nil, fmt.Errorf("PLC Stop 失败: %s", ErrCodeName(code))
+		return nil, fmt.Errorf(core.Tr("PLC Stop 失败: %s", "PLC Stop failed: %s"), ErrCodeName(code))
 	}
 	return map[string]any{"ok": true, "cpuState": "STOP"}, nil
 }
 
 func (c *Client) PLCStart() (map[string]any, error) {
-	resp, err := c.sendRequest(ROSCTRJob, "0x28", "发送 PI-Service P_PROGRAM (暖启动 RUN)", EncodePIStartParams(), nil)
+	resp, err := c.sendRequest(ROSCTRJob, "0x28", core.Tr("发送 PI-Service P_PROGRAM (暖启动 RUN)", "Send PI-Service P_PROGRAM (warm restart RUN)"), EncodePIStartParams(), nil)
 	if err != nil {
 		return nil, err
 	}
 	if code := uint16(resp.Header.ErrClass)<<8 | uint16(resp.Header.ErrCode); code != 0 {
-		return nil, fmt.Errorf("PLC Start 失败: %s", ErrCodeName(code))
+		return nil, fmt.Errorf(core.Tr("PLC Start 失败: %s", "PLC Start failed: %s"), ErrCodeName(code))
 	}
 	return map[string]any{"ok": true, "cpuState": "RUN"}, nil
 }
@@ -952,14 +952,14 @@ func (c *Client) SendRawTPKT(hexStr string) (map[string]any, error) {
 		return nil, err
 	}
 	if len(raw) < TPKTMinLen {
-		return nil, fmt.Errorf("原始 TPKT 报文长度不足 %d 字节", TPKTMinLen)
+		return nil, fmt.Errorf(core.Tr("原始 TPKT 报文长度不足 %d 字节", "Raw TPKT frame shorter than %d bytes"), TPKTMinLen)
 	}
 	c.mu.RLock()
 	conn := c.conn
 	peer := c.remoteAddr
 	c.mu.RUnlock()
 	if conn == nil {
-		return nil, errors.New("未连接至 S7 服务端")
+		return nil, errors.New(core.Tr("未连接至 S7 服务端", "Not connected to S7 server"))
 	}
 	c.writeMu.Lock()
 	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
@@ -972,7 +972,7 @@ func (c *Client) SendRawTPKT(hexStr string) (map[string]any, error) {
 		Direction: core.DirTX,
 		Peer:      peer,
 		FC:        "RAW",
-		Summary:   fmt.Sprintf("发送原始 TPKT 报文 (%d B)", len(raw)),
+		Summary:   fmt.Sprintf(core.Tr("发送原始 TPKT 报文 (%d B)", "Sent raw TPKT frame (%d B)"), len(raw)),
 		RawHex:    FormatHex(raw),
 		Fields:    DescribeTPKTFields(raw),
 	})
@@ -1045,30 +1045,30 @@ func (c *Client) describePDUFC(pdu S7PDU) string {
 
 func (c *Client) describePDUSummary(pdu S7PDU) string {
 	if code := uint16(pdu.Header.ErrClass)<<8 | uint16(pdu.Header.ErrCode); code != 0 {
-		return fmt.Sprintf("S7 异常应答: %s", ErrCodeName(code))
+		return fmt.Sprintf(core.Tr("S7 异常应答: %s", "S7 error response: %s"), ErrCodeName(code))
 	}
 	if pdu.Header.ROSCTR == ROSCTRUserdata {
 		if uh, err := ParseUserdataParam(pdu.Params); err == nil {
 			if uh.ErrorCode != 0 {
-				return fmt.Sprintf("Userdata 异常: %s", ErrCodeName(uh.ErrorCode))
+				return fmt.Sprintf(core.Tr("Userdata 异常: %s", "Userdata error: %s"), ErrCodeName(uh.ErrorCode))
 			}
-			return fmt.Sprintf("Userdata 应答 (group=0x%02X subfunc=0x%02X, %d B)", uh.Group, uh.Subfunc, len(pdu.Data))
+			return fmt.Sprintf(core.Tr("Userdata 应答 (group=0x%02X subfunc=0x%02X, %d B)", "Userdata resp (group=0x%02X subfunc=0x%02X, %d B)"), uh.Group, uh.Subfunc, len(pdu.Data))
 		}
-		return "Userdata 应答"
+		return core.Tr("Userdata 应答", "Userdata resp")
 	}
 	if len(pdu.Params) > 0 {
 		switch pdu.Params[0] {
 		case FuncSetupComm:
-			return "SetupComm 应答"
+			return core.Tr("SetupComm 应答", "SetupComm resp")
 		case FuncReadVar:
-			return fmt.Sprintf("Read Var 应答 (%d B)", len(pdu.Data))
+			return fmt.Sprintf(core.Tr("Read Var 应答 (%d B)", "Read Var resp (%d B)"), len(pdu.Data))
 		case FuncWriteVar:
-			return fmt.Sprintf("Write Var 应答 (%s)", FormatHex(pdu.Data))
+			return fmt.Sprintf(core.Tr("Write Var 应答 (%s)", "Write Var resp (%s)"), FormatHex(pdu.Data))
 		case FuncPLCStop:
-			return "PLC Stop 应答"
+			return core.Tr("PLC Stop 应答", "PLC Stop resp")
 		case FuncPIService:
-			return "PI-Service 应答"
+			return core.Tr("PI-Service 应答", "PI-Service resp")
 		}
 	}
-	return fmt.Sprintf("S7 应答 (param=%d B, data=%d B)", len(pdu.Params), len(pdu.Data))
+	return fmt.Sprintf(core.Tr("S7 应答 (param=%d B, data=%d B)", "S7 resp (param=%d B, data=%d B)"), len(pdu.Params), len(pdu.Data))
 }

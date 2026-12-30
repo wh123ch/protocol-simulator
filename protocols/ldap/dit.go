@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"protosim/core"
 )
 
 const (
@@ -359,14 +361,14 @@ func (d *DIT) Authenticate(dn, password, fallbackAdminDN, fallbackAdminPwd strin
 			}
 		}
 		// If admin entry exists with matching fallback plaintext config password? Only trust stored DIT hash.
-		return LDAPResult{ResultCode: ResultInvalidCredentials, DiagnosticMessage: "密码错误或该条目未设置 userPassword"}
+		return LDAPResult{ResultCode: ResultInvalidCredentials, DiagnosticMessage: core.Tr("密码错误或该条目未设置 userPassword", "Invalid password or entry has no userPassword")}
 	}
 	if fallbackAdminDN != "" && fallbackAdminPwd != "" && NormalizeDN(fallbackAdminDN) == norm {
 		if VerifyPassword(fallbackAdminPwd, password) {
 			return LDAPResult{ResultCode: ResultSuccess}
 		}
 	}
-	return LDAPResult{ResultCode: ResultInvalidCredentials, DiagnosticMessage: "未找到绑定 DN 或凭证无效"}
+	return LDAPResult{ResultCode: ResultInvalidCredentials, DiagnosticMessage: core.Tr("未找到绑定 DN 或凭证无效", "Bind DN not found or invalid credentials")}
 }
 
 // RootDSE builds the virtual RootDSE entry per RFC 4512 §5.1.
@@ -447,7 +449,7 @@ func (d *DIT) Search(req *SearchRequest, maxSizeLimit int, enableStartTLS bool) 
 			return nil, LDAPResult{
 				ResultCode:        ResultNoSuchObject,
 				MatchedDN:         d.nearestAncestorLocked(normBase),
-				DiagnosticMessage: fmt.Sprintf("baseObject 不存在: %s", req.BaseObject),
+				DiagnosticMessage: fmt.Sprintf(core.Tr("baseObject 不存在: %s", "baseObject does not exist: %s"), req.BaseObject),
 			}
 		}
 	}
@@ -490,7 +492,7 @@ func (d *DIT) Search(req *SearchRequest, maxSizeLimit int, enableStartTLS bool) 
 	res := LDAPResult{ResultCode: ResultSuccess}
 	if exceeded {
 		res.ResultCode = ResultSizeLimitExceeded
-		res.DiagnosticMessage = fmt.Sprintf("已达条目数量上限 (%d)", limit)
+		res.DiagnosticMessage = fmt.Sprintf(core.Tr("已达条目数量上限 (%d)", "Entry size limit reached (%d)"), limit)
 	}
 	return results, res
 }
@@ -591,7 +593,7 @@ func projectEntry(e *ditEntry, attrsReq []string, typesOnly bool) SearchResultEn
 func (d *DIT) Add(req *AddRequest, actorDN string) LDAPResult {
 	dn := strings.TrimSpace(req.Entry)
 	if dn == "" {
-		return LDAPResult{ResultCode: ResultInvalidDNSyntax, DiagnosticMessage: "条目 DN 不能为空"}
+		return LDAPResult{ResultCode: ResultInvalidDNSyntax, DiagnosticMessage: core.Tr("条目 DN 不能为空", "Entry DN cannot be empty")}
 	}
 	if err := ValidateDN(dn); err != nil {
 		return LDAPResult{ResultCode: ResultInvalidDNSyntax, DiagnosticMessage: err.Error()}
@@ -604,14 +606,14 @@ func (d *DIT) Add(req *AddRequest, actorDN string) LDAPResult {
 	defer d.mu.Unlock()
 
 	if _, exists := d.entries[norm]; exists {
-		return LDAPResult{ResultCode: ResultEntryAlreadyExists, DiagnosticMessage: "条目已存在: " + dn}
+		return LDAPResult{ResultCode: ResultEntryAlreadyExists, DiagnosticMessage: core.Tr("条目已存在: ", "Entry already exists: ") + dn}
 	}
 	if normParent != "" {
 		if _, ok := d.entries[normParent]; !ok {
 			return LDAPResult{
 				ResultCode:        ResultNoSuchObject,
 				MatchedDN:         d.nearestAncestorLocked(normParent),
-				DiagnosticMessage: "父条目不存在: " + parent,
+				DiagnosticMessage: core.Tr("父条目不存在: ", "Parent entry does not exist: ") + parent,
 			}
 		}
 	}
@@ -631,10 +633,10 @@ func (d *DIT) Add(req *AddRequest, actorDN string) LDAPResult {
 	for _, a := range req.Attributes {
 		name := strings.TrimSpace(a.Type)
 		if name == "" {
-			return LDAPResult{ResultCode: ResultInvalidAttributeSyntax, DiagnosticMessage: "属性名为空"}
+			return LDAPResult{ResultCode: ResultInvalidAttributeSyntax, DiagnosticMessage: core.Tr("属性名为空", "Attribute name is empty")}
 		}
 		if noUserModAttrs[strings.ToLower(name)] {
-			return LDAPResult{ResultCode: ResultConstraintViolation, DiagnosticMessage: "禁止修改系统操作属性: " + name}
+			return LDAPResult{ResultCode: ResultConstraintViolation, DiagnosticMessage: core.Tr("禁止修改系统操作属性: ", "Modifying operational attribute is prohibited: ") + name}
 		}
 		if strings.EqualFold(name, "objectClass") && len(a.Values) > 0 {
 			hasObjectClass = true
@@ -651,7 +653,7 @@ func (d *DIT) Add(req *AddRequest, actorDN string) LDAPResult {
 		}
 	}
 	if !hasObjectClass {
-		return LDAPResult{ResultCode: ResultObjectClassViolation, DiagnosticMessage: "新增条目必须包含 objectClass 属性"}
+		return LDAPResult{ResultCode: ResultObjectClassViolation, DiagnosticMessage: core.Tr("新增条目必须包含 objectClass 属性", "New entry must include objectClass attribute")}
 	}
 	// RFC 4511 §4.7: ensure RDN attribute value is present on the entry.
 	if rdnAttr, rdnVal, err := ParseRDN(FirstRDN(dn)); err == nil {
@@ -690,7 +692,7 @@ func (d *DIT) Modify(req *ModifyRequest, actorDN string) LDAPResult {
 		return LDAPResult{
 			ResultCode:        ResultNoSuchObject,
 			MatchedDN:         d.nearestAncestorLocked(norm),
-			DiagnosticMessage: "目标条目不存在: " + dn,
+			DiagnosticMessage: core.Tr("目标条目不存在: ", "Target entry does not exist: ") + dn,
 		}
 	}
 	work := orig.clone()
@@ -698,10 +700,10 @@ func (d *DIT) Modify(req *ModifyRequest, actorDN string) LDAPResult {
 	for _, ch := range req.Changes {
 		name := strings.TrimSpace(ch.Type)
 		if name == "" {
-			return LDAPResult{ResultCode: ResultInvalidAttributeSyntax, DiagnosticMessage: "属性名为空"}
+			return LDAPResult{ResultCode: ResultInvalidAttributeSyntax, DiagnosticMessage: core.Tr("属性名为空", "Attribute name is empty")}
 		}
 		if noUserModAttrs[strings.ToLower(name)] {
-			return LDAPResult{ResultCode: ResultConstraintViolation, DiagnosticMessage: "禁止修改系统操作属性: " + name}
+			return LDAPResult{ResultCode: ResultConstraintViolation, DiagnosticMessage: core.Tr("禁止修改系统操作属性: ", "Modifying operational attribute is prohibited: ") + name}
 		}
 		key := name
 		existingVals := []string(nil)
@@ -718,7 +720,7 @@ func (d *DIT) Modify(req *ModifyRequest, actorDN string) LDAPResult {
 				}
 				for _, ev := range existingVals {
 					if strings.EqualFold(ev, v) && !strings.EqualFold(key, "userPassword") {
-						return LDAPResult{ResultCode: ResultAttributeOrValueExists, DiagnosticMessage: fmt.Sprintf("属性 %s 值 %q 已存在", key, v)}
+						return LDAPResult{ResultCode: ResultAttributeOrValueExists, DiagnosticMessage: fmt.Sprintf(core.Tr("属性 %s 值 %q 已存在", "Attribute %s value %q already exists"), key, v)}
 					}
 				}
 				existingVals = append(existingVals, v)
@@ -727,14 +729,14 @@ func (d *DIT) Modify(req *ModifyRequest, actorDN string) LDAPResult {
 
 		case ModifyDelete:
 			if len(existingVals) == 0 {
-				return LDAPResult{ResultCode: ResultNoSuchAttribute, DiagnosticMessage: "属性不存在: " + key}
+				return LDAPResult{ResultCode: ResultNoSuchAttribute, DiagnosticMessage: core.Tr("属性不存在: ", "Attribute does not exist: ") + key}
 			}
 			if strings.EqualFold(key, "objectClass") && len(ch.Values) == 0 {
-				return LDAPResult{ResultCode: ResultObjectClassModsProhibited, DiagnosticMessage: "禁止删除全部 objectClass"}
+				return LDAPResult{ResultCode: ResultObjectClassModsProhibited, DiagnosticMessage: core.Tr("禁止删除全部 objectClass", "Deleting all objectClass values is prohibited")}
 			}
 			if len(ch.Values) == 0 {
 				if strings.EqualFold(key, rdnAttr) {
-					return LDAPResult{ResultCode: ResultNotAllowedOnRDN, DiagnosticMessage: "禁止删除 RDN 属性: " + key}
+					return LDAPResult{ResultCode: ResultNotAllowedOnRDN, DiagnosticMessage: core.Tr("禁止删除 RDN 属性: ", "Deleting RDN attribute is prohibited: ") + key}
 				}
 				delete(work.attrs, key)
 				continue
@@ -742,7 +744,7 @@ func (d *DIT) Modify(req *ModifyRequest, actorDN string) LDAPResult {
 			next := append([]string(nil), existingVals...)
 			for _, dv := range ch.Values {
 				if strings.EqualFold(key, rdnAttr) && strings.EqualFold(dv, rdnVal) {
-					return LDAPResult{ResultCode: ResultNotAllowedOnRDN, DiagnosticMessage: fmt.Sprintf("禁止删除 RDN 区分值 %s=%s", rdnAttr, rdnVal)}
+					return LDAPResult{ResultCode: ResultNotAllowedOnRDN, DiagnosticMessage: fmt.Sprintf(core.Tr("禁止删除 RDN 区分值 %s=%s", "Deleting RDN distinguishing value %s=%s is prohibited"), rdnAttr, rdnVal)}
 				}
 				idx := -1
 				for i, ev := range next {
@@ -752,13 +754,13 @@ func (d *DIT) Modify(req *ModifyRequest, actorDN string) LDAPResult {
 					}
 				}
 				if idx < 0 {
-					return LDAPResult{ResultCode: ResultNoSuchAttribute, DiagnosticMessage: fmt.Sprintf("属性 %s 不存在值 %q", key, dv)}
+					return LDAPResult{ResultCode: ResultNoSuchAttribute, DiagnosticMessage: fmt.Sprintf(core.Tr("属性 %s 不存在值 %q", "Attribute %s does not contain value %q"), key, dv)}
 				}
 				next = append(next[:idx], next[idx+1:]...)
 			}
 			if len(next) == 0 {
 				if strings.EqualFold(key, "objectClass") {
-					return LDAPResult{ResultCode: ResultObjectClassModsProhibited, DiagnosticMessage: "禁止清空 objectClass"}
+					return LDAPResult{ResultCode: ResultObjectClassModsProhibited, DiagnosticMessage: core.Tr("禁止清空 objectClass", "Clearing objectClass is prohibited")}
 				}
 				delete(work.attrs, key)
 			} else {
@@ -768,10 +770,10 @@ func (d *DIT) Modify(req *ModifyRequest, actorDN string) LDAPResult {
 		case ModifyReplace:
 			if len(ch.Values) == 0 {
 				if strings.EqualFold(key, "objectClass") {
-					return LDAPResult{ResultCode: ResultObjectClassModsProhibited, DiagnosticMessage: "禁止清空 objectClass"}
+					return LDAPResult{ResultCode: ResultObjectClassModsProhibited, DiagnosticMessage: core.Tr("禁止清空 objectClass", "Clearing objectClass is prohibited")}
 				}
 				if strings.EqualFold(key, rdnAttr) {
-					return LDAPResult{ResultCode: ResultNotAllowedOnRDN, DiagnosticMessage: "禁止清空 RDN 属性: " + key}
+					return LDAPResult{ResultCode: ResultNotAllowedOnRDN, DiagnosticMessage: core.Tr("禁止清空 RDN 属性: ", "Clearing RDN attribute is prohibited: ") + key}
 				}
 				delete(work.attrs, key)
 				continue
@@ -785,7 +787,7 @@ func (d *DIT) Modify(req *ModifyRequest, actorDN string) LDAPResult {
 					}
 				}
 				if !hasRDN {
-					return LDAPResult{ResultCode: ResultNotAllowedOnRDN, DiagnosticMessage: fmt.Sprintf("替换 RDN 属性时必须保留区分值 %s=%s", rdnAttr, rdnVal)}
+					return LDAPResult{ResultCode: ResultNotAllowedOnRDN, DiagnosticMessage: fmt.Sprintf(core.Tr("替换 RDN 属性时必须保留区分值 %s=%s", "Replacing RDN attribute must retain distinguishing value %s=%s"), rdnAttr, rdnVal)}
 				}
 			}
 			next := make([]string, 0, len(ch.Values))
@@ -798,7 +800,7 @@ func (d *DIT) Modify(req *ModifyRequest, actorDN string) LDAPResult {
 			work.attrs[key] = next
 
 		default:
-			return LDAPResult{ResultCode: ResultProtocolError, DiagnosticMessage: fmt.Sprintf("未知 Modify 操作类型: %d", ch.Operation)}
+			return LDAPResult{ResultCode: ResultProtocolError, DiagnosticMessage: fmt.Sprintf(core.Tr("未知 Modify 操作类型: %d", "Unknown Modify operation: %d"), ch.Operation)}
 		}
 	}
 
@@ -821,13 +823,13 @@ func (d *DIT) Delete(dn string) LDAPResult {
 		return LDAPResult{
 			ResultCode:        ResultNoSuchObject,
 			MatchedDN:         d.nearestAncestorLocked(norm),
-			DiagnosticMessage: "目标条目不存在: " + dn,
+			DiagnosticMessage: core.Tr("目标条目不存在: ", "Target entry does not exist: ") + dn,
 		}
 	}
 	suffix := "," + norm
 	for k := range d.entries {
 		if strings.HasSuffix(k, suffix) {
-			return LDAPResult{ResultCode: ResultNotAllowedOnNonLeaf, DiagnosticMessage: "非叶节点存在子条目，禁止删除: " + dn}
+			return LDAPResult{ResultCode: ResultNotAllowedOnNonLeaf, DiagnosticMessage: core.Tr("非叶节点存在子条目，禁止删除: ", "Non-leaf entry has children; delete prohibited: ") + dn}
 		}
 	}
 	delete(d.entries, norm)
@@ -867,25 +869,25 @@ func (d *DIT) ModifyDN(req *ModifyDNRequest, actorDN string) LDAPResult {
 		return LDAPResult{
 			ResultCode:        ResultNoSuchObject,
 			MatchedDN:         d.nearestAncestorLocked(oldNorm),
-			DiagnosticMessage: "目标条目不存在: " + oldDN,
+			DiagnosticMessage: core.Tr("目标条目不存在: ", "Target entry does not exist: ") + oldDN,
 		}
 	}
 	if req.HasSuperior && strings.TrimSpace(req.NewSuperior) != "" {
 		supNorm := NormalizeDN(parent)
 		if supNorm == oldNorm || strings.HasSuffix(supNorm, ","+oldNorm) {
-			return LDAPResult{ResultCode: ResultLoopDetect, DiagnosticMessage: "不能将条目移动到自身或子孙节点下"}
+			return LDAPResult{ResultCode: ResultLoopDetect, DiagnosticMessage: core.Tr("不能将条目移动到自身或子孙节点下", "Cannot move entry under itself or its descendant")}
 		}
 		if _, exists := d.entries[supNorm]; !exists {
 			return LDAPResult{
 				ResultCode:        ResultNoSuchObject,
 				MatchedDN:         d.nearestAncestorLocked(supNorm),
-				DiagnosticMessage: "newSuperior 不存在: " + parent,
+				DiagnosticMessage: core.Tr("newSuperior 不存在: ", "newSuperior does not exist: ") + parent,
 			}
 		}
 	}
 	if newNorm != oldNorm {
 		if _, exists := d.entries[newNorm]; exists {
-			return LDAPResult{ResultCode: ResultEntryAlreadyExists, DiagnosticMessage: "目标 DN 已存在: " + newDN}
+			return LDAPResult{ResultCode: ResultEntryAlreadyExists, DiagnosticMessage: core.Tr("目标 DN 已存在: ", "Target DN already exists: ") + newDN}
 		}
 	}
 
@@ -960,14 +962,14 @@ func (d *DIT) Compare(req *CompareRequest) LDAPResult {
 		return LDAPResult{
 			ResultCode:        ResultNoSuchObject,
 			MatchedDN:         matched,
-			DiagnosticMessage: "目标条目不存在: " + dn,
+			DiagnosticMessage: core.Tr("目标条目不存在: ", "Target entry does not exist: ") + dn,
 		}
 	}
 	vals, exists := e.valuesFor(req.AVA.Attr)
 	valsCopy := append([]string(nil), vals...)
 	d.mu.RUnlock()
 	if !exists {
-		return LDAPResult{ResultCode: ResultNoSuchAttribute, DiagnosticMessage: "属性不存在: " + req.AVA.Attr}
+		return LDAPResult{ResultCode: ResultNoSuchAttribute, DiagnosticMessage: core.Tr("属性不存在: ", "Attribute does not exist: ") + req.AVA.Attr}
 	}
 	isPw := strings.EqualFold(req.AVA.Attr, "userPassword")
 	for _, v := range valsCopy {

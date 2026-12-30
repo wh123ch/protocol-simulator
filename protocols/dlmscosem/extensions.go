@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+
+	"protosim/core"
 )
 
 // --- HDLC-over-TCP Framing (IEC 62056-46, Flag 0x7E + CRC-16/X-25 0x8408) ---
@@ -57,24 +59,24 @@ func EncodeHDLC(dstAddr, srcAddr, ctrl byte, payload []byte) []byte {
 // DecodeHDLC validates flags, HCS, and FCS and returns addresses, control byte, and payload.
 func DecodeHDLC(raw []byte) (dst, src, ctrl byte, payload []byte, err error) {
 	if len(raw) < 9 || raw[0] != HDLCFlag || raw[len(raw)-1] != HDLCFlag {
-		return 0, 0, 0, nil, errors.New("HDLC 定界符 0x7E 无效")
+		return 0, 0, 0, nil, errors.New(core.Tr("HDLC 定界符 0x7E 无效", "Invalid HDLC delimiter 0x7E"))
 	}
 	inner := raw[1 : len(raw)-1]
 	if inner[0]&0xF0 != 0xA0 {
-		return 0, 0, 0, nil, errors.New("非 HDLC Format Type 3")
+		return 0, 0, 0, nil, errors.New(core.Tr("非 HDLC Format Type 3", "Not HDLC Format Type 3"))
 	}
 	gotHCS := uint16(inner[5]) | uint16(inner[6])<<8
 	if gotHCS != HDLCCRC16(inner[:5]) {
-		return 0, 0, 0, nil, errors.New("HDLC HCS 校验失败")
+		return 0, 0, 0, nil, errors.New(core.Tr("HDLC HCS 校验失败", "HDLC HCS checksum failed"))
 	}
 	dst, src, ctrl = inner[2], inner[3], inner[4]
 	if len(inner) > 7 {
 		if len(inner) < 9 {
-			return 0, 0, 0, nil, errors.New("HDLC FCS 截断")
+			return 0, 0, 0, nil, errors.New(core.Tr("HDLC FCS 截断", "HDLC FCS truncated"))
 		}
 		gotFCS := uint16(inner[len(inner)-2]) | uint16(inner[len(inner)-1])<<8
 		if gotFCS != HDLCCRC16(inner[:len(inner)-2]) {
-			return 0, 0, 0, nil, errors.New("HDLC FCS 校验失败")
+			return 0, 0, 0, nil, errors.New(core.Tr("HDLC FCS 校验失败", "HDLC FCS checksum failed"))
 		}
 		payload = append([]byte(nil), inner[7:len(inner)-2]...)
 	}
@@ -184,7 +186,7 @@ const SecCtrlEncAuth byte = 0x30
 // CipherAPDU encrypts & authenticates a plain xDLMS APDU using AES-128-GCM (glo-GetRequest 0xC8 / glo-GetResponse 0xCC).
 func CipherAPDU(tag byte, key16, sysTitle8 []byte, invCounter uint32, plain []byte) ([]byte, error) {
 	if len(key16) != 16 || len(sysTitle8) != 8 {
-		return nil, errors.New("AES-128-GCM 密钥需 16B，SystemTitle 需 8B")
+		return nil, errors.New(core.Tr("AES-128-GCM 密钥需 16B，SystemTitle 需 8B", "AES-128-GCM key must be 16B and SystemTitle 8B"))
 	}
 	blk, err := aes.NewCipher(key16)
 	if err != nil {
@@ -210,12 +212,12 @@ func CipherAPDU(tag byte, key16, sysTitle8 []byte, invCounter uint32, plain []by
 // DecipherAPDU verifies & decrypts a glo-* AES-128-GCM ciphered APDU.
 func DecipherAPDU(key16, sysTitle8, raw []byte) (byte, []byte, error) {
 	if len(raw) < 2+5+12 {
-		return 0, nil, errors.New("密文 APDU 过短")
+		return 0, nil, errors.New(core.Tr("密文 APDU 过短", "Ciphered APDU too short"))
 	}
 	tag := raw[0]
 	ln := int(raw[1])
 	if 2+ln > len(raw) {
-		return 0, nil, fmt.Errorf("密文长度越界: %d", ln)
+		return 0, nil, fmt.Errorf(core.Tr("密文长度越界: %d", "Ciphertext length out of bounds: %d"), ln)
 	}
 	body := raw[2 : 2+ln]
 	blk, err := aes.NewCipher(key16)

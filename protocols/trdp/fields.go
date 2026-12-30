@@ -13,16 +13,16 @@ func DescribePDFields(raw []byte) []core.FieldDetail {
 	p, err := decodePD(raw)
 	if err != nil {
 		return []core.FieldDetail{
-			{Name: "TRDP-PD", Raw: fmt.Sprintf("%d B", len(raw)), Value: "解码失败: " + err.Error()},
+			{Name: "TRDP-PD", Raw: fmt.Sprintf("%d B", len(raw)), Value: core.Tr("解码失败: ", "Decode failed: ") + err.Error()},
 		}
 	}
 	return []core.FieldDetail{
-		{Name: "Sequence", Raw: fmt.Sprintf("%d", p.SeqCounter), Value: "PD 序列号"},
-		{Name: "MsgType", Raw: p.MsgType, Value: "Process Data 类型"},
+		{Name: "Sequence", Raw: fmt.Sprintf("%d", p.SeqCounter), Value: core.Tr("PD 序列号", "PD sequence number")},
+		{Name: "MsgType", Raw: p.MsgType, Value: core.Tr("Process Data 类型", "Process Data type")},
 		{Name: "ComID", Raw: fmt.Sprintf("%d", p.ComID), Value: fmt.Sprintf("0x%08X", p.ComID)},
-		{Name: "EtbTopoCnt", Raw: fmt.Sprintf("%d", p.EtbTopoCnt), Value: "ETB 拓扑计数"},
-		{Name: "OpTrnTopoCnt", Raw: fmt.Sprintf("%d", p.OpTrnTopoCnt), Value: "车辆编组拓扑计数"},
-		{Name: "ReplyComID", Raw: fmt.Sprintf("%d", p.ReplyComID), Value: "应答 ComID"},
+		{Name: "EtbTopoCnt", Raw: fmt.Sprintf("%d", p.EtbTopoCnt), Value: core.Tr("ETB 拓扑计数", "ETB topology counter")},
+		{Name: "OpTrnTopoCnt", Raw: fmt.Sprintf("%d", p.OpTrnTopoCnt), Value: core.Tr("车辆编组拓扑计数", "Operational train topology counter")},
+		{Name: "ReplyComID", Raw: fmt.Sprintf("%d", p.ReplyComID), Value: core.Tr("应答 ComID", "Reply ComID")},
 		{Name: "DatasetLen", Raw: fmt.Sprintf("%d B", len(p.Dataset)), Value: formatHex(p.Dataset[:min(len(p.Dataset), 16)])},
 	}
 }
@@ -31,12 +31,12 @@ func DescribePDFields(raw []byte) []core.FieldDetail {
 func DescribeMDFields(m MDPacket) []core.FieldDetail {
 	sid := strings.ToUpper(hex.EncodeToString(m.SessionID[:]))
 	out := []core.FieldDetail{
-		{Name: "Sequence", Raw: fmt.Sprintf("%d", m.SeqCounter), Value: "MD 序列号"},
-		{Name: "MsgType", Raw: m.MsgType, Value: "Message Data 类型"},
+		{Name: "Sequence", Raw: fmt.Sprintf("%d", m.SeqCounter), Value: core.Tr("MD 序列号", "MD sequence number")},
+		{Name: "MsgType", Raw: m.MsgType, Value: core.Tr("Message Data 类型", "Message Data type")},
 		{Name: "ComID", Raw: fmt.Sprintf("%d", m.ComID), Value: fmt.Sprintf("0x%08X", m.ComID)},
 		{Name: "EtbTopoCnt", Raw: fmt.Sprintf("%d", m.EtbTopoCnt), Value: fmt.Sprintf("OpTrn=%d", m.OpTrnTopoCnt)},
 		{Name: "SessionID", Raw: sid[:8] + "...", Value: sid},
-		{Name: "ReplyStatus", Raw: fmt.Sprintf("%d", m.ReplyStatus), Value: "应答状态码"},
+		{Name: "ReplyStatus", Raw: fmt.Sprintf("%d", m.ReplyStatus), Value: core.Tr("应答状态码", "Reply status code")},
 	}
 	if m.SourceURI != "" {
 		out = append(out, core.FieldDetail{Name: "SourceURI", Raw: fmt.Sprintf("%d B", len(m.SourceURI)), Value: m.SourceURI})

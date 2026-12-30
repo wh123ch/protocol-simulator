@@ -3,12 +3,13 @@ import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getNpcapInfo, listNetworkAdapters, formatError } from '../api'
+import { t } from '../i18n'
 
 const props = defineProps({
   adapter: { type: String, default: '' },
   mac: { type: String, default: '' },
   disabled: { type: Boolean, default: false },
-  label: { type: String, default: 'Npcap 网卡' },
+  label: { type: String, default: '' },
   showMac: { type: Boolean, default: true },
 })
 const emit = defineEmits(['update:adapter', 'update:mac'])
@@ -30,7 +31,7 @@ async function refresh(notify = false) {
     info.value = (await getNpcapInfo()) || { available: false }
     if (!info.value.available) {
       adapters.value = []
-      if (notify) ElMessage.warning(info.value.error || '未检测到 Npcap 驱动')
+      if (notify) ElMessage.warning(info.value.error || t('l2.notDetected'))
       return
     }
     const list = await listNetworkAdapters()
@@ -40,9 +41,9 @@ async function refresh(notify = false) {
       emit('update:adapter', preferred.name)
       if (!props.mac && preferred.mac) emit('update:mac', preferred.mac)
     }
-    if (notify) ElMessage.success(`已刷新 Npcap 网卡 (${adapters.value.length} 个以太网口)`)
+    if (notify) ElMessage.success(t('l2.refreshed', { n: adapters.value.length }))
   } catch (e) {
-    ElMessage.error(`获取 Npcap 网卡失败: ${formatError(e)}`)
+    ElMessage.error(t('l2.refreshFailed', { err: formatError(e) }))
   } finally {
     loading.value = false
   }
@@ -60,19 +61,19 @@ defineExpose({ refresh })
 
 <template>
   <div class="l2-adapter-bar">
-    <span class="muted">{{ label }}</span>
+    <span class="muted">{{ label || t('l2.defaultLabel') }}</span>
     <el-select
       :model-value="adapter"
       :disabled="disabled || !info.available"
       filterable
       size="small"
       style="width: 340px"
-      :placeholder="info.available ? '选择以太网网卡 (Npcap)' : 'Npcap 不可用'"
+      :placeholder="info.available ? t('l2.selectPlaceholder') : t('l2.unavailable')"
       @change="onSelect"
     >
       <el-option v-for="a in adapters" :key="a.name" :value="a.name" :label="adapterLabel(a)" />
     </el-select>
-    <el-button size="small" :icon="Refresh" :loading="loading" :disabled="disabled" title="刷新 Npcap 网卡" @click="refresh(true)" />
+    <el-button size="small" :icon="Refresh" :loading="loading" :disabled="disabled" :title="t('l2.refreshTitle')" @click="refresh(true)" />
     <el-input
       v-if="showMac"
       :model-value="mac"
@@ -80,11 +81,11 @@ defineExpose({ refresh })
       size="small"
       class="mono"
       style="width: 145px"
-      placeholder="源 MAC (自动填充)"
+      :placeholder="t('l2.macPlaceholder')"
       @update:model-value="(v) => emit('update:mac', v)"
     />
     <el-tag size="small" :type="info.available ? 'success' : 'warning'">
-      {{ info.available ? `Npcap 就绪` : '未检测到 Npcap' }}
+      {{ info.available ? t('l2.ready') : t('l2.missing') }}
     </el-tag>
   </div>
 </template>

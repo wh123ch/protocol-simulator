@@ -3,6 +3,7 @@ import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, DocumentChecked, FolderOpened, Download, Plus, Delete, Edit } from '@element-plus/icons-vue'
 import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
+import { tr } from '../i18n'
 import ServerConnStatsPane from './ServerConnStatsPane.vue'
 import ServerFaultSimPane from './ServerFaultSimPane.vue'
 
@@ -74,30 +75,30 @@ const config = reactive({
   governance: defaultGovernance(),
 })
 
-const opOptions = [
-  { value: 'BindRequest', label: 'BindRequest (认证)' },
-  { value: 'SearchRequest', label: 'SearchRequest (搜索)' },
-  { value: 'AddRequest', label: 'AddRequest (新增)' },
-  { value: 'ModifyRequest', label: 'ModifyRequest (修改)' },
-  { value: 'DelRequest', label: 'DelRequest (删除)' },
-  { value: 'ModifyDNRequest', label: 'ModifyDNRequest (改名/移动)' },
-  { value: 'CompareRequest', label: 'CompareRequest (比较)' },
-  { value: 'ExtendedRequest', label: 'ExtendedRequest (扩展)' },
-]
+const opOptions = computed(() => [
+  { value: 'BindRequest', label: tr('BindRequest (认证)', 'BindRequest (Auth)') },
+  { value: 'SearchRequest', label: tr('SearchRequest (搜索)', 'SearchRequest (Search)') },
+  { value: 'AddRequest', label: tr('AddRequest (新增)', 'AddRequest (Add)') },
+  { value: 'ModifyRequest', label: tr('ModifyRequest (修改)', 'ModifyRequest (Modify)') },
+  { value: 'DelRequest', label: tr('DelRequest (删除)', 'DelRequest (Delete)') },
+  { value: 'ModifyDNRequest', label: tr('ModifyDNRequest (改名/移动)', 'ModifyDNRequest (Rename/Move)') },
+  { value: 'CompareRequest', label: tr('CompareRequest (比较)', 'CompareRequest (Compare)') },
+  { value: 'ExtendedRequest', label: tr('ExtendedRequest (扩展)', 'ExtendedRequest (Extended)') },
+])
 
-const errorCodeOptions = [
-  { value: '1', label: '1 operationsError (操作顺序错)' },
-  { value: '2', label: '2 protocolError (协议错)' },
-  { value: '4', label: '4 sizeLimitExceeded (数量超限)' },
-  { value: '13', label: '13 confidentialityRequired (需 TLS)' },
-  { value: '32', label: '32 noSuchObject (条目不存在)' },
-  { value: '49', label: '49 invalidCredentials (凭证无效)' },
-  { value: '50', label: '50 insufficientAccessRights (权限不足)' },
-  { value: '51', label: '51 busy (繁忙)' },
-  { value: '52', label: '52 unavailable (不可用)' },
-  { value: '53', label: '53 unwillingToPerform (拒绝执行)' },
-  { value: '80', label: '80 other (内部错误)' },
-]
+const errorCodeOptions = computed(() => [
+  { value: '1', label: tr('1 operationsError (操作顺序错)', '1 operationsError') },
+  { value: '2', label: tr('2 protocolError (协议错)', '2 protocolError') },
+  { value: '4', label: tr('4 sizeLimitExceeded (数量超限)', '4 sizeLimitExceeded') },
+  { value: '13', label: tr('13 confidentialityRequired (需 TLS)', '13 confidentialityRequired') },
+  { value: '32', label: tr('32 noSuchObject (条目不存在)', '32 noSuchObject') },
+  { value: '49', label: tr('49 invalidCredentials (凭证无效)', '49 invalidCredentials') },
+  { value: '50', label: tr('50 insufficientAccessRights (权限不足)', '50 insufficientAccessRights') },
+  { value: '51', label: tr('51 busy (繁忙)', '51 busy') },
+  { value: '52', label: tr('52 unavailable (不可用)', '52 unavailable') },
+  { value: '53', label: tr('53 unwillingToPerform (拒绝执行)', '53 unwillingToPerform') },
+  { value: '80', label: tr('80 other (内部错误)', '80 other') },
+])
 
 const extraStats = computed(() => [
   { label: 'Bind', value: stats.binds ?? 0 },
@@ -105,8 +106,8 @@ const extraStats = computed(() => [
   { label: 'Add/Mod/Del', value: (stats.adds ?? 0) + (stats.modifies ?? 0) + (stats.deletes ?? 0) },
   { label: 'Compare', value: stats.compares ?? 0 },
   { label: 'Extended', value: stats.extended ?? 0 },
-  { label: 'StartTLS 成功', value: stats.startTlsOk ?? 0, tone: 'ok' },
-  { label: '异常 BER', value: stats.badPackets ?? 0, tone: (stats.badPackets ?? 0) > 0 ? 'err' : '' },
+  { label: tr('StartTLS 成功', 'StartTLS OK'), value: stats.startTlsOk ?? 0, tone: 'ok' },
+  { label: tr('异常 BER', 'Bad BER'), value: stats.badPackets ?? 0, tone: (stats.badPackets ?? 0) > 0 ? 'err' : '' },
 ])
 
 const filteredEntries = computed(() => {
@@ -158,7 +159,7 @@ function openEditEntry(entry) {
 }
 
 async function saveEntry() {
-  if (!editForm.dn.trim()) return ElMessage.warning('DN 不能为空')
+  if (!editForm.dn.trim()) return ElMessage.warning(tr('DN 不能为空', 'DN is required'))
   const attrs = {}
   for (const r of editForm.rows) {
     const k = String(r.name || '').trim()
@@ -170,15 +171,19 @@ async function saveEntry() {
     applyData(await invoke('upsert_entry', { dn: editForm.dn.trim(), attrs }), false)
     selectedDN.value = editForm.dn.trim()
     editDialog.value = false
-    ElMessage.success('条目已保存并持久化')
+    ElMessage.success(tr('条目已保存并持久化', 'Entry saved and persisted'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 
 async function deleteEntry(dn) {
   try {
-    await ElMessageBox.confirm(`确认删除条目 ${dn}？`, '删除 DIT 条目', { type: 'warning' })
+    await ElMessageBox.confirm(tr(`确认删除条目 ${dn}？`, `Delete entry ${dn}?`), tr('删除 DIT 条目', 'Delete DIT Entry'), {
+      type: 'warning',
+      confirmButtonText: tr('确定', 'OK'),
+      cancelButtonText: tr('取消', 'Cancel'),
+    })
     applyData(await invoke('delete_entry', { dn }), false)
-    ElMessage.success('已删除')
+    ElMessage.success(tr('已删除', 'Deleted'))
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') ElMessage.error(formatError(e))
   }
@@ -186,9 +191,13 @@ async function deleteEntry(dn) {
 
 async function resetDIT() {
   try {
-    await ElMessageBox.confirm('确定将目录树重置为默认示例（dc=example,dc=com）？', '重置 DIT', { type: 'warning' })
+    await ElMessageBox.confirm(tr('确定将目录树重置为默认示例（dc=example,dc=com）？', 'Reset the directory tree to default sample entries (dc=example,dc=com)?'), tr('重置 DIT', 'Reset DIT'), {
+      type: 'warning',
+      confirmButtonText: tr('确定', 'OK'),
+      cancelButtonText: tr('取消', 'Cancel'),
+    })
     applyData(await invoke('reset_dit'), false)
-    ElMessage.success('DIT 已重置为默认示例')
+    ElMessage.success(tr('DIT 已重置为默认示例', 'DIT reset to default sample'))
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') ElMessage.error(formatError(e))
   }
@@ -274,7 +283,7 @@ async function loadSnapshot(includeConfig = false) {
 async function saveCfg() {
   try {
     applyData(await invoke('save_config_file', { path: configPath.value.trim(), config: buildConfigPayload() }), false)
-    ElMessage.success('LDAP 配置已保存')
+    ElMessage.success(tr('LDAP 配置已保存', 'LDAP config saved'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function saveGovernance() {
@@ -282,15 +291,15 @@ async function saveGovernance() {
     const s = await invoke('save_governance', govPayload())
     if (s?.config?.governance) syncGov(s.config.governance)
     applyData(s, false)
-    ElMessage.success('治理 / 异常注入规则已保存并生效')
+    ElMessage.success(tr('治理 / 异常注入规则已保存并生效', 'Governance & fault rules saved and applied'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
-async function resetStats() { try { applyData(await invoke('reset_stats'), false); ElMessage.success('统计已清零') } catch (e) { ElMessage.error(formatError(e)) } }
-async function disconnectConn(id) { try { applyData(await invoke('disconnect_conn', { id }), false); ElMessage.success('已断开连接') } catch (e) { ElMessage.error(formatError(e)) } }
+async function resetStats() { try { applyData(await invoke('reset_stats'), false); ElMessage.success(tr('统计已清零', 'Statistics reset')) } catch (e) { ElMessage.error(formatError(e)) } }
+async function disconnectConn(id) { try { applyData(await invoke('disconnect_conn', { id }), false); ElMessage.success(tr('已断开连接', 'Connection closed')) } catch (e) { ElMessage.error(formatError(e)) } }
 async function reloadCfg() { try { applyData(await invoke('load_config_file', { path: configPath.value.trim() }), true) } catch (e) { ElMessage.error(formatError(e)) } }
-async function browseCfg() { try { const c = await pickOpenFile('选择 LDAP 配置文件', '*.json'); if (c) applyData(await invoke('load_config_file', { path: c }), true) } catch (e) { ElMessage.error(formatError(e)) } }
-async function saveAsCfg() { try { const c = await pickSaveFile('ldap-server.json', '*.json'); if (c) { applyData(await invoke('save_config_file', { path: c, config: buildConfigPayload() }), false); ElMessage.success('已另存为') } } catch (e) { ElMessage.error(formatError(e)) } }
-async function resetCfg() { try { applyData(await invoke('reset_config_path'), true); ElMessage.success('已恢复默认配置') } catch (e) { ElMessage.error(formatError(e)) } }
+async function browseCfg() { try { const c = await pickOpenFile(tr('选择 LDAP 配置文件', 'Select LDAP Config File'), '*.json'); if (c) applyData(await invoke('load_config_file', { path: c }), true) } catch (e) { ElMessage.error(formatError(e)) } }
+async function saveAsCfg() { try { const c = await pickSaveFile('ldap-server.json', '*.json'); if (c) { applyData(await invoke('save_config_file', { path: c, config: buildConfigPayload() }), false); ElMessage.success(tr('已另存为', 'Saved as new file')) } } catch (e) { ElMessage.error(formatError(e)) } }
+async function resetCfg() { try { applyData(await invoke('reset_config_path'), true); ElMessage.success(tr('已恢复默认配置', 'Restored default config')) } catch (e) { ElMessage.error(formatError(e)) } }
 
 watch(() => props.running, () => { loadSnapshot(false) })
 const unsubs = []
@@ -303,15 +312,15 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 
 <template>
   <el-tabs v-model="tab" class="pane-tabs">
-    <el-tab-pane label="目录树 (DIT)" name="dit">
+    <el-tab-pane :label="tr('目录树 (DIT)', 'Directory Tree (DIT)')" name="dit">
       <div class="section-card">
         <div class="section-title">
-          <span>DIT 条目（BaseDN: <span class="mono">{{ config.baseDN }}</span>，共 {{ entries.length }} 条）</span>
+          <span>{{ tr('DIT 条目', 'DIT Entries') }}（BaseDN: <span class="mono">{{ config.baseDN }}</span>{{ tr(`，共 ${entries.length} 条`, `, ${entries.length} total`) }}）</span>
           <div class="toolbar-group">
-            <el-input v-model="ditFilter" placeholder="搜索 DN / 属性" clearable style="width: 190px" />
-            <el-button size="small" type="primary" :icon="Plus" @click="openAddEntry">新增条目</el-button>
-            <el-button size="small" @click="resetDIT">重置示例</el-button>
-            <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button>
+            <el-input v-model="ditFilter" :placeholder="tr('搜索 DN / 属性', 'Search DN / attribute')" clearable style="width: 190px" />
+            <el-button size="small" type="primary" :icon="Plus" @click="openAddEntry">{{ tr('新增条目', 'Add Entry') }}</el-button>
+            <el-button size="small" @click="resetDIT">{{ tr('重置示例', 'Reset Sample') }}</el-button>
+            <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">{{ tr('刷新', 'Refresh') }}</el-button>
           </div>
         </div>
         <el-table
@@ -321,20 +330,20 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
           size="small"
           max-height="210"
           highlight-current-row
-          empty-text="暂无目录条目"
+          :empty-text="tr('暂无目录条目', 'No directory entries')"
           @current-change="(row) => { if (row) selectedDN = row.dn }"
         >
           <el-table-column prop="dn" label="Distinguished Name (DN)" min-width="260" class-name="mono" />
           <el-table-column label="objectClass" min-width="180" class-name="mono">
             <template #default="{ row }">{{ (row.attrs?.objectClass || []).join(', ') }}</template>
           </el-table-column>
-          <el-table-column label="属性数" width="70" align="center" class-name="mono">
+          <el-table-column :label="tr('属性数', 'Attrs')" width="70" align="center" class-name="mono">
             <template #default="{ row }">{{ Object.keys(row.attrs || {}).length }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="120" align="center">
+          <el-table-column :label="tr('操作', 'Actions')" width="128" align="center">
             <template #default="{ row }">
-              <el-button link type="primary" size="small" :icon="Edit" @click.stop="openEditEntry(row)">编辑</el-button>
-              <el-button link type="danger" size="small" :icon="Delete" @click.stop="deleteEntry(row.dn)">删</el-button>
+              <el-button link type="primary" size="small" :icon="Edit" @click.stop="openEditEntry(row)">{{ tr('编辑', 'Edit') }}</el-button>
+              <el-button link type="danger" size="small" :icon="Delete" @click.stop="deleteEntry(row.dn)">{{ tr('删', 'Del') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -342,12 +351,12 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 
       <div class="section-card" style="margin-bottom: 0">
         <div class="section-title">
-          <span>条目属性详情：<span class="mono">{{ selectedEntry?.dn || '未选择' }}</span></span>
-          <el-button v-if="selectedEntry" size="small" :icon="Edit" @click="openEditEntry(selectedEntry)">编辑此条目</el-button>
+          <span>{{ tr('条目属性详情：', 'Entry Attributes: ') }}<span class="mono">{{ selectedEntry?.dn || tr('未选择', 'None selected') }}</span></span>
+          <el-button v-if="selectedEntry" size="small" :icon="Edit" @click="openEditEntry(selectedEntry)">{{ tr('编辑此条目', 'Edit Entry') }}</el-button>
         </div>
-        <el-table :data="selectedAttrRows" border stripe size="small" max-height="190" empty-text="点击上方条目查看属性">
-          <el-table-column prop="name" label="属性名" width="180" class-name="mono" />
-          <el-table-column label="属性值" min-width="280" class-name="mono">
+        <el-table :data="selectedAttrRows" border stripe size="small" max-height="190" :empty-text="tr('点击上方条目查看属性', 'Click an entry above to inspect attributes')">
+          <el-table-column prop="name" :label="tr('属性名', 'Attribute')" width="180" class-name="mono" />
+          <el-table-column :label="tr('属性值', 'Values')" min-width="280" class-name="mono">
             <template #default="{ row }">
               <div style="white-space: normal; word-break: break-all; line-height: 1.45">{{ row.values.join(' ; ') }}</div>
             </template>
@@ -356,7 +365,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       </div>
     </el-tab-pane>
 
-    <el-tab-pane label="连接与统计" name="conns">
+    <el-tab-pane :label="tr('连接与统计', 'Connections & Stats')" name="conns">
       <ServerConnStatsPane
         mode="tcp"
         :running="running"
@@ -364,7 +373,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         :stats="stats"
         :conns="conns"
         :governance="config.governance"
-        identity-label="绑定身份 (Bound DN)"
+        :identity-label="tr('绑定身份 (Bound DN)', 'Bound DN')"
         :extra-stats="extraStats"
         @reset-stats="resetStats"
         @disconnect-conn="disconnectConn"
@@ -372,75 +381,78 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       />
     </el-tab-pane>
 
-    <el-tab-pane label="仿真 / 异常注入" name="fault">
+    <el-tab-pane :label="tr('仿真 / 异常注入', 'Fault Injection')" name="fault">
       <ServerFaultSimPane
         mode="tcp"
         :governance="config.governance"
         :op-options="opOptions"
         :error-code-options="errorCodeOptions"
-        target-placeholder="DN / OID 或空=全部"
+        :target-placeholder="tr('DN / OID 或空=全部', 'DN / OID or blank = all')"
         :show-sim="false"
         @save-governance="saveGovernance"
       />
     </el-tab-pane>
 
-    <el-tab-pane label="服务配置" name="config">
+    <el-tab-pane :label="tr('服务配置', 'Server Config')" name="config">
       <div class="section-card">
-        <div class="section-title"><span>配置文件</span><span class="muted" style="font-weight: 400">默认位于程序同级 protocolSim 目录 (ldap-server.json)</span></div>
+        <div class="section-title"><span>{{ tr('配置文件', 'Config File') }}</span><span class="muted" style="font-weight: 400">{{ tr('默认位于程序同级 protocolSim 目录 (ldap-server.json)', 'Defaults to protocolSim/ldap-server.json next to executable') }}</span></div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap">
           <el-input v-model="configPath" class="mono" style="flex: 1; min-width: 260px" />
-          <el-button type="primary" :icon="DocumentChecked" @click="saveCfg">保存</el-button>
-          <el-button :icon="Refresh" @click="reloadCfg">重新加载</el-button>
-          <el-button :icon="FolderOpened" @click="browseCfg">打开</el-button>
-          <el-button :icon="Download" @click="saveAsCfg">另存为</el-button>
-          <el-button @click="resetCfg">恢复默认</el-button>
+          <el-button type="primary" :icon="DocumentChecked" @click="saveCfg">{{ tr('保存', 'Save') }}</el-button>
+          <el-button :icon="Refresh" @click="reloadCfg">{{ tr('重新加载', 'Reload') }}</el-button>
+          <el-button :icon="FolderOpened" @click="browseCfg">{{ tr('打开', 'Open') }}</el-button>
+          <el-button :icon="Download" @click="saveAsCfg">{{ tr('另存为', 'Save As') }}</el-button>
+          <el-button @click="resetCfg">{{ tr('恢复默认', 'Reset Default') }}</el-button>
         </div>
-        <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px; margin-top: 4px">默认路径：{{ defaultConfigPath }}</div>
+        <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px; margin-top: 4px">{{ tr('默认路径：', 'Default path: ') }}{{ defaultConfigPath }}</div>
       </div>
 
       <div class="section-card">
-        <div class="section-title">监听、TLS 与认证策略（RFC 4511 / 4512 / 4513）</div>
-        <el-form inline label-width="115px">
-          <el-form-item label="监听地址"><el-input v-model="config.host" :disabled="running" style="width: 145px" class="mono" /></el-form-item>
-          <el-form-item label="传输层协议">
+        <div class="section-title">{{ tr('监听、TLS 与认证策略（RFC 4511 / 4512 / 4513）', 'Listen, TLS & Auth Policy (RFC 4511 / 4512 / 4513)') }}</div>
+        <el-form inline label-width="156px">
+          <el-form-item :label="tr('监听地址', 'Listen Host')"><el-input v-model="config.host" :disabled="running" style="width: 145px" class="mono" /></el-form-item>
+          <el-form-item :label="tr('传输层协议', 'Transport')">
             <el-select v-model="config.transport" :disabled="running" style="width: 96px"><el-option value="tcp" label="TCP" /></el-select>
           </el-form-item>
-          <el-form-item label="监听端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 105px" /></el-form-item>
+          <el-form-item :label="tr('监听端口', 'Listen Port')"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 105px" /></el-form-item>
           <el-form-item label="Base DN"><el-input v-model="config.baseDN" class="mono" style="width: 220px" /></el-form-item>
-          <el-form-item label="管理员 DN"><el-input v-model="config.adminDN" class="mono" style="width: 240px" /></el-form-item>
-          <el-form-item label="启用 StartTLS"><el-switch v-model="config.enableStartTls" active-text="RFC 4511" /></el-form-item>
-          <el-form-item label="启用 LDAPS"><el-switch v-model="config.enableLdaps" :disabled="running" active-text="直连 TLS" /></el-form-item>
-          <el-form-item label="LDAPS 端口"><el-input-number v-model="config.ldapsPort" :min="0" :max="65535" :disabled="running || !config.enableLdaps" style="width: 105px" /></el-form-item>
-          <el-form-item label="Bind 强制 TLS"><el-switch v-model="config.requireTlsForBind" /></el-form-item>
-          <el-form-item label="允许匿名绑定"><el-switch v-model="config.allowAnonymous" /></el-form-item>
-          <el-form-item label="允许匿名写入"><el-switch v-model="config.allowAnonWrite" /></el-form-item>
-          <el-form-item label="允许空密码绑定"><el-switch v-model="config.allowUnauthenticatedBind" /></el-form-item>
-          <el-form-item label="最大返回条数"><el-input-number v-model="config.maxSizeLimit" :min="1" :max="10000" style="width: 115px" /></el-form-item>
+          <el-form-item :label="tr('管理员 DN', 'Admin DN')"><el-input v-model="config.adminDN" class="mono" style="width: 240px" /></el-form-item>
+          <el-form-item :label="tr('启用 StartTLS', 'Enable StartTLS')"><el-switch v-model="config.enableStartTls" active-text="RFC 4511" /></el-form-item>
+          <el-form-item :label="tr('启用 LDAPS', 'Enable LDAPS')"><el-switch v-model="config.enableLdaps" :disabled="running" :active-text="tr('直连 TLS', 'Direct TLS')" /></el-form-item>
+          <el-form-item :label="tr('LDAPS 端口', 'LDAPS Port')"><el-input-number v-model="config.ldapsPort" :min="0" :max="65535" :disabled="running || !config.enableLdaps" style="width: 105px" /></el-form-item>
+          <el-form-item :label="tr('Bind 强制 TLS', 'Require TLS on Bind')"><el-switch v-model="config.requireTlsForBind" /></el-form-item>
+          <el-form-item :label="tr('允许匿名绑定', 'Allow Anonymous Bind')"><el-switch v-model="config.allowAnonymous" /></el-form-item>
+          <el-form-item :label="tr('允许匿名写入', 'Allow Anon Write')"><el-switch v-model="config.allowAnonWrite" /></el-form-item>
+          <el-form-item :label="tr('允许空密码绑定', 'Allow Unauth Bind')"><el-switch v-model="config.allowUnauthenticatedBind" /></el-form-item>
+          <el-form-item :label="tr('最大返回条数', 'Max Size Limit')"><el-input-number v-model="config.maxSizeLimit" :min="1" :max="10000" style="width: 115px" /></el-form-item>
         </el-form>
-        <div v-if="certPath" class="muted mono" style="font-size: 11px; margin-bottom: 8px">当前 TLS 自签名证书：{{ certPath }}</div>
+        <div v-if="certPath" class="muted mono" style="font-size: 11px; margin-bottom: 8px">{{ tr('当前 TLS 自签名证书：', 'Current self-signed TLS cert: ') }}{{ certPath }}</div>
         <div class="muted" style="font-size: 12px; margin-bottom: 8px">
-          默认启用 StartTLS（`1.3.6.1.4.1.1466.20037`）与 WhoAmI（`1.3.6.1.4.1.4203.1.11.3`），证书自动持久化至 `protocolSim/ldap-certs/`；预置账户：`cn=admin,dc=example,dc=com` / `admin123`、`uid=alice,ou=people,dc=example,dc=com` / `alice123`、`uid=bob,ou=people,dc=example,dc=com` / `bob123`（日志自动脱敏密码）。
+          {{ tr('默认启用 StartTLS（`1.3.6.1.4.1.1466.20037`）与 WhoAmI（`1.3.6.1.4.1.4203.1.11.3`），证书自动持久化至 `protocolSim/ldap-certs/`；预置账户：`cn=admin,dc=example,dc=com` / `admin123`、`uid=alice,ou=people,dc=example,dc=com` / `alice123`、`uid=bob,ou=people,dc=example,dc=com` / `bob123`（日志自动脱敏密码）。', 'StartTLS (1.3.6.1.4.1.1466.20037) and WhoAmI (1.3.6.1.4.1.4203.1.11.3) are enabled by default; certificates persist in protocolSim/ldap-certs/. Seeded accounts: cn=admin,dc=example,dc=com / admin123, uid=alice,ou=people,dc=example,dc=com / alice123, uid=bob,ou=people,dc=example,dc=com / bob123 (passwords masked in logs).') }}
         </div>
-        <el-button type="primary" @click="saveCfg">保存并应用</el-button>
+        <el-button type="primary" @click="saveCfg">{{ tr('保存并应用', 'Save & Apply') }}</el-button>
       </div>
     </el-tab-pane>
   </el-tabs>
 
-  <el-dialog v-model="editDialog" title="新增 / 编辑 DIT 条目" width="600px">
+  <el-dialog v-model="editDialog" :title="tr('新增 / 编辑 DIT 条目', 'Add / Edit DIT Entry')" width="620px">
     <el-form label-width="76px">
       <el-form-item label="DN">
-        <el-input v-model="editForm.dn" class="mono" placeholder="例如 uid=carol,ou=people,dc=example,dc=com" />
+        <el-input v-model="editForm.dn" class="mono" :placeholder="tr('例如 uid=carol,ou=people,dc=example,dc=com', 'e.g. uid=carol,ou=people,dc=example,dc=com')" />
       </el-form-item>
     </el-form>
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px">
-      <span class="muted" style="font-size: 12px">多值用英文分号 <code>;</code> 分隔；密码保留 <code>{SSHA256}******</code> 表示不修改</span>
-      <el-button size="small" :icon="Plus" @click="editForm.rows.push({ name: '', valuesText: '' })">新增属性</el-button>
+      <span class="muted" style="font-size: 12px">
+        <template v-if="tr('zh', 'en') === 'zh'">多值用英文分号 <code>;</code> 分隔；密码保留 <code>{SSHA256}******</code> 表示不修改</template>
+        <template v-else>Separate multiple values with <code>;</code>; keep <code>{SSHA256}******</code> to leave password unchanged</template>
+      </span>
+      <el-button size="small" :icon="Plus" @click="editForm.rows.push({ name: '', valuesText: '' })">{{ tr('新增属性', 'Add Attribute') }}</el-button>
     </div>
     <el-table :data="editForm.rows" border size="small" max-height="260">
-      <el-table-column label="属性名" width="160">
+      <el-table-column :label="tr('属性名', 'Attribute')" width="160">
         <template #default="{ row }"><el-input v-model="row.name" class="mono" /></template>
       </el-table-column>
-      <el-table-column label="属性值（; 分隔）" min-width="260">
+      <el-table-column :label="tr('属性值（; 分隔）', 'Values (; separated)')" min-width="260">
         <template #default="{ row }"><el-input v-model="row.valuesText" class="mono" /></template>
       </el-table-column>
       <el-table-column width="46" align="center">
@@ -448,8 +460,8 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       </el-table-column>
     </el-table>
     <template #footer>
-      <el-button @click="editDialog = false">取消</el-button>
-      <el-button type="primary" @click="saveEntry">保存</el-button>
+      <el-button @click="editDialog = false">{{ tr('取消', 'Cancel') }}</el-button>
+      <el-button type="primary" @click="saveEntry">{{ tr('保存', 'Save') }}</el-button>
     </template>
   </el-dialog>
 </template>

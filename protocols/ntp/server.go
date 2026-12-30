@@ -108,7 +108,7 @@ func (s *Server) ApplyClock(u ClockUpdate) {
 	s.cfg = cfg
 	s.mu.Unlock()
 
-	s.logSys("CLOCK", fmt.Sprintf("实时更新时钟参数: offset=%+dms stratum=%d LI=%d refId=%s kod=%v(%s)",
+	s.logSys("CLOCK", fmt.Sprintf(core.Tr("实时更新时钟参数: offset=%+dms stratum=%d LI=%d refId=%s kod=%v(%s)", "Live-updated clock params: offset=%+dms stratum=%d LI=%d refId=%s kod=%v(%s)"),
 		cfg.TimeOffsetMs, cfg.Stratum, cfg.LeapIndicator, cfg.RefID, cfg.KoDEnabled, cfg.KoDCode), false)
 	s.emitData(true)
 }
@@ -146,7 +146,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("NTP 服务端已在运行")
+		return errors.New(core.Tr("NTP 服务端已在运行", "NTP server is already running"))
 	}
 	s.mu.Unlock()
 
@@ -156,7 +156,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	conn, err := net.ListenUDP("udp", addr)
 	if err != nil {
-		s.logSys("ERROR", fmt.Sprintf("NTP UDP 监听 %s 失败: %v", addr.String(), err), true)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("NTP UDP 监听 %s 失败: %v", "NTP UDP listen on %s failed: %v"), addr.String(), err), true)
 		return err
 	}
 
@@ -172,7 +172,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.wg.Add(2)
 	s.mu.Unlock()
 
-	s.logSys("START", fmt.Sprintf("NTP 服务启动: udp://%s (VN=%d, Stratum=%d, RefID=%s, offset=%+dms, KoD=%v/%s, broadcast=%v)",
+	s.logSys("START", fmt.Sprintf(core.Tr("NTP 服务启动: udp://%s (VN=%d, Stratum=%d, RefID=%s, offset=%+dms, KoD=%v/%s, broadcast=%v)", "NTP server started: udp://%s (VN=%d, Stratum=%d, RefID=%s, offset=%+dms, KoD=%v/%s, broadcast=%v)"),
 		conn.LocalAddr().String(), cfg.Version, cfg.Stratum, cfg.RefID, cfg.TimeOffsetMs, cfg.KoDEnabled, cfg.KoDCode, cfg.BroadcastEnabled), false)
 
 	go s.serveLoop(conn, stopCh)
@@ -201,7 +201,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.logSys("STOP", "NTP 服务已停止", false)
+	s.logSys("STOP", core.Tr("NTP 服务已停止", "NTP server stopped"), false)
 	s.emitData(true)
 	return nil
 }
@@ -410,7 +410,7 @@ func (s *Server) broadcastLoop(conn *net.UDPConn, stopCh <-chan struct{}) {
 		dst, err := net.ResolveUDPAddr("udp", strings.TrimSpace(cfg.BroadcastAddr))
 		if err != nil {
 			s.gov.IncError()
-			s.logSys("ERROR", "广播目标地址无效: "+err.Error(), true)
+			s.logSys("ERROR", core.Tr("广播目标地址无效: ", "Invalid broadcast target address: ")+err.Error(), true)
 			continue
 		}
 		now := s.serverNow(cfg.TimeOffsetMs)
@@ -438,7 +438,7 @@ func (s *Server) broadcastLoop(conn *net.UDPConn, stopCh <-chan struct{}) {
 		}
 		if _, werr := conn.WriteToUDP(raw, dst); werr != nil {
 			s.gov.IncError()
-			s.logSys("ERROR", fmt.Sprintf("NTP 广播发送至 %s 失败: %v", dst.String(), werr), true)
+			s.logSys("ERROR", fmt.Sprintf(core.Tr("NTP 广播发送至 %s 失败: %v", "Failed to send NTP broadcast to %s: %v"), dst.String(), werr), true)
 			continue
 		}
 		s.broadcastCnt.Add(1)

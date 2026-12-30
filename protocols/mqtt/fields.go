@@ -29,7 +29,7 @@ func DescribePacketFields(raw []byte, pktType byte, pktID *uint16, detail string
 			rem += int(b&0x7F) * mult
 			mult *= 128
 			if b&0x80 == 0 {
-				out = append(out, core.FieldDetail{Name: "RemainingLen", Raw: fmt.Sprintf("%d B", rem), Value: fmt.Sprintf("剩余长度 %d 字节", rem)})
+				out = append(out, core.FieldDetail{Name: "RemainingLen", Raw: fmt.Sprintf("%d B", rem), Value: fmt.Sprintf(core.Tr("剩余长度 %d 字节", "Remaining length %d bytes"), rem)})
 				break
 			}
 		}

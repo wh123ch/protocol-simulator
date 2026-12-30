@@ -23,7 +23,7 @@ func DescribeMessageFields(m Message, raw []byte, isTCP bool) []core.FieldDetail
 		out = append(out, core.FieldDetail{Name: "MessageID", Raw: fmt.Sprintf("0x%04X", m.MsgID), Value: fmt.Sprintf("%d", m.MsgID)})
 	}
 	if len(m.Token) > 0 {
-		out = append(out, core.FieldDetail{Name: "Token", Raw: strings.ToUpper(hex.EncodeToString(m.Token)), Value: fmt.Sprintf("%d 字节", len(m.Token))})
+		out = append(out, core.FieldDetail{Name: "Token", Raw: strings.ToUpper(hex.EncodeToString(m.Token)), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(m.Token))})
 	}
 	if path := m.GetPath(); path != "" && path != "/" {
 		out = append(out, core.FieldDetail{Name: "Uri-Path", Raw: fmt.Sprintf("%d", OptUriPath), Value: path})
@@ -57,5 +57,5 @@ func DescribeRawFields(raw []byte) []core.FieldDetail {
 	if m, err := DecodeMessage(raw); err == nil {
 		return DescribeMessageFields(m, raw, false)
 	}
-	return []core.FieldDetail{{Name: "CoAP", Raw: FormatHex(raw), Value: fmt.Sprintf("原始报文 %d 字节", len(raw))}}
+	return []core.FieldDetail{{Name: "CoAP", Raw: FormatHex(raw), Value: fmt.Sprintf(core.Tr("原始报文 %d 字节", "Raw packet %d bytes"), len(raw))}}
 }

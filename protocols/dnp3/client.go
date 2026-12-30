@@ -317,7 +317,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("DNP3 客户端已在运行")
+		return errors.New(core.Tr("DNP3 客户端已在运行", "DNP3 client is already running"))
 	}
 	c.cfg = cfg
 	c.remoteAddr = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
@@ -346,7 +346,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.assembler = TransportAssembler{}
 	c.mu.Unlock()
 
-	c.logSys(fmt.Sprintf("已建立 DNP3 TCP 连接: %s (主站=%d → 从站=%d)", c.remoteAddr, cfg.LocalAddr, cfg.RemoteAddr), false)
+	c.logSys(fmt.Sprintf(core.Tr("已建立 DNP3 TCP 连接: %s (主站=%d → 从站=%d)", "Established DNP3 TCP connection: %s (Master=%d → Outstation=%d)"), c.remoteAddr, cfg.LocalAddr, cfg.RemoteAddr), false)
 	c.emitStatus()
 
 	c.wg.Add(3)
@@ -376,7 +376,7 @@ func (c *Client) Stop() error {
 		_ = conn.Close()
 	}
 	c.wg.Wait()
-	c.logSys("DNP3 客户端已断开", false)
+	c.logSys(core.Tr("DNP3 客户端已断开", "DNP3 client disconnected"), false)
 	c.emitStatus()
 	return nil
 }
@@ -387,7 +387,7 @@ func (c *Client) Reconnect() error {
 	conn := c.conn
 	c.mu.RUnlock()
 	if !running {
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "Client is not started"))
 	}
 	if conn != nil {
 		_ = conn.Close()
@@ -403,7 +403,7 @@ func (c *Client) dial(cfg ClientConfig) (net.Conn, error) {
 	}
 	conn, err := d.Dial("tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("连接 %s 失败: %w", addr, err)
+		return nil, fmt.Errorf(core.Tr("连接 %s 失败: %w", "Failed to connect to %s: %w"), addr, err)
 	}
 	if tc, ok := conn.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
@@ -446,7 +446,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 		c.conn = nil
 		c.localAddr = ""
 		if c.lastErr == "" {
-			c.lastErr = "服务端关闭连接"
+			c.lastErr = core.Tr("服务端关闭连接", "Server closed connection")
 		}
 		cfg := c.cfg
 		if cfg.AutoReconnect {
@@ -457,7 +457,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 		peer := c.remoteAddr
 		c.mu.Unlock()
 		c.emitStatus()
-		c.logSys(fmt.Sprintf("与服务端 %s 的连接已断开", peer), true)
+		c.logSys(fmt.Sprintf(core.Tr("与服务端 %s 的连接已断开", "Disconnected from server %s"), peer), true)
 
 		if !cfg.AutoReconnect {
 			return
@@ -477,7 +477,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 				c.lastErr = err.Error()
 				c.mu.Unlock()
 				c.emitStatus()
-				c.logSys(fmt.Sprintf("DNP3 重连失败: %v", err), true)
+				c.logSys(fmt.Sprintf(core.Tr("DNP3 重连失败: %v", "DNP3 reconnect failed: %v"), err), true)
 				continue
 			}
 			conn = next
@@ -491,7 +491,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 			c.assembler = TransportAssembler{}
 			c.mu.Unlock()
 			c.emitStatus()
-			c.logSys("DNP3 重新连接成功", false)
+			c.logSys(core.Tr("DNP3 重新连接成功", "DNP3 reconnected successfully"), false)
 			go c.runOnConnectTasks(cfg)
 			break
 		}
@@ -511,7 +511,7 @@ func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
 				c.mu.Lock()
 				c.lastErr = err.Error()
 				c.mu.Unlock()
-				c.logSys(fmt.Sprintf("DNP3 链路接收错误: %v", err), true)
+				c.logSys(fmt.Sprintf(core.Tr("DNP3 链路接收错误: %v", "DNP3 link receive error: %v"), err), true)
 			}
 			return
 		}
@@ -547,7 +547,7 @@ func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
 		c.mu.Unlock()
 		if aerr != nil {
 			c.totalErr.Add(1)
-			c.logSys("传输层重组失败: "+aerr.Error(), true)
+			c.logSys(core.Tr("传输层重组失败: ", "Transport reassembly failed: ")+aerr.Error(), true)
 			continue
 		}
 		if !done {
@@ -672,7 +672,7 @@ func (c *Client) sendLinkFrame(f LinkFrame) error {
 	peer := c.remoteAddr
 	c.mu.RUnlock()
 	if conn == nil {
-		return errors.New("当前未建立 DNP3 连接")
+		return errors.New(core.Tr("当前未建立 DNP3 连接", "DNP3 connection is not established"))
 	}
 	raw, err := EncodeLinkFrame(f)
 	if err != nil {
@@ -735,7 +735,7 @@ func (c *Client) sendLinkAndWait(fc byte) (LinkFrame, error) {
 		return resp, nil
 	case <-time.After(time.Duration(cfg.TimeoutMs) * time.Millisecond):
 		c.totalErr.Add(1)
-		return LinkFrame{}, errors.New("等待链路应答超时")
+		return LinkFrame{}, errors.New(core.Tr("等待链路应答超时", "Timed out waiting for link response"))
 	}
 }
 
@@ -746,7 +746,7 @@ func (c *Client) sendRequest(fc byte, objects []byte, expectResp bool) (map[stri
 	c.mu.Lock()
 	if c.conn == nil {
 		c.mu.Unlock()
-		return nil, errors.New("当前未建立 DNP3 连接，请先点击“启动连接”")
+		return nil, errors.New(core.Tr("当前未建立 DNP3 连接，请先点击“启动连接”", "DNP3 connection is not established; click Connect first"))
 	}
 	seq := c.appSeq
 	c.appSeq = (c.appSeq + 1) & AppCtrlSEQ
@@ -800,7 +800,7 @@ func (c *Client) sendRequest(fc byte, objects []byte, expectResp bool) (map[stri
 		}, nil
 	case <-time.After(time.Duration(cfg.TimeoutMs) * time.Millisecond):
 		c.totalErr.Add(1)
-		return nil, fmt.Errorf("等待 %s 应答超时", AppFuncName(fc))
+		return nil, fmt.Errorf(core.Tr("等待 %s 应答超时", "Timed out waiting for %s response"), AppFuncName(fc))
 	}
 }
 
@@ -824,7 +824,7 @@ func (c *Client) LinkStatus() (map[string]any, error) {
 
 func (c *Client) ReadClass(class int) (map[string]any, error) {
 	if class < 0 || class > 3 {
-		return nil, errors.New("Class 范围仅支持 0..3")
+		return nil, errors.New(core.Tr("Class 范围仅支持 0..3", "Class range only supports 0..3"))
 	}
 	hdr := EncodeObjHeader(60, byte(class+1), QualAllObjects, 0, 0, 0)
 	return c.sendRequest(FCREAD, hdr, true)
@@ -857,11 +857,11 @@ func (c *Client) OperateCROB(fc byte, index uint16, crob CROB) (map[string]any, 
 func (c *Client) SelectAndOperateCROB(index uint16, crob CROB) (map[string]any, error) {
 	sel, err := c.OperateCROB(FCSELECT, index, crob)
 	if err != nil {
-		return nil, fmt.Errorf("SELECT 失败: %w", err)
+		return nil, fmt.Errorf(core.Tr("SELECT 失败: %w", "SELECT failed: %w"), err)
 	}
 	op, err := c.OperateCROB(FCOPERATE, index, crob)
 	if err != nil {
-		return nil, fmt.Errorf("OPERATE 失败: %w", err)
+		return nil, fmt.Errorf(core.Tr("OPERATE 失败: %w", "OPERATE failed: %w"), err)
 	}
 	return map[string]any{"select": sel, "operate": op}, nil
 }
@@ -908,7 +908,7 @@ func (c *Client) SetUnsolicited(enable, c1, c2, c3 bool) (map[string]any, error)
 
 func (c *Client) AssignClass(group byte, class int) (map[string]any, error) {
 	if class < 0 || class > 3 {
-		return nil, errors.New("Class 仅支持 0..3")
+		return nil, errors.New(core.Tr("Class 仅支持 0..3", "Class only supports 0..3"))
 	}
 	var buf []byte
 	buf = append(buf, EncodeObjHeader(60, byte(class+1), QualAllObjects, 0, 0, 0)...)
@@ -918,7 +918,7 @@ func (c *Client) AssignClass(group byte, class int) (map[string]any, error) {
 
 func (c *Client) Freeze(group byte, clearAfter bool) (map[string]any, error) {
 	if group != 20 && group != 30 {
-		return nil, errors.New("Freeze 仅支持 G20 (Counter) 或 G30 (AI)")
+		return nil, errors.New(core.Tr("Freeze 仅支持 G20 (Counter) 或 G30 (AI)", "Freeze only supports G20 (Counter) or G30 (AI)"))
 	}
 	fc := FCIMMFREEZE
 	if clearAfter {
@@ -945,7 +945,7 @@ func (c *Client) SendRawAPDU(hexStr string) (map[string]any, error) {
 		return nil, err
 	}
 	if len(raw) < 2 {
-		return nil, errors.New("原始 APDU 至少需要 2 字节 (AC + FC)")
+		return nil, errors.New(core.Tr("原始 APDU 至少需要 2 字节 (AC + FC)", "Raw APDU requires at least 2 bytes (AC + FC)"))
 	}
 	c.reqMu.Lock()
 	defer c.reqMu.Unlock()
@@ -998,25 +998,25 @@ func (c *Client) pollLoop(stopCh chan struct{}) {
 					res, err = c.ReadIntegrity()
 					if err == nil {
 						objs, _ := res["objects"].([]DecodedObject)
-						val = fmt.Sprintf("%d 点, IIN=%s", len(objs), res["iinText"])
+						val = fmt.Sprintf(core.Tr("%d 点, IIN=%s", "%d pts, IIN=%s"), len(objs), res["iinText"])
 					}
 				case "class1":
 					res, err = c.ReadClass(1)
 					if err == nil {
 						objs, _ := res["objects"].([]DecodedObject)
-						val = fmt.Sprintf("Class1 %d 条, IIN=%s", len(objs), res["iinText"])
+						val = fmt.Sprintf(core.Tr("Class1 %d 条, IIN=%s", "Class1 %d items, IIN=%s"), len(objs), res["iinText"])
 					}
 				case "class2":
 					res, err = c.ReadClass(2)
 					if err == nil {
 						objs, _ := res["objects"].([]DecodedObject)
-						val = fmt.Sprintf("Class2 %d 条, IIN=%s", len(objs), res["iinText"])
+						val = fmt.Sprintf(core.Tr("Class2 %d 条, IIN=%s", "Class2 %d items, IIN=%s"), len(objs), res["iinText"])
 					}
 				case "class3":
 					res, err = c.ReadClass(3)
 					if err == nil {
 						objs, _ := res["objects"].([]DecodedObject)
-						val = fmt.Sprintf("Class3 %d 条, IIN=%s", len(objs), res["iinText"])
+						val = fmt.Sprintf(core.Tr("Class3 %d 条, IIN=%s", "Class3 %d items, IIN=%s"), len(objs), res["iinText"])
 					}
 				case "read_group":
 					q := QualAllObjects
@@ -1032,7 +1032,7 @@ func (c *Client) pollLoop(stopCh chan struct{}) {
 						}
 						val = strings.Join(parts, ", ")
 						if val == "" {
-							val = fmt.Sprintf("0 对象, IIN=%s", res["iinText"])
+							val = fmt.Sprintf(core.Tr("0 对象, IIN=%s", "0 objects, IIN=%s"), res["iinText"])
 						}
 					}
 				case "delay":

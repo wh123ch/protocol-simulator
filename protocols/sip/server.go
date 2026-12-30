@@ -202,11 +202,11 @@ func (s *Server) AnswerDialog(callID string) error {
 	d, ok := s.dialogs[callID]
 	if !ok || d.info.State != "Ringing" {
 		s.mu.Unlock()
-		return errors.New("未找到振铃中的会话")
+		return errors.New(core.Tr("未找到振铃中的会话", "No ringing dialog found"))
 	}
 	if !d.decided.CompareAndSwap(false, true) {
 		s.mu.Unlock()
-		return errors.New("会话已应答或已取消")
+		return errors.New(core.Tr("会话已应答或已取消", "Dialog already answered or cancelled"))
 	}
 	close(d.cancelCh)
 	hostIP := s.cfg.Host
@@ -236,11 +236,11 @@ func (s *Server) RejectDialog(callID string, code int) error {
 	d, ok := s.dialogs[callID]
 	if !ok || d.info.State != "Ringing" {
 		s.mu.Unlock()
-		return errors.New("未找到振铃中的会话")
+		return errors.New(core.Tr("未找到振铃中的会话", "No ringing dialog found"))
 	}
 	if !d.decided.CompareAndSwap(false, true) {
 		s.mu.Unlock()
-		return errors.New("会话已处理")
+		return errors.New(core.Tr("会话已处理", "Dialog already handled"))
 	}
 	close(d.cancelCh)
 	d.info.State = "Terminated"
@@ -265,7 +265,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("SIP 服务端已在运行中")
+		return errors.New(core.Tr("SIP 服务端已在运行中", "SIP server is already running"))
 	}
 	s.cfg = cfg
 	s.loadUsersLocked(cfg)
@@ -332,7 +332,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.running = true
 	s.mu.Unlock()
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("SIP 服务端已启动 (%s): %s | TLS %s | RTP %s", strings.ToUpper(cfg.Transport), s.listenAddr, s.tlsAddr, s.rtpAddr)})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf(core.Tr("SIP 服务端已启动 (%s): %s | TLS %s | RTP %s", "SIP server started (%s): %s | TLS %s | RTP %s"), strings.ToUpper(cfg.Transport), s.listenAddr, s.tlsAddr, s.rtpAddr)})
 	if uconn != nil {
 		s.wg.Add(1)
 		go s.serveUDP(uconn)
@@ -375,7 +375,7 @@ func (s *Server) Stop() error {
 		_ = c.Close()
 	}
 	s.wg.Wait()
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "SIP 服务端已停止"})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("SIP 服务端已停止", "SIP server stopped")})
 	return nil
 }
 
@@ -434,13 +434,13 @@ func (s *Server) serveTCP(ln net.Listener, label string) {
 			}
 			s.tcpConns[conn] = true
 			s.mu.Unlock()
-			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: strings.ToLower(label) + ":" + peer, FC: "CONNECT", Summary: fmt.Sprintf("SIP %s 客户端已连接: %s", label, peer)})
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: strings.ToLower(label) + ":" + peer, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("SIP %s 客户端已连接: %s", "SIP %s client connected: %s"), label, peer)})
 			defer func() {
 				_ = conn.Close()
 				s.mu.Lock()
 				delete(s.tcpConns, conn)
 				s.mu.Unlock()
-				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: strings.ToLower(label) + ":" + peer, FC: "DISCONNECT", Summary: fmt.Sprintf("SIP %s 客户端已断开: %s", label, peer)})
+				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: strings.ToLower(label) + ":" + peer, FC: "DISCONNECT", Summary: fmt.Sprintf(core.Tr("SIP %s 客户端已断开: %s", "SIP %s client disconnected: %s"), label, peer)})
 			}()
 			var wmu sync.Mutex
 			sendFn := func(resp Message) {

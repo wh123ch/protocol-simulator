@@ -173,7 +173,7 @@ func (c *Client) dial() error {
 			c.state = core.ConnStateDisconnected
 			c.lastError = lerr.Error()
 			c.mu.Unlock()
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: "打开 EtherCAT L2 (0x88A4) 失败: " + lerr.Error(), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: core.Tr("打开 EtherCAT L2 (0x88A4) 失败: ", "Failed to open EtherCAT L2 (0x88A4): ") + lerr.Error(), IsError: true})
 			c.host.Emit("ecat:client_status", c.Status())
 			return lerr
 		}
@@ -193,7 +193,7 @@ func (c *Client) dial() error {
 		c.state = core.ConnStateConnected
 		c.lastError = ""
 		c.mu.Unlock()
-		c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: c.remoteAddr, FC: "CONNECT", Summary: fmt.Sprintf("已打开 EtherCAT L2 0x88A4 (%s)", cfg.L2Adapter)})
+		c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: c.remoteAddr, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("已打开 EtherCAT L2 0x88A4 (%s)", "Opened EtherCAT L2 0x88A4 (%s)"), cfg.L2Adapter)})
 		c.host.Emit("ecat:client_status", c.Status())
 		return nil
 	}
@@ -207,7 +207,7 @@ func (c *Client) dial() error {
 		c.state = core.ConnStateDisconnected
 		c.lastError = err.Error()
 		c.mu.Unlock()
-		c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 EtherCAT %s %s 失败: %v", strings.ToUpper(cfg.Transport), addr, err), IsError: true})
+		c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("连接 EtherCAT %s %s 失败: %v", "Failed to connect EtherCAT %s %s: %v"), strings.ToUpper(cfg.Transport), addr, err), IsError: true})
 		c.host.Emit("ecat:client_status", c.Status())
 		return err
 	}
@@ -220,7 +220,7 @@ func (c *Client) dial() error {
 	c.state = core.ConnStateConnected
 	c.lastError = ""
 	c.mu.Unlock()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "CONNECT", Summary: fmt.Sprintf("已连接 EtherCAT (%s) %s", strings.ToUpper(cfg.Transport), addr)})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("已连接 EtherCAT (%s) %s", "Connected EtherCAT (%s) %s"), strings.ToUpper(cfg.Transport), addr)})
 	c.host.Emit("ecat:client_status", c.Status())
 	return nil
 }
@@ -229,14 +229,14 @@ func (c *Client) Reconnect() error {
 	c.mu.Lock()
 	if !c.running {
 		c.mu.Unlock()
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "Client is not started"))
 	}
 	c.state = core.ConnStateReconnecting
 	c.mu.Unlock()
 	c.host.Emit("ecat:client_status", c.Status())
 	err := c.dial()
 	if err == nil {
-		c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: c.Status().RemoteAddr, FC: "RECONNECT", Summary: "EtherCAT 重连成功"})
+		c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: c.Status().RemoteAddr, FC: "RECONNECT", Summary: core.Tr("EtherCAT 重连成功", "EtherCAT reconnected successfully")})
 	}
 	return err
 }
@@ -271,7 +271,7 @@ func (c *Client) reconnectLoop(stopCh <-chan struct{}) {
 							c.lastError = err.Error()
 						}
 						c.mu.Unlock()
-						c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "DISCONNECT", Summary: fmt.Sprintf("EtherCAT TCP 连接已断开: %v", err), IsError: true})
+						c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "DISCONNECT", Summary: fmt.Sprintf(core.Tr("EtherCAT TCP 连接已断开: %v", "EtherCAT TCP connection disconnected: %v"), err), IsError: true})
 						c.host.Emit("ecat:client_status", c.Status())
 						continue
 					}
@@ -295,7 +295,7 @@ func (c *Client) reconnectLoop(stopCh <-chan struct{}) {
 				c.mu.Unlock()
 				c.host.Emit("ecat:client_status", c.Status())
 				if err := c.dial(); err == nil {
-					c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: c.Status().RemoteAddr, FC: "RECONNECT", Summary: "EtherCAT 自动重连成功"})
+					c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: c.Status().RemoteAddr, FC: "RECONNECT", Summary: core.Tr("EtherCAT 自动重连成功", "EtherCAT auto-reconnected successfully")})
 				}
 			}
 			continue
@@ -334,7 +334,7 @@ func (c *Client) Stop() error {
 		_ = l2.Close()
 	}
 	c.wg.Wait()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "EtherCAT 客户端已停止"})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("EtherCAT 客户端已停止", "EtherCAT client stopped")})
 	c.host.Emit("ecat:client_status", c.Status())
 	return nil
 }
@@ -352,10 +352,10 @@ func (c *Client) Exchange(dgs ...Datagram) (Frame, error) {
 	peer := c.remoteAddr
 	c.mu.RUnlock()
 	if !isL2 && conn == nil {
-		return Frame{}, errors.New("EtherCAT 客户端未连接")
+		return Frame{}, errors.New(core.Tr("EtherCAT 客户端未连接", "EtherCAT client is not connected"))
 	}
 	if isL2 && l2 == nil {
-		return Frame{}, errors.New("EtherCAT L2 通道未打开")
+		return Frame{}, errors.New(core.Tr("EtherCAT L2 通道未打开", "EtherCAT L2 channel is not open"))
 	}
 	for i := range dgs {
 		if dgs[i].Idx == 0 {
@@ -402,12 +402,12 @@ func (c *Client) Exchange(dgs ...Datagram) (Frame, error) {
 			respRaw = ef.Payload
 			c.host.Log(core.FrameLog{
 				Direction: core.DirRX, Peer: core.FormatMAC(ef.Src), FC: cmdName(f.Datagrams[0].Cmd),
-				Summary: fmt.Sprintf("EtherCAT L2 %s 应答 WKC=%d", cmdName(f.Datagrams[0].Cmd), f.Datagrams[0].WKC),
+				Summary: fmt.Sprintf(core.Tr("EtherCAT L2 %s 应答 WKC=%d", "EtherCAT L2 %s reply WKC=%d"), cmdName(f.Datagrams[0].Cmd), f.Datagrams[0].WKC),
 				RawHex:  formatHex(pkt), Fields: append([]core.FieldDetail{{Name: "Ethernet L2", Raw: fmt.Sprintf("%s → %s", core.FormatMAC(ef.Src), core.FormatMAC(ef.Dst)), Value: "EtherType=0x88A4"}}, DescribeFrameFields(respRaw)...),
 			})
 			return f, nil
 		}
-		return Frame{}, fmt.Errorf("EtherCAT L2 %s 等待应答超时", op)
+		return Frame{}, fmt.Errorf(core.Tr("EtherCAT L2 %s 等待应答超时", "EtherCAT L2 %s timed out waiting for reply"), op)
 	}
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	if _, err := conn.Write(raw); err != nil {
@@ -451,7 +451,7 @@ func (c *Client) Exchange(dgs ...Datagram) (Frame, error) {
 	}
 	c.host.Log(core.FrameLog{
 		Direction: core.DirRX, Peer: peer, FC: cmdName(resp.Datagrams[0].Cmd),
-		Summary: fmt.Sprintf("EtherCAT %s 应答 WKC=%d", cmdName(resp.Datagrams[0].Cmd), resp.Datagrams[0].WKC),
+		Summary: fmt.Sprintf(core.Tr("EtherCAT %s 应答 WKC=%d", "EtherCAT %s reply WKC=%d"), cmdName(resp.Datagrams[0].Cmd), resp.Datagrams[0].WKC),
 		RawHex:  formatHex(respRaw), Fields: DescribeFrameFields(respRaw),
 	})
 	return resp, nil
@@ -555,7 +555,7 @@ func (c *Client) mbxRoundTrip(stAddr uint16, mtype byte, payload []byte) (Mailbo
 		return mh, nil, err
 	}
 	if int(mh.Length)+6 > len(raw) {
-		return mh, nil, errors.New("Mailbox 应答长度越界")
+		return mh, nil, errors.New(core.Tr("Mailbox 应答长度越界", "Mailbox reply length out of bounds"))
 	}
 	return mh, raw[6 : 6+mh.Length], nil
 }
@@ -572,7 +572,7 @@ func (c *Client) SDORead(slaveIdx int, odIdx uint16, sub uint8) (map[string]any,
 		return nil, err
 	}
 	if mh.Type != MbxTypeCoE || len(body) < 10 {
-		return nil, fmt.Errorf("非有效 CoE SDO 应答 (type=%s)", mbxTypeName(mh.Type))
+		return nil, fmt.Errorf(core.Tr("非有效 CoE SDO 应答 (type=%s)", "Invalid CoE SDO reply (type=%s)"), mbxTypeName(mh.Type))
 	}
 	p := body[2:]
 	cs := p[0]
@@ -681,7 +681,7 @@ func (c *Client) SDOInfoList(slaveIdx int) ([]string, error) {
 		return nil, err
 	}
 	if len(body) < 8 {
-		return nil, errors.New("SDO Info List 应答过短")
+		return nil, errors.New(core.Tr("SDO Info List 应答过短", "SDO Info List reply too short"))
 	}
 	var out []string
 	for off := 8; off+2 <= len(body); off += 2 {
@@ -702,7 +702,7 @@ func (c *Client) FoERead(slaveIdx int, filename string) (map[string]any, error) 
 	var acc []byte
 	for {
 		if len(body) < 6 {
-			return nil, errors.New("FoE 应答过短")
+			return nil, errors.New(core.Tr("FoE 应答过短", "FoE reply too short"))
 		}
 		op := body[0]
 		if op == FoEOpErr {
@@ -736,7 +736,7 @@ func (c *Client) SoERead(slaveIdx int, idn uint16) (map[string]any, error) {
 		return nil, err
 	}
 	if len(body) < 4 {
-		return nil, errors.New("SoE 应答过短")
+		return nil, errors.New(core.Tr("SoE 应答过短", "SoE reply too short"))
 	}
 	if body[0]&0x10 != 0 && len(body) >= 6 {
 		return map[string]any{"error": true, "code": fmt.Sprintf("0x%04X", binary.LittleEndian.Uint16(body[4:6]))}, nil
@@ -753,7 +753,7 @@ func (c *Client) EoEGetIP(slaveIdx int) (map[string]any, error) {
 		return nil, err
 	}
 	if len(body) < 62 {
-		return nil, errors.New("EoE GetIP 应答过短")
+		return nil, errors.New(core.Tr("EoE GetIP 应答过短", "EoE GetIP reply too short"))
 	}
 	p := body[8:]
 	return map[string]any{

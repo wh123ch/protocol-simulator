@@ -7,6 +7,8 @@ import (
 	"io"
 	"regexp"
 	"strings"
+
+	"protosim/core"
 )
 
 // TNS Packet Types verified from Wireshark packet-tns.c.
@@ -87,7 +89,7 @@ func readTNSPacket(r io.Reader) (TNSPacket, []byte, error) {
 	}
 	total := int(binary.BigEndian.Uint16(hdr[0:2]))
 	if total < TNSHeaderLen || total > 65535 {
-		return TNSPacket{}, hdr, fmt.Errorf("TNS 报文长度非法: %d", total)
+		return TNSPacket{}, hdr, fmt.Errorf(core.Tr("TNS 报文长度非法: %d", "Invalid TNS packet length: %d"), total)
 	}
 	bodyLen := total - TNSHeaderLen
 	body := make([]byte, bodyLen)
@@ -127,7 +129,7 @@ func encodeConnect(host string, port int, serviceName string, sdu uint16) []byte
 
 func decodeConnect(body []byte) (version uint16, sdu uint16, connectData string, err error) {
 	if len(body) < 26 {
-		return 0, 0, "", errors.New("TNS Connect 报文不足 26 字节")
+		return 0, 0, "", errors.New(core.Tr("TNS Connect 报文不足 26 字节", "TNS Connect packet shorter than 26 bytes"))
 	}
 	version = binary.BigEndian.Uint16(body[0:2])
 	sdu = binary.BigEndian.Uint16(body[6:8])
@@ -170,7 +172,7 @@ func encodeRefuse(reasonUser, reasonSys byte, errText string) []byte {
 
 func decodeRefuse(body []byte) string {
 	if len(body) < 4 {
-		return "连接被拒绝"
+		return core.Tr("连接被拒绝", "Connection refused")
 	}
 	n := int(binary.BigEndian.Uint16(body[2:4]))
 	if 4+n <= len(body) {
@@ -189,7 +191,7 @@ func encodeData(flags uint16, funcCode byte, payload []byte) []byte {
 
 func decodeData(body []byte) (flags uint16, funcCode byte, payload []byte, err error) {
 	if len(body) < 3 {
-		return 0, 0, nil, errors.New("TNS Data 报文不足 3 字节")
+		return 0, 0, nil, errors.New(core.Tr("TNS Data 报文不足 3 字节", "TNS Data packet shorter than 3 bytes"))
 	}
 	return binary.BigEndian.Uint16(body[0:2]), body[2], body[3:], nil
 }

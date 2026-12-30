@@ -168,7 +168,7 @@ func (s *Server) UpdatePoint(addrStr, value string) error {
 	pt, ok := s.points[ga]
 	if !ok {
 		s.mu.Unlock()
-		return fmt.Errorf("组地址不存在: %s", addrStr)
+		return fmt.Errorf(core.Tr("组地址不存在: %s", "Group address does not exist: %s"), addrStr)
 	}
 	pt.Value = value
 	dpt := pt.DPT
@@ -245,7 +245,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		}
 	}
 
-	s.logSys("START", fmt.Sprintf("KNXnet/IP 服务端已启动 (%s): %s (%s)", strings.ToUpper(s.cfg.Transport), s.listenAddr, s.cfg.PhysicalAddress))
+	s.logSys("START", fmt.Sprintf(core.Tr("KNXnet/IP 服务端已启动 (%s): %s (%s)", "KNXnet/IP server started (%s): %s (%s)"), strings.ToUpper(s.cfg.Transport), s.listenAddr, s.cfg.PhysicalAddress))
 	if conn != nil {
 		s.wg.Add(1)
 		go s.readLoop(conn, ch)
@@ -285,13 +285,13 @@ func (s *Server) serveTCPConn(conn net.Conn) {
 	}
 	s.tcpConns[conn] = true
 	s.mu.Unlock()
-	s.logSys("CONNECT", fmt.Sprintf("KNXnet/IP TCP 客户端已连接: %s", peer))
+	s.logSys("CONNECT", fmt.Sprintf(core.Tr("KNXnet/IP TCP 客户端已连接: %s", "KNXnet/IP TCP client connected: %s"), peer))
 	defer func() {
 		_ = conn.Close()
 		s.mu.Lock()
 		delete(s.tcpConns, conn)
 		s.mu.Unlock()
-		s.logSys("DISCONNECT", fmt.Sprintf("KNXnet/IP TCP 客户端已断开: %s", peer))
+		s.logSys("DISCONNECT", fmt.Sprintf(core.Tr("KNXnet/IP TCP 客户端已断开: %s", "KNXnet/IP TCP client disconnected: %s"), peer))
 	}()
 	for {
 		raw, rerr := ReadTCPFrame(conn)
@@ -367,7 +367,7 @@ func (s *Server) Stop() error {
 		_ = c.Close()
 	}
 	s.wg.Wait()
-	s.logSys("STOP", "KNXnet/IP 服务端已停止")
+	s.logSys("STOP", core.Tr("KNXnet/IP 服务端已停止", "KNXnet/IP server stopped"))
 	return nil
 }
 
@@ -408,7 +408,7 @@ func (s *Server) expireLoop(stopCh chan struct{}) {
 			}
 			s.mu.Unlock()
 			for _, desc := range expired {
-				s.logSys("DISCONNECT", "KNXnet/IP Tunnel 心跳超时断开: "+desc)
+				s.logSys("DISCONNECT", core.Tr("KNXnet/IP Tunnel 心跳超时断开: ", "KNXnet/IP Tunnel heartbeat timeout disconnect: ")+desc)
 			}
 		}
 	}
@@ -521,7 +521,7 @@ func (s *Server) handlePacket(remote *net.UDPAddr, raw []byte) {
 		resp = append(resp, EncodeHPAI(s.serverHPAI())...)
 		resp = append(resp, 0x04, ConnTypeTunnel, byte(tAddr>>8), byte(tAddr)) // CRD
 		s.sendRaw(ctrlAddr, EncodeFrame(SvcConnectRes, resp))
-		s.logSys("CONNECT", fmt.Sprintf("KNXnet/IP Tunnel 客户端已连接: %s (ChannelID=%d %s)", ctrlAddr, ch, FormatIndividualAddr(tAddr)))
+		s.logSys("CONNECT", fmt.Sprintf(core.Tr("KNXnet/IP Tunnel 客户端已连接: %s (ChannelID=%d %s)", "KNXnet/IP Tunnel client connected: %s (ChannelID=%d %s)"), ctrlAddr, ch, FormatIndividualAddr(tAddr)))
 
 	case SvcConnectionStateReq:
 		if len(body) < 1 {
@@ -555,7 +555,7 @@ func (s *Server) handlePacket(remote *net.UDPAddr, raw []byte) {
 		}
 		s.sendRaw(remote, EncodeFrame(SvcDisconnectRes, []byte{ch, st}))
 		if ok {
-			s.logSys("DISCONNECT", fmt.Sprintf("KNXnet/IP Tunnel 客户端已断开: %s (ChannelID=%d)", remote, ch))
+			s.logSys("DISCONNECT", fmt.Sprintf(core.Tr("KNXnet/IP Tunnel 客户端已断开: %s (ChannelID=%d)", "KNXnet/IP Tunnel client disconnected: %s (ChannelID=%d)"), remote, ch))
 		}
 
 	case SvcTunnellingReq:

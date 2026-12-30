@@ -110,7 +110,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 
 	if cfg.Mode != "routing" {
 		if err := c.connectTunnel(); err != nil {
-			c.logFrame(core.DirSYS, target.String(), "ERROR", fmt.Sprintf("建立 KNXnet/IP Tunnel 失败: %v", err), nil, true)
+			c.logFrame(core.DirSYS, target.String(), "ERROR", fmt.Sprintf(core.Tr("建立 KNXnet/IP Tunnel 失败: %v", "Failed to establish KNXnet/IP Tunnel: %v"), err), nil, true)
 			_ = c.Stop()
 			return err
 		}
@@ -120,7 +120,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		c.mu.Lock()
 		c.connected = true
 		c.mu.Unlock()
-		c.logSys("START", "KNXnet/IP Routing 客户端已就绪")
+		c.logSys("START", core.Tr("KNXnet/IP Routing 客户端已就绪", "KNXnet/IP Routing client is ready"))
 	}
 	return nil
 }
@@ -152,7 +152,7 @@ func (c *Client) Stop() error {
 		_ = conn.Close()
 	}
 	c.wg.Wait()
-	c.logSys("STOP", "KNXnet/IP 客户端已停止")
+	c.logSys("STOP", core.Tr("KNXnet/IP 客户端已停止", "KNXnet/IP client stopped"))
 	return nil
 }
 
@@ -179,7 +179,7 @@ func (c *Client) connectTunnel() error {
 		return err
 	}
 	if len(res) < 2 || res[1] != ErrNoError {
-		return fmt.Errorf("CONNECT_RES 拒绝: status=0x%02X", res[1])
+		return fmt.Errorf(core.Tr("CONNECT_RES 拒绝: status=0x%02X", "CONNECT_RES rejected: status=0x%02X"), res[1])
 	}
 	var ia uint16
 	if len(res) >= 14 {
@@ -191,7 +191,7 @@ func (c *Client) connectTunnel() error {
 	c.connected = true
 	c.txSeq = 0
 	c.mu.Unlock()
-	c.logSys("CONNECT", fmt.Sprintf("Tunnel 建立成功 ChannelID=%d 个体地址=%s", res[0], FormatIndividualAddr(ia)))
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("Tunnel 建立成功 ChannelID=%d 个体地址=%s", "Tunnel established ChannelID=%d IndividualAddr=%s"), res[0], FormatIndividualAddr(ia)))
 	return nil
 }
 
@@ -222,7 +222,7 @@ func (c *Client) heartbeatLoop(stopCh chan struct{}) {
 				c.mu.Lock()
 				c.connected = false
 				c.mu.Unlock()
-				c.logSys("DISCONNECT", "与 KNXnet/IP 服务端的连接心跳失效")
+				c.logSys("DISCONNECT", core.Tr("与 KNXnet/IP 服务端的连接心跳失效", "Heartbeat lost with KNXnet/IP server"))
 			}
 		}
 	}
@@ -345,7 +345,7 @@ func (c *Client) request(reqSvc, resSvc uint16, body []byte) ([]byte, error) {
 		c.mu.Lock()
 		delete(c.pending, resSvc)
 		c.mu.Unlock()
-		return nil, fmt.Errorf("等待 %s 超时", ServiceName(resSvc))
+		return nil, fmt.Errorf(core.Tr("等待 %s 超时", "Timed out waiting for %s"), ServiceName(resSvc))
 	}
 }
 
@@ -354,14 +354,14 @@ func (c *Client) Search() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("SEARCH_RES %d 字节 (%s)", len(res), strings.TrimRight(string(res[32:62]), "\x00")), nil
+	return fmt.Sprintf(core.Tr("SEARCH_RES %d 字节 (%s)", "SEARCH_RES %d bytes (%s)"), len(res), strings.TrimRight(string(res[32:62]), "\x00")), nil
 }
 
 func (c *Client) sendCEMI(cm CEMILData) error {
 	c.mu.Lock()
 	if !c.connected {
 		c.mu.Unlock()
-		return errors.New("KNXnet/IP 客户端未连接")
+		return errors.New(core.Tr("KNXnet/IP 客户端未连接", "KNXnet/IP client is not connected"))
 	}
 	mode := c.cfg.Mode
 	chID := c.channelID
@@ -385,14 +385,14 @@ func (c *Client) sendCEMI(cm CEMILData) error {
 	select {
 	case st := <-ackCh:
 		if st != ErrNoError {
-			return fmt.Errorf("TUNNELLING_ACK 错误: 0x%02X", st)
+			return fmt.Errorf(core.Tr("TUNNELLING_ACK 错误: 0x%02X", "TUNNELLING_ACK error: 0x%02X"), st)
 		}
 		return nil
 	case <-time.After(timeout):
 		c.mu.Lock()
 		delete(c.pendingAck, seq)
 		c.mu.Unlock()
-		return errors.New("等待 TUNNELLING_ACK 超时")
+		return errors.New(core.Tr("等待 TUNNELLING_ACK 超时", "Timed out waiting for TUNNELLING_ACK"))
 	}
 }
 
@@ -436,7 +436,7 @@ func (c *Client) GroupRead(groupAddr, dpt string) (map[string]any, error) {
 		c.mu.Lock()
 		delete(c.pendingGA, ga)
 		c.mu.Unlock()
-		return nil, errors.New("等待 GroupValue_Response 超时")
+		return nil, errors.New(core.Tr("等待 GroupValue_Response 超时", "Timed out waiting for GroupValue_Response"))
 	}
 }
 

@@ -173,7 +173,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if isTLS {
 		mode = "TLS"
 	}
-	c.logSys("CONNECT", fmt.Sprintf("已连接到 LDAP 服务端 %s (%s)", peer, mode), false)
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("已连接到 LDAP 服务端 %s (%s)", "Connected to LDAP server %s (%s)"), peer, mode), false)
 	c.emitStatus()
 	return nil
 }
@@ -200,7 +200,7 @@ func (c *Client) Stop() error {
 	if stopCh != nil {
 		close(stopCh)
 	}
-	c.failAllPending(errors.New("客户端已停止"))
+	c.failAllPending(errors.New(core.Tr("客户端已停止", "Client stopped")))
 	if conn != nil {
 		// Graceful RFC 4511 §4.3 UnbindRequest best-effort.
 		if ub, err := EncodeMessage(&LDAPMessage{MessageID: c.allocMsgID(), OpTag: OpUnbindRequest}); err == nil {
@@ -219,7 +219,7 @@ func (c *Client) Stop() error {
 		_ = base.Close()
 	}
 	c.wg.Wait()
-	c.logSys("STOP", "LDAP 客户端已停止", false)
+	c.logSys("STOP", core.Tr("LDAP 客户端已停止", "LDAP client stopped"), false)
 	c.emitStatus()
 	return nil
 }
@@ -229,7 +229,7 @@ func (c *Client) Reconnect() error {
 	c.mu.Lock()
 	if !c.running || c.stopCh == nil {
 		c.mu.Unlock()
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "Client not started"))
 	}
 	conn := c.conn
 	base := c.baseConn
@@ -247,7 +247,7 @@ func (c *Client) Reconnect() error {
 	if base != nil && base != conn {
 		_ = base.Close()
 	}
-	c.failAllPending(errors.New("正在手动重连"))
+	c.failAllPending(errors.New(core.Tr("正在手动重连", "Manual reconnect in progress")))
 	c.emitStatus()
 	select {
 	case rch <- true:
@@ -269,13 +269,13 @@ func (c *Client) dialAndInit(cfg ClientConfig) (conn, baseConn net.Conn, isTLS b
 		d := &net.Dialer{Timeout: timeout}
 		tc, terr := tls.DialWithDialer(d, "tcp", addr, tlsCfg)
 		if terr != nil {
-			return nil, nil, false, "", fmt.Errorf("LDAPS 连接 %s 失败: %w", addr, terr)
+			return nil, nil, false, "", fmt.Errorf(core.Tr("LDAPS 连接 %s 失败: %w", "LDAPS connect to %s failed: %w"), addr, terr)
 		}
 		conn, baseConn, isTLS = tc, tc, true
 	} else {
 		raw, derr := net.DialTimeout("tcp", addr, timeout)
 		if derr != nil {
-			return nil, nil, false, "", fmt.Errorf("LDAP TCP 连接 %s 失败: %w", addr, derr)
+			return nil, nil, false, "", fmt.Errorf(core.Tr("LDAP TCP 连接 %s 失败: %w", "LDAP TCP connect to %s failed: %w"), addr, derr)
 		}
 		conn, baseConn = raw, raw
 	}
@@ -297,7 +297,7 @@ func (c *Client) dialAndInit(cfg ClientConfig) (conn, baseConn net.Conn, isTLS b
 		_ = conn.SetReadDeadline(time.Time{})
 		if rerr != nil {
 			_ = conn.Close()
-			return nil, nil, false, "", fmt.Errorf("读取 StartTLS 应答失败: %w", rerr)
+			return nil, nil, false, "", fmt.Errorf(core.Tr("读取 StartTLS 应答失败: %w", "Failed to read StartTLS response: %w"), rerr)
 		}
 		c.totalRx.Add(1)
 		c.logFrame(core.DirRX, addr, respBytes)
@@ -308,13 +308,13 @@ func (c *Client) dialAndInit(cfg ClientConfig) (conn, baseConn net.Conn, isTLS b
 			if resp != nil && resp.ExtendedResp != nil {
 				code = resp.ExtendedResp.ResultCode
 			}
-			return nil, nil, false, "", fmt.Errorf("StartTLS 被拒绝: %s", ResultCodeText(code))
+			return nil, nil, false, "", fmt.Errorf(core.Tr("StartTLS 被拒绝: %s", "StartTLS rejected: %s"), ResultCodeText(code))
 		}
 		tc := tls.Client(conn, tlsCfg)
 		_ = tc.SetDeadline(time.Now().Add(timeout))
 		if herr := tc.Handshake(); herr != nil {
 			_ = tc.Close()
-			return nil, nil, false, "", fmt.Errorf("StartTLS 握手失败: %w", herr)
+			return nil, nil, false, "", fmt.Errorf(core.Tr("StartTLS 握手失败: %w", "StartTLS handshake failed: %w"), herr)
 		}
 		_ = tc.SetDeadline(time.Time{})
 		conn, isTLS = tc, true
@@ -342,7 +342,7 @@ func (c *Client) dialAndInit(cfg ClientConfig) (conn, baseConn net.Conn, isTLS b
 		_ = conn.SetReadDeadline(time.Time{})
 		if rerr != nil {
 			_ = conn.Close()
-			return nil, nil, false, "", fmt.Errorf("读取 BindResponse 失败: %w", rerr)
+			return nil, nil, false, "", fmt.Errorf(core.Tr("读取 BindResponse 失败: %w", "Failed to read BindResponse: %w"), rerr)
 		}
 		c.totalRx.Add(1)
 		c.logFrame(core.DirRX, addr, respBytes)
@@ -353,7 +353,7 @@ func (c *Client) dialAndInit(cfg ClientConfig) (conn, baseConn net.Conn, isTLS b
 			if resp != nil && resp.BindResp != nil {
 				code = resp.BindResp.ResultCode
 			}
-			return nil, nil, false, "", fmt.Errorf("初始 Bind 失败: %s", ResultCodeText(code))
+			return nil, nil, false, "", fmt.Errorf(core.Tr("初始 Bind 失败: %s", "Initial Bind failed: %s"), ResultCodeText(code))
 		}
 		boundDN = cfg.BindDN
 	}
@@ -408,7 +408,7 @@ func (c *Client) readLoop(conn net.Conn, peer string, stopCh chan struct{}) {
 		// Unsolicited Notification (RFC 4511 §4.4)
 		if msg.MessageID == 0 {
 			if msg.ExtendedResp != nil && msg.ExtendedResp.Name == OIDNoticeOfDisconnection {
-				errText := fmt.Sprintf("服务端发送 NoticeOfDisconnection: %s %s",
+				errText := fmt.Sprintf(core.Tr("服务端发送 NoticeOfDisconnection: %s %s", "Server sent NoticeOfDisconnection: %s %s"),
 					ResultCodeText(msg.ExtendedResp.ResultCode), msg.ExtendedResp.DiagnosticMessage)
 				c.markDisconnected(cur, errors.New(errText))
 				return
@@ -484,7 +484,7 @@ func (c *Client) markDisconnected(conn net.Conn, err error) {
 		_ = oldBase.Close()
 	}
 	c.failAllPending(err)
-	c.logSys("DISCONNECT", fmt.Sprintf("连接已断开 (%s): %v", peer, err), true)
+	c.logSys("DISCONNECT", fmt.Sprintf(core.Tr("连接已断开 (%s): %v", "Connection disconnected (%s): %v"), peer, err), true)
 	c.emitStatus()
 	if autoRec {
 		select {
@@ -558,7 +558,7 @@ func (c *Client) reconnectLoop(stopCh chan struct{}, rch chan bool) {
 					c.state = core.ConnStateDisconnected
 				}
 				c.mu.Unlock()
-				c.logSys("RECONNECT_FAIL", fmt.Sprintf("重连失败: %v", err), true)
+				c.logSys("RECONNECT_FAIL", fmt.Sprintf(core.Tr("重连失败: %v", "Reconnect failed: %v"), err), true)
 				c.emitStatus()
 				if !cfg.AutoReconnect {
 					break
@@ -583,7 +583,7 @@ func (c *Client) reconnectLoop(stopCh chan struct{}, rch chan bool) {
 			c.wg.Add(1)
 			go c.readLoop(conn, peer, stopCh)
 			c.mu.Unlock()
-			c.logSys("RECONNECT", fmt.Sprintf("重新连接成功: %s", peer), false)
+			c.logSys("RECONNECT", fmt.Sprintf(core.Tr("重新连接成功: %s", "Reconnected successfully: %s"), peer), false)
 			c.emitStatus()
 			break
 		}
@@ -620,7 +620,7 @@ func (c *Client) roundTrip(msg *LDAPMessage, isSearch, isStartTLS bool) (ldapRes
 	timeout := time.Duration(c.cfg.TimeoutMs) * time.Millisecond
 	c.mu.RUnlock()
 	if conn == nil {
-		return ldapRespEvent{}, nil, 0, errors.New("LDAP 连接未建立或已断开")
+		return ldapRespEvent{}, nil, 0, errors.New(core.Tr("LDAP 连接未建立或已断开", "LDAP connection not established or disconnected"))
 	}
 
 	msg.MessageID = c.allocMsgID()
@@ -667,9 +667,9 @@ func (c *Client) roundTrip(msg *LDAPMessage, isSearch, isStartTLS bool) (ldapRes
 		delete(c.pending, msg.MessageID)
 		c.pendMu.Unlock()
 		c.totalErr.Add(1)
-		return ldapRespEvent{}, nil, time.Since(start), fmt.Errorf("等待 LDAP 应答超时 (%s)", timeout)
+		return ldapRespEvent{}, nil, time.Since(start), fmt.Errorf(core.Tr("等待 LDAP 应答超时 (%s)", "Timed out waiting for LDAP response (%s)"), timeout)
 	case <-stopCh:
-		return ldapRespEvent{}, nil, time.Since(start), errors.New("客户端已停止")
+		return ldapRespEvent{}, nil, time.Since(start), errors.New(core.Tr("客户端已停止", "Client stopped"))
 	}
 }
 
@@ -717,7 +717,7 @@ func (c *Client) Search(baseDN string, scope int, filterStr string, attrs []stri
 	}
 	fl, err := ParseFilter(filterStr)
 	if err != nil {
-		return SearchResultPayload{}, fmt.Errorf("RFC 4515 过滤器语法错误: %w", err)
+		return SearchResultPayload{}, fmt.Errorf(core.Tr("RFC 4515 过滤器语法错误: %w", "RFC 4515 filter syntax error: %w"), err)
 	}
 	ev, _, lat, err := c.roundTrip(&LDAPMessage{
 		OpTag: OpSearchRequest,
@@ -843,7 +843,7 @@ func (c *Client) StartTLS() (OpResultPayload, error) {
 	base := c.baseConn
 	c.mu.RUnlock()
 	if already {
-		return OpResultPayload{}, errors.New("当前连接已启用 TLS")
+		return OpResultPayload{}, errors.New(core.Tr("当前连接已启用 TLS", "Current connection already has TLS enabled"))
 	}
 
 	ev, pr, lat, err := c.roundTrip(&LDAPMessage{
@@ -871,7 +871,7 @@ func (c *Client) StartTLS() (OpResultPayload, error) {
 	if herr := tc.Handshake(); herr != nil {
 		close(pr.upgradeCh)
 		c.markDisconnected(base, herr)
-		return p, fmt.Errorf("StartTLS 握手失败: %w", herr)
+		return p, fmt.Errorf(core.Tr("StartTLS 握手失败: %w", "StartTLS handshake failed: %w"), herr)
 	}
 	_ = tc.SetDeadline(time.Time{})
 
@@ -880,7 +880,7 @@ func (c *Client) StartTLS() (OpResultPayload, error) {
 		c.mu.Unlock()
 		_ = tc.Close()
 		close(pr.upgradeCh)
-		return p, errors.New("客户端已停止或连接已切换")
+		return p, errors.New(core.Tr("客户端已停止或连接已切换", "Client stopped or connection switched"))
 	}
 	c.conn = tc
 	c.isTLS = true
@@ -893,7 +893,7 @@ func (c *Client) StartTLS() (OpResultPayload, error) {
 	case <-c.stopCh:
 	}
 	close(pr.upgradeCh)
-	c.logSys("STARTTLS", fmt.Sprintf("客户端会话已升级为 TLS (%s)", c.peer), false)
+	c.logSys("STARTTLS", fmt.Sprintf(core.Tr("客户端会话已升级为 TLS (%s)", "Client session upgraded to TLS (%s)"), c.peer), false)
 	c.emitStatus()
 	return p, nil
 }
@@ -901,11 +901,11 @@ func (c *Client) StartTLS() (OpResultPayload, error) {
 func (c *Client) SendRawHex(hexStr string) error {
 	clean := strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(hexStr), " ", ""), "\n", "")
 	if clean == "" {
-		return errors.New("HEX 为空")
+		return errors.New(core.Tr("HEX 为空", "HEX is empty"))
 	}
 	raw, err := hex.DecodeString(clean)
 	if err != nil {
-		return fmt.Errorf("HEX 格式错误: %w", err)
+		return fmt.Errorf(core.Tr("HEX 格式错误: %w", "Invalid HEX format: %w"), err)
 	}
 	c.mu.RLock()
 	conn := c.conn
@@ -913,7 +913,7 @@ func (c *Client) SendRawHex(hexStr string) error {
 	timeout := time.Duration(c.cfg.TimeoutMs) * time.Millisecond
 	c.mu.RUnlock()
 	if conn == nil {
-		return errors.New("连接未建立或已断开")
+		return errors.New(core.Tr("连接未建立或已断开", "Connection not established or disconnected"))
 	}
 	c.wmu.Lock()
 	_ = conn.SetWriteDeadline(time.Now().Add(timeout))

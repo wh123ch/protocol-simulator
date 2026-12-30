@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"protosim/core"
 )
 
 // EventKind categorizes events emitted by StreamReader.
@@ -203,15 +205,15 @@ func (sr *StreamReader) Next() (StreamEvent, []byte, error) {
 				continue
 			}
 			raw := sr.cr.trimRaw()
-			return StreamEvent{}, raw, fmt.Errorf("%w: 不允许的处理指令 <?%s?>", errRestrictedXML, t.Target)
+			return StreamEvent{}, raw, fmt.Errorf(core.Tr("%w: 不允许的处理指令 <?%s?>", "%w: disallowed processing instruction <?%s?>"), errRestrictedXML, t.Target)
 
 		case xml.Comment:
 			raw := sr.cr.trimRaw()
-			return StreamEvent{}, raw, fmt.Errorf("%w: 不允许的 XML 注释", errRestrictedXML)
+			return StreamEvent{}, raw, fmt.Errorf(core.Tr("%w: 不允许的 XML 注释", "%w: disallowed XML comment"), errRestrictedXML)
 
 		case xml.Directive:
 			raw := sr.cr.trimRaw()
-			return StreamEvent{}, raw, fmt.Errorf("%w: 不允许的 DTD/指令", errRestrictedXML)
+			return StreamEvent{}, raw, fmt.Errorf(core.Tr("%w: 不允许的 DTD/指令", "%w: disallowed DTD/directive"), errRestrictedXML)
 
 		case xml.CharData:
 			if len(bytes.TrimSpace(t)) == 0 {
@@ -221,7 +223,7 @@ func (sr *StreamReader) Next() (StreamEvent, []byte, error) {
 				continue
 			}
 			raw := sr.cr.trimRaw()
-			return StreamEvent{}, raw, fmt.Errorf("流顶层出现非法字符数据: %q", string(bytes.TrimSpace(t)))
+			return StreamEvent{}, raw, fmt.Errorf(core.Tr("流顶层出现非法字符数据: %q", "Invalid character data at stream top level: %q"), string(bytes.TrimSpace(t)))
 
 		case xml.StartElement:
 			if sr.depth == 0 && t.Name.Local == "stream" && (t.Name.Space == NSStreams || t.Name.Space == "stream" || t.Name.Space == "") {
@@ -263,7 +265,7 @@ func (sr *StreamReader) Next() (StreamEvent, []byte, error) {
 					Local: t.Name.Local,
 				}, raw, nil
 			}
-			return StreamEvent{}, raw, fmt.Errorf("意外的闭合标签 </%s>", t.Name.Local)
+			return StreamEvent{}, raw, fmt.Errorf(core.Tr("意外的闭合标签 </%s>", "Unexpected closing tag </%s>"), t.Name.Local)
 		}
 	}
 }
@@ -293,11 +295,11 @@ func (sr *StreamReader) readElement(start xml.StartElement) (*XMLElement, error)
 			node.Text = textBuf.String()
 			return node, nil
 		case xml.Comment:
-			return node, fmt.Errorf("%w: 不允许的 XML 注释", errRestrictedXML)
+			return node, fmt.Errorf(core.Tr("%w: 不允许的 XML 注释", "%w: disallowed XML comment"), errRestrictedXML)
 		case xml.Directive:
-			return node, fmt.Errorf("%w: 不允许的 DTD/指令", errRestrictedXML)
+			return node, fmt.Errorf(core.Tr("%w: 不允许的 DTD/指令", "%w: disallowed DTD/directive"), errRestrictedXML)
 		case xml.ProcInst:
-			return node, fmt.Errorf("%w: 不允许的处理指令 <?%s?>", errRestrictedXML, t.Target)
+			return node, fmt.Errorf(core.Tr("%w: 不允许的处理指令 <?%s?>", "%w: disallowed processing instruction <?%s?>"), errRestrictedXML, t.Target)
 		}
 	}
 }

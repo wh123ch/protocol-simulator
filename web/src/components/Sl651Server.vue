@@ -3,6 +3,7 @@ import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, DocumentChecked, FolderOpened, Download } from '@element-plus/icons-vue'
 import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
+import { tr } from '../i18n'
 import ServerConnStatsPane from './ServerConnStatsPane.vue'
 import ServerFaultSimPane from './ServerFaultSimPane.vue'
 
@@ -58,30 +59,30 @@ const config = reactive({
 })
 
 const extraStats = computed(() => [
-  { label: '地址/密码不匹配', value: stats.addrMismatch ?? 0, tone: 'warn' },
-  { label: 'CRC 错误', value: stats.crcErrors ?? 0, tone: 'err' },
+  { label: tr('地址/密码不匹配', 'Addr/Pwd Mismatch'), value: stats.addrMismatch ?? 0, tone: 'warn' },
+  { label: tr('CRC 错误', 'CRC Errors'), value: stats.crcErrors ?? 0, tone: 'err' },
 ])
 
-const opOptions = [
-  { value: '0x2F', label: '0x2F 链路维持报(心跳)' },
-  { value: '0x30', label: '0x30 测试报' },
-  { value: '0x32', label: '0x32 定时报' },
-  { value: '0x33', label: '0x33 加报报' },
-  { value: '0x34', label: '0x34 小时报' },
-  { value: '0x37', label: '0x37 查询实时数据' },
-]
+const opOptions = computed(() => [
+  { value: '0x2F', label: tr('0x2F 链路维持报(心跳)', '0x2F Keep-Alive (Heartbeat)') },
+  { value: '0x30', label: tr('0x30 测试报', '0x30 Test Report') },
+  { value: '0x32', label: tr('0x32 定时报', '0x32 Scheduled Report') },
+  { value: '0x33', label: tr('0x33 加报报', '0x33 Extra Report') },
+  { value: '0x34', label: tr('0x34 小时报', '0x34 Hourly Report') },
+  { value: '0x37', label: tr('0x37 查询实时数据', '0x37 Query Real-Time') },
+])
 
-const errorCodeOptions = [
-  { value: '0x04', label: 'EOT (0x04) 传输结束拒绝' },
-  { value: '0x1B', label: 'ESC (0x1B) 否认/终止' },
-  { value: '0x15', label: 'NAK (0x15) 否定应答' },
-]
+const errorCodeOptions = computed(() => [
+  { value: '0x04', label: tr('EOT (0x04) 传输结束拒绝', 'EOT (0x04) End-of-Tx Reject') },
+  { value: '0x1B', label: tr('ESC (0x1B) 否认/终止', 'ESC (0x1B) Escape/Abort') },
+  { value: '0x15', label: tr('NAK (0x15) 否定应答', 'NAK (0x15) Negative ACK') },
+])
 
-const simTargets = [
-  { value: 'waterLevel', label: '河道水位 (m)' },
-  { value: 'rainfall', label: '降水量 (mm)' },
-  { value: 'voltage', label: '电源电压 (V)' },
-]
+const simTargets = computed(() => [
+  { value: 'waterLevel', label: tr('河道水位 (m)', 'Water Level (m)') },
+  { value: 'rainfall', label: tr('降水量 (mm)', 'Rainfall (mm)') },
+  { value: 'voltage', label: tr('电源电压 (V)', 'Supply Voltage (V)') },
+])
 
 function syncPwdFromConfig() { passwordHex.value = Number(config.password || 0).toString(16).toUpperCase().padStart(4, '0') }
 function parsePwdHex() {
@@ -169,7 +170,7 @@ async function saveCfg() {
     liveTelemetry.waterLevel = config.waterLevel
     liveTelemetry.rainfall = config.rainfall
     liveTelemetry.voltage = config.voltage
-    ElMessage.success('配置已保存并实时生效')
+    ElMessage.success(tr('配置已保存并实时生效', 'Config saved and applied live'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function saveGovernance() {
@@ -177,39 +178,39 @@ async function saveGovernance() {
     const s = await invoke('save_governance', buildGovernancePayload())
     if (s?.config?.governance) syncGovFromServer(s.config.governance)
     applyStatsPayload(s)
-    ElMessage.success('治理与仿真配置已保存并实时生效')
+    ElMessage.success(tr('治理与仿真配置已保存并实时生效', 'Governance & simulation config saved and applied live'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function resetStats() {
   try {
     const s = await invoke('reset_stats')
     applyStatsPayload(s)
-    ElMessage.success('统计已清零')
+    ElMessage.success(tr('统计已清零', 'Stats reset'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function disconnectConn(id) {
   try {
     const s = await invoke('disconnect_conn', { id })
     applyStatsPayload(s)
-    ElMessage.success('已请求断开连接')
+    ElMessage.success(tr('已请求断开连接', 'Disconnect requested'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function reloadCfg() { try { await invoke('load_config_file', { path: configPath.value.trim() }); await loadSnapshot(true) } catch (e) { ElMessage.error(formatError(e)) } }
 async function browseCfg() {
   try {
-    const c = await pickOpenFile('选择 SL 651 配置文件', '*.json')
+    const c = await pickOpenFile(tr('选择 SL 651 配置文件', 'Select SL 651 Config File'), '*.json')
     if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) }
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function saveAsCfg() {
   try {
     const c = await pickSaveFile('sl651-server.json', '*.json')
-    if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c; ElMessage.success('已另存为配置文件') }
+    if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c; ElMessage.success(tr('已另存为配置文件', 'Saved config file as')) }
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function resetCfg() {
   try {
-    await invoke('reset_config_path'); await loadSnapshot(true); ElMessage.success('已恢复默认配置')
+    await invoke('reset_config_path'); await loadSnapshot(true); ElMessage.success(tr('已恢复默认配置', 'Reset to default config'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 
@@ -225,29 +226,29 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 
 <template>
   <el-tabs v-model="tab" class="pane-tabs">
-    <el-tab-pane label="水文监测站要素" name="station">
+    <el-tab-pane :label="tr('水文监测站要素', 'Hydrology Station')" name="station">
       <div class="stat-grid" style="margin-bottom: 10px">
-        <div class="stat-card"><div class="stat-label">{{ config.transport === 'udp' ? 'UDP模式' : 'TCP连接' }}</div><div class="stat-val ok">{{ config.transport === 'udp' ? (running ? '监听中' : '未启动') : stats.activeConns }}</div></div>
-        <div class="stat-card"><div class="stat-label">接收报文</div><div class="stat-val">{{ stats.totalRx }}</div></div>
-        <div class="stat-card"><div class="stat-label">应答报文</div><div class="stat-val ok">{{ stats.totalTx }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ config.transport === 'udp' ? tr('UDP模式', 'UDP Mode') : tr('TCP连接', 'TCP Conns') }}</div><div class="stat-val ok">{{ config.transport === 'udp' ? (running ? tr('监听中', 'Listening') : tr('未启动', 'Stopped')) : stats.activeConns }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('接收报文', 'RX Frames') }}</div><div class="stat-val">{{ stats.totalRx }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('应答报文', 'TX Frames') }}</div><div class="stat-val ok">{{ stats.totalTx }}</div></div>
       </div>
       <div class="section-card">
-        <el-form inline label-width="105px">
-          <el-form-item label="中心站地址"><el-input-number v-model="config.centerAddr" :min="1" :max="255" style="width: 100px" /></el-form-item>
-          <el-form-item label="遥测站(10位BCD)"><el-input v-model="config.station" class="mono" style="width: 135px" /></el-form-item>
-          <el-form-item label="密码(HEX)"><el-input v-model="passwordHex" maxlength="4" class="mono" placeholder="1234" style="width: 90px" /></el-form-item>
-          <el-form-item label="河道水位(m)"><el-input-number v-model="config.waterLevel" :precision="3" :step="0.1" style="width: 120px" /></el-form-item>
-          <el-form-item label="降水量(mm)"><el-input-number v-model="config.rainfall" :precision="1" :step="1" style="width: 110px" /></el-form-item>
-          <el-form-item label="电源电压(V)"><el-input-number v-model="config.voltage" :precision="2" :step="0.1" style="width: 110px" /></el-form-item>
+        <el-form inline label-width="156px">
+          <el-form-item :label="tr('中心站地址', 'Center Addr')"><el-input-number v-model="config.centerAddr" :min="1" :max="255" style="width: 100px" /></el-form-item>
+          <el-form-item :label="tr('遥测站(10位BCD)', 'Station (10-digit BCD)')"><el-input v-model="config.station" class="mono" style="width: 135px" /></el-form-item>
+          <el-form-item :label="tr('密码(HEX)', 'Password (HEX)')"><el-input v-model="passwordHex" maxlength="4" class="mono" placeholder="1234" style="width: 90px" /></el-form-item>
+          <el-form-item :label="tr('河道水位(m)', 'Water Level (m)')"><el-input-number v-model="config.waterLevel" :precision="3" :step="0.1" style="width: 120px" /></el-form-item>
+          <el-form-item :label="tr('降水量(mm)', 'Rainfall (mm)')"><el-input-number v-model="config.rainfall" :precision="1" :step="1" style="width: 110px" /></el-form-item>
+          <el-form-item :label="tr('电源电压(V)', 'Supply Voltage (V)')"><el-input-number v-model="config.voltage" :precision="2" :step="0.1" style="width: 110px" /></el-form-item>
         </el-form>
-        <el-button type="primary" @click="saveCfg">保存水文要素</el-button>
+        <el-button type="primary" @click="saveCfg">{{ tr('保存水文要素', 'Save Station Elements') }}</el-button>
         <div class="muted mono" style="margin-top: 8px; font-size: 12px">
-          当前实时遥测值：水位 {{ Number(liveTelemetry.waterLevel ?? 0).toFixed(3) }} m · 降水 {{ Number(liveTelemetry.rainfall ?? 0).toFixed(1) }} mm · 电压 {{ Number(liveTelemetry.voltage ?? 0).toFixed(2) }} V
+          {{ tr('当前实时遥测值：水位', 'Live telemetry: Water Level') }} {{ Number(liveTelemetry.waterLevel ?? 0).toFixed(3) }} m · {{ tr('降水', 'Rainfall') }} {{ Number(liveTelemetry.rainfall ?? 0).toFixed(1) }} mm · {{ tr('电压', 'Voltage') }} {{ Number(liveTelemetry.voltage ?? 0).toFixed(2) }} V
         </div>
-        <div v-if="stats.lastSummary" class="muted mono" style="margin-top: 4px; font-size: 12px">最近报文：{{ stats.lastSummary }}</div>
+        <div v-if="stats.lastSummary" class="muted mono" style="margin-top: 4px; font-size: 12px">{{ tr('最近报文：', 'Latest frame: ') }}{{ stats.lastSummary }}</div>
       </div>
     </el-tab-pane>
-    <el-tab-pane label="连接与统计" name="conns">
+    <el-tab-pane :label="tr('连接与统计', 'Connections & Stats')" name="conns">
       <ServerConnStatsPane
         mode="dual"
         :transport="config.transport"
@@ -255,7 +256,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         :listen-addr="listenAddr"
         :stats="stats"
         :conns="conns"
-        identity-label="遥测站号"
+        :identity-label="tr('遥测站号', 'Station ID')"
         :extra-stats="extraStats"
         :governance="config.governance"
         @reset-stats="resetStats"
@@ -263,42 +264,42 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         @save-governance="saveGovernance"
       />
     </el-tab-pane>
-    <el-tab-pane label="仿真 / 异常注入" name="fault">
+    <el-tab-pane :label="tr('仿真 / 异常注入', 'Simulation / Fault Injection')" name="fault">
       <ServerFaultSimPane
         mode="dual"
         :transport="config.transport"
         :governance="config.governance"
         :op-options="opOptions"
         :error-code-options="errorCodeOptions"
-        target-placeholder="遥测站号或空=全部"
+        :target-placeholder="tr('遥测站号或空=全部', 'Station ID or empty = all')"
         :sim-targets="simTargets"
-        sim-note="服务运行期间按规则实时更新水位/降水/电压（不覆盖正在编辑的表单），FC=0x37 召测立即返回仿真值。"
+        :sim-note="tr('服务运行期间按规则实时更新水位/降水/电压（不覆盖正在编辑的表单），FC=0x37 召测立即返回仿真值。', 'Updates water level / rainfall / voltage live while running (without overwriting the form); FC=0x37 immediately returns simulated values.')"
         @save-governance="saveGovernance"
       />
     </el-tab-pane>
-    <el-tab-pane label="服务配置" name="config">
+    <el-tab-pane :label="tr('服务配置', 'Service Config')" name="config">
       <div class="section-card">
-        <div class="section-title"><span>配置文件</span><span class="muted" style="font-weight: 400">默认位于程序同级 protocolSim 目录 (sl651-server.json)</span></div>
+        <div class="section-title"><span>{{ tr('配置文件', 'Config File') }}</span><span class="muted" style="font-weight: 400">{{ tr('默认位于程序同级 protocolSim 目录 (sl651-server.json)', 'Default: protocolSim/sl651-server.json beside app binary') }}</span></div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap">
           <el-input v-model="configPath" class="mono" style="flex: 1; min-width: 260px" />
-          <el-button type="primary" :icon="DocumentChecked" @click="saveCfg">保存</el-button>
-          <el-button :icon="Refresh" @click="reloadCfg">重新加载</el-button>
-          <el-button :icon="FolderOpened" @click="browseCfg">打开</el-button>
-          <el-button :icon="Download" @click="saveAsCfg">另存为</el-button>
-          <el-button @click="resetCfg">恢复默认</el-button>
+          <el-button type="primary" :icon="DocumentChecked" @click="saveCfg">{{ tr('保存', 'Save') }}</el-button>
+          <el-button :icon="Refresh" @click="reloadCfg">{{ tr('重新加载', 'Reload') }}</el-button>
+          <el-button :icon="FolderOpened" @click="browseCfg">{{ tr('打开', 'Open') }}</el-button>
+          <el-button :icon="Download" @click="saveAsCfg">{{ tr('另存为', 'Save As') }}</el-button>
+          <el-button @click="resetCfg">{{ tr('恢复默认', 'Reset Default') }}</el-button>
         </div>
-        <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px; margin-top: 4px">默认路径：{{ defaultConfigPath }}</div>
+        <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px; margin-top: 4px">{{ tr('默认路径：', 'Default path: ') }}{{ defaultConfigPath }}</div>
       </div>
       <div class="section-card">
-        <div class="section-title">监听参数</div>
-        <el-form inline label-width="96px">
-          <el-form-item label="监听地址"><el-input v-model="config.host" :disabled="running" style="width: 150px" class="mono" /></el-form-item>
-          <el-form-item label="传输层协议">
+        <div class="section-title">{{ tr('监听参数', 'Listen Parameters') }}</div>
+        <el-form inline label-width="112px">
+          <el-form-item :label="tr('监听地址', 'Listen Host')"><el-input v-model="config.host" :disabled="running" style="width: 150px" class="mono" /></el-form-item>
+          <el-form-item :label="tr('传输层协议', 'Transport')">
             <el-select v-model="config.transport" :disabled="running" style="width: 96px"><el-option value="tcp" label="TCP" /><el-option value="udp" label="UDP" /></el-select>
           </el-form-item>
-          <el-form-item label="监听端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 115px" /></el-form-item>
+          <el-form-item :label="tr('监听端口', 'Listen Port')"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 115px" /></el-form-item>
         </el-form>
-        <el-button type="primary" @click="saveCfg">保存并应用</el-button>
+        <el-button type="primary" @click="saveCfg">{{ tr('保存并应用', 'Save & Apply') }}</el-button>
       </div>
     </el-tab-pane>
   </el-tabs>

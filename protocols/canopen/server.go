@@ -138,10 +138,10 @@ func (s *Server) EmitEMCY(nodeID byte, errCode uint16, errReg byte, infoCode uin
 	bus := s.bus
 	s.mu.Unlock()
 	if frame == nil {
-		return fmt.Errorf("未找到 Node-ID=%d", nodeID)
+		return fmt.Errorf(core.Tr("未找到 Node-ID=%d", "Node-ID=%d not found"), nodeID)
 	}
 	if bus == nil {
-		return errors.New("CANopen 服务端未启动")
+		return errors.New(core.Tr("CANopen 服务端未启动", "CANopen server is not started"))
 	}
 	s.sendFrame(*frame, "EMCY")
 	return nil
@@ -164,7 +164,7 @@ func (s *Server) UpdateNodeInput(nodeID byte, val uint16) error {
 	}
 	s.mu.Unlock()
 	if !found {
-		return fmt.Errorf("未找到 Node-ID=%d", nodeID)
+		return fmt.Errorf(core.Tr("未找到 Node-ID=%d", "Node-ID=%d not found"), nodeID)
 	}
 	s.host.Emit("co:nodes", s.ListNodes())
 	return nil
@@ -185,12 +185,12 @@ func (s *Server) StartWithIO(cfg ServerConfig, rwc io.ReadWriteCloser) error {
 	if s.running {
 		s.mu.Unlock()
 		_ = rwc.Close()
-		return errors.New("CANopen 服务端已在运行")
+		return errors.New(core.Tr("CANopen 服务端已在运行", "CANopen server is already running"))
 	}
 	s.cfg = cfg
 	s.gov.SetConfig(cfg.Governance)
 	s.rebuildNodesLocked()
-	s.listenAddr = fmt.Sprintf("%s (%s, CAN %dk, %d 节点)", cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig), cfg.CanBitrate/1000, len(s.nodes))
+	s.listenAddr = fmt.Sprintf(core.Tr("%s (%s, CAN %dk, %d 节点)", "%s (%s, CAN %dk, %d nodes)"), cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig), cfg.CanBitrate/1000, len(s.nodes))
 	s.stopCh = make(chan struct{})
 	stopCh := s.stopCh
 	s.bus = can.NewBusTransport(rwc, s.onFrame, nil, s.onErr)
@@ -199,7 +199,7 @@ func (s *Server) StartWithIO(cfg ServerConfig, rwc io.ReadWriteCloser) error {
 	s.wg.Add(1)
 	s.mu.Unlock()
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: "CANopen 服务端已启动: " + s.listenAddr})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: core.Tr("CANopen 服务端已启动: ", "CANopen server started: ") + s.listenAddr})
 	go s.hbSimLoop(stopCh)
 	return nil
 }
@@ -224,7 +224,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "CANopen 服务端已停止"})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("CANopen 服务端已停止", "CANopen server stopped")})
 	return nil
 }
 

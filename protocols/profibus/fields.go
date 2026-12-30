@@ -11,29 +11,29 @@ import (
 func DescribeFDLFields(raw []byte) []core.FieldDetail {
 	f, _, needMore, err := ExtractFDLFrame(raw)
 	if err != nil {
-		return []core.FieldDetail{{Name: "FDL 错误", Raw: formatHex(raw), Value: err.Error()}}
+		return []core.FieldDetail{{Name: core.Tr("FDL 错误", "FDL Error"), Raw: formatHex(raw), Value: err.Error()}}
 	}
 	if needMore {
-		return []core.FieldDetail{{Name: "FDL 分片", Raw: formatHex(raw), Value: "报文未收齐"}}
+		return []core.FieldDetail{{Name: core.Tr("FDL 分片", "FDL Fragment"), Raw: formatHex(raw), Value: core.Tr("报文未收齐", "Incomplete frame")}}
 	}
 	switch f.SD {
 	case SC:
 		return []core.FieldDetail{
-			{Name: "SD / SC", Raw: "0xE5", Value: "短确认帧 (Short Acknowledge, 无 FCS/ED)"},
+			{Name: "SD / SC", Raw: "0xE5", Value: core.Tr("短确认帧 (Short Acknowledge, 无 FCS/ED)", "Short Acknowledge (no FCS/ED)")},
 		}
 	case SD4:
 		return []core.FieldDetail{
-			{Name: "SD4", Raw: "0xDC", Value: "令牌传递帧 (Token Frame, 无 FCS/ED)"},
-			{Name: "DA", Raw: fmt.Sprintf("0x%02X", f.DA), Value: fmt.Sprintf("目的主站 %d", f.DA)},
-			{Name: "SA", Raw: fmt.Sprintf("0x%02X", f.SA), Value: fmt.Sprintf("源主站 %d", f.SA)},
+			{Name: "SD4", Raw: "0xDC", Value: core.Tr("令牌传递帧 (Token Frame, 无 FCS/ED)", "Token Frame (no FCS/ED)")},
+			{Name: "DA", Raw: fmt.Sprintf("0x%02X", f.DA), Value: fmt.Sprintf(core.Tr("目的主站 %d", "Dest Master %d"), f.DA)},
+			{Name: "SA", Raw: fmt.Sprintf("0x%02X", f.SA), Value: fmt.Sprintf(core.Tr("源主站 %d", "Source Master %d"), f.SA)},
 		}
 	}
-	sdLabel := map[byte]string{SD1: "SD1 (6B 定长无 DU)", SD2: "SD2 (变长 DU)", SD3: "SD3 (14B 固定 8B DU)"}[f.SD]
+	sdLabel := map[byte]string{SD1: core.Tr("SD1 (6B 定长无 DU)", "SD1 (6B fixed, no DU)"), SD2: core.Tr("SD2 (变长 DU)", "SD2 (variable DU)"), SD3: core.Tr("SD3 (14B 固定 8B DU)", "SD3 (14B fixed, 8B DU)")}[f.SD]
 	fields := []core.FieldDetail{
-		{Name: "起始定界符 SD", Raw: fmt.Sprintf("0x%02X", f.SD), Value: sdLabel},
-		{Name: "目的地址 DA", Raw: fmt.Sprintf("0x%02X", f.DA), Value: fmt.Sprintf("%d%s", f.DA, map[bool]string{true: " (广播)"}[f.DA == AddrMCast])},
-		{Name: "源地址 SA", Raw: fmt.Sprintf("0x%02X", f.SA), Value: fmt.Sprintf("%d", f.SA)},
-		{Name: "帧控制 FC", Raw: fmt.Sprintf("0x%02X", f.FC), Value: fmt.Sprintf("%s (REQ=%v FCB=%v FCV=%v)", fcSummary(f.FC), f.FC&FCReq != 0, f.FC&FCFCB != 0, f.FC&FCFCV != 0)},
+		{Name: core.Tr("起始定界符 SD", "Start Delimiter SD"), Raw: fmt.Sprintf("0x%02X", f.SD), Value: sdLabel},
+		{Name: core.Tr("目的地址 DA", "Dest Address DA"), Raw: fmt.Sprintf("0x%02X", f.DA), Value: fmt.Sprintf("%d%s", f.DA, map[bool]string{true: core.Tr(" (广播)", " (Broadcast)")}[f.DA == AddrMCast])},
+		{Name: core.Tr("源地址 SA", "Source Address SA"), Raw: fmt.Sprintf("0x%02X", f.SA), Value: fmt.Sprintf("%d", f.SA)},
+		{Name: core.Tr("帧控制 FC", "Frame Control FC"), Raw: fmt.Sprintf("0x%02X", f.FC), Value: fmt.Sprintf("%s (REQ=%v FCB=%v FCV=%v)", fcSummary(f.FC), f.FC&FCReq != 0, f.FC&FCFCB != 0, f.FC&FCFCV != 0)},
 	}
 	if len(f.DAE) > 0 {
 		fields = append(fields, core.FieldDetail{Name: "DAE / DSAP", Raw: formatHex(f.DAE), Value: sapName(f.DSAP())})
@@ -42,15 +42,15 @@ func DescribeFDLFields(raw []byte) []core.FieldDetail {
 		fields = append(fields, core.FieldDetail{Name: "SAE / SSAP", Raw: formatHex(f.SAE), Value: sapName(f.SSAP())})
 	}
 	if len(f.DU) > 0 {
-		fields = append(fields, core.FieldDetail{Name: "数据单元 DU", Raw: formatHex(f.DU), Value: fmt.Sprintf("%d B", len(f.DU))})
+		fields = append(fields, core.FieldDetail{Name: core.Tr("数据单元 DU", "Data Unit DU"), Raw: formatHex(f.DU), Value: fmt.Sprintf("%d B", len(f.DU))})
 		fields = append(fields, decodeDPFields(f)...)
 	} else if f.SD == SD1 && f.FC&FCReq != 0 && f.FC&FCReqMask == FCFDLStat {
-		fields = append(fields, core.FieldDetail{Name: "DP 服务", Value: "FDL_Stat 请求"})
+		fields = append(fields, core.FieldDetail{Name: core.Tr("DP 服务", "DP Service"), Value: core.Tr("FDL_Stat 请求", "FDL_Stat Request")})
 	} else if f.SD == SD1 && f.FC&FCReq == 0 {
-		fields = append(fields, core.FieldDetail{Name: "DP 服务", Value: "FDL_Stat / 状态应答"})
+		fields = append(fields, core.FieldDetail{Name: core.Tr("DP 服务", "DP Service"), Value: core.Tr("FDL_Stat / 状态应答", "FDL_Stat / Status Response")})
 	}
 	if len(raw) >= 2 {
-		fields = append(fields, core.FieldDetail{Name: "FCS / ED", Raw: fmt.Sprintf("0x%02X / 0x%02X", raw[len(raw)-2], raw[len(raw)-1]), Value: "sum%256 校验 / 结束符 0x16"})
+		fields = append(fields, core.FieldDetail{Name: "FCS / ED", Raw: fmt.Sprintf("0x%02X / 0x%02X", raw[len(raw)-2], raw[len(raw)-1]), Value: core.Tr("sum%256 校验 / 结束符 0x16", "sum%256 checksum / ED 0x16")})
 	}
 	return fields
 }
@@ -59,7 +59,7 @@ func decodeDPFields(f FDLFrame) []core.FieldDetail {
 	isReq := f.FC&FCReq != 0
 	var out []core.FieldDetail
 	if !f.HasDSAP() && !f.HasSSAP() {
-		out = append(out, core.FieldDetail{Name: "DP 服务", Value: map[bool]string{true: "Data_Exchange Req (主站 Output)", false: "Data_Exchange Res (从站 Input)"}[isReq]})
+		out = append(out, core.FieldDetail{Name: core.Tr("DP 服务", "DP Service"), Value: map[bool]string{true: core.Tr("Data_Exchange Req (主站 Output)", "Data_Exchange Req (Master Output)"), false: core.Tr("Data_Exchange Res (从站 Input)", "Data_Exchange Res (Slave Input)")}[isReq]})
 		return out
 	}
 	dsap, ssap := f.DSAP(), f.SSAP()
@@ -100,9 +100,9 @@ func decodeDPFields(f FDLFrame) []core.FieldDetail {
 	case isReq && dsap == DSAP_CHK_CFG:
 		inB, outB, err := CalcChkCfgSizes(f.DU)
 		if err == nil {
-			out = append(out, core.FieldDetail{Name: "DP Chk_Cfg", Value: fmt.Sprintf("解析 Input=%dB Output=%dB", inB, outB)})
+			out = append(out, core.FieldDetail{Name: "DP Chk_Cfg", Value: fmt.Sprintf(core.Tr("解析 Input=%dB Output=%dB", "Parsed Input=%dB Output=%dB"), inB, outB)})
 		} else {
-			out = append(out, core.FieldDetail{Name: "DP Chk_Cfg", Value: "解析错误: " + err.Error()})
+			out = append(out, core.FieldDetail{Name: "DP Chk_Cfg", Value: core.Tr("解析错误: ", "Parse error: ") + err.Error()})
 		}
 	case isReq && dsap == DSAP_GLOBAL_CONTROL && len(f.DU) >= 2:
 		var cmds []string

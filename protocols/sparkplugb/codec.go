@@ -7,6 +7,8 @@ import (
 	"io"
 	"math"
 	"strings"
+
+	"protosim/core"
 )
 
 const DefaultPort = 1883
@@ -132,7 +134,7 @@ func DecodePayload(raw []byte) (Payload, error) {
 	for pos < len(raw) {
 		tag, n := binary.Uvarint(raw[pos:])
 		if n <= 0 {
-			return p, errors.New("protobuf varint 解析失败")
+			return p, errors.New(core.Tr("protobuf varint 解析失败", "Failed to decode protobuf varint"))
 		}
 		pos += n
 		field, wire := uint32(tag>>3), byte(tag&0x07)
@@ -140,7 +142,7 @@ func DecodePayload(raw []byte) (Payload, error) {
 		case 0:
 			v, m := binary.Uvarint(raw[pos:])
 			if m <= 0 {
-				return p, errors.New("protobuf varint 值截断")
+				return p, errors.New(core.Tr("protobuf varint 值截断", "protobuf varint value truncated"))
 			}
 			pos += m
 			if field == 1 {
@@ -151,7 +153,7 @@ func DecodePayload(raw []byte) (Payload, error) {
 		case 2:
 			ln, m := binary.Uvarint(raw[pos:])
 			if m <= 0 || pos+m+int(ln) > len(raw) {
-				return p, errors.New("protobuf bytes 截断")
+				return p, errors.New(core.Tr("protobuf bytes 截断", "protobuf bytes truncated"))
 			}
 			pos += m
 			chunk := raw[pos : pos+int(ln)]
@@ -166,7 +168,7 @@ func DecodePayload(raw []byte) (Payload, error) {
 		case 1:
 			pos += 8
 		default:
-			return p, fmt.Errorf("未知 protobuf wire=%d", wire)
+			return p, fmt.Errorf(core.Tr("未知 protobuf wire=%d", "Unknown protobuf wire=%d"), wire)
 		}
 	}
 	return p, nil
@@ -178,7 +180,7 @@ func decodeMetric(raw []byte) (Metric, error) {
 	for pos < len(raw) {
 		tag, n := binary.Uvarint(raw[pos:])
 		if n <= 0 {
-			return m, errors.New("metric varint 错")
+			return m, errors.New(core.Tr("metric varint 错", "Invalid metric varint"))
 		}
 		pos += n
 		field, wire := uint32(tag>>3), byte(tag&0x07)
@@ -186,7 +188,7 @@ func decodeMetric(raw []byte) (Metric, error) {
 		case 0:
 			v, k := binary.Uvarint(raw[pos:])
 			if k <= 0 {
-				return m, errors.New("metric varint 值截断")
+				return m, errors.New(core.Tr("metric varint 值截断", "metric varint value truncated"))
 			}
 			pos += k
 			switch field {
@@ -208,7 +210,7 @@ func decodeMetric(raw []byte) (Metric, error) {
 		case 2:
 			ln, k := binary.Uvarint(raw[pos:])
 			if k <= 0 || pos+k+int(ln) > len(raw) {
-				return m, errors.New("metric bytes 截断")
+				return m, errors.New(core.Tr("metric bytes 截断", "metric bytes truncated"))
 			}
 			pos += k
 			chunk := raw[pos : pos+int(ln)]
@@ -220,7 +222,7 @@ func decodeMetric(raw []byte) (Metric, error) {
 			}
 		case 5:
 			if pos+4 > len(raw) {
-				return m, errors.New("float 截断")
+				return m, errors.New(core.Tr("float 截断", "float truncated"))
 			}
 			if field == 12 {
 				m.Value = fmt.Sprintf("%.3f", math.Float32frombits(binary.LittleEndian.Uint32(raw[pos:pos+4])))
@@ -228,7 +230,7 @@ func decodeMetric(raw []byte) (Metric, error) {
 			pos += 4
 		case 1:
 			if pos+8 > len(raw) {
-				return m, errors.New("double 截断")
+				return m, errors.New(core.Tr("double 截断", "double truncated"))
 			}
 			if field == 13 {
 				m.Value = fmt.Sprintf("%.4f", math.Float64frombits(binary.LittleEndian.Uint64(raw[pos:pos+8])))
@@ -323,11 +325,11 @@ func buildPublish(topic string, payload []byte, retain bool) []byte {
 
 func parsePublish(body []byte, qos byte) (topic string, payload []byte, err error) {
 	if len(body) < 2 {
-		return "", nil, errors.New("PUBLISH 过短")
+		return "", nil, errors.New(core.Tr("PUBLISH 过短", "PUBLISH too short"))
 	}
 	tLen := int(binary.BigEndian.Uint16(body[:2]))
 	if 2+tLen > len(body) {
-		return "", nil, errors.New("PUBLISH topic 截断")
+		return "", nil, errors.New(core.Tr("PUBLISH topic 截断", "PUBLISH topic truncated"))
 	}
 	topic = string(body[2 : 2+tLen])
 	pos := 2 + tLen
@@ -335,7 +337,7 @@ func parsePublish(body []byte, qos byte) (topic string, payload []byte, err erro
 		pos += 2 // skip packet ID
 	}
 	if pos > len(body) {
-		return "", nil, errors.New("PUBLISH payload 截断")
+		return "", nil, errors.New(core.Tr("PUBLISH payload 截断", "PUBLISH payload truncated"))
 	}
 	return topic, body[pos:], nil
 }

@@ -22,7 +22,7 @@ func (s *Server) dispatchService(sc *secureChannel, reqID uint32, body []byte) {
 			Direction: core.DirRX,
 			Peer:      sc.remoteAddr,
 			FC:        ServiceName(typeID.Num),
-			Summary:   fmt.Sprintf("%s 请求 (reqId=%d, %d B)", ServiceName(typeID.Num), reqID, len(body)),
+			Summary:   fmt.Sprintf(core.Tr("%s 请求 (reqId=%d, %d B)", "%s request (reqId=%d, %d B)"), ServiceName(typeID.Num), reqID, len(body)),
 			RawHex:    FormatHex(body),
 			Fields:    DescribeServiceBodyFields(body, typeID.Num, reqID),
 		})

@@ -391,13 +391,13 @@ func (sc *srvConn) sendI(s *Server, asdu []byte, stopCh chan struct{}) error {
 		sc.mu.Unlock()
 
 		if time.Now().After(deadline) {
-			return fmt.Errorf("发送窗口已满 (k=%d)，等待确认超时", cfg.K)
+			return fmt.Errorf(core.Tr("发送窗口已满 (k=%d)，等待确认超时", "Send window full (k=%d), timed out waiting for ACK"), cfg.K)
 		}
 		select {
 		case <-sc.doneCh:
-			return errors.New("连接已断开")
+			return errors.New(core.Tr("连接已断开", "Connection closed"))
 		case <-stopCh:
-			return errors.New("服务端已停止")
+			return errors.New(core.Tr("服务端已停止", "Server stopped"))
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
@@ -516,7 +516,7 @@ func (s *Server) ApplyConfig(cfg ServerConfig) {
 	}
 	if strings.TrimSpace(cfg.FileStoreDir) != "" {
 		if err := s.fileStore.SetRootDir(cfg.FileStoreDir); err != nil {
-			s.logSys("设置 IEC 104 文件目录失败: "+err.Error(), true)
+			s.logSys(core.Tr("设置 IEC 104 文件目录失败: ", "Failed to set IEC 104 file directory: ")+err.Error(), true)
 		}
 	}
 }
@@ -625,13 +625,13 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("IEC 104 服务端已在运行")
+		return errors.New(core.Tr("IEC 104 服务端已在运行", "IEC 104 server is already running"))
 	}
 	addr := net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		s.mu.Unlock()
-		return fmt.Errorf("监听 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("监听 %s 失败: %w", "Failed to listen on %s: %w"), addr, err)
 	}
 	s.listener = ln
 	s.listenAddr = ln.Addr().String()
@@ -653,7 +653,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	stopCh := s.stopCh
 	s.mu.Unlock()
 
-	s.logSys(fmt.Sprintf("IEC 104 服务端启动，监听 %s (CA=%d, k=%d, w=%d)", s.listenAddr, cfg.CommonAddress, cfg.K, cfg.W), false)
+	s.logSys(fmt.Sprintf(core.Tr("IEC 104 服务端启动，监听 %s (CA=%d, k=%d, w=%d)", "IEC 104 server started, listening on %s (CA=%d, k=%d, w=%d)"), s.listenAddr, cfg.CommonAddress, cfg.K, cfg.W), false)
 	s.wg.Add(3)
 	go s.acceptLoop(ln, stopCh)
 	go s.simLoop(stopCh)
@@ -690,7 +690,7 @@ func (s *Server) Stop() error {
 	if s.gov != nil {
 		s.gov.MarkStopped()
 	}
-	s.logSys("IEC 104 服务端已停止", false)
+	s.logSys(core.Tr("IEC 104 服务端已停止", "IEC 104 server stopped"), false)
 	s.emitConns()
 	return nil
 }
@@ -708,11 +708,11 @@ func (s *Server) PushPointSpontaneous(ca uint16, ioa uint32, withTime bool) (int
 func (s *Server) PushPointWithMode(ca uint16, ioa uint32, mode string) (int, error) {
 	p, ok := s.store.Get(ca, ioa)
 	if !ok {
-		return 0, fmt.Errorf("点位 CA=%d IOA=%d 不存在", ca, ioa)
+		return 0, fmt.Errorf(core.Tr("点位 CA=%d IOA=%d 不存在", "Point CA=%d IOA=%d not found"), ca, ioa)
 	}
 	cfg := s.GetConfig()
 	if mode == "cp24" && !cfg.AllowIEC101Legacy {
-		return 0, errors.New("IEC 60870-5-104 规范禁止 CP24Time2a 短时标；如需测试请在服务配置中开启“兼容 IEC 101 遗留类型”")
+		return 0, errors.New(core.Tr("IEC 60870-5-104 规范禁止 CP24Time2a 短时标；如需测试请在服务配置中开启“兼容 IEC 101 遗留类型”", "IEC 60870-5-104 forbids CP24Time2a short timestamps; enable \"Allow IEC 101 legacy types\" in server config to test"))
 	}
 	rawASDU, err := EncodeASDU(ASDU{
 		TypeID:  p.monitorTypeIDForMode(mode),
@@ -744,7 +744,7 @@ func (s *Server) PushCustomASDU(ca uint16, typeID uint8, cot uint8, obj InfoObje
 		obj.TimeMs = time.Now().UnixMilli()
 	}
 	if !cfg.AllowIEC101Legacy && typeIDTimeMode(typeID) == "cp24" {
-		return 0, fmt.Errorf("IEC 60870-5-104 规范禁止 T%d (CP24Time2a)；如需测试请在服务配置中开启“兼容 IEC 101 遗留类型”", typeID)
+		return 0, fmt.Errorf(core.Tr("IEC 60870-5-104 规范禁止 T%d (CP24Time2a)；如需测试请在服务配置中开启“兼容 IEC 101 遗留类型”", "IEC 60870-5-104 forbids T%d (CP24Time2a); enable \"Allow IEC 101 legacy types\" in server config to test"), typeID)
 	}
 	rawASDU, err := EncodeASDU(ASDU{
 		TypeID:  typeID,
@@ -776,7 +776,7 @@ func (s *Server) broadcastASDU(rawASDU []byte, countSpont bool) int {
 	sent := 0
 	for _, sc := range targets {
 		if err := sc.sendI(s, rawASDU, stopCh); err != nil {
-			s.logSys(fmt.Sprintf("突发上送失败 (%s): %v", sc.remoteAddr, err), true)
+			s.logSys(fmt.Sprintf(core.Tr("突发上送失败 (%s): %v", "Spontaneous push failed (%s): %v"), sc.remoteAddr, err), true)
 			continue
 		}
 		if countSpont {
@@ -830,13 +830,13 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 			s.mu.Lock()
 			s.running = false
 			s.mu.Unlock()
-			s.host.NotifyStopped("监听异常: " + err.Error())
+			s.host.NotifyStopped(core.Tr("监听异常: ", "Listener error: ") + err.Error())
 			return
 		}
 		remote := conn.RemoteAddr().String()
 		if !s.isIPAllowed(remote) {
 			s.rejected.Add(1)
-			s.logSys(fmt.Sprintf("拒绝未授权 IP: %s", remote), true)
+			s.logSys(fmt.Sprintf(core.Tr("拒绝未授权 IP: %s", "Rejected unauthorized IP: %s"), remote), true)
 			_ = conn.Close()
 			continue
 		}
@@ -891,10 +891,10 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 		s.mu.Unlock()
 
 		if evicted != nil {
-			s.logSys(fmt.Sprintf("连接数达上限(%d)，关闭最老连接: %s", cfg.MaxConnections, evicted.remoteAddr), false)
+			s.logSys(fmt.Sprintf(core.Tr("连接数达上限(%d)，关闭最老连接: %s", "Max connections (%d) reached, closing oldest: %s"), cfg.MaxConnections, evicted.remoteAddr), false)
 			_ = evicted.conn.Close()
 		}
-		s.logSys(fmt.Sprintf("主站 TCP 已连接: %s (ID=%d)", remote, sc.id), false)
+		s.logSys(fmt.Sprintf(core.Tr("主站 TCP 已连接: %s (ID=%d)", "Master TCP connected: %s (ID=%d)"), remote, sc.id), false)
 		s.connsDirty.Store(true)
 
 		s.wg.Add(1)
@@ -918,7 +918,7 @@ func (s *Server) serveConn(sc *srvConn, stopCh chan struct{}) {
 		}
 		s.mu.Unlock()
 		s.connsDirty.Store(true)
-		s.logSys(fmt.Sprintf("主站已断开: %s (ID=%d)", sc.remoteAddr, sc.id), false)
+		s.logSys(fmt.Sprintf(core.Tr("主站已断开: %s (ID=%d)", "Master disconnected: %s (ID=%d)"), sc.remoteAddr, sc.id), false)
 		s.wg.Done()
 	}()
 
@@ -931,7 +931,7 @@ func (s *Server) serveConn(sc *srvConn, stopCh chan struct{}) {
 			default:
 			}
 			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-				s.logSys(fmt.Sprintf("读取错误 (%s): %v", sc.remoteAddr, err), true)
+				s.logSys(fmt.Sprintf(core.Tr("读取错误 (%s): %v", "Read error (%s): %v"), sc.remoteAddr, err), true)
 			}
 			return
 		}
@@ -1004,7 +1004,7 @@ func (s *Server) serveConn(sc *srvConn, stopCh chan struct{}) {
 				sc.mu.Lock()
 				sc.errCount++
 				sc.mu.Unlock()
-				s.logSys(fmt.Sprintf("S 帧确认序号非法 N(R)=%d (%s)", apdu.RecvNo, sc.remoteAddr), true)
+				s.logSys(fmt.Sprintf(core.Tr("S 帧确认序号非法 N(R)=%d (%s)", "Invalid S-frame ACK N(R)=%d (%s)"), apdu.RecvNo, sc.remoteAddr), true)
 				return
 			}
 			sc.mu.Lock()
@@ -1016,7 +1016,7 @@ func (s *Server) serveConn(sc *srvConn, stopCh chan struct{}) {
 				sc.errCount++
 				sc.mu.Unlock()
 				s.totalErr.Add(1)
-				s.logSys(fmt.Sprintf("未激活状态收到 S 帧，断开连接 (%s)", sc.remoteAddr), true)
+				s.logSys(fmt.Sprintf(core.Tr("未激活状态收到 S 帧，断开连接 (%s)", "Received S-frame while inactive; closing connection (%s)"), sc.remoteAddr), true)
 				return
 			}
 			sc.mu.Unlock()
@@ -1035,7 +1035,7 @@ func (s *Server) serveConn(sc *srvConn, stopCh chan struct{}) {
 				sc.mu.Lock()
 				sc.errCount++
 				sc.mu.Unlock()
-				s.logSys(fmt.Sprintf("未激活(STOPPED)状态收到 I 帧，按 IEC 104 规范断开 (%s)", sc.remoteAddr), true)
+				s.logSys(fmt.Sprintf(core.Tr("未激活(STOPPED)状态收到 I 帧，按 IEC 104 规范断开 (%s)", "Received I-frame in STOPPED state; closing per IEC 104 (%s)"), sc.remoteAddr), true)
 				return
 			}
 			if !sc.ackSent(apdu.RecvNo) {
@@ -1043,7 +1043,7 @@ func (s *Server) serveConn(sc *srvConn, stopCh chan struct{}) {
 				sc.mu.Lock()
 				sc.errCount++
 				sc.mu.Unlock()
-				s.logSys(fmt.Sprintf("I 帧 N(R)=%d 非法 (%s)", apdu.RecvNo, sc.remoteAddr), true)
+				s.logSys(fmt.Sprintf(core.Tr("I 帧 N(R)=%d 非法 (%s)", "Invalid I-frame N(R)=%d (%s)"), apdu.RecvNo, sc.remoteAddr), true)
 				return
 			}
 			sc.mu.Lock()
@@ -1052,7 +1052,7 @@ func (s *Server) serveConn(sc *srvConn, stopCh chan struct{}) {
 				sc.errCount++
 				sc.mu.Unlock()
 				s.totalErr.Add(1)
-				s.logSys(fmt.Sprintf("I 帧序号失步: 期望 N(S)=%d, 收到 %d (%s)", expected, apdu.SendNo, sc.remoteAddr), true)
+				s.logSys(fmt.Sprintf(core.Tr("I 帧序号失步: 期望 N(S)=%d, 收到 %d (%s)", "I-frame sequence mismatch: expected N(S)=%d, got %d (%s)"), expected, apdu.SendNo, sc.remoteAddr), true)
 				return
 			}
 			sc.recvSeq = SeqNext(expected)
@@ -1098,14 +1098,14 @@ func (s *Server) timerLoop(sc *srvConn, stopCh chan struct{}, wg *sync.WaitGroup
 			}
 			if !sc.testFRDeadline.IsZero() && now.After(sc.testFRDeadline) {
 				closeConn = true
-				reason = "t1 超时: 未收到 TESTFR con"
+				reason = core.Tr("t1 超时: 未收到 TESTFR con", "t1 timeout: TESTFR con not received")
 			} else if len(sc.unackedSent) > 0 && now.Sub(sc.unackedSent[0].sentAt) >= time.Duration(cfg.T1)*time.Second {
 				closeConn = true
-				reason = "t1 超时: I 帧未收到确认"
+				reason = core.Tr("t1 超时: I 帧未收到确认", "t1 timeout: I-frame ACK not received")
 			} else if now.After(sc.nextT3) {
 				if sc.pendingTestFR >= 3 {
 					closeConn = true
-					reason = "TESTFR 连续无响应"
+					reason = core.Tr("TESTFR 连续无响应", "TESTFR consecutive no response")
 				} else {
 					needTest = true
 					sc.nextT3 = now.Add(time.Duration(cfg.T3) * time.Second)
@@ -1164,7 +1164,7 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 	asdu, err := DecodeASDU(raw, cfg.AppParams)
 	if err != nil {
 		s.totalErr.Add(1)
-		s.logSys(fmt.Sprintf("ASDU 解析失败: %v", err), true)
+		s.logSys(fmt.Sprintf(core.Tr("ASDU 解析失败: %v", "ASDU decode failed: %v"), err), true)
 		return
 	}
 	sendConfirm := func(cot uint8, neg bool, obj InfoObject) {
@@ -1193,7 +1193,7 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 			s.droppedFrames.Add(1)
 			s.totalErr.Add(1)
 			s.gov.IncDropped()
-			s.logSys(fmt.Sprintf("已禁用 TypeID %s，返回否定确认 COT=44 (%s)", opT, sc.remoteAddr), true)
+			s.logSys(fmt.Sprintf(core.Tr("已禁用 TypeID %s，返回否定确认 COT=44 (%s)", "TypeID %s is disabled; returning negative confirm COT=44 (%s)"), opT, sc.remoteAddr), true)
 			sendConfirm(COTUnknownTypeID, true, firstObj)
 			return
 		}
@@ -1206,7 +1206,7 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 			case core.FaultDrop:
 				s.droppedFrames.Add(1)
 				s.gov.IncDropped()
-				s.logSys(fmt.Sprintf("异常注入[静默丢包] 命中 %s %s (%s)", opT, targetKey, sc.remoteAddr), true)
+				s.logSys(fmt.Sprintf(core.Tr("异常注入[静默丢包] 命中 %s %s (%s)", "Fault injection [drop] hit %s %s (%s)"), opT, targetKey, sc.remoteAddr), true)
 				return
 			case core.FaultDelay:
 				if fault.Delay > 0 {
@@ -1224,7 +1224,7 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 			case core.FaultDisconnect:
 				s.droppedFrames.Add(1)
 				s.gov.IncDropped()
-				s.logSys(fmt.Sprintf("异常注入[断开连接] 命中 %s %s (%s)", opT, targetKey, sc.remoteAddr), true)
+				s.logSys(fmt.Sprintf(core.Tr("异常注入[断开连接] 命中 %s %s (%s)", "Fault injection [disconnect] hit %s %s (%s)"), opT, targetKey, sc.remoteAddr), true)
 				_ = sc.conn.Close()
 				return
 			case core.FaultErrorCode:
@@ -1233,7 +1233,7 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 					cot = uint8(v)
 				}
 				s.totalErr.Add(1)
-				s.logSys(fmt.Sprintf("异常注入[返回错误码] 命中 %s -> COT=%d 否定确认 (%s)", opT, cot, sc.remoteAddr), true)
+				s.logSys(fmt.Sprintf(core.Tr("异常注入[返回错误码] 命中 %s -> COT=%d 否定确认 (%s)", "Fault injection [error_code] hit %s -> COT=%d negative confirm (%s)"), opT, cot, sc.remoteAddr), true)
 				sendConfirm(cot, true, firstObj)
 				return
 			case core.FaultCorruptChecksum, core.FaultTruncate:
@@ -1255,7 +1255,7 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 						s.totalTx.Add(1)
 						s.txBytes.Add(uint64(len(mut)))
 						s.gov.IncTx(len(mut))
-						s.logSys(fmt.Sprintf("异常注入[%s] 命中 %s (%s)", fault.Action, opT, sc.remoteAddr), true)
+						s.logSys(fmt.Sprintf(core.Tr("异常注入[%s] 命中 %s (%s)", "Fault injection [%s] hit %s (%s)"), fault.Action, opT, sc.remoteAddr), true)
 						return
 					}
 				}
@@ -1431,7 +1431,7 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 			s.lastSync = firstObj.TimeText
 			s.mu.Unlock()
 			s.connsDirty.Store(true)
-			s.logSys(fmt.Sprintf("收到时钟同步: %s (%s)", firstObj.TimeText, sc.remoteAddr), false)
+			s.logSys(fmt.Sprintf(core.Tr("收到时钟同步: %s (%s)", "Received clock sync: %s (%s)"), firstObj.TimeText, sc.remoteAddr), false)
 		}
 		sendConfirm(COTActivationCon, false, firstObj)
 
@@ -1520,7 +1520,7 @@ func (s *Server) handleASDU(sc *srvConn, raw []byte, cfg ServerConfig, stopCh ch
 			return
 		}
 		sendConfirm(COTActivationCon, false, firstObj)
-		s.logSys(fmt.Sprintf("收到复位进程命令 QRP=%d (%s)", firstObj.Qualifier, sc.remoteAddr), false)
+		s.logSys(fmt.Sprintf(core.Tr("收到复位进程命令 QRP=%d (%s)", "Received reset process command QRP=%d (%s)"), firstObj.Qualifier, sc.remoteAddr), false)
 
 	case C_SC_NA_1, C_SC_TA_1, C_DC_NA_1, C_DC_TA_1, C_RC_NA_1, C_RC_TA_1,
 		C_SE_NA_1, C_SE_TA_1, C_SE_NB_1, C_SE_TB_1, C_SE_NC_1, C_SE_TC_1,
@@ -1658,11 +1658,11 @@ func (s *Server) handleParamASDU(sc *srvConn, asdu ASDU, obj InfoObject, cfg Ser
 		s.mu.Unlock()
 		s.paramsDirty.Store(true)
 		if asdu.COT == COTDeactivation {
-			s.logSys(fmt.Sprintf("收到参数停止激活 P_AC_NA_1 QPA=%d 影响=%d 项 (%s)", qpa, cnt, sc.remoteAddr), false)
+			s.logSys(fmt.Sprintf(core.Tr("收到参数停止激活 P_AC_NA_1 QPA=%d 影响=%d 项 (%s)", "Received parameter deactivation P_AC_NA_1 QPA=%d affected=%d (%s)"), qpa, cnt, sc.remoteAddr), false)
 			reply(COTDeactCon, false, obj)
 			return
 		}
-		s.logSys(fmt.Sprintf("收到参数激活 P_AC_NA_1 QPA=%d 影响=%d 项 (%s)", qpa, cnt, sc.remoteAddr), false)
+		s.logSys(fmt.Sprintf(core.Tr("收到参数激活 P_AC_NA_1 QPA=%d 影响=%d 项 (%s)", "Received parameter activation P_AC_NA_1 QPA=%d affected=%d (%s)"), qpa, cnt, sc.remoteAddr), false)
 		reply(COTActivationCon, false, obj)
 	}
 }
@@ -1718,7 +1718,7 @@ func (s *Server) handleFileASDU(sc *srvConn, asdu ASDU, obj InfoObject, cfg Serv
 			}
 			list, err := s.fileStore.List()
 			if err != nil {
-				s.logSys("读取文件目录失败: "+err.Error(), true)
+				s.logSys(core.Tr("读取文件目录失败: ", "Failed to read file directory: ")+err.Error(), true)
 				return
 			}
 			if len(list) == 0 {
@@ -1837,7 +1837,7 @@ func (s *Server) handleFileASDU(sc *srvConn, asdu ASDU, obj InfoObject, cfg Serv
 				return
 			}
 			s.filesDirty.Store(true)
-			s.logSys(fmt.Sprintf("收到删除文件 NOF=%d (%s)", obj.NOF, sc.remoteAddr), false)
+			s.logSys(fmt.Sprintf(core.Tr("收到删除文件 NOF=%d (%s)", "Received delete file NOF=%d (%s)"), obj.NOF, sc.remoteAddr), false)
 			sendFile(F_AF_NA_1, COTFileTransfer, InfoObject{NOF: obj.NOF, NOS: 0, Qualifier: AFQAckFilePos})
 		}
 
@@ -1853,7 +1853,7 @@ func (s *Server) handleFileASDU(sc *srvConn, asdu ASDU, obj InfoObject, cfg Serv
 			}
 		case AFQAckFilePos:
 			if dl != nil && dl.nof == obj.NOF {
-				s.logSys(fmt.Sprintf("文件下发完成: NOF=%d (%d B, %s)", dl.nof, len(dl.data), sc.remoteAddr), false)
+				s.logSys(fmt.Sprintf(core.Tr("文件下发完成: NOF=%d (%d B, %s)", "File download sent: NOF=%d (%d B, %s)"), dl.nof, len(dl.data), sc.remoteAddr), false)
 				sc.mu.Lock()
 				sc.dlFile = nil
 				sc.mu.Unlock()
@@ -1931,7 +1931,7 @@ func (s *Server) handleFileASDU(sc *srvConn, asdu ASDU, obj InfoObject, cfg Serv
 				return
 			}
 			s.filesDirty.Store(true)
-			s.logSys(fmt.Sprintf("文件接收完成: NOF=%d (%d B, %s)", ul.nof, len(ul.buf), sc.remoteAddr), false)
+			s.logSys(fmt.Sprintf(core.Tr("文件接收完成: NOF=%d (%d B, %s)", "File upload received: NOF=%d (%d B, %s)"), ul.nof, len(ul.buf), sc.remoteAddr), false)
 			sendFile(F_AF_NA_1, COTFileTransfer, InfoObject{NOF: ul.nof, NOS: obj.NOS, Qualifier: AFQAckFilePos})
 		default:
 			sc.mu.Lock()

@@ -121,9 +121,9 @@ func DescribeQUICPacketFull(
 	errMsg string,
 ) (summary, fc string, fields []core.FieldDetail, isErr bool) {
 	if len(raw) == 0 {
-		return "QUIC 空数据报 (0B)", "ERR", []core.FieldDetail{
-			{Name: "QUIC.Raw", Raw: "(empty)", Value: "0 字节"},
-			{Name: "QUIC.Error", Raw: "EMPTY", Value: "数据报为空"},
+		return core.Tr("QUIC 空数据报 (0B)", "QUIC empty datagram (0B)"), "ERR", []core.FieldDetail{
+			{Name: "QUIC.Raw", Raw: "(empty)", Value: core.Tr("0 字节", "0 bytes")},
+			{Name: "QUIC.Error", Raw: "EMPTY", Value: core.Tr("数据报为空", "Datagram is empty")},
 		}, true
 	}
 
@@ -140,13 +140,13 @@ func DescribeQUICPacketFull(
 		if len(raw) < 6 {
 			errText := errMsg
 			if errText == "" {
-				errText = fmt.Sprintf("Long Header 长度不足 6 字节 (%dB)", len(raw))
+				errText = fmt.Sprintf(core.Tr("Long Header 长度不足 6 字节 (%dB)", "Long Header shorter than 6 bytes (%dB)"), len(raw))
 			}
 			fields = append(fields,
-				core.FieldDetail{Name: "QUIC.Raw", Raw: fmtHexPreview(raw, 32), Value: fmt.Sprintf("%d 字节", len(raw))},
+				core.FieldDetail{Name: "QUIC.Raw", Raw: fmtHexPreview(raw, 32), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(raw))},
 				core.FieldDetail{Name: "QUIC.Error", Raw: "SHORT", Value: errText},
 			)
-			return "QUIC 异常短包: " + errText, "ERR", fields, true
+			return core.Tr("QUIC 异常短包: ", "QUIC malformed short packet: ") + errText, "ERR", fields, true
 		}
 
 		ver := binary.BigEndian.Uint32(raw[1:5])
@@ -167,7 +167,7 @@ func DescribeQUICPacketFull(
 		dcidLen := int(raw[pos])
 		pos++
 		if ver == QUICVersion1 && dcidLen > MaxCIDLen && errMsg == "" {
-			errMsg = fmt.Sprintf("DCID 长度 %d 超过 RFC 9000 上限 20", dcidLen)
+			errMsg = fmt.Sprintf(core.Tr("DCID 长度 %d 超过 RFC 9000 上限 20", "DCID length %d exceeds RFC 9000 limit 20"), dcidLen)
 		}
 		if pos+dcidLen <= len(raw) {
 			fields = append(fields, core.FieldDetail{
@@ -178,12 +178,12 @@ func DescribeQUICPacketFull(
 			pos += dcidLen
 		} else {
 			if errMsg == "" {
-				errMsg = fmt.Sprintf("Long Header DCID 被截断 (需要 %dB)", dcidLen)
+				errMsg = fmt.Sprintf(core.Tr("Long Header DCID 被截断 (需要 %dB)", "Long Header DCID truncated (need %dB)"), dcidLen)
 			}
 			fields = append(fields, core.FieldDetail{
 				Name:  "QUIC.DCID",
 				Raw:   fmt.Sprintf("len=%d", dcidLen),
-				Value: "截断",
+				Value: core.Tr("截断", "Truncated"),
 			})
 			pos = len(raw)
 		}
@@ -192,7 +192,7 @@ func DescribeQUICPacketFull(
 			scidLen := int(raw[pos])
 			pos++
 			if ver == QUICVersion1 && scidLen > MaxCIDLen && errMsg == "" {
-				errMsg = fmt.Sprintf("SCID 长度 %d 超过 RFC 9000 上限 20", scidLen)
+				errMsg = fmt.Sprintf(core.Tr("SCID 长度 %d 超过 RFC 9000 上限 20", "SCID length %d exceeds RFC 9000 limit 20"), scidLen)
 			}
 			if pos+scidLen <= len(raw) {
 				fields = append(fields, core.FieldDetail{
@@ -203,22 +203,22 @@ func DescribeQUICPacketFull(
 				pos += scidLen
 			} else {
 				if errMsg == "" {
-					errMsg = fmt.Sprintf("Long Header SCID 被截断 (需要 %dB)", scidLen)
+					errMsg = fmt.Sprintf(core.Tr("Long Header SCID 被截断 (需要 %dB)", "Long Header SCID truncated (need %dB)"), scidLen)
 				}
 				fields = append(fields, core.FieldDetail{
 					Name:  "QUIC.SCID",
 					Raw:   fmt.Sprintf("len=%d", scidLen),
-					Value: "截断",
+					Value: core.Tr("截断", "Truncated"),
 				})
 				pos = len(raw)
 			}
 		} else if errMsg == "" {
-			errMsg = "Long Header 缺少 SCID 长度字段"
+			errMsg = core.Tr("Long Header 缺少 SCID 长度字段", "Long Header missing SCID length field")
 		}
 
 		if ver != QUICVersionNegotiation {
 			if !fixedBit && errMsg == "" {
-				errMsg = "Long Header Fixed Bit 为 0"
+				errMsg = core.Tr("Long Header Fixed Bit 为 0", "Long Header Fixed Bit is 0")
 			}
 			ltype := (b0 & 0x30) >> 4
 			fields = append(fields, core.FieldDetail{
@@ -238,7 +238,7 @@ func DescribeQUICPacketFull(
 						core.FieldDetail{Name: "QUIC.RetryTag", Raw: "16B", Value: fmtHexPreview(tag, 16)},
 					)
 				} else if errMsg == "" {
-					errMsg = "Retry 报文缺少 16B Integrity Tag"
+					errMsg = core.Tr("Retry 报文缺少 16B Integrity Tag", "Retry packet missing 16B Integrity Tag")
 				}
 			} else {
 				if ltype == LongTypeInitial && pos < len(raw) {
@@ -260,7 +260,7 @@ func DescribeQUICPacketFull(
 						fields = append(fields, core.FieldDetail{
 							Name:  "QUIC.Length",
 							Raw:   fmt.Sprintf("%d", plen),
-							Value: fmt.Sprintf("%d 字节 (PN+Payload+Tag)", plen),
+							Value: fmt.Sprintf(core.Tr("%d 字节 (PN+Payload+Tag)", "%d bytes (PN+Payload+Tag)"), plen),
 						})
 						pos += pln
 					}
@@ -277,10 +277,10 @@ func DescribeQUICPacketFull(
 			encLevel = "1-RTT"
 		}
 		if !fixedBit && errMsg == "" {
-			errMsg = "Short Header Fixed Bit 为 0"
+			errMsg = core.Tr("Short Header Fixed Bit 为 0", "Short Header Fixed Bit is 0")
 		}
 		if len(raw) < 21 && errMsg == "" {
-			errMsg = fmt.Sprintf("Short Header 过短 (%dB < 21B，不足以获取 16B HP Sample)", len(raw))
+			errMsg = fmt.Sprintf(core.Tr("Short Header 过短 (%dB < 21B，不足以获取 16B HP Sample)", "Short Header too short (%dB < 21B, insufficient for 16B HP sample)"), len(raw))
 		}
 		fields = append(fields,
 			core.FieldDetail{
@@ -291,14 +291,14 @@ func DescribeQUICPacketFull(
 			core.FieldDetail{
 				Name:  "QUIC.SpinBit",
 				Raw:   fmt.Sprintf("%d", boolToInt(spin)),
-				Value: fmt.Sprintf("延迟自旋位=%d", boolToInt(spin)),
+				Value: fmt.Sprintf(core.Tr("延迟自旋位=%d", "Latency spin bit=%d"), boolToInt(spin)),
 			},
 		)
 		if decodedPN != nil {
 			fields = append(fields, core.FieldDetail{
 				Name:  "QUIC.KeyPhase",
 				Raw:   fmt.Sprintf("%d", boolToInt(keyPhase)),
-				Value: fmt.Sprintf("密钥阶段 KeyPhase=%d", boolToInt(keyPhase)),
+				Value: fmt.Sprintf(core.Tr("密钥阶段 KeyPhase=%d", "Key phase KeyPhase=%d"), boolToInt(keyPhase)),
 			})
 		}
 		if len(raw) >= 9 {
@@ -327,7 +327,7 @@ func DescribeQUICPacketFull(
 		core.FieldDetail{
 			Name:  "QUIC.EncLevel",
 			Raw:   encLevel,
-			Value: fmt.Sprintf("加密级别: %s", encLevel),
+			Value: fmt.Sprintf(core.Tr("加密级别: %s", "Encryption level: %s"), encLevel),
 		},
 		core.FieldDetail{
 			Name:  "QUIC.CipherSuite",
@@ -337,7 +337,7 @@ func DescribeQUICPacketFull(
 		core.FieldDetail{
 			Name:  "QUIC.DatagramSize",
 			Raw:   fmt.Sprintf("%d", len(raw)),
-			Value: fmt.Sprintf("%d 字节", len(raw)),
+			Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(raw)),
 		},
 	)
 
@@ -362,7 +362,7 @@ func DescribeQUICPacketFull(
 		fields = append(fields, core.FieldDetail{
 			Name:  "Frames.More",
 			Raw:   fmt.Sprintf("+%d", len(frames)-8),
-			Value: fmt.Sprintf("另有 %d 个帧", len(frames)-8),
+			Value: fmt.Sprintf(core.Tr("另有 %d 个帧", "%d more frame(s)"), len(frames)-8),
 		})
 	}
 
@@ -387,7 +387,7 @@ func DescribeQUICPacketFull(
 		}
 		summary = fmt.Sprintf("[%s%s] %s", encLevel, pnPart, strings.Join(frameSummaries, ", "))
 	default:
-		summary = fmt.Sprintf("[%s] QUIC 报文 (%dB)", fc, len(raw))
+		summary = fmt.Sprintf(core.Tr("[%s] QUIC 报文 (%dB)", "[%s] QUIC packet (%dB)"), fc, len(raw))
 	}
 	if len(summary) > 180 {
 		summary = summary[:177] + "..."

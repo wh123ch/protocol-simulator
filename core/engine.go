@@ -73,7 +73,7 @@ func (e *Engine) ensureProtocolConfigs() {
 	if err := os.MkdirAll(e.configDir, 0o755); err != nil {
 		e.logs.Push(FrameLog{
 			Direction: DirSYS,
-			Summary:   fmt.Sprintf("创建配置目录失败 (%s): %v", e.configDir, err),
+			Summary:   fmt.Sprintf(Tr("创建配置目录失败 (%s): %v", "Failed to create config directory (%s): %v"), e.configDir, err),
 			IsError:   true,
 		})
 		return
@@ -100,7 +100,7 @@ func (e *Engine) ensureProtocolConfigs() {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			e.logs.Push(FrameLog{
 				Direction: DirSYS,
-				Summary:   fmt.Sprintf("检查配置文件失败 (%s): %v", fullPath, err),
+				Summary:   fmt.Sprintf(Tr("检查配置文件失败 (%s): %v", "Failed to check config file (%s): %v"), fullPath, err),
 				IsError:   true,
 			})
 			continue
@@ -109,7 +109,7 @@ func (e *Engine) ensureProtocolConfigs() {
 		if err != nil {
 			e.logs.Push(FrameLog{
 				Direction: DirSYS,
-				Summary:   fmt.Sprintf("生成协议 %s 默认配置失败: %v", info.Name, err),
+				Summary:   fmt.Sprintf(Tr("生成协议 %s 默认配置失败: %v", "Failed to generate default config for protocol %s: %v"), info.Name, err),
 				IsError:   true,
 			})
 			continue
@@ -117,14 +117,14 @@ func (e *Engine) ensureProtocolConfigs() {
 		if err := os.WriteFile(fullPath, data, 0o644); err != nil {
 			e.logs.Push(FrameLog{
 				Direction: DirSYS,
-				Summary:   fmt.Sprintf("写入默认配置文件失败 (%s): %v", fullPath, err),
+				Summary:   fmt.Sprintf(Tr("写入默认配置文件失败 (%s): %v", "Failed to write default config file (%s): %v"), fullPath, err),
 				IsError:   true,
 			})
 			continue
 		}
 		e.logs.Push(FrameLog{
 			Direction: DirSYS,
-			Summary:   fmt.Sprintf("已生成默认配置文件: %s", fullPath),
+			Summary:   fmt.Sprintf(Tr("已生成默认配置文件: %s", "Generated default config file: %s"), fullPath),
 		})
 	}
 }
@@ -180,19 +180,19 @@ func (e *Engine) Select(id string) error {
 	e.mu.RUnlock()
 
 	if running {
-		return errors.New("模拟正在运行，请先停止后再切换协议")
+		return errors.New(Tr("模拟正在运行，请先停止后再切换协议", "Simulation is running; stop it before switching protocols"))
 	}
 
 	factory, ok := Lookup(id)
 	if !ok {
-		return fmt.Errorf("未注册的协议: %s", id)
+		return fmt.Errorf(Tr("未注册的协议: %s", "Unregistered protocol: %s"), id)
 	}
 	info := factory.Info()
 	if !info.SupportsRole(e.role) {
-		return fmt.Errorf("协议 %s 不支持当前模式 (%s)", info.Name, e.role)
+		return fmt.Errorf(Tr("协议 %s 不支持当前模式 (%s)", "Protocol %s does not support current mode (%s)"), info.Name, e.role)
 	}
 	if !info.Available {
-		return fmt.Errorf("协议 %s 尚未实现", info.Name)
+		return fmt.Errorf(Tr("协议 %s 尚未实现", "Protocol %s is not implemented yet"), info.Name)
 	}
 	if current == id && hasInst {
 		return nil
@@ -231,12 +231,12 @@ func (e *Engine) Start(cfg json.RawMessage) error {
 	e.mu.Lock()
 	if e.running {
 		e.mu.Unlock()
-		return errors.New("模拟已在运行")
+		return errors.New(Tr("模拟已在运行", "Simulation is already running"))
 	}
 	inst := e.instance
 	if inst == nil {
 		e.mu.Unlock()
-		return errors.New("尚未选择协议")
+		return errors.New(Tr("尚未选择协议", "No protocol selected"))
 	}
 	e.gen++
 	runGen := e.gen
@@ -291,7 +291,7 @@ func (e *Engine) Invoke(method string, params json.RawMessage) (any, error) {
 	inst := e.instance
 	e.mu.RUnlock()
 	if inst == nil {
-		return nil, errors.New("尚未选择协议")
+		return nil, errors.New(Tr("尚未选择协议", "No protocol selected"))
 	}
 	return inst.Invoke(method, params)
 }
@@ -357,7 +357,7 @@ func (h *engineHost) NotifyStopped(reason string) {
 	if reason != "" {
 		h.engine.logs.Push(FrameLog{
 			Direction: DirSYS,
-			Summary:   "模拟已停止: " + reason,
+			Summary:   Tr("模拟已停止: ", "Simulation stopped: ") + reason,
 			IsError:   true,
 		})
 	}

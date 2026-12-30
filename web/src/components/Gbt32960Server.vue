@@ -3,6 +3,7 @@ import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, DocumentChecked, FolderOpened, Download } from '@element-plus/icons-vue'
 import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
+import { tr } from '../i18n'
 
 defineProps({ running: Boolean })
 const tab = ref('vehicles')
@@ -25,12 +26,12 @@ async function loadSnapshot(includeConfig = false) {
   } catch (e) { if (includeConfig) ElMessage.error(formatError(e)) }
 }
 async function saveCfg() {
-  try { const r = await invoke('save_config_file', { path: configPath.value.trim(), config: buildConfigPayload() }); if (r?.configPath) configPath.value = r.configPath; ElMessage.success('配置已保存') } catch (e) { ElMessage.error(formatError(e)) }
+  try { const r = await invoke('save_config_file', { path: configPath.value.trim(), config: buildConfigPayload() }); if (r?.configPath) configPath.value = r.configPath; ElMessage.success(tr('配置已保存', 'Config saved')) } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function reloadCfg() { try { await invoke('load_config_file', { path: configPath.value.trim() }); await loadSnapshot(true) } catch (e) { ElMessage.error(formatError(e)) } }
 async function browseCfg() {
   try {
-    const c = await pickOpenFile('选择 GB/T 32960 配置文件', '*.json')
+    const c = await pickOpenFile(tr('选择 GB/T 32960 配置文件', 'Select GB/T 32960 Config File'), '*.json')
     if (c) {
       await invoke('load_config_file', { path: c })
       await loadSnapshot(true)
@@ -43,7 +44,7 @@ async function saveAsCfg() {
     if (c) {
       const r = await invoke('save_config_file', { path: c, config: buildConfigPayload() })
       configPath.value = r?.configPath || c
-      ElMessage.success('配置已另存')
+      ElMessage.success(tr('配置已另存', 'Config saved as'))
     }
   } catch (e) { ElMessage.error(formatError(e)) }
 }
@@ -64,50 +65,50 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 
 <template>
   <el-tabs v-model="tab" class="pane-tabs">
-    <el-tab-pane label="新能源车辆实时状态" name="vehicles">
+    <el-tab-pane :label="tr('新能源车辆实时状态', 'EV Real-Time Status')" name="vehicles">
       <div class="stat-grid" style="margin-bottom: 8px">
-        <div class="stat-card"><div class="stat-label">活跃连接</div><div class="stat-val ok">{{ stats.activeConns }}</div></div>
-        <div class="stat-card"><div class="stat-label">车辆数</div><div class="stat-val">{{ stats.vehicles }}</div></div>
-        <div class="stat-card"><div class="stat-label">接收报文</div><div class="stat-val">{{ stats.totalRx }}</div></div>
-        <div class="stat-card"><div class="stat-label">应答报文</div><div class="stat-val ok">{{ stats.totalTx }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('活跃连接', 'Active Conns') }}</div><div class="stat-val ok">{{ stats.activeConns }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('车辆数', 'Vehicles') }}</div><div class="stat-val">{{ stats.vehicles }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('接收报文', 'RX Frames') }}</div><div class="stat-val">{{ stats.totalRx }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('应答报文', 'TX Frames') }}</div><div class="stat-val ok">{{ stats.totalTx }}</div></div>
       </div>
       <div class="table-scroll">
-        <el-table :data="vehicles" height="100%" border stripe empty-text="等待 T-BOX 车辆登入/上报...">
+        <el-table :data="vehicles" height="100%" border stripe :empty-text="tr('等待 T-BOX 车辆登入/上报...', 'Waiting for T-BOX login/reports...')">
           <el-table-column prop="vin" label="VIN" width="185" class-name="mono" />
-          <el-table-column label="状态" width="75" align="center"><template #default="{ row }"><el-tag :type="row.online ? 'success' : 'info'" size="small">{{ row.online ? '在线' : '登出' }}</el-tag></template></el-table-column>
-          <el-table-column prop="speed" label="车速(km/h)" width="100" class-name="mono" />
+          <el-table-column :label="tr('状态', 'Status')" width="94" align="center"><template #default="{ row }"><el-tag :type="row.online ? 'success' : 'info'" size="small">{{ row.online ? tr('在线', 'Online') : tr('登出', 'Logout') }}</el-tag></template></el-table-column>
+          <el-table-column prop="speed" :label="tr('车速(km/h)', 'Speed (km/h)')" width="114" class-name="mono" />
           <el-table-column prop="soc" label="SOC(%)" width="80" class-name="mono" />
-          <el-table-column prop="voltage" label="总电压(V)" width="96" class-name="mono" />
-          <el-table-column prop="current" label="总电流(A)" width="96" class-name="mono" />
-          <el-table-column prop="odo" label="里程(km)" width="96" class-name="mono" />
-          <el-table-column prop="lat" label="纬度" width="105" class-name="mono" />
-          <el-table-column prop="lon" label="经度" width="105" class-name="mono" />
-          <el-table-column prop="reports" label="上报数" width="80" align="right" class-name="mono" />
-          <el-table-column prop="lastSeen" label="最后上报" min-width="95" class-name="mono" />
+          <el-table-column prop="voltage" :label="tr('总电压(V)', 'Voltage (V)')" width="108" class-name="mono" />
+          <el-table-column prop="current" :label="tr('总电流(A)', 'Current (A)')" width="108" class-name="mono" />
+          <el-table-column prop="odo" :label="tr('里程(km)', 'Odometer (km)')" width="120" class-name="mono" />
+          <el-table-column prop="lat" :label="tr('纬度', 'Latitude')" width="105" class-name="mono" />
+          <el-table-column prop="lon" :label="tr('经度', 'Longitude')" width="105" class-name="mono" />
+          <el-table-column prop="reports" :label="tr('上报数', 'Reports')" width="86" align="right" class-name="mono" />
+          <el-table-column prop="lastSeen" :label="tr('最后上报', 'Last Report')" min-width="108" class-name="mono" />
         </el-table>
       </div>
     </el-tab-pane>
-    <el-tab-pane label="服务配置" name="config">
+    <el-tab-pane :label="tr('服务配置', 'Service Config')" name="config">
       <div class="section-card">
-        <div class="section-title"><span>配置文件</span><span class="muted" style="font-weight: 400">默认位于程序同级 protocolSim 目录 (gbt32960-server.json)</span></div>
+        <div class="section-title"><span>{{ tr('配置文件', 'Config File') }}</span><span class="muted" style="font-weight: 400">{{ tr('默认位于程序同级 protocolSim 目录 (gbt32960-server.json)', 'Default: protocolSim/gbt32960-server.json beside app binary') }}</span></div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap">
           <el-input v-model="configPath" class="mono" style="flex: 1; min-width: 260px" />
-          <el-button type="primary" :icon="DocumentChecked" @click="saveCfg">保存</el-button>
-          <el-button :icon="Refresh" @click="reloadCfg">重新加载</el-button>
-          <el-button :icon="FolderOpened" @click="browseCfg">打开</el-button>
-          <el-button :icon="Download" @click="saveAsCfg">另存为</el-button>
-          <el-button @click="resetCfg">恢复默认</el-button>
+          <el-button type="primary" :icon="DocumentChecked" @click="saveCfg">{{ tr('保存', 'Save') }}</el-button>
+          <el-button :icon="Refresh" @click="reloadCfg">{{ tr('重新加载', 'Reload') }}</el-button>
+          <el-button :icon="FolderOpened" @click="browseCfg">{{ tr('打开', 'Open') }}</el-button>
+          <el-button :icon="Download" @click="saveAsCfg">{{ tr('另存为', 'Save As') }}</el-button>
+          <el-button @click="resetCfg">{{ tr('恢复默认', 'Reset Default') }}</el-button>
         </div>
-        <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px; margin-top: 4px">默认路径：{{ defaultConfigPath }}</div>
+        <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px; margin-top: 4px">{{ tr('默认路径：', 'Default path: ') }}{{ defaultConfigPath }}</div>
       </div>
       <div class="section-card">
-        <div class="section-title">监听参数</div>
-        <el-form inline label-width="96px">
-          <el-form-item label="监听地址"><el-input v-model="config.host" :disabled="running" style="width: 150px" class="mono" /></el-form-item>
-          <el-form-item label="传输层协议"><el-select v-model="config.transport" :disabled="running" style="width: 90px"><el-option value="tcp" label="TCP" /></el-select></el-form-item>
-          <el-form-item label="监听端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 120px" /></el-form-item>
+        <div class="section-title">{{ tr('监听参数', 'Listen Parameters') }}</div>
+        <el-form inline label-width="112px">
+          <el-form-item :label="tr('监听地址', 'Listen Host')"><el-input v-model="config.host" :disabled="running" style="width: 150px" class="mono" /></el-form-item>
+          <el-form-item :label="tr('传输层协议', 'Transport')"><el-select v-model="config.transport" :disabled="running" style="width: 90px"><el-option value="tcp" label="TCP" /></el-select></el-form-item>
+          <el-form-item :label="tr('监听端口', 'Listen Port')"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 120px" /></el-form-item>
         </el-form>
-        <el-button type="primary" @click="saveCfg">保存并应用</el-button>
+        <el-button type="primary" @click="saveCfg">{{ tr('保存并应用', 'Save & Apply') }}</el-button>
       </div>
     </el-tab-pane>
   </el-tabs>

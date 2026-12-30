@@ -15,10 +15,10 @@ func DescribeFields(raw []byte) []core.FieldDetail {
 	svc := binary.BigEndian.Uint16(raw[2:4])
 	total := binary.BigEndian.Uint16(raw[4:6])
 	fields := []core.FieldDetail{
-		{Name: "Header.Length", Raw: fmt.Sprintf("0x%02X", raw[0]), Value: fmt.Sprintf("%d 字节", raw[0])},
+		{Name: "Header.Length", Raw: fmt.Sprintf("0x%02X", raw[0]), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), raw[0])},
 		{Name: "Header.Version", Raw: fmt.Sprintf("0x%02X", raw[1]), Value: "KNXnet/IP 1.0"},
 		{Name: "Header.ServiceType", Raw: fmt.Sprintf("0x%04X", svc), Value: ServiceName(svc)},
-		{Name: "Header.TotalLength", Raw: fmt.Sprintf("0x%04X", total), Value: fmt.Sprintf("%d 字节", total)},
+		{Name: "Header.TotalLength", Raw: fmt.Sprintf("0x%04X", total), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), total)},
 	}
 	body := raw[6:]
 	switch svc {

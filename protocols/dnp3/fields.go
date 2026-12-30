@@ -20,10 +20,10 @@ func DescribeLinkFields(f LinkFrame, raw []byte) []core.FieldDetail {
 		roleBit = fmt.Sprintf("FCB=%t FCV=%t", f.FCB, f.FCV)
 	}
 	out := []core.FieldDetail{
-		{Name: "Start", Raw: "05 64", Value: "DNP3 链路帧起始字节"},
+		{Name: "Start", Raw: "05 64", Value: core.Tr("DNP3 链路帧起始字节", "DNP3 link frame start bytes")},
 	}
 	if len(raw) >= 3 {
-		out = append(out, core.FieldDetail{Name: "Length", Raw: fmt.Sprintf("0x%02X", raw[2]), Value: fmt.Sprintf("%d (含头5B+数据%dB)", raw[2], len(f.Data))})
+		out = append(out, core.FieldDetail{Name: "Length", Raw: fmt.Sprintf("0x%02X", raw[2]), Value: fmt.Sprintf(core.Tr("%d (含头5B+数据%dB)", "%d (hdr 5B + data %dB)"), raw[2], len(f.Data))})
 	}
 	out = append(out,
 		core.FieldDetail{Name: "Control", Raw: fmt.Sprintf("0x%02X", ctrl), Value: fmt.Sprintf("%s PRM=%t %s FC=%s", dirStr, f.PRM, roleBit, LinkFuncName(f.PRM, f.FC))},
@@ -34,7 +34,7 @@ func DescribeLinkFields(f LinkFrame, raw []byte) []core.FieldDetail {
 		th := f.Data[0]
 		out = append(out,
 			core.FieldDetail{Name: "TransportHdr", Raw: fmt.Sprintf("0x%02X", th), Value: fmt.Sprintf("FIN=%t FIR=%t SEQ=%d", th&TransFIN != 0, th&TransFIR != 0, th&TransSEQ)},
-			core.FieldDetail{Name: "UserData", Raw: fmt.Sprintf("%d B", len(f.Data)-1), Value: fmt.Sprintf("传输层有效载荷 %d 字节", len(f.Data)-1)},
+			core.FieldDetail{Name: "UserData", Raw: fmt.Sprintf("%d B", len(f.Data)-1), Value: fmt.Sprintf(core.Tr("传输层有效载荷 %d 字节", "Transport payload %d bytes"), len(f.Data)-1)},
 		)
 	}
 	return out
@@ -43,7 +43,7 @@ func DescribeLinkFields(f LinkFrame, raw []byte) []core.FieldDetail {
 // DescribeAPDUFields decodes a DNP3 Application Layer PDU into UI fields.
 func DescribeAPDUFields(raw []byte, isResp bool) []core.FieldDetail {
 	if len(raw) < 2 {
-		return []core.FieldDetail{{Name: "APDU", Raw: FormatHex(raw), Value: fmt.Sprintf("长度不足 (%d B)", len(raw))}}
+		return []core.FieldDetail{{Name: "APDU", Raw: FormatHex(raw), Value: fmt.Sprintf(core.Tr("长度不足 (%d B)", "Too short (%d B)"), len(raw))}}
 	}
 	ac := raw[0]
 	fc := raw[1]

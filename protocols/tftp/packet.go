@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"protosim/core"
 )
 
 const (
@@ -70,17 +72,17 @@ type Packet struct {
 func OpcodeName(op uint16) string {
 	switch op {
 	case OpRRQ:
-		return "RRQ (读请求)"
+		return core.Tr("RRQ (读请求)", "RRQ (Read Request)")
 	case OpWRQ:
-		return "WRQ (写请求)"
+		return core.Tr("WRQ (写请求)", "WRQ (Write Request)")
 	case OpDATA:
-		return "DATA (数据)"
+		return core.Tr("DATA (数据)", "DATA (Data)")
 	case OpACK:
-		return "ACK (确认)"
+		return core.Tr("ACK (确认)", "ACK (Acknowledgment)")
 	case OpERROR:
-		return "ERROR (错误)"
+		return core.Tr("ERROR (错误)", "ERROR (Error)")
 	case OpOACK:
-		return "OACK (选项确认)"
+		return core.Tr("OACK (选项确认)", "OACK (Option Ack)")
 	default:
 		return fmt.Sprintf("OP_%d", op)
 	}
@@ -89,31 +91,31 @@ func OpcodeName(op uint16) string {
 func ErrorCodeText(code uint16) string {
 	switch code {
 	case ErrNotDefined:
-		return "未定义错误 (0)"
+		return core.Tr("未定义错误 (0)", "Not defined (0)")
 	case ErrFileNotFound:
-		return "文件不存在 (1)"
+		return core.Tr("文件不存在 (1)", "File not found (1)")
 	case ErrAccessViolation:
-		return "访问越权 (2)"
+		return core.Tr("访问越权 (2)", "Access violation (2)")
 	case ErrDiskFull:
-		return "磁盘已满或超出配额 (3)"
+		return core.Tr("磁盘已满或超出配额 (3)", "Disk full or allocation exceeded (3)")
 	case ErrIllegalOperation:
-		return "非法 TFTP 操作 (4)"
+		return core.Tr("非法 TFTP 操作 (4)", "Illegal TFTP operation (4)")
 	case ErrUnknownTID:
-		return "未知传输 ID (5)"
+		return core.Tr("未知传输 ID (5)", "Unknown transfer ID (5)")
 	case ErrFileExists:
-		return "文件已存在 (6)"
+		return core.Tr("文件已存在 (6)", "File already exists (6)")
 	case ErrNoSuchUser:
-		return "无此用户 (7)"
+		return core.Tr("无此用户 (7)", "No such user (7)")
 	case ErrOptionNegFailed:
-		return "选项协商失败 (8)"
+		return core.Tr("选项协商失败 (8)", "Option negotiation failed (8)")
 	default:
-		return fmt.Sprintf("未知错误码 (%d)", code)
+		return fmt.Sprintf(core.Tr("未知错误码 (%d)", "Unknown error code (%d)"), code)
 	}
 }
 
 func EncodeRequest(op uint16, filename, mode string, opts []Option) ([]byte, error) {
 	if op != OpRRQ && op != OpWRQ {
-		return nil, fmt.Errorf("无效请求操作码: %d", op)
+		return nil, fmt.Errorf(core.Tr("无效请求操作码: %d", "Invalid request opcode: %d"), op)
 	}
 	var buf bytes.Buffer
 	var hdr [2]byte
@@ -134,7 +136,7 @@ func EncodeRequest(op uint16, filename, mode string, opts []Option) ([]byte, err
 		buf.WriteByte(0)
 	}
 	if buf.Len() > MaxRequestPacketSize {
-		return nil, fmt.Errorf("RRQ/WRQ 报文长度 %d 超过 RFC 2347 上限 512 字节", buf.Len())
+		return nil, fmt.Errorf(core.Tr("RRQ/WRQ 报文长度 %d 超过 RFC 2347 上限 512 字节", "RRQ/WRQ packet length %d exceeds RFC 2347 limit of 512 bytes"), buf.Len())
 	}
 	return buf.Bytes(), nil
 }
@@ -181,24 +183,24 @@ func EncodeOACK(opts []Option) []byte {
 
 func DecodePacket(raw []byte) (Packet, error) {
 	if len(raw) < 2 {
-		return Packet{}, errors.New("TFTP 报文过短 (<2B)")
+		return Packet{}, errors.New(core.Tr("TFTP 报文过短 (<2B)", "TFTP packet too short (<2B)"))
 	}
 	op := binary.BigEndian.Uint16(raw[0:2])
 	p := Packet{Opcode: op}
 	switch op {
 	case OpRRQ, OpWRQ:
 		if len(raw) > MaxRequestPacketSize {
-			return p, fmt.Errorf("请求报文长度 %d 超过 RFC 2347 上限 512 字节", len(raw))
+			return p, fmt.Errorf(core.Tr("请求报文长度 %d 超过 RFC 2347 上限 512 字节", "Request packet length %d exceeds RFC 2347 limit of 512 bytes"), len(raw))
 		}
 		parts := splitNullStrings(raw[2:])
 		if len(parts) < 2 {
-			return p, errors.New("RRQ/WRQ 缺少以 0 结尾的文件名或模式")
+			return p, errors.New(core.Tr("RRQ/WRQ 缺少以 0 结尾的文件名或模式", "RRQ/WRQ missing NUL-terminated filename or mode"))
 		}
 		p.Filename = parts[0]
 		p.Mode = strings.ToLower(parts[1])
 		if len(parts) > 2 {
 			if (len(parts)-2)%2 != 0 {
-				return p, errors.New("RRQ/WRQ 选项键值不成对")
+				return p, errors.New(core.Tr("RRQ/WRQ 选项键值不成对", "RRQ/WRQ option key/value pairs are unbalanced"))
 			}
 			for i := 2; i < len(parts); i += 2 {
 				p.Options = append(p.Options, Option{
@@ -211,7 +213,7 @@ func DecodePacket(raw []byte) (Packet, error) {
 
 	case OpDATA:
 		if len(raw) < 4 {
-			return p, errors.New("DATA 报文过短 (<4B)")
+			return p, errors.New(core.Tr("DATA 报文过短 (<4B)", "DATA packet too short (<4B)"))
 		}
 		p.Block = binary.BigEndian.Uint16(raw[2:4])
 		p.Data = append([]byte(nil), raw[4:]...)
@@ -219,14 +221,14 @@ func DecodePacket(raw []byte) (Packet, error) {
 
 	case OpACK:
 		if len(raw) != 4 {
-			return p, fmt.Errorf("ACK 报文长度错误: %d (应为 4B)", len(raw))
+			return p, fmt.Errorf(core.Tr("ACK 报文长度错误: %d (应为 4B)", "Invalid ACK packet length: %d (expected 4B)"), len(raw))
 		}
 		p.Block = binary.BigEndian.Uint16(raw[2:4])
 		return p, nil
 
 	case OpERROR:
 		if len(raw) < 5 {
-			return p, errors.New("ERROR 报文过短 (<5B)")
+			return p, errors.New(core.Tr("ERROR 报文过短 (<5B)", "ERROR packet too short (<5B)"))
 		}
 		p.ErrCode = binary.BigEndian.Uint16(raw[2:4])
 		end := bytes.IndexByte(raw[4:], 0)
@@ -240,7 +242,7 @@ func DecodePacket(raw []byte) (Packet, error) {
 	case OpOACK:
 		parts := splitNullStrings(raw[2:])
 		if len(parts)%2 != 0 {
-			return p, errors.New("OACK 选项键值不成对")
+			return p, errors.New(core.Tr("OACK 选项键值不成对", "OACK option key/value pairs are unbalanced"))
 		}
 		for i := 0; i < len(parts); i += 2 {
 			p.Options = append(p.Options, Option{
@@ -251,7 +253,7 @@ func DecodePacket(raw []byte) (Packet, error) {
 		return p, nil
 
 	default:
-		return p, fmt.Errorf("未知 TFTP 操作码: %d", op)
+		return p, fmt.Errorf(core.Tr("未知 TFTP 操作码: %d", "Unknown TFTP opcode: %d"), op)
 	}
 }
 
@@ -271,10 +273,10 @@ func splitNullStrings(b []byte) []string {
 func ParseOptionUint(val string, min, max int64) (int64, error) {
 	v, err := strconv.ParseInt(strings.TrimSpace(val), 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("非法数值 %q", val)
+		return 0, fmt.Errorf(core.Tr("非法数值 %q", "Invalid number %q"), val)
 	}
 	if v < min || v > max {
-		return 0, fmt.Errorf("取值 %d 超出范围 [%d, %d]", v, min, max)
+		return 0, fmt.Errorf(core.Tr("取值 %d 超出范围 [%d, %d]", "Value %d out of range [%d, %d]"), v, min, max)
 	}
 	return v, nil
 }

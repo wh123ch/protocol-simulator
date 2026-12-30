@@ -430,7 +430,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("MMS 客户端已在运行")
+		return errors.New(core.Tr("MMS 客户端已在运行", "MMS client is already running"))
 	}
 	c.cfg = cfg
 	c.remoteAddr = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
@@ -457,7 +457,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.lastErr = ""
 	c.mu.Unlock()
 
-	c.logSys(fmt.Sprintf("已建立 MMS 关联: %s (TPDU=%d, MaxPDU=%d)", c.remoteAddr, tpdu, maxPDU), false)
+	c.logSys(fmt.Sprintf(core.Tr("已建立 MMS 关联: %s (TPDU=%d, MaxPDU=%d)", "Established MMS association: %s (TPDU=%d, MaxPDU=%d)"), c.remoteAddr, tpdu, maxPDU), false)
 	c.emitStatus()
 
 	c.wg.Add(2)
@@ -500,10 +500,10 @@ func (c *Client) Stop() error {
 		c.writeMu.Unlock()
 		_ = conn.Close()
 	}
-	c.failAllPending(errors.New("客户端已停止"))
+	c.failAllPending(errors.New(core.Tr("客户端已停止", "Client stopped")))
 	c.closeAllStagedHandles()
 	c.wg.Wait()
-	c.logSys("MMS 客户端已断开并停止", false)
+	c.logSys(core.Tr("MMS 客户端已断开并停止", "MMS client disconnected and stopped"), false)
 	c.emitStatus()
 	return nil
 }
@@ -514,7 +514,7 @@ func (c *Client) Reconnect() error {
 	running := c.running
 	c.mu.RUnlock()
 	if !running {
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "Client not started"))
 	}
 	if conn != nil {
 		_ = conn.Close()
@@ -530,7 +530,7 @@ func (c *Client) dialAndAssociate(cfg ClientConfig) (net.Conn, int, int, error) 
 	}
 	conn, err := d.Dial("tcp", addr)
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("连接 %s 失败: %w", addr, err)
+		return nil, 0, 0, fmt.Errorf(core.Tr("连接 %s 失败: %w", "Failed to connect to %s: %w"), addr, err)
 	}
 	if tc, ok := conn.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
@@ -551,7 +551,7 @@ func (c *Client) dialAndAssociate(cfg ClientConfig) (net.Conn, int, int, error) 
 		return cleanup(err)
 	}
 	if _, err := conn.Write(crFrame); err != nil {
-		return cleanup(fmt.Errorf("发送 COTP CR 失败: %w", err))
+		return cleanup(fmt.Errorf(core.Tr("发送 COTP CR 失败: %w", "Failed to send COTP CR: %w"), err))
 	}
 	crPkt, _ := ParseCOTP(crFrame[4:])
 	crSum, crFields := DescribeCOTP(crFrame, crPkt)
@@ -559,11 +559,11 @@ func (c *Client) dialAndAssociate(cfg ClientConfig) (net.Conn, int, int, error) 
 
 	cotpCCBytes, rawCC, err := ReadTPKT(conn)
 	if err != nil {
-		return cleanup(fmt.Errorf("接收 COTP CC 失败: %w", err))
+		return cleanup(fmt.Errorf(core.Tr("接收 COTP CC 失败: %w", "Failed to receive COTP CC: %w"), err))
 	}
 	ccPkt, err := ParseCOTP(cotpCCBytes)
 	if err != nil || ccPkt.Code != COTPCodeCC {
-		return cleanup(fmt.Errorf("COTP CC 校验失败: %v", err))
+		return cleanup(fmt.Errorf(core.Tr("COTP CC 校验失败: %v", "COTP CC validation failed: %v"), err))
 	}
 	ccSum, ccFields := DescribeCOTP(rawCC, ccPkt)
 	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: addr, FC: "CC", Summary: ccSum, RawHex: FormatHex(rawCC), Fields: ccFields})
@@ -583,7 +583,7 @@ func (c *Client) dialAndAssociate(cfg ClientConfig) (net.Conn, int, int, error) 
 	}
 	for _, f := range frames {
 		if _, err := conn.Write(f); err != nil {
-			return cleanup(fmt.Errorf("发送 AARQ/Initiate 失败: %w", err))
+			return cleanup(fmt.Errorf(core.Tr("发送 AARQ/Initiate 失败: %w", "Failed to send AARQ/Initiate: %w"), err))
 		}
 	}
 	c.logMMS(core.DirTX, addr, initReq, "TPKT+COTP+Sess(CN)+Pres(CP)+ACSE(AARQ)+MMS")
@@ -593,11 +593,11 @@ func (c *Client) dialAndAssociate(cfg ClientConfig) (net.Conn, int, int, error) 
 	for {
 		cBytes, _, err := ReadTPKT(conn)
 		if err != nil {
-			return cleanup(fmt.Errorf("接收 AARE/Initiate 失败: %w", err))
+			return cleanup(fmt.Errorf(core.Tr("接收 AARE/Initiate 失败: %w", "Failed to receive AARE/Initiate: %w"), err))
 		}
 		p, err := ParseCOTP(cBytes)
 		if err != nil || p.Code != COTPCodeDT {
-			return cleanup(fmt.Errorf("等待 AARE 时收到异常 COTP 帧: %v", err))
+			return cleanup(fmt.Errorf(core.Tr("等待 AARE 时收到异常 COTP 帧: %v", "Unexpected COTP frame while waiting for AARE: %v"), err))
 		}
 		reasm = append(reasm, p.Payload...)
 		if p.EOT {
@@ -606,19 +606,19 @@ func (c *Client) dialAndAssociate(cfg ClientConfig) (net.Conn, int, int, error) 
 	}
 	spdu, err := ParseSession(reasm)
 	if err != nil || spdu.Code != SPDUAccept {
-		return cleanup(fmt.Errorf("Session AC 校验失败: %v", err))
+		return cleanup(fmt.Errorf(core.Tr("Session AC 校验失败: %v", "Session AC validation failed: %v"), err))
 	}
 	presInfo, err := ParsePresConnect(spdu.UserData)
 	if err != nil {
-		return cleanup(fmt.Errorf("Presentation CPA 解析失败: %w", err))
+		return cleanup(fmt.Errorf(core.Tr("Presentation CPA 解析失败: %w", "Presentation CPA decode failed: %w"), err))
 	}
 	acse, err := ParseACSE(presInfo.UserData)
 	if err != nil || acse.Tag != ACSEAARE {
-		return cleanup(fmt.Errorf("ACSE AARE 解析失败: %v", err))
+		return cleanup(fmt.Errorf(core.Tr("ACSE AARE 解析失败: %v", "ACSE AARE decode failed: %v"), err))
 	}
 	if acse.Result != 0 {
 		c.logMMS(core.DirRX, addr, acse.MMSUserData, "TPKT+COTP+Sess(AC)+Pres(CPA)+ACSE(AARE-REJECT)+MMS")
-		return cleanup(fmt.Errorf("服务端拒绝 MMS 关联 (ACSE result=%d，请检查密码或参数)", acse.Result))
+		return cleanup(fmt.Errorf(core.Tr("服务端拒绝 MMS 关联 (ACSE result=%d，请检查密码或参数)", "Server rejected MMS association (ACSE result=%d; check password or parameters)"), acse.Result))
 	}
 	c.logMMS(core.DirRX, addr, acse.MMSUserData, "TPKT+COTP+Sess(AC)+Pres(CPA)+ACSE(AARE)+MMS")
 
@@ -639,7 +639,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 	for {
 		c.readLoop(conn, stopCh)
 		_ = conn.Close()
-		c.failAllPending(errors.New("MMS 连接已断开"))
+		c.failAllPending(errors.New(core.Tr("MMS 连接已断开", "MMS connection closed")))
 
 		select {
 		case <-stopCh:
@@ -652,7 +652,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 		c.localAddr = ""
 		cfg := c.cfg
 		if c.lastErr == "" {
-			c.lastErr = "服务端关闭关联"
+			c.lastErr = core.Tr("服务端关闭关联", "Server closed association")
 		}
 		if cfg.AutoReconnect {
 			c.connState = "reconnecting"
@@ -661,7 +661,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 		}
 		c.mu.Unlock()
 		c.emitStatus()
-		c.logSys(fmt.Sprintf("MMS 关联已断开: %s", c.remoteAddr), true)
+		c.logSys(fmt.Sprintf(core.Tr("MMS 关联已断开: %s", "MMS association closed: %s"), c.remoteAddr), true)
 		if !cfg.AutoReconnect {
 			return
 		}
@@ -680,7 +680,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 				c.lastErr = err.Error()
 				c.mu.Unlock()
 				c.emitStatus()
-				c.logSys(fmt.Sprintf("MMS 重连失败: %v", err), true)
+				c.logSys(fmt.Sprintf(core.Tr("MMS 重连失败: %v", "MMS reconnect failed: %v"), err), true)
 				continue
 			}
 			conn = next
@@ -693,7 +693,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 			c.lastErr = ""
 			c.mu.Unlock()
 			c.emitStatus()
-			c.logSys("MMS 重新关联成功", false)
+			c.logSys(core.Tr("MMS 重新关联成功", "MMS re-associated successfully"), false)
 			break
 		}
 	}
@@ -862,7 +862,7 @@ func (c *Client) sendConfirmedWithTimeout(invokeID uint32, pdu []byte, ch chan p
 		c.pendMu.Lock()
 		delete(c.pending, invokeID)
 		c.pendMu.Unlock()
-		return pendingMMS{}, nil, 0, errors.New("当前未建立 MMS 关联，请先点击“启动连接”")
+		return pendingMMS{}, nil, 0, errors.New(core.Tr("当前未建立 MMS 关联，请先点击“启动连接”", "No active MMS association; please start the connection first"))
 	}
 
 	frames, err := EncodeCOTPDataFrames(EncodeSessionDT(EncodePresData(mmsCtx, pdu)), tpdu)
@@ -889,7 +889,7 @@ func (c *Client) sendConfirmedWithTimeout(invokeID uint32, pdu []byte, ch chan p
 		c.pendMu.Unlock()
 		c.totalErr.Add(1)
 		c.emitStatus()
-		return pendingMMS{}, nil, 0, fmt.Errorf("发送失败: %w", werr)
+		return pendingMMS{}, nil, 0, fmt.Errorf(core.Tr("发送失败: %w", "Send failed: %w"), werr)
 	}
 	c.totalSent.Add(1)
 	c.logMMS(core.DirTX, c.remoteAddr, pdu, "TPKT+COTP+Sess(DT)+Pres+MMS")
@@ -917,19 +917,19 @@ func (c *Client) sendConfirmedWithTimeout(invokeID uint32, pdu []byte, ch chan p
 		c.pendMu.Unlock()
 		c.totalErr.Add(1)
 		c.emitStatus()
-		return pendingMMS{}, pdu, 0, fmt.Errorf("MMS 请求超时 (%dms, invokeID=%d)", timeout.Milliseconds(), invokeID)
+		return pendingMMS{}, pdu, 0, fmt.Errorf(core.Tr("MMS 请求超时 (%dms, invokeID=%d)", "MMS request timed out (%dms, invokeID=%d)"), timeout.Milliseconds(), invokeID)
 	case <-stopCh:
 		c.pendMu.Lock()
 		delete(c.pending, invokeID)
 		c.pendMu.Unlock()
-		return pendingMMS{}, pdu, 0, errors.New("客户端已停止")
+		return pendingMMS{}, pdu, 0, errors.New(core.Tr("客户端已停止", "Client stopped"))
 	}
 }
 
 func (c *Client) errFromReply(rep pendingMMS) error {
 	de, _ := DecodeConfirmedError(rep.tlv)
 	if de.ErrClass == ErrClassFile {
-		return fmt.Errorf("MMS 文件服务错误 (%s): %s", FileErrorName(de.ErrCode), de.Desc)
+		return fmt.Errorf(core.Tr("MMS 文件服务错误 (%s): %s", "MMS file service error (%s): %s"), FileErrorName(de.ErrCode), de.Desc)
 	}
 	return fmt.Errorf("MMS Confirmed-Error (class=%d, code=%d): %s", de.ErrClass, de.ErrCode, de.Desc)
 }
@@ -941,7 +941,7 @@ func (c *Client) sendMMSRaw(pdu []byte) error {
 	mmsCtx := c.mmsCtxID
 	c.mu.RUnlock()
 	if conn == nil {
-		return errors.New("当前未建立 MMS 关联")
+		return errors.New(core.Tr("当前未建立 MMS 关联", "No active MMS association"))
 	}
 	frames, err := EncodeCOTPDataFrames(EncodeSessionDT(EncodePresData(mmsCtx, pdu)), tpdu)
 	if err != nil {
@@ -998,7 +998,7 @@ func (c *Client) handleIncomingRequest(tlv TLV) {
 		localPath, ok := c.stagedFiles[normName]
 		c.stagedMu.Unlock()
 		if !ok {
-			rsp = EncodeConfirmedError(dec.InvokeID, ErrClassFile, FileErrFileAccessDenied, "未授权读取本地文件: "+normName)
+			rsp = EncodeConfirmedError(dec.InvokeID, ErrClassFile, FileErrFileAccessDenied, core.Tr("未授权读取本地文件: ", "Unauthorized local file read: ")+normName)
 			break
 		}
 		info, err := os.Stat(localPath)
@@ -1008,7 +1008,7 @@ func (c *Client) handleIncomingRequest(tlv TLV) {
 		}
 		size := uint64(info.Size())
 		if initPos > size {
-			rsp = EncodeConfirmedError(dec.InvokeID, ErrClassFile, FileErrPositionInvalid, "initialPosition 超出文件大小")
+			rsp = EncodeConfirmedError(dec.InvokeID, ErrClassFile, FileErrPositionInvalid, core.Tr("initialPosition 超出文件大小", "initialPosition exceeds file size"))
 			break
 		}
 		f, err := os.Open(localPath)
@@ -1052,7 +1052,7 @@ func (c *Client) handleIncomingRequest(tlv TLV) {
 		h, ok := c.stagedHandles[frsmID]
 		if !ok {
 			c.stagedMu.Unlock()
-			rsp = EncodeConfirmedError(dec.InvokeID, ErrClassFile, FileErrFileNonExistent, fmt.Sprintf("无效的 frsmID: %d", frsmID))
+			rsp = EncodeConfirmedError(dec.InvokeID, ErrClassFile, FileErrFileNonExistent, fmt.Sprintf(core.Tr("无效的 frsmID: %d", "Invalid frsmID: %d"), frsmID))
 			break
 		}
 		buf := make([]byte, chunkSize)
@@ -1076,14 +1076,14 @@ func (c *Client) handleIncomingRequest(tlv TLV) {
 		}
 		c.stagedMu.Unlock()
 		if !ok {
-			rsp = EncodeConfirmedError(dec.InvokeID, ErrClassFile, FileErrFileNonExistent, fmt.Sprintf("无效的 frsmID: %d", frsmID))
+			rsp = EncodeConfirmedError(dec.InvokeID, ErrClassFile, FileErrFileNonExistent, fmt.Sprintf(core.Tr("无效的 frsmID: %d", "Invalid frsmID: %d"), frsmID))
 			break
 		}
 		_ = h.file.Close()
 		rsp = EncodeFileCloseRsp(dec.InvokeID)
 
 	default:
-		rsp = EncodeConfirmedError(dec.InvokeID, ErrClassService, 0, fmt.Sprintf("客户端不支持反向服务 %d", dec.ServiceTag))
+		rsp = EncodeConfirmedError(dec.InvokeID, ErrClassService, 0, fmt.Sprintf(core.Tr("客户端不支持反向服务 %d", "Client does not support reverse service %d"), dec.ServiceTag))
 	}
 	_ = c.sendMMSRaw(rsp)
 }
@@ -1381,7 +1381,7 @@ func (c *Client) SendRawMMS(hexPDU string) (map[string]any, error) {
 	}
 	tlv, _, err := DecodeTLV(raw)
 	if err != nil {
-		return nil, fmt.Errorf("BER 校验失败: %w", err)
+		return nil, fmt.Errorf(core.Tr("BER 校验失败: %w", "BER validation failed: %w"), err)
 	}
 	if tlv.Number == PDUConfirmedRequest {
 		dec, err := DecodeConfirmedPDU(tlv)
@@ -1405,7 +1405,7 @@ func (c *Client) SendRawMMS(hexPDU string) (map[string]any, error) {
 	mmsCtx := c.mmsCtxID
 	c.mu.RUnlock()
 	if conn == nil {
-		return nil, errors.New("当前未建立 MMS 关联")
+		return nil, errors.New(core.Tr("当前未建立 MMS 关联", "No active MMS association"))
 	}
 	frames, err := EncodeCOTPDataFrames(EncodeSessionDT(EncodePresData(mmsCtx, raw)), tpdu)
 	if err != nil {
@@ -1467,10 +1467,10 @@ func (c *Client) DownloadFile(remoteName, localPath string) (map[string]any, err
 	rName := strings.TrimSpace(remoteName)
 	lPath := strings.TrimSpace(localPath)
 	if rName == "" {
-		return nil, errors.New("远端文件名不能为空")
+		return nil, errors.New(core.Tr("远端文件名不能为空", "Remote file name cannot be empty"))
 	}
 	if lPath == "" {
-		return nil, errors.New("本地保存路径不能为空")
+		return nil, errors.New(core.Tr("本地保存路径不能为空", "Local save path cannot be empty"))
 	}
 	start := time.Now()
 	if err := os.MkdirAll(filepath.Dir(lPath), 0o755); err != nil {
@@ -1579,7 +1579,7 @@ func (c *Client) DownloadFile(remoteName, localPath string) (map[string]any, err
 		}
 	}
 	elapsed := float64(time.Since(start).Microseconds()) / 1000.0
-	c.logSys(fmt.Sprintf("文件下载成功: %s → %s (%d 字节, %d 分片, %.1f ms)", rName, lPath, totalBytes, chunks, elapsed), false)
+	c.logSys(fmt.Sprintf(core.Tr("文件下载成功: %s → %s (%d 字节, %d 分片, %.1f ms)", "File downloaded: %s → %s (%d bytes, %d chunks, %.1f ms)"), rName, lPath, totalBytes, chunks, elapsed), false)
 	return map[string]any{
 		"remoteName": rName,
 		"localPath":  lPath,
@@ -1592,14 +1592,14 @@ func (c *Client) DownloadFile(remoteName, localPath string) (map[string]any, err
 func (c *Client) UploadFile(localPath, remoteDest string) (map[string]any, error) {
 	lPath := strings.TrimSpace(localPath)
 	if lPath == "" {
-		return nil, errors.New("本地文件路径不能为空")
+		return nil, errors.New(core.Tr("本地文件路径不能为空", "Local file path cannot be empty"))
 	}
 	info, err := os.Stat(lPath)
 	if err != nil {
-		return nil, fmt.Errorf("读取本地文件失败: %w", err)
+		return nil, fmt.Errorf(core.Tr("读取本地文件失败: %w", "Failed to read local file: %w"), err)
 	}
 	if info.IsDir() {
-		return nil, errors.New("请选择文件而非目录")
+		return nil, errors.New(core.Tr("请选择文件而非目录", "Please select a file, not a directory"))
 	}
 	dstRaw := strings.TrimSpace(remoteDest)
 	if dstRaw == "" {
@@ -1649,7 +1649,7 @@ func (c *Client) UploadFile(localPath, remoteDest string) (map[string]any, error
 		return nil, c.errFromReply(rep)
 	}
 	elapsed := float64(time.Since(start).Microseconds()) / 1000.0
-	c.logSys(fmt.Sprintf("文件上传成功 (ObtainFile): %s → %s (%d 字节, %.1f ms)", lPath, normDst, info.Size(), elapsed), false)
+	c.logSys(fmt.Sprintf(core.Tr("文件上传成功 (ObtainFile): %s → %s (%d 字节, %.1f ms)", "File uploaded (ObtainFile): %s → %s (%d bytes, %.1f ms)"), lPath, normDst, info.Size(), elapsed), false)
 	return map[string]any{
 		"localPath":  lPath,
 		"sourceFile": normSrc,

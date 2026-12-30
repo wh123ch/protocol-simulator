@@ -193,7 +193,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("ENIP 客户端已在运行中")
+		return errors.New(core.Tr("ENIP 客户端已在运行中", "ENIP client is already running"))
 	}
 	c.cfg = cfg
 	c.running = true
@@ -245,7 +245,7 @@ func (c *Client) Stop() error {
 	c.wg.Wait()
 	c.StopIO()
 	c.emitStatus()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "EtherNet/IP 客户端已断开"})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("EtherNet/IP 客户端已断开", "EtherNet/IP client disconnected")})
 	return nil
 }
 
@@ -255,7 +255,7 @@ func (c *Client) Reconnect() error {
 	ch := c.reconnectCh
 	c.mu.RUnlock()
 	if !running {
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "Client is not started"))
 	}
 	c.mu.Lock()
 	conn := c.conn
@@ -290,7 +290,7 @@ func (c *Client) dialAndRegister() error {
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.ConnectTimeoutMs)*time.Millisecond)
 	if err != nil {
-		return fmt.Errorf("连接 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("连接 %s 失败: %w", "Failed to connect to %s: %w"), addr, err)
 	}
 	regData := make([]byte, 4)
 	binary.LittleEndian.PutUint16(regData[0:2], 1)
@@ -302,7 +302,7 @@ func (c *Client) dialAndRegister() error {
 		_ = conn.Close()
 		return err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: addr, FC: "RegisterSession", Summary: "请求注册 ENIP 会话", RawHex: FormatHex(wire), Fields: DescribeEncapFields(wire)})
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: addr, FC: "RegisterSession", Summary: core.Tr("请求注册 ENIP 会话", "Requesting ENIP session registration"), RawHex: FormatHex(wire), Fields: DescribeEncapFields(wire)})
 	resp, err := ReadEncap(conn)
 	if err != nil {
 		_ = conn.Close()
@@ -311,9 +311,9 @@ func (c *Client) dialAndRegister() error {
 	_ = conn.SetDeadline(time.Time{})
 	if resp.Status != EncapOK || resp.Session == 0 {
 		_ = conn.Close()
-		return fmt.Errorf("RegisterSession 被拒绝: status=0x%04X", resp.Status)
+		return fmt.Errorf(core.Tr("RegisterSession 被拒绝: status=0x%04X", "RegisterSession rejected: status=0x%04X"), resp.Status)
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: addr, FC: "RegisterSession", Summary: fmt.Sprintf("会话已建立 0x%08X", resp.Session), RawHex: FormatHex(resp.Raw), Fields: DescribeEncapFields(resp.Raw)})
+	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: addr, FC: "RegisterSession", Summary: fmt.Sprintf(core.Tr("会话已建立 0x%08X", "Session established 0x%08X"), resp.Session), RawHex: FormatHex(resp.Raw), Fields: DescribeEncapFields(resp.Raw)})
 
 	c.mu.Lock()
 	c.conn = conn
@@ -360,9 +360,9 @@ func (c *Client) readLoop(conn net.Conn, peer string) {
 	running := c.running
 	autoRec := c.cfg.AutoReconnect
 	if running {
-		msg := fmt.Sprintf("与 ENIP 服务端 %s 的连接已断开", peer)
+		msg := fmt.Sprintf(core.Tr("与 ENIP 服务端 %s 的连接已断开", "Disconnected from ENIP server %s"), peer)
 		if discErr != nil {
-			msg = fmt.Sprintf("与 ENIP 服务端 %s 的连接已断开: %v", peer, discErr)
+			msg = fmt.Sprintf(core.Tr("与 ENIP 服务端 %s 的连接已断开: %v", "Disconnected from ENIP server %s: %v"), peer, discErr)
 		}
 		c.lastError = msg
 		if autoRec {
@@ -420,11 +420,11 @@ func (c *Client) connManagerLoop() {
 				c.state = "reconnecting"
 				c.lastError = err.Error()
 				c.mu.Unlock()
-				c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: fmt.Sprintf("ENIP 重连失败: %v", err), IsError: true})
+				c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: fmt.Sprintf(core.Tr("ENIP 重连失败: %v", "ENIP reconnect failed: %v"), err), IsError: true})
 				c.emitStatus()
 				continue
 			}
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: "ENIP 重新连接成功"})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: core.Tr("ENIP 重新连接成功", "ENIP reconnected successfully")})
 			break
 		}
 	}
@@ -436,7 +436,7 @@ func (c *Client) sendCmd(cmd uint16, data []byte, summary string) (EncapPacket, 
 	timeout := time.Duration(c.cfg.RequestTimeoutMs) * time.Millisecond
 	c.mu.RUnlock()
 	if conn == nil {
-		return EncapPacket{}, errors.New("未连接至 ENIP 服务端")
+		return EncapPacket{}, errors.New(core.Tr("未连接至 ENIP 服务端", "Not connected to ENIP server"))
 	}
 	var ctx [8]byte
 	binary.LittleEndian.PutUint64(ctx[:], c.nextCtx.Add(1))
@@ -463,11 +463,11 @@ func (c *Client) sendCmd(cmd uint16, data []byte, summary string) (EncapPacket, 
 	select {
 	case resp, ok := <-ch:
 		if !ok {
-			return EncapPacket{}, errors.New("连接已断开")
+			return EncapPacket{}, errors.New(core.Tr("连接已断开", "Connection closed"))
 		}
 		if resp.Status != EncapOK {
 			c.errCount.Add(1)
-			return resp, fmt.Errorf("ENIP 错误: status=0x%04X", resp.Status)
+			return resp, fmt.Errorf(core.Tr("ENIP 错误: status=0x%04X", "ENIP error: status=0x%04X"), resp.Status)
 		}
 		return resp, nil
 	case <-timer.C:
@@ -475,7 +475,7 @@ func (c *Client) sendCmd(cmd uint16, data []byte, summary string) (EncapPacket, 
 		delete(c.pending, ctx)
 		c.pendMu.Unlock()
 		c.errCount.Add(1)
-		return EncapPacket{}, errors.New("ENIP 请求超时")
+		return EncapPacket{}, errors.New(core.Tr("ENIP 请求超时", "ENIP request timed out"))
 	}
 }
 
@@ -495,7 +495,7 @@ func (c *Client) sendCIP(cipReq []byte, summary string) (byte, byte, []byte, err
 	}
 	items, err := DecodeCPF(resp.Data[6:])
 	if err != nil || len(items) < 2 {
-		return 0, 0, nil, errors.New("应答 CPF 格式异常")
+		return 0, 0, nil, errors.New(core.Tr("应答 CPF 格式异常", "Invalid response CPF format"))
 	}
 	raw := items[1].Data
 	if connID != 0 && len(raw) >= 2 {
@@ -505,7 +505,7 @@ func (c *Client) sendCIP(cipReq []byte, summary string) (byte, byte, []byte, err
 }
 
 func (c *Client) ListIdentity() (map[string]any, error) {
-	resp, err := c.sendCmd(CmdListIdentity, nil, "ListIdentity 发现")
+	resp, err := c.sendCmd(CmdListIdentity, nil, core.Tr("ListIdentity 发现", "ListIdentity discovery"))
 	if err != nil {
 		return nil, err
 	}
@@ -530,7 +530,7 @@ func (c *Client) ListIdentity() (map[string]any, error) {
 }
 
 func (c *Client) ListServices() (map[string]any, error) {
-	resp, err := c.sendCmd(CmdListServices, nil, "ListServices 查询")
+	resp, err := c.sendCmd(CmdListServices, nil, core.Tr("ListServices 查询", "ListServices query"))
 	if err != nil {
 		return nil, err
 	}
@@ -553,7 +553,7 @@ func (c *Client) GetIdentityAll() (map[string]any, error) {
 		return nil, err
 	}
 	if st != CIPOK || len(data) < 15 {
-		return nil, fmt.Errorf("CIP 错误: %s", CIPStatusName(st))
+		return nil, fmt.Errorf(core.Tr("CIP 错误: %s", "CIP error: %s"), CIPStatusName(st))
 	}
 	return map[string]any{
 		"vendorId":     binary.LittleEndian.Uint16(data[0:2]),
@@ -574,7 +574,7 @@ func (c *Client) ReadTag(name string) (map[string]any, error) {
 		return nil, err
 	}
 	if st != CIPOK || len(data) < 2 {
-		return nil, fmt.Errorf("读取 Tag %s 失败: %s", name, CIPStatusName(st))
+		return nil, fmt.Errorf(core.Tr("读取 Tag %s 失败: %s", "Failed to read tag %s: %s"), name, CIPStatusName(st))
 	}
 	code := binary.LittleEndian.Uint16(data[0:2])
 	return map[string]any{
@@ -601,7 +601,7 @@ func (c *Client) WriteTag(name, dataType, valStr string) (map[string]any, error)
 		return nil, err
 	}
 	if st != CIPOK {
-		return nil, fmt.Errorf("写入 Tag %s 失败: %s", name, CIPStatusName(st))
+		return nil, fmt.Errorf(core.Tr("写入 Tag %s 失败: %s", "Failed to write tag %s: %s"), name, CIPStatusName(st))
 	}
 	return map[string]any{"ok": true, "status": CIPStatusName(st)}, nil
 }
@@ -615,7 +615,7 @@ func (c *Client) ForwardOpen() (map[string]any, error) {
 		return nil, err
 	}
 	if st != CIPOK || len(data) < 8 {
-		return nil, fmt.Errorf("Forward_Open 失败: %s", CIPStatusName(st))
+		return nil, fmt.Errorf(core.Tr("Forward_Open 失败: %s", "Forward_Open failed: %s"), CIPStatusName(st))
 	}
 	otID := binary.LittleEndian.Uint32(data[0:4])
 	c.mu.Lock()
@@ -652,7 +652,7 @@ func parseHexBytes(s string) ([]byte, error) {
 		return nil, nil
 	}
 	if len(cleaned)%2 != 0 {
-		return nil, errors.New("十六进制长度必须为偶数")
+		return nil, errors.New(core.Tr("十六进制长度必须为偶数", "Hex string length must be even"))
 	}
 	return hex.DecodeString(cleaned)
 }
@@ -693,7 +693,7 @@ func (c *Client) UDPDiscover(cmdName, targetHost string, port, timeoutMs int) ([
 	if _, err := conn.WriteToUDP(wire, raddr); err != nil {
 		return nil, err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + raddr.String(), FC: CmdName(cmd), Summary: fmt.Sprintf("UDP 发现 %s -> %s", CmdName(cmd), raddr.String()), RawHex: FormatHex(wire), Fields: DescribeEncapFields(wire)})
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + raddr.String(), FC: CmdName(cmd), Summary: fmt.Sprintf(core.Tr("UDP 发现 %s -> %s", "UDP discovery %s -> %s"), CmdName(cmd), raddr.String()), RawHex: FormatHex(wire), Fields: DescribeEncapFields(wire)})
 
 	deadline := time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)
 	buf := make([]byte, 4096)
@@ -714,7 +714,7 @@ func (c *Client) UDPDiscover(cmdName, targetHost string, port, timeoutMs int) ([
 			continue
 		}
 		seen[key] = true
-		c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: "udp:" + peer.String(), FC: CmdName(pkt.Command), Summary: fmt.Sprintf("UDP %s 发现应答 (%d B)", CmdName(pkt.Command), n), RawHex: FormatHex(buf[:n]), Fields: DescribeEncapFields(buf[:n])})
+		c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: "udp:" + peer.String(), FC: CmdName(pkt.Command), Summary: fmt.Sprintf(core.Tr("UDP %s 发现应答 (%d B)", "UDP %s discovery reply (%d B)"), CmdName(pkt.Command), n), RawHex: FormatHex(buf[:n]), Fields: DescribeEncapFields(buf[:n])})
 		entry := map[string]any{"peer": peer.String(), "command": CmdName(pkt.Command)}
 		items, _ := DecodeCPF(pkt.Data)
 		switch pkt.Command {
@@ -833,7 +833,7 @@ func (c *Client) sendAndRecvIOFrame(uc *net.UDPConn, connID uint32, otBytes []by
 	}
 	items, err := DecodeCPF(buf[:n])
 	if err != nil || len(items) < 2 || items[1].TypeID != CPFConnData {
-		return nil, seq, errors.New("Class1 T->O 响应格式非法")
+		return nil, seq, errors.New(core.Tr("Class1 T->O 响应格式非法", "Invalid Class1 T->O response format"))
 	}
 	toBytes := items[1].Data
 	if len(toBytes) >= 2 {

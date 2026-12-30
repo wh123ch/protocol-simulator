@@ -8,6 +8,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"protosim/core"
 )
 
 const (
@@ -94,11 +96,11 @@ func ReadWrapper(r io.Reader) (WrapperFrame, error) {
 	}
 	ver := binary.BigEndian.Uint16(hdr[0:2])
 	if ver != WrapperVersion {
-		return WrapperFrame{}, fmt.Errorf("无效 DLMS Wrapper 版本: 0x%04X", ver)
+		return WrapperFrame{}, fmt.Errorf(core.Tr("无效 DLMS Wrapper 版本: 0x%04X", "Invalid DLMS Wrapper version: 0x%04X"), ver)
 	}
 	ln := int(binary.BigEndian.Uint16(hdr[6:8]))
 	if ln < 0 || ln > 65535 {
-		return WrapperFrame{}, fmt.Errorf("无效 DLMS 载荷长度: %d", ln)
+		return WrapperFrame{}, fmt.Errorf(core.Tr("无效 DLMS 载荷长度: %d", "Invalid DLMS payload length: %d"), ln)
 	}
 	body := make([]byte, ln)
 	if ln > 0 {
@@ -118,12 +120,12 @@ func ParseOBIS(s string) ([6]byte, error) {
 	var out [6]byte
 	parts := strings.Split(strings.TrimSpace(s), ".")
 	if len(parts) != 6 {
-		return out, fmt.Errorf("OBIS 格式应为 A.B.C.D.E.F: %s", s)
+		return out, fmt.Errorf(core.Tr("OBIS 格式应为 A.B.C.D.E.F: %s", "OBIS format must be A.B.C.D.E.F: %s"), s)
 	}
 	for i := 0; i < 6; i++ {
 		n, err := strconv.Atoi(parts[i])
 		if err != nil || n < 0 || n > 255 {
-			return out, fmt.Errorf("无效 OBIS 分量: %s", s)
+			return out, fmt.Errorf(core.Tr("无效 OBIS 分量: %s", "Invalid OBIS component: %s"), s)
 		}
 		out[i] = byte(n)
 	}
@@ -219,7 +221,7 @@ func EncodeCOSEMData(v COSEMValue) ([]byte, error) {
 
 func DecodeCOSEMData(b []byte) (COSEMValue, int, error) {
 	if len(b) < 1 {
-		return COSEMValue{}, 0, errors.New("COSEM 数据越界")
+		return COSEMValue{}, 0, errors.New(core.Tr("COSEM 数据越界", "COSEM data out of bounds"))
 	}
 	tag := b[0]
 	switch tag {
@@ -227,7 +229,7 @@ func DecodeCOSEMData(b []byte) (COSEMValue, int, error) {
 		return COSEMValue{Type: "null", Val: "null"}, 1, nil
 	case DTypeBool:
 		if len(b) < 2 {
-			return COSEMValue{}, 0, errors.New("bool 截断")
+			return COSEMValue{}, 0, errors.New(core.Tr("bool 截断", "bool truncated"))
 		}
 		if b[1] != 0 {
 			return COSEMValue{Type: "bool", Val: "true"}, 2, nil
@@ -257,11 +259,11 @@ func DecodeCOSEMData(b []byte) (COSEMValue, int, error) {
 		return COSEMValue{Type: "float64", Val: fmt.Sprintf("%.4f", math.Float64frombits(binary.BigEndian.Uint64(b[1:9])))}, 9, nil
 	case DTypeVisibleString, DTypeUTF8String, DTypeOctetString:
 		if len(b) < 2 {
-			return COSEMValue{}, 0, errors.New("string 长度截断")
+			return COSEMValue{}, 0, errors.New(core.Tr("string 长度截断", "string length truncated"))
 		}
 		ln := int(b[1])
 		if 2+ln > len(b) {
-			return COSEMValue{}, 0, errors.New("string 内容截断")
+			return COSEMValue{}, 0, errors.New(core.Tr("string 内容截断", "string content truncated"))
 		}
 		if tag == DTypeOctetString {
 			return COSEMValue{Type: "octet", Val: string(b[2 : 2+ln])}, 2 + ln, nil
@@ -269,7 +271,7 @@ func DecodeCOSEMData(b []byte) (COSEMValue, int, error) {
 		return COSEMValue{Type: "string", Val: string(b[2 : 2+ln])}, 2 + ln, nil
 	case DTypeStructure, DTypeArray:
 		if len(b) < 2 {
-			return COSEMValue{}, 0, errors.New("结构长度截断")
+			return COSEMValue{}, 0, errors.New(core.Tr("结构长度截断", "Structure length truncated"))
 		}
 		cnt := int(b[1])
 		pos := 2
@@ -418,42 +420,42 @@ func DescribeAPDU(apdu []byte) (fc, summary string) {
 	}
 	switch apdu[0] {
 	case TagAARQ:
-		return "AARQ", "应用关联请求 (ACSE AARQ)"
+		return "AARQ", core.Tr("应用关联请求 (ACSE AARQ)", "Application Association Request (ACSE AARQ)")
 	case TagAARE:
-		return "AARE", fmt.Sprintf("应用关联应答 accepted=%v", ParseAAREAccepted(apdu))
+		return "AARE", fmt.Sprintf(core.Tr("应用关联应答 accepted=%v", "Application Association Response accepted=%v"), ParseAAREAccepted(apdu))
 	case TagRLRQ:
-		return "RLRQ", "释放关联请求 (ACSE RLRQ)"
+		return "RLRQ", core.Tr("释放关联请求 (ACSE RLRQ)", "Release Request (ACSE RLRQ)")
 	case TagRLRE:
-		return "RLRE", "释放关联应答 (ACSE RLRE)"
+		return "RLRE", core.Tr("释放关联应答 (ACSE RLRE)", "Release Response (ACSE RLRE)")
 	case TagGetRequest:
 		if len(apdu) >= 12 {
 			var ob [6]byte
 			copy(ob[:], apdu[5:11])
 			return "GET-REQ", fmt.Sprintf("cls=%d obis=%s attr=%d", binary.BigEndian.Uint16(apdu[3:5]), FormatOBIS(ob), apdu[11])
 		}
-		return "GET-REQ", "GET 请求"
+		return "GET-REQ", core.Tr("GET 请求", "GET request")
 	case TagGetResponse:
-		return "GET-RES", fmt.Sprintf("GET 应答 len=%d", len(apdu))
+		return "GET-RES", fmt.Sprintf(core.Tr("GET 应答 len=%d", "GET response len=%d"), len(apdu))
 	case TagSetRequest:
 		if len(apdu) >= 12 {
 			var ob [6]byte
 			copy(ob[:], apdu[5:11])
 			return "SET-REQ", fmt.Sprintf("cls=%d obis=%s attr=%d", binary.BigEndian.Uint16(apdu[3:5]), FormatOBIS(ob), apdu[11])
 		}
-		return "SET-REQ", "SET 请求"
+		return "SET-REQ", core.Tr("SET 请求", "SET request")
 	case TagSetResponse:
-		return "SET-RES", "SET 应答"
+		return "SET-RES", core.Tr("SET 应答", "SET response")
 	case TagActionRequest:
 		if len(apdu) >= 12 {
 			var ob [6]byte
 			copy(ob[:], apdu[5:11])
 			return "ACT-REQ", fmt.Sprintf("cls=%d obis=%s method=%d", binary.BigEndian.Uint16(apdu[3:5]), FormatOBIS(ob), apdu[11])
 		}
-		return "ACT-REQ", "ACTION 请求"
+		return "ACT-REQ", core.Tr("ACTION 请求", "ACTION request")
 	case TagActionResponse:
-		return "ACT-RES", "ACTION 应答"
+		return "ACT-RES", core.Tr("ACTION 应答", "ACTION response")
 	case TagExceptionResponse:
-		return "EXC", "异常应答"
+		return "EXC", core.Tr("异常应答", "Exception response")
 	default:
 		return fmt.Sprintf("0x%02X", apdu[0]), fmt.Sprintf("len=%d", len(apdu))
 	}

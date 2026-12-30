@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"protosim/core"
 )
 
 // ASN.1 BER tag classes.
@@ -124,10 +126,10 @@ func encodeBERInt(v int64) []byte {
 
 func decodeBERInt(b []byte) (int64, error) {
 	if len(b) == 0 {
-		return 0, errors.New("BER INTEGER 长度为 0")
+		return 0, errors.New(core.Tr("BER INTEGER 长度为 0", "BER INTEGER length is 0"))
 	}
 	if len(b) > 8 {
-		return 0, fmt.Errorf("BER INTEGER 长度 %d 超出 64 位范围", len(b))
+		return 0, fmt.Errorf(core.Tr("BER INTEGER 长度 %d 超出 64 位范围", "BER INTEGER length %d exceeds 64-bit range"), len(b))
 	}
 	var v int64
 	if b[0]&0x80 != 0 {
@@ -141,7 +143,7 @@ func decodeBERInt(b []byte) (int64, error) {
 
 func decodeBERBool(b []byte) (bool, error) {
 	if len(b) != 1 {
-		return false, fmt.Errorf("BER BOOLEAN 长度必须为 1，实际为 %d", len(b))
+		return false, fmt.Errorf(core.Tr("BER BOOLEAN 长度必须为 1，实际为 %d", "BER BOOLEAN length must be 1, got %d"), len(b))
 	}
 	return b[0] != 0, nil
 }
@@ -215,7 +217,7 @@ const maxBERDepth = 64
 
 func decodeBERAt(full []byte, start, end, depth int) (BERNode, int, error) {
 	if depth > maxBERDepth {
-		return BERNode{}, 0, errors.New("BER 嵌套深度超过限制")
+		return BERNode{}, 0, errors.New(core.Tr("BER 嵌套深度超过限制", "BER nesting depth exceeds limit"))
 	}
 	if start >= end {
 		return BERNode{}, 0, io.ErrUnexpectedEOF
@@ -230,12 +232,12 @@ func decodeBERAt(full []byte, start, end, depth int) (BERNode, int, error) {
 		tag = 0
 		for {
 			if pos >= end {
-				return BERNode{}, 0, errors.New("BER 高标签号被截断")
+				return BERNode{}, 0, errors.New(core.Tr("BER 高标签号被截断", "BER high tag number truncated"))
 			}
 			b := full[pos]
 			pos++
 			if tag > (1<<24)-1 {
-				return BERNode{}, 0, errors.New("BER 标签号溢出")
+				return BERNode{}, 0, errors.New(core.Tr("BER 标签号溢出", "BER tag number overflow"))
 			}
 			tag = (tag << 7) | int(b&0x7F)
 			if b&0x80 == 0 {
@@ -245,7 +247,7 @@ func decodeBERAt(full []byte, start, end, depth int) (BERNode, int, error) {
 	}
 
 	if pos >= end {
-		return BERNode{}, 0, errors.New("BER 长度字段缺失")
+		return BERNode{}, 0, errors.New(core.Tr("BER 长度字段缺失", "BER length field missing"))
 	}
 	lb := full[pos]
 	pos++
@@ -255,13 +257,13 @@ func decodeBERAt(full []byte, start, end, depth int) (BERNode, int, error) {
 	} else {
 		nBytes := int(lb & 0x7F)
 		if nBytes == 0 {
-			return BERNode{}, 0, errors.New("RFC 4511 §5.1 禁止 BER 不定长编码 (0x80)")
+			return BERNode{}, 0, errors.New(core.Tr("RFC 4511 §5.1 禁止 BER 不定长编码 (0x80)", "RFC 4511 §5.1 forbids BER indefinite-length encoding (0x80)"))
 		}
 		if nBytes > 4 {
-			return BERNode{}, 0, fmt.Errorf("BER 长形式长度字节数 %d 非法", nBytes)
+			return BERNode{}, 0, fmt.Errorf(core.Tr("BER 长形式长度字节数 %d 非法", "Invalid BER long-form length octet count %d"), nBytes)
 		}
 		if pos+nBytes > end {
-			return BERNode{}, 0, errors.New("BER 长度字段被截断")
+			return BERNode{}, 0, errors.New(core.Tr("BER 长度字段被截断", "BER length field truncated"))
 		}
 		for i := 0; i < nBytes; i++ {
 			length = (length << 8) | int(full[pos+i])
@@ -269,10 +271,10 @@ func decodeBERAt(full []byte, start, end, depth int) (BERNode, int, error) {
 		pos += nBytes
 	}
 	if length < 0 || length > MaxFrameSize {
-		return BERNode{}, 0, fmt.Errorf("BER 内容长度 %d 超出限制", length)
+		return BERNode{}, 0, fmt.Errorf(core.Tr("BER 内容长度 %d 超出限制", "BER content length %d exceeds limit"), length)
 	}
 	if pos+length > end {
-		return BERNode{}, 0, fmt.Errorf("BER 内容截断: 需要 %d 字节，仅剩 %d 字节", length, end-pos)
+		return BERNode{}, 0, fmt.Errorf(core.Tr("BER 内容截断: 需要 %d 字节，仅剩 %d 字节", "BER content truncated: need %d bytes, only %d left"), length, end-pos)
 	}
 
 	valStart := pos
@@ -322,7 +324,7 @@ func ReadLDAPMessage(r io.Reader) ([]byte, error) {
 				break
 			}
 			if i == 5 {
-				return nil, errors.New("BER 高标签号过长")
+				return nil, errors.New(core.Tr("BER 高标签号过长", "BER high tag number too long"))
 			}
 		}
 	}
@@ -338,10 +340,10 @@ func ReadLDAPMessage(r io.Reader) ([]byte, error) {
 	} else {
 		nBytes := int(b[0] & 0x7F)
 		if nBytes == 0 {
-			return nil, errors.New("RFC 4511 §5.1 禁止 BER 不定长编码 (0x80)")
+			return nil, errors.New(core.Tr("RFC 4511 §5.1 禁止 BER 不定长编码 (0x80)", "RFC 4511 §5.1 forbids BER indefinite-length encoding (0x80)"))
 		}
 		if nBytes > 4 {
-			return nil, fmt.Errorf("BER 长度字节数 %d 超出限制", nBytes)
+			return nil, fmt.Errorf(core.Tr("BER 长度字节数 %d 超出限制", "BER length octet count %d exceeds limit"), nBytes)
 		}
 		lenBuf := make([]byte, nBytes)
 		if _, err := io.ReadFull(r, lenBuf); err != nil {
@@ -353,7 +355,7 @@ func ReadLDAPMessage(r io.Reader) ([]byte, error) {
 		}
 	}
 	if contentLen < 0 || contentLen > MaxFrameSize {
-		return nil, fmt.Errorf("LDAPMessage 长度 %d 超出安全上限 (%d)", contentLen, MaxFrameSize)
+		return nil, fmt.Errorf(core.Tr("LDAPMessage 长度 %d 超出安全上限 (%d)", "LDAPMessage length %d exceeds safety limit (%d)"), contentLen, MaxFrameSize)
 	}
 
 	// 3. Content octets

@@ -1,11 +1,14 @@
 package mms
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"protosim/core"
 )
 
 // IdentifyInfo holds vendor/model/revision returned by MMS Identify service.
@@ -184,13 +187,13 @@ func (s *VMDStore) SetIdentify(info IdentifyInfo) {
 func (s *VMDStore) AddDomain(name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return fmt.Errorf("Domain 名称不能为空")
+		return errors.New(core.Tr("Domain 名称不能为空", "Domain name cannot be empty"))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, d := range s.domains {
 		if d == name {
-			return fmt.Errorf("Domain %q 已存在", name)
+			return fmt.Errorf(core.Tr("Domain %q 已存在", "Domain %q already exists"), name)
 		}
 	}
 	s.domains = append(s.domains, name)
@@ -210,7 +213,7 @@ func (s *VMDStore) DeleteDomain(name string) error {
 		next = append(next, d)
 	}
 	if !found {
-		return fmt.Errorf("Domain %q 不存在", name)
+		return fmt.Errorf(core.Tr("Domain %q 不存在", "Domain %q not found"), name)
 	}
 	s.domains = next
 	// Remove variables and datasets belonging to this domain.
@@ -235,10 +238,10 @@ func (s *VMDStore) UpsertVariable(entry VariableEntry) error {
 	entry.Domain = strings.TrimSpace(entry.Domain)
 	entry.Name = strings.TrimSpace(entry.Name)
 	if entry.Name == "" {
-		return fmt.Errorf("变量名不能为空")
+		return errors.New(core.Tr("变量名不能为空", "Variable name cannot be empty"))
 	}
 	if _, err := EncodeData(entry.Value); err != nil {
-		return fmt.Errorf("变量值编码校验失败: %w", err)
+		return fmt.Errorf(core.Tr("变量值编码校验失败: %w", "Variable value encoding check failed: %w"), err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -451,16 +454,16 @@ func (s *VMDStore) DefineDataSet(entry DataSetEntry) error {
 	entry.Domain = strings.TrimSpace(entry.Domain)
 	entry.Name = strings.TrimSpace(entry.Name)
 	if entry.Name == "" {
-		return fmt.Errorf("数据集名称不能为空")
+		return errors.New(core.Tr("数据集名称不能为空", "DataSet name cannot be empty"))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if entry.Domain != "" && !containsStr(s.domains, entry.Domain) {
-		return fmt.Errorf("Domain %q 不存在", entry.Domain)
+		return fmt.Errorf(core.Tr("Domain %q 不存在", "Domain %q not found"), entry.Domain)
 	}
 	on := entry.ObjectName()
 	if idx := s.findDataSetLocked(on); idx >= 0 {
-		return fmt.Errorf("数据集 %s 已存在", on.String())
+		return fmt.Errorf(core.Tr("数据集 %s 已存在", "DataSet %s already exists"), on.String())
 	}
 	s.datasets = append(s.datasets, entry)
 	return nil
@@ -470,7 +473,7 @@ func (s *VMDStore) SaveDataSetDirect(entry DataSetEntry) error {
 	entry.Domain = strings.TrimSpace(entry.Domain)
 	entry.Name = strings.TrimSpace(entry.Name)
 	if entry.Name == "" {
-		return fmt.Errorf("数据集名称不能为空")
+		return errors.New(core.Tr("数据集名称不能为空", "DataSet name cannot be empty"))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

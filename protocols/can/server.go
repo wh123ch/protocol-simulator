@@ -122,7 +122,7 @@ func (s *Server) StartWithIO(cfg ServerConfig, rwc io.ReadWriteCloser) error {
 	if s.running {
 		s.mu.Unlock()
 		_ = rwc.Close()
-		return errors.New("CAN 服务端已在运行")
+		return errors.New(core.Tr("CAN 服务端已在运行", "CAN server is already running"))
 	}
 	s.cfg = cfg
 	s.gov.SetConfig(cfg.Governance)
@@ -140,7 +140,7 @@ func (s *Server) StartWithIO(cfg ServerConfig, rwc io.ReadWriteCloser) error {
 	s.host.Log(core.FrameLog{
 		Direction: core.DirSYS,
 		FC:        "START",
-		Summary:   fmt.Sprintf("CAN SLCAN 服务端已启动: %s", s.listenAddr),
+		Summary:   fmt.Sprintf(core.Tr("CAN SLCAN 服务端已启动: %s", "CAN SLCAN server started: %s"), s.listenAddr),
 	})
 	go s.cyclicLoop(stopCh)
 	return nil
@@ -167,7 +167,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "CAN SLCAN 服务端已停止"})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("CAN SLCAN 服务端已停止", "CAN SLCAN server stopped")})
 	return nil
 }
 
@@ -176,7 +176,7 @@ func (s *Server) InjectFrame(f Frame) error {
 	bus := s.bus
 	s.mu.RUnlock()
 	if bus == nil {
-		return errors.New("CAN 服务端未启动")
+		return errors.New(core.Tr("CAN 服务端未启动", "CAN server is not started"))
 	}
 	line, err := bus.SendFrame(f)
 	if err != nil {
@@ -239,7 +239,7 @@ func (s *Server) onCtrl(rawLine string, ctrl string) {
 	s.host.Log(core.FrameLog{
 		Direction: core.DirRX,
 		FC:        "CTRL:" + ctrl[:1],
-		Summary:   fmt.Sprintf("SLCAN 控制命令 %s", ctrl),
+		Summary:   fmt.Sprintf(core.Tr("SLCAN 控制命令 %s", "SLCAN control command %s"), ctrl),
 		RawHex:    strings.TrimRight(rawLine, "\r"),
 		Fields:    DescribeSLCANFields(rawLine),
 	})
@@ -290,7 +290,7 @@ func (s *Server) onFrame(rawLine string, f Frame) {
 		time.Sleep(d)
 	}
 	if fo, hit := s.gov.MatchFault(op, ""); hit {
-		s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "FAULT", Summary: fmt.Sprintf("命中故障规则 %s: %s", fo.RuleID, fo.Action), IsError: true})
+		s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "FAULT", Summary: fmt.Sprintf(core.Tr("命中故障规则 %s: %s", "Fault rule hit %s: %s"), fo.RuleID, fo.Action), IsError: true})
 		if fo.Action == core.FaultDrop {
 			s.gov.IncDropped()
 			return

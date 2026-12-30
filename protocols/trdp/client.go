@@ -149,7 +149,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		tc, err := net.DialTimeout("tcp", mdAddr, time.Duration(cfg.RequestTimeoutMs)*time.Millisecond)
 		if err != nil {
 			_ = pdConn.Close()
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "ERROR", Summary: fmt.Sprintf("连接 TRDP MD/TCP 服务端 %s 失败: %v", mdAddr, err), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("连接 TRDP MD/TCP 服务端 %s 失败: %v", "Failed to connect to TRDP MD/TCP server %s: %v"), mdAddr, err), IsError: true})
 			return err
 		}
 		mdTCP = tc
@@ -157,13 +157,13 @@ func (c *Client) Start(cfg ClientConfig) error {
 		mda, err := net.ResolveUDPAddr("udp", mdAddr)
 		if err != nil {
 			_ = pdConn.Close()
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "ERROR", Summary: fmt.Sprintf("解析 TRDP MD/UDP 地址 %s 失败: %v", mdAddr, err), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("解析 TRDP MD/UDP 地址 %s 失败: %v", "Failed to resolve TRDP MD/UDP address %s: %v"), mdAddr, err), IsError: true})
 			return err
 		}
 		uc, err := net.DialUDP("udp", nil, mda)
 		if err != nil {
 			_ = pdConn.Close()
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "ERROR", Summary: fmt.Sprintf("连接 TRDP MD/UDP 服务端 %s 失败: %v", mdAddr, err), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("连接 TRDP MD/UDP 服务端 %s 失败: %v", "Failed to connect to TRDP MD/UDP server %s: %v"), mdAddr, err), IsError: true})
 			return err
 		}
 		mdUDP = uc
@@ -187,7 +187,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mdRespCh = mdRespCh
 	c.reconnectCh = rch
 	c.mu.Unlock()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "START", Summary: fmt.Sprintf("TRDP 客户端已启动 (PD %s:%d | MD %s %s)", cfg.Host, cfg.PDPort, strings.ToUpper(cfg.MDTransport), mdAddr)})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "START", Summary: fmt.Sprintf(core.Tr("TRDP 客户端已启动 (PD %s:%d | MD %s %s)", "TRDP client started (PD %s:%d | MD %s %s)"), cfg.Host, cfg.PDPort, strings.ToUpper(cfg.MDTransport), mdAddr)})
 	c.host.Emit("trdp:client_status", c.Status())
 	if mdTCP != nil {
 		c.wg.Add(3)
@@ -204,7 +204,7 @@ func (c *Client) Reconnect() error {
 	c.mu.Lock()
 	if !c.running || c.cfg.MDTransport != "tcp" || c.stopCh == nil {
 		c.mu.Unlock()
-		return errors.New("当前非运行中的 TRDP MD/TCP 会话")
+		return errors.New(core.Tr("当前非运行中的 TRDP MD/TCP 会话", "No active TRDP MD/TCP session running"))
 	}
 	tc := c.mdTCP
 	c.mdTCP = nil
@@ -248,7 +248,7 @@ func (c *Client) markMDDisconnected(conn net.Conn, err error) {
 		default:
 		}
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISCONNECT", Summary: fmt.Sprintf("与 TRDP MD/TCP 服务端 %s 的连接已断开: %v", peer, err), IsError: true})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISCONNECT", Summary: fmt.Sprintf(core.Tr("与 TRDP MD/TCP 服务端 %s 的连接已断开: %v", "Disconnected from TRDP MD/TCP server %s: %v"), peer, err), IsError: true})
 	c.host.Emit("trdp:client_status", c.Status())
 	if autoRec && rch != nil {
 		select {
@@ -337,7 +337,7 @@ func (c *Client) reconnectMDLoop(stopCh chan struct{}, rch chan bool) {
 					c.state = core.ConnStateDisconnected
 				}
 				c.mu.Unlock()
-				c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "RECONNECT", Summary: fmt.Sprintf("重连 TRDP MD/TCP %s 失败: %v", mdAddr, err), IsError: true})
+				c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "RECONNECT", Summary: fmt.Sprintf(core.Tr("重连 TRDP MD/TCP %s 失败: %v", "Failed to reconnect TRDP MD/TCP %s: %v"), mdAddr, err), IsError: true})
 				c.host.Emit("trdp:client_status", c.Status())
 				if !cfg.AutoReconnect {
 					break
@@ -358,7 +358,7 @@ func (c *Client) reconnectMDLoop(stopCh chan struct{}, rch chan bool) {
 			c.wg.Add(1)
 			go c.readMDTCPLoop(tc, stopCh, respCh)
 			c.mu.Unlock()
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "RECONNECT", Summary: fmt.Sprintf("重新连接 TRDP MD/TCP 成功: %s", mdAddr)})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: mdAddr, FC: "RECONNECT", Summary: fmt.Sprintf(core.Tr("重新连接 TRDP MD/TCP 成功: %s", "Reconnected TRDP MD/TCP: %s"), mdAddr)})
 			c.host.Emit("trdp:client_status", c.Status())
 			break
 		}
@@ -387,7 +387,7 @@ func (c *Client) Stop() error {
 		_ = mt.Close()
 	}
 	c.wg.Wait()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "TRDP 客户端已断开并停止"})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("TRDP 客户端已断开并停止", "TRDP client disconnected and stopped")})
 	c.host.Emit("trdp:client_status", c.Status())
 	return nil
 }
@@ -397,7 +397,7 @@ func (c *Client) PublishPD(comID uint32, dataHex string) (map[string]any, error)
 	conn := c.pdConn
 	c.mu.RUnlock()
 	if conn == nil {
-		return nil, errors.New("TRDP 客户端未启动")
+		return nil, errors.New(core.Tr("TRDP 客户端未启动", "TRDP client is not started"))
 	}
 	ds, err := parseHexBytes(dataHex)
 	if err != nil {
@@ -419,7 +419,7 @@ func (c *Client) RequestPD(comID, replyComID uint32) (map[string]any, error) {
 	timeout := time.Duration(c.cfg.RequestTimeoutMs) * time.Millisecond
 	c.mu.RUnlock()
 	if conn == nil {
-		return nil, errors.New("TRDP 客户端未启动")
+		return nil, errors.New(core.Tr("TRDP 客户端未启动", "TRDP client is not started"))
 	}
 	raw := encodePD(PDPacket{SeqCounter: c.seqPD.Add(1), MsgType: MsgPr, ComID: comID, ReplyComID: replyComID, EtbTopoCnt: c.cfg.EtbTopoCnt, OpTrnTopoCnt: c.cfg.OpTrnTopoCnt})
 	_ = conn.SetDeadline(time.Now().Add(timeout))
@@ -445,7 +445,7 @@ func (c *Client) SendMDNotify(comID uint32, destURI, text string) (map[string]an
 	cfg, uc, tc := c.cfg, c.mdUDP, c.mdTCP
 	c.mu.RUnlock()
 	if uc == nil && tc == nil {
-		return nil, errors.New("TRDP 客户端未启动")
+		return nil, errors.New(core.Tr("TRDP 客户端未启动", "TRDP client is not started"))
 	}
 	mdMsg := MDPacket{
 		SeqCounter: c.seqMD.Add(1), MsgType: MsgMn, ComID: comID, EtbTopoCnt: cfg.EtbTopoCnt, OpTrnTopoCnt: cfg.OpTrnTopoCnt,
@@ -481,7 +481,7 @@ func (c *Client) RequestMD(comID uint32, destURI, text string) (map[string]any, 
 	timeout := time.Duration(cfg.RequestTimeoutMs) * time.Millisecond
 	c.mu.RUnlock()
 	if uc == nil && tc == nil {
-		return nil, errors.New("TRDP 客户端未启动")
+		return nil, errors.New(core.Tr("TRDP 客户端未启动", "TRDP client is not started"))
 	}
 	sid := newSessionID()
 	req := MDPacket{
@@ -510,9 +510,9 @@ func (c *Client) RequestMD(comID uint32, destURI, text string) (map[string]any, 
 		case ev := <-respCh:
 			resp, err = ev.pkt, ev.err
 		case <-timer.C:
-			return nil, errors.New("TRDP MD/TCP 等待应答超时")
+			return nil, errors.New(core.Tr("TRDP MD/TCP 等待应答超时", "Timed out waiting for TRDP MD/TCP response"))
 		case <-stopCh:
-			return nil, errors.New("客户端已停止")
+			return nil, errors.New(core.Tr("客户端已停止", "Client stopped"))
 		}
 	} else {
 		_ = uc.SetDeadline(time.Now().Add(timeout))
@@ -545,7 +545,7 @@ func (c *Client) RequestMD(comID uint32, destURI, text string) (map[string]any, 
 			_, _ = uc.Write(mc)
 		}
 		confirmed = true
-		c.host.Log(core.FrameLog{Direction: core.DirTX, FC: MsgMc, Summary: fmt.Sprintf("MD Mc 确认 ComID=%d sid=%s", resp.ComID, strings.ToUpper(hex.EncodeToString(resp.SessionID[:4]))), RawHex: formatHex(mc), Fields: DescribeMDFields(mcMsg)})
+		c.host.Log(core.FrameLog{Direction: core.DirTX, FC: MsgMc, Summary: fmt.Sprintf(core.Tr("MD Mc 确认 ComID=%d sid=%s", "MD Mc confirm ComID=%d sid=%s"), resp.ComID, strings.ToUpper(hex.EncodeToString(resp.SessionID[:4]))), RawHex: formatHex(mc), Fields: DescribeMDFields(mcMsg)})
 	}
 	c.host.Log(core.FrameLog{Direction: core.DirRX, FC: resp.MsgType, Summary: fmt.Sprintf("MD %s ComID=%d len=%d", resp.MsgType, resp.ComID, len(resp.Dataset)), RawHex: formatHex(encodeMD(resp)), Fields: DescribeMDFields(resp)})
 	return map[string]any{

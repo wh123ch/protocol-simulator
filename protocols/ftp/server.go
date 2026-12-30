@@ -216,7 +216,7 @@ func (s *Server) ApplyConfig(cfg ServerConfig) {
 	s.mu.Unlock()
 	if strings.TrimSpace(cfg.RootDir) != "" {
 		if err := s.vfs.SetRootDir(cfg.RootDir); err != nil {
-			s.logSys("设置 FTP 根目录失败: "+err.Error(), true)
+			s.logSys(core.Tr("设置 FTP 根目录失败: ", "Failed to set FTP root directory: ")+err.Error(), true)
 		}
 	}
 }
@@ -279,17 +279,17 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("FTP 服务端已在运行")
+		return errors.New(core.Tr("FTP 服务端已在运行", "FTP server is already running"))
 	}
 	if s.vfs.RootDir() == "" {
 		s.mu.Unlock()
-		return errors.New("FTP 根目录未设置")
+		return errors.New(core.Tr("FTP 根目录未设置", "FTP root directory is not set"))
 	}
 	addr := net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		s.mu.Unlock()
-		return fmt.Errorf("监听 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("监听 %s 失败: %w", "Failed to listen on %s: %w"), addr, err)
 	}
 	s.listener = ln
 	s.listenAddr = ln.Addr().String()
@@ -305,7 +305,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	stopCh := s.stopCh
 	s.mu.Unlock()
 
-	s.logSys(fmt.Sprintf("FTP 服务端启动，监听 %s (根目录: %s)", s.listenAddr, s.vfs.RootDir()), false)
+	s.logSys(fmt.Sprintf(core.Tr("FTP 服务端启动，监听 %s (根目录: %s)", "FTP server started, listening on %s (root: %s)"), s.listenAddr, s.vfs.RootDir()), false)
 	s.wg.Add(2)
 	go s.acceptLoop(ln, stopCh)
 	go s.notifyLoop(stopCh)
@@ -341,7 +341,7 @@ func (s *Server) Stop() error {
 		_ = sess.conn.Close()
 	}
 	s.wg.Wait()
-	s.logSys("FTP 服务端已停止", false)
+	s.logSys(core.Tr("FTP 服务端已停止", "FTP server stopped"), false)
 	s.emitConns()
 	return nil
 }
@@ -389,13 +389,13 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 			s.mu.Lock()
 			s.running = false
 			s.mu.Unlock()
-			s.host.NotifyStopped("FTP 监听异常: " + err.Error())
+			s.host.NotifyStopped(core.Tr("FTP 监听异常: ", "FTP listener error: ") + err.Error())
 			return
 		}
 		remote := conn.RemoteAddr().String()
 		if !s.isIPAllowed(remote) {
 			s.rejected.Add(1)
-			s.logSys("拒绝未授权 IP: "+remote, true)
+			s.logSys(core.Tr("拒绝未授权 IP: ", "Rejected unauthorized IP: ")+remote, true)
 			_, _ = conn.Write([]byte("421 Access denied.\r\n"))
 			_ = conn.Close()
 			continue
@@ -405,7 +405,7 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 		if len(s.sessions) >= cfg.MaxConnections {
 			s.mu.Unlock()
 			s.rejected.Add(1)
-			s.logSys(fmt.Sprintf("连接数达上限(%d)，拒绝 %s", cfg.MaxConnections, remote), true)
+			s.logSys(fmt.Sprintf(core.Tr("连接数达上限(%d)，拒绝 %s", "Max connections (%d) reached, rejected %s"), cfg.MaxConnections, remote), true)
 			_, _ = conn.Write([]byte("421 Too many connections, try again later.\r\n"))
 			_ = conn.Close()
 			continue
@@ -426,7 +426,7 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 		s.sessions[sess.id] = sess
 		s.mu.Unlock()
 
-		s.logSys(fmt.Sprintf("FTP 客户端已连接: %s (ID=%d)", remote, sess.id), false)
+		s.logSys(fmt.Sprintf(core.Tr("FTP 客户端已连接: %s (ID=%d)", "FTP client connected: %s (ID=%d)"), remote, sess.id), false)
 		s.connsDirty.Store(true)
 		s.wg.Add(1)
 		go s.serveSession(sess)
@@ -446,7 +446,7 @@ func (s *Server) serveSession(sess *ftpSession) {
 		delete(s.sessions, sess.id)
 		s.mu.Unlock()
 		s.connsDirty.Store(true)
-		s.logSys(fmt.Sprintf("FTP 客户端已断开: %s (ID=%d)", sess.remoteAddr, sess.id), false)
+		s.logSys(fmt.Sprintf(core.Tr("FTP 客户端已断开: %s (ID=%d)", "FTP client disconnected: %s (ID=%d)"), sess.remoteAddr, sess.id), false)
 		s.wg.Done()
 	}()
 
@@ -562,7 +562,7 @@ func (s *Server) openDataConn(sess *ftpSession, cfg ServerConfig) (net.Conn, err
 	switch mode {
 	case "pasv", "epsv":
 		if ln == nil {
-			return nil, errors.New("被动监听端口未就绪")
+			return nil, errors.New(core.Tr("被动监听端口未就绪", "Passive listener is not ready"))
 		}
 		defer ln.Close()
 		if tl, ok := ln.(*net.TCPListener); ok {
@@ -571,11 +571,11 @@ func (s *Server) openDataConn(sess *ftpSession, cfg ServerConfig) (net.Conn, err
 		return ln.Accept()
 	case "port", "eprt":
 		if portAddr == "" {
-			return nil, errors.New("主动模式地址未设置")
+			return nil, errors.New(core.Tr("主动模式地址未设置", "Active mode address is not set"))
 		}
 		return net.DialTimeout("tcp", portAddr, timeout)
 	default:
-		return nil, errors.New("请先发送 EPSV / PASV / EPRT / PORT 建立数据通道")
+		return nil, errors.New(core.Tr("请先发送 EPSV / PASV / EPRT / PORT 建立数据通道", "Send EPSV / PASV / EPRT / PORT first to establish a data channel"))
 	}
 }
 
@@ -1565,7 +1565,7 @@ func (s *Server) logCmd(peer, cmd, arg, raw string) {
 func (s *Server) logReply(peer string, code int, lines []string, raw string, isErr bool) {
 	sum := lines[0]
 	if len(lines) > 1 {
-		sum = fmt.Sprintf("%s ... (%d 行)", lines[0], len(lines))
+		sum = fmt.Sprintf(core.Tr("%s ... (%d 行)", "%s ... (%d lines)"), lines[0], len(lines))
 	}
 	s.host.Log(core.FrameLog{
 		Direction: core.DirTX,

@@ -3,6 +3,7 @@ import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, DocumentChecked, FolderOpened, Download, Plus, Delete, CopyDocument, Edit } from '@element-plus/icons-vue'
 import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
+import { tr } from '../i18n'
 import ServerConnStatsPane from './ServerConnStatsPane.vue'
 import ServerFaultSimPane from './ServerFaultSimPane.vue'
 
@@ -87,31 +88,31 @@ const config = reactive({
   governance: defaultGovernance(),
 })
 
-const opOptions = [
+const opOptions = computed(() => [
   { value: 'IKE_SA_INIT', label: 'IKE_SA_INIT (34)' },
   { value: 'IKE_INTERMEDIATE', label: 'IKE_INTERMEDIATE (43)' },
   { value: 'IKE_AUTH', label: 'IKE_AUTH (35)' },
   { value: 'CREATE_CHILD_SA', label: 'CREATE_CHILD_SA (36)' },
   { value: 'INFORMATIONAL', label: 'INFORMATIONAL (37)' },
-  { value: 'MainMode', label: 'IKEv1 主模式 (2)' },
-  { value: 'QuickMode', label: 'IKEv1 快速模式 (32)' },
-]
+  { value: 'MainMode', label: tr('IKEv1 主模式 (2)', 'IKEv1 Main Mode (2)') },
+  { value: 'QuickMode', label: tr('IKEv1 快速模式 (32)', 'IKEv1 Quick Mode (32)') },
+])
 
-const errorCodeOptions = [
+const errorCodeOptions = computed(() => [
   { value: '14', label: 'NO_PROPOSAL_CHOSEN (14)' },
   { value: '17', label: 'INVALID_KE_PAYLOAD (17)' },
   { value: '24', label: 'AUTHENTICATION_FAILED (24)' },
   { value: '36', label: 'TS_UNACCEPTABLE (36)' },
   { value: '7', label: 'INVALID_SYNTAX (7)' },
-]
+])
 
 const extraStats = computed(() => {
   const est = sas.value.filter((s) => s.state === 'ESTABLISHED').length
   const children = sas.value.reduce((acc, s) => acc + (Array.isArray(s.children) ? s.children.length : 0), 0)
   return [
-    { label: 'IKE SA (已建立)', value: `${est} / ${sas.value.length}`, tone: 'ok' },
-    { label: 'Child SA 数量', value: children, tone: 'ok' },
-    { label: '策略配置数', value: config.profiles.length },
+    { label: tr('IKE SA (已建立)', 'IKE SA (Established)'), value: `${est} / ${sas.value.length}`, tone: 'ok' },
+    { label: tr('Child SA 数量', 'Child SAs'), value: children, tone: 'ok' },
+    { label: tr('策略配置数', 'Peer Profiles'), value: config.profiles.length },
   ]
 })
 
@@ -123,7 +124,7 @@ const draft = reactive(newEmptyProfile())
 function newEmptyProfile() {
   return {
     id: `peer-${Date.now().toString(36)}`,
-    name: '新对端策略',
+    name: tr('新对端策略', 'New Peer Profile'),
     enabled: true,
     ikeVersion: 'ikev2',
     remoteHost: '',
@@ -189,14 +190,14 @@ function openEditProfile(idx) {
 function duplicateProfile(idx) {
   const cp = cloneProfileObj(config.profiles[idx])
   cp.id = `${cp.id}-copy-${Date.now().toString(36).slice(-3)}`
-  cp.name = `${cp.name} (副本)`
+  cp.name = `${cp.name} ${tr('(副本)', '(Copy)')}`
   config.profiles.push(cp)
   saveCfg()
 }
 
 function commitProfile() {
   if (!draft.id.trim()) {
-    ElMessage.warning('策略 ID 不能为空')
+    ElMessage.warning(tr('策略 ID 不能为空', 'Profile ID is required'))
     return
   }
   const item = cloneProfileObj(draft)
@@ -299,7 +300,7 @@ async function saveCfg() {
     const r = await invoke('save_config_file', { path: configPath.value.trim(), config: buildConfigPayload() })
     if (r?.configPath) configPath.value = r.configPath
     applyDataPayload(r)
-    ElMessage.success('配置已保存并实时生效')
+    ElMessage.success(tr('配置已保存并实时生效', 'Config saved and applied live'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function saveGovernance() {
@@ -307,16 +308,16 @@ async function saveGovernance() {
     const s = await invoke('save_governance', buildGovernancePayload())
     if (s?.config?.governance) syncGovFromServer(s.config.governance)
     applyDataPayload(s)
-    ElMessage.success('异常注入配置已保存并实时生效')
+    ElMessage.success(tr('异常注入配置已保存并实时生效', 'Fault injection config saved and applied'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
-async function resetStats() { try { applyDataPayload(await invoke('reset_stats')); ElMessage.success('统计已清零') } catch (e) { ElMessage.error(formatError(e)) } }
-async function disconnectConn(id) { try { applyDataPayload(await invoke('disconnect_conn', { id })); ElMessage.success(`已断开 ${id}`) } catch (e) { ElMessage.error(formatError(e)) } }
-async function deleteSA(id) { try { applyDataPayload(await invoke('delete_sa', { id })); ElMessage.success(`已删除 SA ${id}`) } catch (e) { ElMessage.error(formatError(e)) } }
+async function resetStats() { try { applyDataPayload(await invoke('reset_stats')); ElMessage.success(tr('统计已清零', 'Statistics reset')) } catch (e) { ElMessage.error(formatError(e)) } }
+async function disconnectConn(id) { try { applyDataPayload(await invoke('disconnect_conn', { id })); ElMessage.success(tr(`已断开 ${id}`, `Disconnected ${id}`)) } catch (e) { ElMessage.error(formatError(e)) } }
+async function deleteSA(id) { try { applyDataPayload(await invoke('delete_sa', { id })); ElMessage.success(tr(`已删除 SA ${id}`, `Deleted SA ${id}`)) } catch (e) { ElMessage.error(formatError(e)) } }
 async function reloadCfg() { try { await invoke('load_config_file', { path: configPath.value.trim() }); await loadSnapshot(true) } catch (e) { ElMessage.error(formatError(e)) } }
-async function browseCfg() { try { const c = await pickOpenFile('选择 IPsec 配置文件', '*.json'); if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) } } catch (e) { ElMessage.error(formatError(e)) } }
-async function saveAsCfg() { try { const c = await pickSaveFile('ipsec-server.json', '*.json'); if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c; ElMessage.success('已另存为配置文件') } } catch (e) { ElMessage.error(formatError(e)) } }
-async function resetCfg() { try { await invoke('reset_config_path'); await loadSnapshot(true); ElMessage.success('已恢复默认配置') } catch (e) { ElMessage.error(formatError(e)) } }
+async function browseCfg() { try { const c = await pickOpenFile(tr('选择 IPsec 配置文件', 'Select IPsec Config File'), '*.json'); if (c) { await invoke('load_config_file', { path: c }); await loadSnapshot(true) } } catch (e) { ElMessage.error(formatError(e)) } }
+async function saveAsCfg() { try { const c = await pickSaveFile('ipsec-server.json', '*.json'); if (c) { await invoke('save_config_file', { path: c, config: buildConfigPayload() }); configPath.value = c; ElMessage.success(tr('已另存为配置文件', 'Saved config as new file')) } } catch (e) { ElMessage.error(formatError(e)) } }
+async function resetCfg() { try { await invoke('reset_config_path'); await loadSnapshot(true); ElMessage.success(tr('已恢复默认配置', 'Restored default config')) } catch (e) { ElMessage.error(formatError(e)) } }
 
 function stateTagType(st) {
   return { ESTABLISHED: 'success', INIT: 'warning', AUTHING: 'warning', DELETED: 'info' }[st] || 'warning'
@@ -333,55 +334,55 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 
 <template>
   <el-tabs v-model="tab" class="pane-tabs">
-    <el-tab-pane label="SA 与隧道" name="sas">
+    <el-tab-pane :label="tr('SA 与隧道', 'SAs & Tunnels')" name="sas">
       <div class="stat-grid" style="margin-bottom: 10px">
         <div class="stat-card"><div class="stat-label">IKE SA</div><div class="stat-val ok">{{ sas.length }}</div></div>
         <div class="stat-card"><div class="stat-label">Child SA (ESP/AH)</div><div class="stat-val ok">{{ sas.reduce((a, s) => a + (s.children?.length || 0), 0) }}</div></div>
-        <div class="stat-card"><div class="stat-label">已配置对端策略</div><div class="stat-val">{{ config.profiles.length }}</div></div>
-        <div class="stat-card"><div class="stat-label">收 / 发报文</div><div class="stat-val">{{ stats.totalRx }} / {{ stats.totalTx }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('已配置对端策略', 'Peer Profiles') }}</div><div class="stat-val">{{ config.profiles.length }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('收 / 发报文', 'RX / TX Packets') }}</div><div class="stat-val">{{ stats.totalRx }} / {{ stats.totalTx }}</div></div>
       </div>
 
       <div class="section-card" style="margin-bottom: 0">
         <div class="section-title">
-          <span>活跃安全联盟（IKE SA 展开查看 Child SA / ESP 隧道）</span>
-          <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button>
+          <span>{{ tr('活跃安全联盟（IKE SA 展开查看 Child SA / ESP 隧道）', 'Active Security Associations (expand IKE SA for Child SA / ESP tunnels)') }}</span>
+          <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">{{ tr('刷新', 'Refresh') }}</el-button>
         </div>
-        <el-table :data="sas" border stripe size="small" max-height="360" empty-text="暂无活跃 IKE SA">
+        <el-table :data="sas" border stripe size="small" max-height="360" :empty-text="tr('暂无活跃 IKE SA', 'No active IKE SAs')">
           <el-table-column type="expand">
             <template #default="{ row }">
               <div style="padding: 6px 14px">
-                <el-table :data="row.children || []" border size="small" empty-text="暂无 Child SA">
-                  <el-table-column prop="proto" label="协议" width="60" align="center" />
-                  <el-table-column prop="mode" label="模式" width="84" align="center" />
+                <el-table :data="row.children || []" border size="small" :empty-text="tr('暂无 Child SA', 'No Child SAs')">
+                  <el-table-column prop="proto" :label="tr('协议', 'Proto')" width="62" align="center" />
+                  <el-table-column prop="mode" :label="tr('模式', 'Mode')" width="84" align="center" />
                   <el-table-column prop="inSpi" label="In SPI" width="108" class-name="mono" />
                   <el-table-column prop="outSpi" label="Out SPI" width="108" class-name="mono" />
-                  <el-table-column prop="cipher" label="加密算法" min-width="128" class-name="mono" />
-                  <el-table-column prop="integ" label="完整性" min-width="128" class-name="mono" />
-                  <el-table-column label="ESN" width="54" align="center"><template #default="{ row: c }">{{ c.esn ? '是' : '否' }}</template></el-table-column>
-                  <el-table-column prop="localTs" label="本地 TS" min-width="135" class-name="mono" />
-                  <el-table-column prop="remoteTs" label="对端 TS" min-width="135" class-name="mono" />
-                  <el-table-column prop="expiresAt" label="过期" width="78" class-name="mono" />
+                  <el-table-column prop="cipher" :label="tr('加密算法', 'Cipher')" min-width="128" class-name="mono" />
+                  <el-table-column prop="integ" :label="tr('完整性', 'Integrity')" min-width="128" class-name="mono" />
+                  <el-table-column label="ESN" width="54" align="center"><template #default="{ row: c }">{{ c.esn ? tr('是', 'Yes') : tr('否', 'No') }}</template></el-table-column>
+                  <el-table-column prop="localTs" :label="tr('本地 TS', 'Local TS')" min-width="135" class-name="mono" />
+                  <el-table-column prop="remoteTs" :label="tr('对端 TS', 'Remote TS')" min-width="135" class-name="mono" />
+                  <el-table-column prop="expiresAt" :label="tr('过期', 'Expires')" width="78" class-name="mono" />
                 </el-table>
               </div>
             </template>
           </el-table-column>
-          <el-table-column prop="ikeVersion" label="版本" width="70" align="center">
+          <el-table-column prop="ikeVersion" :label="tr('版本', 'Ver')" width="70" align="center">
             <template #default="{ row }"><el-tag size="small" :type="row.ikeVersion === 'ikev2' ? 'primary' : 'warning'">{{ row.ikeVersion === 'ikev2' ? 'IKEv2' : 'IKEv1' }}</el-tag></template>
           </el-table-column>
-          <el-table-column prop="profileName" label="命中策略" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="peerAddr" label="对端地址" width="150" class-name="mono" />
-          <el-table-column prop="state" label="状态" width="108" align="center">
+          <el-table-column prop="profileName" :label="tr('命中策略', 'Matched Profile')" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="peerAddr" :label="tr('对端地址', 'Peer Address')" width="150" class-name="mono" />
+          <el-table-column prop="state" :label="tr('状态', 'State')" width="108" align="center">
             <template #default="{ row }"><el-tag :type="stateTagType(row.state)" size="small">{{ row.state }}</el-tag></template>
           </el-table-column>
           <el-table-column label="SPIi / SPIr" min-width="190" class-name="mono">
             <template #default="{ row }"><div style="line-height: 1.3">{{ row.spii }}<br />{{ row.spir }}</div></template>
           </el-table-column>
-          <el-table-column label="协商套 (ENCR / PRF / INTEG / KE)" min-width="220" class-name="mono">
+          <el-table-column :label="tr('协商套 (ENCR / PRF / INTEG / KE)', 'Suite (ENCR / PRF / INTEG / KE)')" min-width="220" class-name="mono">
             <template #default="{ row }">
               <div style="white-space: normal; word-break: break-all">{{ row.encr }} / {{ row.prf }} / {{ row.integ }} / {{ row.keGroup }}<span v-if="row.addke1"> + {{ row.addke1 }}</span></div>
             </template>
           </el-table-column>
-          <el-table-column label="特性" width="170">
+          <el-table-column :label="tr('特性', 'Features')" width="170">
             <template #default="{ row }">
               <div style="display: flex; gap: 3px; flex-wrap: wrap">
                 <el-tag v-if="row.using4500" size="small" type="info">4500</el-tag>
@@ -392,48 +393,49 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="68" align="center">
+          <el-table-column :label="tr('操作', 'Actions')" width="72" align="center">
             <template #default="{ row }">
-              <el-button link type="danger" size="small" @click="deleteSA(row.id)">删除</el-button>
+              <el-button link type="danger" size="small" @click="deleteSA(row.id)">{{ tr('删除', 'Delete') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
       </div>
     </el-tab-pane>
 
-    <el-tab-pane label="对端与策略 (多配置)" name="profiles">
+    <el-tab-pane :label="tr('对端与策略 (多配置)', 'Peers & Profiles')" name="profiles">
       <div class="section-card" style="margin-bottom: 0">
         <div class="section-title">
-          <span>多 IPsec 对端策略（PAD / SPD，按 Remote ID / 对端 IP 匹配，支持 PSK 与可选 PPK，无证书）</span>
+          <span>{{ tr('多 IPsec 对端策略（PAD / SPD，按 Remote ID / 对端 IP 匹配，支持 PSK 与可选 PPK，无证书）', 'Multi-Peer IPsec Profiles (PAD / SPD matched by Remote ID / IP; PSK & optional PPK, no certs)') }}</span>
           <div class="toolbar-group">
-            <el-button size="small" type="primary" :icon="Plus" @click="openAddProfile">新增对端策略</el-button>
-            <el-button size="small" :icon="DocumentChecked" @click="saveCfg">保存并应用</el-button>
+            <el-button size="small" type="primary" :icon="Plus" @click="openAddProfile">{{ tr('新增对端策略', 'Add Profile') }}</el-button>
+            <el-button size="small" :icon="DocumentChecked" @click="saveCfg">{{ tr('保存并应用', 'Save & Apply') }}</el-button>
           </div>
         </div>
         <div class="muted" style="font-size: 11px; margin-bottom: 8px">
-          说明：<strong>主模式 (Main Mode) / 快速模式 (Quick Mode)</strong> 仅存在于 <strong>IKEv1</strong>；<strong>IKEv2</strong> 不存在主模式与快速模式，采用 <code>IKE_SA_INIT</code> → <code>IKE_AUTH</code> → <code>CREATE_CHILD_SA</code> / <code>INFORMATIONAL</code>。
+          <template v-if="tr('zh', 'en') === 'zh'">说明：<strong>主模式 (Main Mode) / 快速模式 (Quick Mode)</strong> 仅存在于 <strong>IKEv1</strong>；<strong>IKEv2</strong> 不存在主模式与快速模式，采用 <code>IKE_SA_INIT</code> → <code>IKE_AUTH</code> → <code>CREATE_CHILD_SA</code> / <code>INFORMATIONAL</code>。</template>
+          <template v-else>Note: <strong>Main Mode / Quick Mode</strong> only exist in <strong>IKEv1</strong>; <strong>IKEv2</strong> uses <code>IKE_SA_INIT</code> → <code>IKE_AUTH</code> → <code>CREATE_CHILD_SA</code> / <code>INFORMATIONAL</code>.</template>
         </div>
-        <el-table :data="config.profiles" border stripe size="small" max-height="360" empty-text="请新增至少一条对端策略">
-          <el-table-column label="启用" width="54" align="center">
+        <el-table :data="config.profiles" border stripe size="small" max-height="360" :empty-text="tr('请新增至少一条对端策略', 'Add at least one peer profile')">
+          <el-table-column :label="tr('启用', 'On')" width="54" align="center">
             <template #default="{ row }"><el-switch v-model="row.enabled" size="small" @change="saveCfg" /></template>
           </el-table-column>
-          <el-table-column prop="name" label="策略名称" min-width="150" show-overflow-tooltip />
-          <el-table-column prop="ikeVersion" label="版本" width="70" align="center">
+          <el-table-column prop="name" :label="tr('策略名称', 'Profile Name')" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="ikeVersion" :label="tr('版本', 'Ver')" width="70" align="center">
             <template #default="{ row }"><el-tag size="small" :type="row.ikeVersion === 'ikev2' ? 'primary' : 'warning'">{{ row.ikeVersion === 'ikev2' ? 'IKEv2' : 'IKEv1' }}</el-tag></template>
           </el-table-column>
-          <el-table-column prop="mode" label="模式" width="82" align="center" />
-          <el-table-column label="对端过滤 / ID" min-width="170" class-name="mono">
-            <template #default="{ row }"><div style="line-height: 1.3">{{ row.remoteHost || '任意 IP' }}<br />{{ row.remoteId || '任意 ID' }}</div></template>
+          <el-table-column prop="mode" :label="tr('模式', 'Mode')" width="82" align="center" />
+          <el-table-column :label="tr('对端过滤 / ID', 'Peer Filter / ID')" min-width="170" class-name="mono">
+            <template #default="{ row }"><div style="line-height: 1.3">{{ row.remoteHost || tr('任意 IP', 'Any IP') }}<br />{{ row.remoteId || tr('任意 ID', 'Any ID') }}</div></template>
           </el-table-column>
-          <el-table-column label="保护网段 (Local ↔ Remote)" min-width="190" class-name="mono">
+          <el-table-column :label="tr('保护网段 (Local ↔ Remote)', 'Selectors (Local ↔ Remote)')" min-width="190" class-name="mono">
             <template #default="{ row }">{{ row.localTs }} ↔ {{ row.remoteTs }}</template>
           </el-table-column>
-          <el-table-column label="首选加密 / KE" min-width="175" class-name="mono">
+          <el-table-column :label="tr('首选加密 / KE', 'Primary Encr / KE')" min-width="175" class-name="mono">
             <template #default="{ row }">
               <div style="white-space: normal; word-break: break-all">{{ (row.encrAlgs || [])[0] || '-' }} / {{ (row.keGroups || [])[0] || '-' }}<span v-if="row.addke1"> + {{ row.addke1 }}</span></div>
             </template>
           </el-table-column>
-          <el-table-column label="扩展" width="128">
+          <el-table-column :label="tr('扩展', 'Ext.')" width="128">
             <template #default="{ row }">
               <div style="display: flex; gap: 3px; flex-wrap: wrap">
                 <el-tag v-if="row.enablePpk" size="small" type="danger">PPK</el-tag>
@@ -443,18 +445,18 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="150" align="center">
+          <el-table-column :label="tr('操作', 'Actions')" width="165" align="center">
             <template #default="{ $index }">
-              <el-button link type="primary" size="small" :icon="Edit" @click="openEditProfile($index)">编辑</el-button>
-              <el-button link size="small" :icon="CopyDocument" @click="duplicateProfile($index)">克隆</el-button>
-              <el-button link type="danger" size="small" :icon="Delete" @click="removeProfile($index)">删</el-button>
+              <el-button link type="primary" size="small" :icon="Edit" @click="openEditProfile($index)">{{ tr('编辑', 'Edit') }}</el-button>
+              <el-button link size="small" :icon="CopyDocument" @click="duplicateProfile($index)">{{ tr('克隆', 'Clone') }}</el-button>
+              <el-button link type="danger" size="small" :icon="Delete" @click="removeProfile($index)">{{ tr('删', 'Del') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
       </div>
     </el-tab-pane>
 
-    <el-tab-pane label="连接与统计" name="conns">
+    <el-tab-pane :label="tr('连接与统计', 'Connections & Stats')" name="conns">
       <ServerConnStatsPane
         mode="dual"
         :transport="config.transport"
@@ -462,7 +464,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         :listen-addr="listenAddr"
         :stats="stats"
         :conns="conns"
-        identity-label="对端标识 / SPI"
+        :identity-label="tr('对端标识 / SPI', 'Peer ID / SPI')"
         :extra-stats="extraStats"
         :governance="config.governance"
         @reset-stats="resetStats"
@@ -471,151 +473,152 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       />
     </el-tab-pane>
 
-    <el-tab-pane label="仿真 / 异常注入" name="fault">
+    <el-tab-pane :label="tr('仿真 / 异常注入', 'Fault Injection')" name="fault">
       <ServerFaultSimPane
         mode="dual"
         :transport="config.transport"
         :governance="config.governance"
         :op-options="opOptions"
         :error-code-options="errorCodeOptions"
-        target-placeholder="对端 IP/ID 或空=全部"
+        :target-placeholder="tr('对端 IP/ID 或空=全部', 'Peer IP/ID or blank = all')"
         :show-sim="false"
         @save-governance="saveGovernance"
       />
     </el-tab-pane>
 
-    <el-tab-pane label="服务配置" name="config">
+    <el-tab-pane :label="tr('服务配置', 'Server Config')" name="config">
       <div class="section-card">
-        <div class="section-title"><span>配置文件</span><span class="muted" style="font-weight: 400">默认位于程序同级 protocolSim 目录 (ipsec-server.json)</span></div>
+        <div class="section-title"><span>{{ tr('配置文件', 'Config File') }}</span><span class="muted" style="font-weight: 400">{{ tr('默认位于程序同级 protocolSim 目录 (ipsec-server.json)', 'Defaults to protocolSim/ipsec-server.json next to executable') }}</span></div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap">
           <el-input v-model="configPath" class="mono" style="flex: 1; min-width: 260px" />
-          <el-button type="primary" :icon="DocumentChecked" @click="saveCfg">保存</el-button>
-          <el-button :icon="Refresh" @click="reloadCfg">重新加载</el-button>
-          <el-button :icon="FolderOpened" @click="browseCfg">打开</el-button>
-          <el-button :icon="Download" @click="saveAsCfg">另存为</el-button>
-          <el-button @click="resetCfg">恢复默认</el-button>
+          <el-button type="primary" :icon="DocumentChecked" @click="saveCfg">{{ tr('保存', 'Save') }}</el-button>
+          <el-button :icon="Refresh" @click="reloadCfg">{{ tr('重新加载', 'Reload') }}</el-button>
+          <el-button :icon="FolderOpened" @click="browseCfg">{{ tr('打开', 'Open') }}</el-button>
+          <el-button :icon="Download" @click="saveAsCfg">{{ tr('另存为', 'Save As') }}</el-button>
+          <el-button @click="resetCfg">{{ tr('恢复默认', 'Reset Default') }}</el-button>
         </div>
-        <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px; margin-top: 4px">默认路径：{{ defaultConfigPath }}</div>
+        <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px; margin-top: 4px">{{ tr('默认路径：', 'Default path: ') }}{{ defaultConfigPath }}</div>
       </div>
 
       <div class="section-card">
-        <div class="section-title">监听与防 DoS 参数（RFC 3947/3948 / RFC 8019 / RFC 9329）</div>
-        <el-form inline label-width="112px">
-          <el-form-item label="监听地址"><el-input v-model="config.host" :disabled="running" style="width: 145px" class="mono" /></el-form-item>
-          <el-form-item label="传输层协议">
+        <div class="section-title">{{ tr('监听与防 DoS 参数（RFC 3947/3948 / RFC 8019 / RFC 9329）', 'Listen & Anti-DoS Settings (RFC 3947/3948 / 8019 / 9329)') }}</div>
+        <el-form inline label-width="142px">
+          <el-form-item :label="tr('监听地址', 'Listen Host')"><el-input v-model="config.host" :disabled="running" style="width: 145px" class="mono" /></el-form-item>
+          <el-form-item :label="tr('传输层协议', 'Transport')">
             <el-select v-model="config.transport" :disabled="running" style="width: 110px" @change="onTransportChange">
               <el-option value="udp" label="UDP" />
               <el-option value="tcp" label="TCP" />
             </el-select>
           </el-form-item>
-          <el-form-item :label="config.transport === 'tcp' ? 'IKETCP 端口' : 'IKE 端口'">
+          <el-form-item :label="config.transport === 'tcp' ? tr('IKETCP 端口', 'IKETCP Port') : tr('IKE 端口', 'IKE Port')">
             <el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 108px" />
           </el-form-item>
-          <el-form-item v-if="config.transport === 'udp'" label="NAT-T 端口">
+          <el-form-item v-if="config.transport === 'udp'" :label="tr('NAT-T 端口', 'NAT-T Port')">
             <el-input-number v-model="config.nattPort" :min="0" :max="65535" :disabled="running" style="width: 108px" />
           </el-form-item>
-          <el-form-item label="启用 COOKIE">
+          <el-form-item :label="tr('启用 COOKIE', 'Enable COOKIE')">
             <el-switch v-model="config.enableCookie" active-text="RFC 8019" />
           </el-form-item>
-          <el-form-item label="半开阈值">
+          <el-form-item :label="tr('半开阈值', 'Half-Open Limit')">
             <el-input-number v-model="config.halfOpenLimit" :min="1" :max="1024" style="width: 96px" />
           </el-form-item>
-          <el-form-item label="启用 PUZZLE">
+          <el-form-item :label="tr('启用 PUZZLE', 'Enable PUZZLE')">
             <el-switch v-model="config.enablePuzzle" active-text="RFC 8019" />
           </el-form-item>
-          <el-form-item label="Puzzle 难度(bit)">
+          <el-form-item :label="tr('Puzzle 难度(bit)', 'Puzzle Bits')">
             <el-input-number v-model="config.puzzleDifficulty" :min="8" :max="22" style="width: 96px" />
           </el-form-item>
         </el-form>
         <div class="muted" style="font-size: 12px; margin-bottom: 8px">
-          UDP 监听 <code>500</code>（IKE）与 <code>4500</code>（RFC 3948 NAT-T，含 Keepalive <code>0xFF</code> 与 Non-ESP Marker 分流）；TCP 模式监听 <code>4500</code>（RFC 9329 <code>IKETCP</code> 流帧）。本模拟器仅使用 PSK / 可选 RFC 8784 PPK，不支持 X.509 证书与 EAP；RFC 4302 AH 已内置完整编解码与单测（不在 UDP 4500 封装）。
+          <template v-if="tr('zh', 'en') === 'zh'">UDP 监听 <code>500</code>（IKE）与 <code>4500</code>（RFC 3948 NAT-T，含 Keepalive <code>0xFF</code> 与 Non-ESP Marker 分流）；TCP 模式监听 <code>4500</code>（RFC 9329 <code>IKETCP</code> 流帧）。本模拟器仅使用 PSK / 可选 RFC 8784 PPK，不支持 X.509 证书与 EAP；RFC 4302 AH 已内置完整编解码与单测（不在 UDP 4500 封装）。</template>
+          <template v-else>UDP listens on <code>500</code> (IKE) and <code>4500</code> (RFC 3948 NAT-T, with <code>0xFF</code> keepalive and Non-ESP marker demux); TCP listens on <code>4500</code> (RFC 9329 <code>IKETCP</code> stream framing). Uses PSK / optional RFC 8784 PPK only (no X.509 certs or EAP). RFC 4302 AH codec/tests are built in (not encapsulated in UDP 4500).</template>
         </div>
-        <el-button type="primary" @click="saveCfg">保存并应用</el-button>
+        <el-button type="primary" @click="saveCfg">{{ tr('保存并应用', 'Save & Apply') }}</el-button>
       </div>
     </el-tab-pane>
   </el-tabs>
 
-  <el-dialog v-model="editVisible" :title="editIndex >= 0 ? '编辑 IPsec 对端策略' : '新增 IPsec 对端策略'" width="760px" destroy-on-close>
-    <el-form :model="draft" label-width="118px" size="small">
+  <el-dialog v-model="editVisible" :title="editIndex >= 0 ? tr('编辑 IPsec 对端策略', 'Edit IPsec Peer Profile') : tr('新增 IPsec 对端策略', 'Add IPsec Peer Profile')" width="780px" destroy-on-close>
+    <el-form :model="draft" label-width="148px" size="small">
       <el-row :gutter="12">
-        <el-col :span="12"><el-form-item label="策略 ID"><el-input v-model="draft.id" class="mono" /></el-form-item></el-col>
-        <el-col :span="12"><el-form-item label="策略名称"><el-input v-model="draft.name" /></el-form-item></el-col>
+        <el-col :span="12"><el-form-item :label="tr('策略 ID', 'Profile ID')"><el-input v-model="draft.id" class="mono" /></el-form-item></el-col>
+        <el-col :span="12"><el-form-item :label="tr('策略名称', 'Profile Name')"><el-input v-model="draft.name" /></el-form-item></el-col>
         <el-col :span="12">
-          <el-form-item label="IKE 版本">
+          <el-form-item :label="tr('IKE 版本', 'IKE Version')">
             <el-select v-model="draft.ikeVersion" style="width: 100%">
-              <el-option value="ikev2" label="IKEv2 (RFC 7296，无主/快速模式)" />
-              <el-option value="ikev1" label="IKEv1 (主模式 + 快速模式)" />
+              <el-option value="ikev2" :label="tr('IKEv2 (RFC 7296，无主/快速模式)', 'IKEv2 (RFC 7296, no Main/Quick)')" />
+              <el-option value="ikev1" :label="tr('IKEv1 (主模式 + 快速模式)', 'IKEv1 (Main + Quick Mode)')" />
             </el-select>
           </el-form-item>
         </el-col>
         <el-col :span="12">
-          <el-form-item label="IPsec 模式">
+          <el-form-item :label="tr('IPsec 模式', 'IPsec Mode')">
             <el-select v-model="draft.mode" style="width: 100%">
-              <el-option value="tunnel" label="隧道模式 (Tunnel)" />
-              <el-option value="transport" label="传输模式 (Transport)" />
+              <el-option value="tunnel" :label="tr('隧道模式 (Tunnel)', 'Tunnel Mode')" />
+              <el-option value="transport" :label="tr('传输模式 (Transport)', 'Transport Mode')" />
             </el-select>
           </el-form-item>
         </el-col>
-        <el-col :span="12"><el-form-item label="对端 IP 过滤"><el-input v-model="draft.remoteHost" class="mono" placeholder="留空表示允许任意 IP" /></el-form-item></el-col>
-        <el-col :span="12"><el-form-item label="预共享密钥 PSK"><el-input v-model="draft.psk" class="mono" show-password /></el-form-item></el-col>
-        <el-col :span="12"><el-form-item label="本地 ID (IDr)"><el-input v-model="draft.localId" class="mono" /></el-form-item></el-col>
-        <el-col :span="12"><el-form-item label="对端 ID (IDi)"><el-input v-model="draft.remoteId" class="mono" placeholder="留空匹配任意 ID" /></el-form-item></el-col>
-        <el-col :span="12"><el-form-item label="本地网段 TS"><el-input v-model="draft.localTs" class="mono" placeholder="10.10.2.0/24" /></el-form-item></el-col>
-        <el-col :span="12"><el-form-item label="对端网段 TS"><el-input v-model="draft.remoteTs" class="mono" placeholder="10.10.1.0/24" /></el-form-item></el-col>
+        <el-col :span="12"><el-form-item :label="tr('对端 IP 过滤', 'Peer IP Filter')"><el-input v-model="draft.remoteHost" class="mono" :placeholder="tr('留空表示允许任意 IP', 'Blank = allow any IP')" /></el-form-item></el-col>
+        <el-col :span="12"><el-form-item :label="tr('预共享密钥 PSK', 'Pre-Shared Key')"><el-input v-model="draft.psk" class="mono" show-password /></el-form-item></el-col>
+        <el-col :span="12"><el-form-item :label="tr('本地 ID (IDr)', 'Local ID (IDr)')"><el-input v-model="draft.localId" class="mono" /></el-form-item></el-col>
+        <el-col :span="12"><el-form-item :label="tr('对端 ID (IDi)', 'Remote ID (IDi)')"><el-input v-model="draft.remoteId" class="mono" :placeholder="tr('留空匹配任意 ID', 'Blank = match any ID')" /></el-form-item></el-col>
+        <el-col :span="12"><el-form-item :label="tr('本地网段 TS', 'Local TS')"><el-input v-model="draft.localTs" class="mono" placeholder="10.10.2.0/24" /></el-form-item></el-col>
+        <el-col :span="12"><el-form-item :label="tr('对端网段 TS', 'Remote TS')"><el-input v-model="draft.remoteTs" class="mono" placeholder="10.10.1.0/24" /></el-form-item></el-col>
         <el-col :span="24">
-          <el-form-item label="加密算法列表">
+          <el-form-item :label="tr('加密算法列表', 'Encryption Algs')">
             <el-select v-model="draft.encrAlgs" multiple filterable style="width: 100%">
               <el-option v-for="a in algoOptions.encr" :key="a" :value="a" :label="a" />
             </el-select>
           </el-form-item>
         </el-col>
         <el-col :span="12">
-          <el-form-item label="PRF / Hash 列表">
+          <el-form-item :label="tr('PRF / Hash 列表', 'PRF / Hash Algs')">
             <el-select v-model="draft.prfAlgs" multiple filterable style="width: 100%">
               <el-option v-for="a in algoOptions.prf" :key="a" :value="a" :label="a" />
             </el-select>
           </el-form-item>
         </el-col>
         <el-col :span="12">
-          <el-form-item label="完整性 INTEG 列表">
+          <el-form-item :label="tr('完整性 INTEG 列表', 'Integrity Algs')">
             <el-select v-model="draft.integAlgs" multiple filterable style="width: 100%">
               <el-option v-for="a in algoOptions.integ" :key="a" :value="a" :label="a" />
             </el-select>
           </el-form-item>
         </el-col>
         <el-col :span="12">
-          <el-form-item label="KE / DH 组列表">
+          <el-form-item :label="tr('KE / DH 组列表', 'KE / DH Groups')">
             <el-select v-model="draft.keGroups" multiple filterable style="width: 100%">
               <el-option v-for="a in algoOptions.ke" :key="a" :value="a" :label="a" />
             </el-select>
           </el-form-item>
         </el-col>
         <el-col :span="6">
-          <el-form-item label="PFS 组">
-            <el-select v-model="draft.pfsGroup" clearable filterable placeholder="无" style="width: 100%">
+          <el-form-item :label="tr('PFS 组', 'PFS Group')" label-width="82px">
+            <el-select v-model="draft.pfsGroup" clearable filterable :placeholder="tr('无', 'None')" style="width: 100%">
               <el-option v-for="a in algoOptions.ke" :key="a" :value="a" :label="a" />
             </el-select>
           </el-form-item>
         </el-col>
         <el-col :span="6">
-          <el-form-item label="ADDKE1 (PQC)">
-            <el-select v-model="draft.addke1" clearable placeholder="无" style="width: 100%">
+          <el-form-item label="ADDKE1 (PQC)" label-width="102px">
+            <el-select v-model="draft.addke1" clearable :placeholder="tr('无', 'None')" style="width: 100%">
               <el-option value="mlkem768" label="mlkem768" />
               <el-option value="mlkem1024" label="mlkem1024" />
             </el-select>
           </el-form-item>
         </el-col>
-        <el-col :span="8"><el-form-item label="IKE 生存期(s)"><el-input-number v-model="draft.ikeLifetimeSec" :min="30" style="width: 100%" /></el-form-item></el-col>
-        <el-col :span="8"><el-form-item label="Child 生存期(s)"><el-input-number v-model="draft.childLifetimeSec" :min="15" style="width: 100%" /></el-form-item></el-col>
-        <el-col :span="8"><el-form-item label="DPD 间隔(s)"><el-input-number v-model="draft.dpdIntervalSec" :min="0" style="width: 100%" /></el-form-item></el-col>
+        <el-col :span="8"><el-form-item :label="tr('IKE 生存期(s)', 'IKE Lifetime (s)')"><el-input-number v-model="draft.ikeLifetimeSec" :min="30" style="width: 100%" /></el-form-item></el-col>
+        <el-col :span="8"><el-form-item :label="tr('Child 生存期(s)', 'Child Lifetime (s)')"><el-input-number v-model="draft.childLifetimeSec" :min="15" style="width: 100%" /></el-form-item></el-col>
+        <el-col :span="8"><el-form-item :label="tr('DPD 间隔(s)', 'DPD Interval (s)')"><el-input-number v-model="draft.dpdIntervalSec" :min="0" style="width: 100%" /></el-form-item></el-col>
         <el-col :span="24">
-          <el-form-item label="协议扩展">
-            <el-checkbox v-model="draft.esn">ESN 64位序号</el-checkbox>
-            <el-checkbox v-model="draft.enableFrag">RFC 7383 分片</el-checkbox>
+          <el-form-item :label="tr('协议扩展', 'Extensions')">
+            <el-checkbox v-model="draft.esn">{{ tr('ESN 64位序号', 'ESN 64-bit Seq') }}</el-checkbox>
+            <el-checkbox v-model="draft.enableFrag">{{ tr('RFC 7383 分片', 'RFC 7383 Frag') }}</el-checkbox>
             <el-input-number v-if="draft.enableFrag" v-model="draft.fragSize" :min="256" :max="1400" style="width: 96px; margin-right: 12px" />
             <el-checkbox v-if="draft.ikeVersion === 'ikev2'" v-model="draft.enableMobike">MOBIKE</el-checkbox>
-            <el-checkbox v-if="draft.ikeVersion === 'ikev2'" v-model="draft.strongSwanRekey">strongSwan Rekey 兼容</el-checkbox>
-            <el-checkbox v-model="draft.requirePuzzle">强制 Puzzle</el-checkbox>
+            <el-checkbox v-if="draft.ikeVersion === 'ikev2'" v-model="draft.strongSwanRekey">{{ tr('strongSwan Rekey 兼容', 'strongSwan Rekey Compat') }}</el-checkbox>
+            <el-checkbox v-model="draft.requirePuzzle">{{ tr('强制 Puzzle', 'Require Puzzle') }}</el-checkbox>
           </el-form-item>
         </el-col>
         <template v-if="draft.ikeVersion === 'ikev2'">
@@ -625,17 +628,17 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
             </el-form-item>
           </el-col>
           <el-col :span="8" v-if="draft.enablePpk">
-            <el-form-item label="PPK ID"><el-input v-model="draft.ppkId" class="mono" /></el-form-item>
+            <el-form-item label="PPK ID" label-width="76px"><el-input v-model="draft.ppkId" class="mono" /></el-form-item>
           </el-col>
           <el-col :span="8" v-if="draft.enablePpk">
-            <el-form-item label="PPK 密钥"><el-input v-model="draft.ppk" class="mono" show-password /></el-form-item>
+            <el-form-item :label="tr('PPK 密钥', 'PPK Secret')" label-width="86px"><el-input v-model="draft.ppk" class="mono" show-password /></el-form-item>
           </el-col>
         </template>
       </el-row>
     </el-form>
     <template #footer>
-      <el-button @click="editVisible = false">取消</el-button>
-      <el-button type="primary" @click="commitProfile">确定并保存</el-button>
+      <el-button @click="editVisible = false">{{ tr('取消', 'Cancel') }}</el-button>
+      <el-button type="primary" @click="commitProfile">{{ tr('确定并保存', 'OK & Save') }}</el-button>
     </template>
   </el-dialog>
 </template>

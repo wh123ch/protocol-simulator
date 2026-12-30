@@ -205,7 +205,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("HTTP 客户端已在运行中")
+		return errors.New(core.Tr("HTTP 客户端已在运行中", "HTTP client is already running"))
 	}
 	c.cfg = cfg
 	c.running = true
@@ -257,7 +257,7 @@ func (c *Client) Stop() error {
 
 	c.wg.Wait()
 	c.emitStatus()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "HTTP 客户端已断开连接"})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("HTTP 客户端已断开连接", "HTTP client disconnected")})
 	return nil
 }
 
@@ -267,7 +267,7 @@ func (c *Client) Reconnect() error {
 	ch := c.reconnectCh
 	c.mu.RUnlock()
 	if !running {
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "Client is not started"))
 	}
 	c.ioMu.Lock()
 	if c.conn != nil {
@@ -285,7 +285,7 @@ func (c *Client) Reconnect() error {
 		}
 		return err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: "HTTP 重新连接成功"})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: core.Tr("HTTP 重新连接成功", "HTTP reconnected successfully")})
 	return nil
 }
 
@@ -296,7 +296,7 @@ func (c *Client) dialLocked() error {
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	conn, err := net.DialTimeout("tcp", addr, time.Duration(cfg.ConnectTimeoutMs)*time.Millisecond)
 	if err != nil {
-		return fmt.Errorf("连接 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("连接 %s 失败: %w", "Failed to connect to %s: %w"), addr, err)
 	}
 	c.conn = conn
 	c.br = bufio.NewReaderSize(conn, 16384)
@@ -318,9 +318,9 @@ func (c *Client) markDisconnected(err error) {
 	}
 	peer := c.remoteAddr
 	autoRec := c.cfg.AutoReconnect
-	msg := fmt.Sprintf("与 HTTP 服务端 %s 的连接已断开", peer)
+	msg := fmt.Sprintf(core.Tr("与 HTTP 服务端 %s 的连接已断开", "Disconnected from HTTP server %s"), peer)
 	if err != nil {
-		msg = fmt.Sprintf("与 HTTP 服务端 %s 的连接已断开: %v", peer, err)
+		msg = fmt.Sprintf(core.Tr("与 HTTP 服务端 %s 的连接已断开: %v", "Disconnected from HTTP server %s: %v"), peer, err)
 	}
 	c.lastError = msg
 	if autoRec {
@@ -422,11 +422,11 @@ func (c *Client) connManagerLoop() {
 				c.state = "reconnecting"
 				c.lastError = err.Error()
 				c.mu.Unlock()
-				c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: fmt.Sprintf("HTTP 重连失败: %v", err), IsError: true})
+				c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: fmt.Sprintf(core.Tr("HTTP 重连失败: %v", "HTTP reconnect failed: %v"), err), IsError: true})
 				c.emitStatus()
 				continue
 			}
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: "HTTP 重新连接成功"})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RECONN", Summary: core.Tr("HTTP 重新连接成功", "HTTP reconnected successfully")})
 			break
 		}
 	}
@@ -501,7 +501,7 @@ func (c *Client) SendRequest(in RequestInput) (ResponseResult, error) {
 			Redirects:  redirects,
 		}, nil
 	}
-	return ResponseResult{}, errors.New("重定向次数超出上限")
+	return ResponseResult{}, errors.New(core.Tr("重定向次数超出上限", "Redirect limit exceeded"))
 }
 
 func (c *Client) sendSingle(cfg ClientConfig, method, target string, headers []HeaderKV, body []byte, sendChunked, expect100 bool, connMode string) (HTTPResponse, error) {
@@ -563,7 +563,7 @@ func (c *Client) sendSingle(cfg ClientConfig, method, target string, headers []H
 				}
 			}
 			got100 = true
-			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "100", Summary: "收到 HTTP/1.1 100 Continue，继续发送正文", RawHex: FormatHex([]byte("HTTP/1.1 100 Continue\r\n\r\n")), Fields: DescribeHTTPWireFields([]byte("HTTP/1.1 100 Continue\r\n\r\n"))})
+			c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "100", Summary: core.Tr("收到 HTTP/1.1 100 Continue，继续发送正文", "Received HTTP/1.1 100 Continue, sending body"), RawHex: FormatHex([]byte("HTTP/1.1 100 Continue\r\n\r\n")), Fields: DescribeHTTPWireFields([]byte("HTTP/1.1 100 Continue\r\n\r\n"))})
 		} else if perr == nil && strings.HasPrefix(string(peek), "HTTP/1.") {
 			// Server sent final error (e.g. 413 / 417) without wanting body.
 			resp, rerr := ReadResponse(c.br, method)
@@ -651,13 +651,13 @@ func (c *Client) SendRawText(text string) (map[string]any, error) {
 	if _, err := conn.Write([]byte(wire)); err != nil {
 		return nil, err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: addr, FC: "RAW", Summary: fmt.Sprintf("发送原始 HTTP 报文 (%d B)", len(wire)), RawHex: FormatHex([]byte(wire)), Fields: DescribeHTTPWireFields([]byte(wire))})
+	c.host.Log(core.FrameLog{Direction: core.DirTX, Peer: addr, FC: "RAW", Summary: fmt.Sprintf(core.Tr("发送原始 HTTP 报文 (%d B)", "Sent raw HTTP message (%d B)"), len(wire)), RawHex: FormatHex([]byte(wire)), Fields: DescribeHTTPWireFields([]byte(wire))})
 	br := bufio.NewReader(conn)
 	resp, err := ReadResponse(br, "GET")
 	if err != nil {
 		return nil, err
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: addr, FC: strconv.Itoa(resp.StatusCode), Summary: fmt.Sprintf("RAW 响应 %d %s", resp.StatusCode, resp.Reason), RawHex: FormatHex(resp.RawWire), Fields: DescribeHTTPWireFields(resp.RawWire), IsError: resp.StatusCode >= 400})
+	c.host.Log(core.FrameLog{Direction: core.DirRX, Peer: addr, FC: strconv.Itoa(resp.StatusCode), Summary: fmt.Sprintf(core.Tr("RAW 响应 %d %s", "RAW response %d %s"), resp.StatusCode, resp.Reason), RawHex: FormatHex(resp.RawWire), Fields: DescribeHTTPWireFields(resp.RawWire), IsError: resp.StatusCode >= 400})
 	return map[string]any{
 		"statusCode": resp.StatusCode,
 		"reason":     resp.Reason,

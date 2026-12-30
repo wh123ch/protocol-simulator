@@ -110,6 +110,24 @@ func (a *App) ClearLogs() {
 	a.engine.ClearLogs()
 }
 
+// SetWindowTitle updates the native desktop window title dynamically (e.g. on UI language switch).
+func (a *App) SetWindowTitle(title string) {
+	if a.ctx == nil || title == "" {
+		return
+	}
+	runtime.WindowSetTitle(a.ctx, title)
+}
+
+// SetLanguage updates the active backend language for newly emitted logs, field parsers, and errors.
+func (a *App) SetLanguage(lang string) {
+	core.SetLanguage(lang)
+}
+
+// GetLanguage returns the active backend language tag.
+func (a *App) GetLanguage() string {
+	return core.GetLanguage()
+}
+
 // SaveTextFile opens a native Save dialog and writes content to the selected path.
 func (a *App) SaveTextFile(defaultName string, content string) (string, error) {
 	if a.ctx == nil {

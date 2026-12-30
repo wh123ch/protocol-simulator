@@ -133,17 +133,17 @@ func (c *Client) Start(cfg ClientConfig) error {
 	}
 	target, err := net.ResolveUDPAddr("udp", fmt.Sprintf("%s:%d", cfg.Host, cfg.Port))
 	if err != nil {
-		c.logFrame(core.DirSYS, "", "ERROR", fmt.Sprintf("解析 BACnet/IP 地址失败: %v", err), nil, true)
+		c.logFrame(core.DirSYS, "", "ERROR", fmt.Sprintf(core.Tr("解析 BACnet/IP 地址失败: %v", "Failed to resolve BACnet/IP address: %v"), err), nil, true)
 		return err
 	}
 	laddr, err := net.ResolveUDPAddr("udp", fmt.Sprintf("0.0.0.0:%d", cfg.LocalPort))
 	if err != nil {
-		c.logFrame(core.DirSYS, "", "ERROR", fmt.Sprintf("解析本地 UDP 端口失败: %v", err), nil, true)
+		c.logFrame(core.DirSYS, "", "ERROR", fmt.Sprintf(core.Tr("解析本地 UDP 端口失败: %v", "Failed to resolve local UDP port: %v"), err), nil, true)
 		return err
 	}
 	conn, err := net.ListenUDP("udp", laddr)
 	if err != nil {
-		c.logFrame(core.DirSYS, "", "ERROR", fmt.Sprintf("绑定 BACnet/IP UDP 端口失败: %v", err), nil, true)
+		c.logFrame(core.DirSYS, "", "ERROR", fmt.Sprintf(core.Tr("绑定 BACnet/IP UDP 端口失败: %v", "Failed to bind BACnet/IP UDP port: %v"), err), nil, true)
 		return err
 	}
 
@@ -155,7 +155,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.stopCh = make(chan struct{})
 	c.mu.Unlock()
 
-	c.logSys("START", fmt.Sprintf("BACnet/IP 客户端已启动 (本地 %s → 目标 %s)", conn.LocalAddr(), target))
+	c.logSys("START", fmt.Sprintf(core.Tr("BACnet/IP 客户端已启动 (本地 %s → 目标 %s)", "BACnet/IP client started (local %s → target %s)"), conn.LocalAddr(), target))
 	c.wg.Add(2)
 	go c.readLoop(conn, c.stopCh)
 	go c.pollLoop(c.stopCh)
@@ -180,7 +180,7 @@ func (c *Client) Stop() error {
 		_ = conn.Close()
 	}
 	c.wg.Wait()
-	c.logSys("STOP", "BACnet/IP 客户端已停止")
+	c.logSys("STOP", core.Tr("BACnet/IP 客户端已停止", "BACnet/IP client stopped"))
 	return nil
 }
 
@@ -298,7 +298,7 @@ func (c *Client) handleUnconfirmed(remote *net.UDPAddr, svc byte, body []byte) {
 		if v, _, err := DecodeValue(body[pos:]); err == nil {
 			name = v.Str
 		}
-		c.logSys("I-HAVE", fmt.Sprintf("Device:%d 拥有 %s (%s)", devOID.Instance, objOID.String(), name))
+		c.logSys("I-HAVE", fmt.Sprintf(core.Tr("Device:%d 拥有 %s (%s)", "Device:%d has %s (%s)"), devOID.Instance, objOID.String(), name))
 	case USvcUnconfirmedCOVNotification:
 		c.recordCOV(remote, false, body)
 	}
@@ -436,7 +436,7 @@ func (c *Client) sendConfirmed(svc byte, payload []byte) ([]byte, error) {
 	retries := c.cfg.MaxRetries
 	c.mu.RUnlock()
 	if conn == nil || target == nil {
-		return nil, errors.New("BACnet/IP 客户端未启动")
+		return nil, errors.New(core.Tr("BACnet/IP 客户端未启动", "BACnet/IP client is not started"))
 	}
 	for attempt := 0; attempt <= retries; attempt++ {
 		inv := byte(c.invokeSeq.Add(1) & 0xFF)
@@ -449,7 +449,7 @@ func (c *Client) sendConfirmed(svc byte, payload []byte) ([]byte, error) {
 		select {
 		case apdu, ok := <-ch:
 			if !ok {
-				return nil, errors.New("客户端已停止")
+				return nil, errors.New(core.Tr("客户端已停止", "Client stopped"))
 			}
 			if apdu[0]&0xF0 == PDUError {
 				ec, er := uint32(0), uint32(0)
@@ -459,7 +459,7 @@ func (c *Client) sendConfirmed(svc byte, payload []byte) ([]byte, error) {
 						er = uint32(v2.Uint)
 					}
 				}
-				return nil, fmt.Errorf("BACnet 错误: class=%d code=%d", ec, er)
+				return nil, fmt.Errorf(core.Tr("BACnet 错误: class=%d code=%d", "BACnet error: class=%d code=%d"), ec, er)
 			}
 			return apdu, nil
 		case <-time.After(timeout):
@@ -468,7 +468,7 @@ func (c *Client) sendConfirmed(svc byte, payload []byte) ([]byte, error) {
 			c.mu.Unlock()
 		}
 	}
-	return nil, errors.New("请求超时（服务端未应答）")
+	return nil, errors.New(core.Tr("请求超时（服务端未应答）", "Request timed out (no response from server)"))
 }
 
 func (c *Client) WhoIs(low, high *uint32, broadcast bool) ([]DiscoveredDevice, error) {
@@ -477,7 +477,7 @@ func (c *Client) WhoIs(low, high *uint32, broadcast bool) ([]DiscoveredDevice, e
 	target := c.target
 	c.mu.RUnlock()
 	if conn == nil || target == nil {
-		return nil, errors.New("BACnet/IP 客户端未启动")
+		return nil, errors.New(core.Tr("BACnet/IP 客户端未启动", "BACnet/IP client is not started"))
 	}
 	var p []byte
 	if low != nil && high != nil {
@@ -499,7 +499,7 @@ func (c *Client) WhoHas(name string, objType *uint16, instance *uint32) error {
 	target := c.target
 	c.mu.RUnlock()
 	if conn == nil || target == nil {
-		return errors.New("BACnet/IP 客户端未启动")
+		return errors.New(core.Tr("BACnet/IP 客户端未启动", "BACnet/IP client is not started"))
 	}
 	var p []byte
 	if objType != nil && instance != nil {
@@ -598,7 +598,7 @@ func (c *Client) AtomicReadFile(instance uint32, start int32, count uint32) (map
 	pos += n
 	to, err := DecodeTag(apdu[pos:])
 	if err != nil || !to.Opening {
-		return nil, errors.New("AtomicReadFile 应答格式无效")
+		return nil, errors.New(core.Tr("AtomicReadFile 应答格式无效", "Invalid AtomicReadFile response format"))
 	}
 	pos += to.HeaderLen
 	stV, n, err := DecodeValue(apdu[pos:])
@@ -687,7 +687,7 @@ func (c *Client) RegisterForeignDevice(ttl uint16) error {
 	target := c.target
 	c.mu.RUnlock()
 	if conn == nil || target == nil {
-		return errors.New("BACnet/IP 客户端未启动")
+		return errors.New(core.Tr("BACnet/IP 客户端未启动", "BACnet/IP client is not started"))
 	}
 	var p [2]byte
 	binary.BigEndian.PutUint16(p[:], ttl)
@@ -701,7 +701,7 @@ func (c *Client) TimeSync(utc bool) error {
 	target := c.target
 	c.mu.RUnlock()
 	if conn == nil || target == nil {
-		return errors.New("BACnet/IP 客户端未启动")
+		return errors.New(core.Tr("BACnet/IP 客户端未启动", "BACnet/IP client is not started"))
 	}
 	now := time.Now()
 	svc := USvcTimeSynchronization
@@ -722,11 +722,11 @@ func (c *Client) SendRawHex(hx string) error {
 	target := c.target
 	c.mu.RUnlock()
 	if conn == nil || target == nil {
-		return errors.New("BACnet/IP 客户端未启动")
+		return errors.New(core.Tr("BACnet/IP 客户端未启动", "BACnet/IP client is not started"))
 	}
 	raw := parseHexSilent(hx)
 	if len(raw) == 0 {
-		return errors.New("空十六进制报文")
+		return errors.New(core.Tr("空十六进制报文", "Empty hex payload"))
 	}
 	c.sendRaw(target, raw)
 	return nil

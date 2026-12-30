@@ -11,7 +11,7 @@ import (
 
 func fmtHex(b []byte) string {
 	if len(b) == 0 {
-		return "(空)"
+		return core.Tr("(空)", "(empty)")
 	}
 	if len(b) > 64 {
 		return strings.ToUpper(hex.EncodeToString(b[:64])) + fmt.Sprintf("...(%dB)", len(b))
@@ -24,8 +24,8 @@ func fmtHex(b []byte) string {
 func DescribeNTPPacket(raw []byte) (summary, fc string, fields []core.FieldDetail, isErr bool) {
 	if len(raw) < HeaderSize {
 		fields = []core.FieldDetail{
-			{Name: "NTP.Raw", Raw: fmtHex(raw), Value: fmt.Sprintf("%d 字节 (不足标准 48B 报文头)", len(raw))},
-			{Name: "NTP.Error", Raw: "SHORT", Value: fmt.Sprintf("RFC 5905 §7.3 要求标准头至少 %d 字节", HeaderSize)},
+			{Name: "NTP.Raw", Raw: fmtHex(raw), Value: fmt.Sprintf(core.Tr("%d 字节 (不足标准 48B 报文头)", "%d bytes (shorter than standard 48B header)"), len(raw))},
+			{Name: "NTP.Error", Raw: "SHORT", Value: fmt.Sprintf(core.Tr("RFC 5905 §7.3 要求标准头至少 %d 字节", "RFC 5905 §7.3 requires at least %d-byte header"), HeaderSize)},
 		}
 		if len(raw) >= 1 {
 			li := (raw[0] >> 6) & 0x03
@@ -37,13 +37,13 @@ func DescribeNTPPacket(raw []byte) (summary, fc string, fields []core.FieldDetai
 				Value: fmt.Sprintf("LI=%d VN=%d Mode=%d (%s)", li, vn, mode, ModeShortName(mode)),
 			})
 		}
-		return fmt.Sprintf("NTP 异常短包 (%dB < 48B)", len(raw)), "ERR", fields, true
+		return fmt.Sprintf(core.Tr("NTP 异常短包 (%dB < 48B)", "NTP short packet (%dB < 48B)"), len(raw)), "ERR", fields, true
 	}
 
 	p, err := DecodePacket(raw)
 	if err != nil {
-		return "NTP 解析失败: " + err.Error(), "ERR", []core.FieldDetail{
-			{Name: "NTP.Raw", Raw: fmtHex(raw), Value: fmt.Sprintf("%d 字节", len(raw))},
+		return core.Tr("NTP 解析失败: ", "NTP parse failed: ") + err.Error(), "ERR", []core.FieldDetail{
+			{Name: "NTP.Raw", Raw: fmtHex(raw), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(raw))},
 			{Name: "NTP.Error", Raw: "INVALID", Value: err.Error()},
 		}, true
 	}
@@ -56,7 +56,7 @@ func DescribeNTPPacket(raw []byte) (summary, fc string, fields []core.FieldDetai
 	case p.Stratum == StratumPrimary:
 		refIDVal = fmt.Sprintf("%s (%s)", refIDStr, RefClockMeaning(refIDStr))
 	default:
-		refIDVal = fmt.Sprintf("%s (上游 IPv4/标识)", refIDStr)
+		refIDVal = fmt.Sprintf(core.Tr("%s (上游 IPv4/标识)", "%s (upstream IPv4/ID)"), refIDStr)
 	}
 
 	rootDelayMs := ShortSignedToMs(p.RootDelay)
@@ -79,11 +79,11 @@ func DescribeNTPPacket(raw []byte) (summary, fc string, fields []core.FieldDetai
 	}
 
 	for i, ext := range p.Extensions {
-		status := "4B 对齐有效"
+		status := core.Tr("4B 对齐有效", "4B aligned valid")
 		if !ext.Aligned {
-			status = "未按 4B 对齐"
+			status = core.Tr("未按 4B 对齐", "Not 4B aligned")
 		} else if !ext.MinLenOK {
-			status = "小于 RFC 5905 最小 16B"
+			status = core.Tr("小于 RFC 5905 最小 16B", "Shorter than RFC 5905 minimum 16B")
 		}
 		fields = append(fields, core.FieldDetail{
 			Name:  fmt.Sprintf("NTP.Ext[%d]", i),
@@ -96,7 +96,7 @@ func DescribeNTPPacket(raw []byte) (summary, fc string, fields []core.FieldDetai
 		fields = append(fields, core.FieldDetail{
 			Name:  "NTP.CryptoNAK",
 			Raw:   "00000000",
-			Value: "RFC 5905 §9.2 认证失败指示 (crypto-NAK)",
+			Value: core.Tr("RFC 5905 §9.2 认证失败指示 (crypto-NAK)", "RFC 5905 §9.2 auth failure indicator (crypto-NAK)"),
 		})
 	}
 	if len(p.MAC) > 0 {
@@ -106,15 +106,15 @@ func DescribeNTPPacket(raw []byte) (summary, fc string, fields []core.FieldDetai
 		}
 		fields = append(fields, core.FieldDetail{
 			Name:  "NTP.MAC",
-			Raw:   fmt.Sprintf("%s(%dB 已脱敏)", keyID, len(p.MAC)),
-			Value: "可选对称认证字段（本模拟器不做摘要验签）",
+			Raw:   fmt.Sprintf(core.Tr("%s(%dB 已脱敏)", "%s(%dB redacted)"), keyID, len(p.MAC)),
+			Value: core.Tr("可选对称认证字段（本模拟器不做摘要验签）", "Optional symmetric auth field (signature not verified here)"),
 		})
 	}
 	if len(p.Trailing) > 0 {
 		fields = append(fields, core.FieldDetail{
 			Name:  "NTP.Trailing",
 			Raw:   fmtHex(p.Trailing),
-			Value: fmt.Sprintf("未识别尾部 %d 字节", len(p.Trailing)),
+			Value: fmt.Sprintf(core.Tr("未识别尾部 %d 字节", "Unrecognized trailing %d bytes"), len(p.Trailing)),
 		})
 	}
 	if p.ExtError != "" {

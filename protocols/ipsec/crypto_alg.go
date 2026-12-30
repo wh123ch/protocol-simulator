@@ -20,6 +20,8 @@ import (
 	"golang.org/x/crypto/blowfish"
 	"golang.org/x/crypto/cast5"
 	"golang.org/x/crypto/chacha20poly1305"
+
+	"protosim/core"
 )
 
 // EncrSpec describes an IKE/ESP encryption transform (Tier 1).
@@ -424,7 +426,7 @@ func ComputePRF(p PRFSpec, key, data []byte) ([]byte, error) {
 	case PRFAES128CMAC:
 		return aesCMACPRF128(key, data)
 	default:
-		return nil, fmt.Errorf("不支持的 PRF: %s (%d)", p.Name, p.ID)
+		return nil, fmt.Errorf(core.Tr("不支持的 PRF: %s (%d)", "Unsupported PRF: %s (%d)"), p.Name, p.ID)
 	}
 }
 
@@ -434,7 +436,7 @@ func ComputePRFPlus(p PRFSpec, key, seed []byte, outLen int) ([]byte, error) {
 	var prev []byte
 	for i := 1; len(out) < outLen; i++ {
 		if i > 255 {
-			return nil, errors.New("prf+ 输出长度超过 255 轮上限")
+			return nil, errors.New(core.Tr("prf+ 输出长度超过 255 轮上限", "prf+ output length exceeds 255-round limit"))
 		}
 		buf := make([]byte, 0, len(prev)+len(seed)+1)
 		buf = append(buf, prev...)
@@ -469,16 +471,16 @@ func ComputeInteg(ig IntegSpec, key, data []byte) ([]byte, error) {
 		mac = computeHMAC(sha512.New, key, data)
 	case IntegAESXCBC_96:
 		if len(key) != 16 {
-			return nil, fmt.Errorf("AES-XCBC-MAC-96 密钥必须为 16B，收到 %dB", len(key))
+			return nil, fmt.Errorf(core.Tr("AES-XCBC-MAC-96 密钥必须为 16B，收到 %dB", "AES-XCBC-MAC-96 key must be 16B, got %dB"), len(key))
 		}
 		mac, err = aesXCBCMAC128(key, data)
 	case IntegAESCMAC_96:
 		if len(key) != 16 {
-			return nil, fmt.Errorf("AES-CMAC-96 密钥必须为 16B，收到 %dB", len(key))
+			return nil, fmt.Errorf(core.Tr("AES-CMAC-96 密钥必须为 16B，收到 %dB", "AES-CMAC-96 key must be 16B, got %dB"), len(key))
 		}
 		mac, err = aesCMAC128(key, data)
 	default:
-		return nil, fmt.Errorf("不支持的完整性算法: %s (%d)", ig.Name, ig.ID)
+		return nil, fmt.Errorf(core.Tr("不支持的完整性算法: %s (%d)", "Unsupported integrity algorithm: %s (%d)"), ig.Name, ig.ID)
 	}
 	if err != nil {
 		return nil, err
@@ -635,7 +637,7 @@ func xorBlock(dst, src []byte) {
 
 func newBlockCipher(spec EncrSpec, key []byte) (cipher.Block, error) {
 	if len(key) != spec.KeyLen {
-		return nil, fmt.Errorf("%s 密钥长度错误: got %d, want %d", spec.Name, len(key), spec.KeyLen)
+		return nil, fmt.Errorf(core.Tr("%s 密钥长度错误: got %d, want %d", "%s invalid key length: got %d, want %d"), spec.Name, len(key), spec.KeyLen)
 	}
 	switch spec.ID {
 	case EncrAESCBC, EncrAESCTR:
@@ -649,7 +651,7 @@ func newBlockCipher(spec EncrSpec, key []byte) (cipher.Block, error) {
 	case EncrCAST:
 		return cast5.NewCipher(key)
 	default:
-		return nil, fmt.Errorf("非分组加密算法: %s", spec.Name)
+		return nil, fmt.Errorf(core.Tr("非分组加密算法: %s", "Not a block cipher: %s"), spec.Name)
 	}
 }
 
@@ -662,7 +664,7 @@ func EncryptRaw(spec EncrSpec, keyMat, iv, plaintext []byte) ([]byte, error) {
 	}
 	if spec.ID == EncrAESCTR {
 		if len(keyMat) != spec.KeyLen+4 || len(iv) != 8 {
-			return nil, errors.New("AES-CTR 参数长度非法")
+			return nil, errors.New(core.Tr("AES-CTR 参数长度非法", "Invalid AES-CTR parameter length"))
 		}
 		blk, err := aes.NewCipher(keyMat[:spec.KeyLen])
 		if err != nil {
@@ -681,10 +683,10 @@ func EncryptRaw(spec EncrSpec, keyMat, iv, plaintext []byte) ([]byte, error) {
 		return nil, err
 	}
 	if len(plaintext)%blk.BlockSize() != 0 {
-		return nil, fmt.Errorf("%s 明文未按 %dB 对齐 (%d)", spec.Name, blk.BlockSize(), len(plaintext))
+		return nil, fmt.Errorf(core.Tr("%s 明文未按 %dB 对齐 (%d)", "%s plaintext not aligned to %dB (%d)"), spec.Name, blk.BlockSize(), len(plaintext))
 	}
 	if len(iv) != blk.BlockSize() {
-		return nil, fmt.Errorf("%s IV 长度错误: got %d, want %d", spec.Name, len(iv), blk.BlockSize())
+		return nil, fmt.Errorf(core.Tr("%s IV 长度错误: got %d, want %d", "%s invalid IV length: got %d, want %d"), spec.Name, len(iv), blk.BlockSize())
 	}
 	out := make([]byte, len(plaintext))
 	cipher.NewCBCEncrypter(blk, iv).CryptBlocks(out, plaintext)
@@ -703,10 +705,10 @@ func DecryptRaw(spec EncrSpec, keyMat, iv, ciphertext []byte) ([]byte, error) {
 		return nil, err
 	}
 	if len(ciphertext)%blk.BlockSize() != 0 {
-		return nil, fmt.Errorf("%s 密文未按 %dB 对齐 (%d)", spec.Name, blk.BlockSize(), len(ciphertext))
+		return nil, fmt.Errorf(core.Tr("%s 密文未按 %dB 对齐 (%d)", "%s ciphertext not aligned to %dB (%d)"), spec.Name, blk.BlockSize(), len(ciphertext))
 	}
 	if len(iv) != blk.BlockSize() {
-		return nil, fmt.Errorf("%s IV 长度错误: got %d, want %d", spec.Name, len(iv), blk.BlockSize())
+		return nil, fmt.Errorf(core.Tr("%s IV 长度错误: got %d, want %d", "%s invalid IV length: got %d, want %d"), spec.Name, len(iv), blk.BlockSize())
 	}
 	out := make([]byte, len(ciphertext))
 	cipher.NewCBCDecrypter(blk, iv).CryptBlocks(out, ciphertext)
@@ -716,7 +718,7 @@ func DecryptRaw(spec EncrSpec, keyMat, iv, ciphertext []byte) ([]byte, error) {
 // AEADSeal seals plaintext + aad using keyMat = key || salt and 8B explicit IV.
 func AEADSeal(spec EncrSpec, keyMat, iv, plaintext, aad []byte) ([]byte, error) {
 	if len(keyMat) != spec.KeyMatLen() || len(iv) != spec.IVLen {
-		return nil, fmt.Errorf("%s AEAD 密钥/IV 长度非法", spec.Name)
+		return nil, fmt.Errorf(core.Tr("%s AEAD 密钥/IV 长度非法", "%s invalid AEAD key/IV length"), spec.Name)
 	}
 	key := keyMat[:spec.KeyLen]
 	salt := keyMat[spec.KeyLen:]
@@ -764,13 +766,13 @@ func AEADSeal(spec EncrSpec, keyMat, iv, plaintext, aad []byte) ([]byte, error) 
 	case EncrAESCCM8, EncrAESCCM12, EncrAESCCM16:
 		return aesCCMSeal(key, nonce, plaintext, aad, spec.TagLen)
 	default:
-		return nil, fmt.Errorf("不支持的 AEAD 算法: %s", spec.Name)
+		return nil, fmt.Errorf(core.Tr("不支持的 AEAD 算法: %s", "Unsupported AEAD algorithm: %s"), spec.Name)
 	}
 }
 
 func AEADOpen(spec EncrSpec, keyMat, iv, ciphertext, aad []byte) ([]byte, error) {
 	if len(keyMat) != spec.KeyMatLen() || len(iv) != spec.IVLen {
-		return nil, fmt.Errorf("%s AEAD 密钥/IV 长度非法", spec.Name)
+		return nil, fmt.Errorf(core.Tr("%s AEAD 密钥/IV 长度非法", "%s invalid AEAD key/IV length"), spec.Name)
 	}
 	key := keyMat[:spec.KeyLen]
 	salt := keyMat[spec.KeyLen:]
@@ -786,7 +788,7 @@ func AEADOpen(spec EncrSpec, keyMat, iv, ciphertext, aad []byte) ([]byte, error)
 		}
 		if spec.TagLen < 12 {
 			if len(ciphertext) < spec.TagLen {
-				return nil, errors.New("AES-GCM-8 密文短于 Tag")
+				return nil, errors.New(core.Tr("AES-GCM-8 密文短于 Tag", "AES-GCM-8 ciphertext shorter than tag"))
 			}
 			aead, err := cipher.NewGCMWithTagSize(blk, 16)
 			if err != nil {
@@ -801,7 +803,7 @@ func AEADOpen(spec EncrSpec, keyMat, iv, ciphertext, aad []byte) ([]byte, error)
 			cipher.NewCTR(blk, ctr[:]).XORKeyStream(pt, ct)
 			recomputed := aead.Seal(nil, nonce, pt, aad)
 			if subtle.ConstantTimeCompare(recomputed[len(pt):len(pt)+spec.TagLen], wantTag) != 1 {
-				return nil, errors.New("AES-GCM-8 完整性校验失败")
+				return nil, errors.New(core.Tr("AES-GCM-8 完整性校验失败", "AES-GCM-8 integrity check failed"))
 			}
 			return pt, nil
 		}
@@ -829,7 +831,7 @@ func AEADOpen(spec EncrSpec, keyMat, iv, ciphertext, aad []byte) ([]byte, error)
 	case EncrAESCCM8, EncrAESCCM12, EncrAESCCM16:
 		return aesCCMOpen(key, nonce, ciphertext, aad, spec.TagLen)
 	default:
-		return nil, fmt.Errorf("不支持的 AEAD 算法: %s", spec.Name)
+		return nil, fmt.Errorf(core.Tr("不支持的 AEAD 算法: %s", "Unsupported AEAD algorithm: %s"), spec.Name)
 	}
 }
 
@@ -880,7 +882,7 @@ func aesCCMTag(blk cipher.Block, nonce11, aad, plaintext []byte, tagLen int) [16
 
 func aesCCMSeal(key, nonce11, plaintext, aad []byte, tagLen int) ([]byte, error) {
 	if len(nonce11) != 11 {
-		return nil, errors.New("RFC 4309 AES-CCM nonce 必须为 11 字节")
+		return nil, errors.New(core.Tr("RFC 4309 AES-CCM nonce 必须为 11 字节", "RFC 4309 AES-CCM nonce must be 11 bytes"))
 	}
 	blk, err := aes.NewCipher(key)
 	if err != nil {
@@ -916,10 +918,10 @@ func aesCCMSeal(key, nonce11, plaintext, aad []byte, tagLen int) ([]byte, error)
 
 func aesCCMOpen(key, nonce11, ciphertext, aad []byte, tagLen int) ([]byte, error) {
 	if len(nonce11) != 11 {
-		return nil, errors.New("RFC 4309 AES-CCM nonce 必须为 11 字节")
+		return nil, errors.New(core.Tr("RFC 4309 AES-CCM nonce 必须为 11 字节", "RFC 4309 AES-CCM nonce must be 11 bytes"))
 	}
 	if len(ciphertext) < tagLen {
-		return nil, errors.New("AES-CCM 密文短于 Tag")
+		return nil, errors.New(core.Tr("AES-CCM 密文短于 Tag", "AES-CCM ciphertext shorter than tag"))
 	}
 	blk, err := aes.NewCipher(key)
 	if err != nil {
@@ -952,7 +954,7 @@ func aesCCMOpen(key, nonce11, ciphertext, aad []byte, tagLen int) ([]byte, error
 		diff |= (t[i] ^ s0[i]) ^ ciphertext[ctLen+i]
 	}
 	if diff != 0 {
-		return nil, errors.New("AES-CCM 完整性校验失败")
+		return nil, errors.New(core.Tr("AES-CCM 完整性校验失败", "AES-CCM integrity check failed"))
 	}
 	return pt, nil
 }
@@ -960,7 +962,7 @@ func aesCCMOpen(key, nonce11, ciphertext, aad []byte, tagLen int) ([]byte, error
 // ComputeAHGMAC computes the 16-byte AES-GMAC tag for AH (RFC 4543 §4).
 func ComputeAHGMAC(ig IntegSpec, keyMat, iv8, aad []byte) ([]byte, error) {
 	if len(keyMat) != ig.KeyLen || len(iv8) != 8 {
-		return nil, errors.New("AH AES-GMAC 密钥/IV 长度非法")
+		return nil, errors.New(core.Tr("AH AES-GMAC 密钥/IV 长度非法", "Invalid AH AES-GMAC key/IV length"))
 	}
 	key := keyMat[:ig.KeyLen-4]
 	salt := keyMat[ig.KeyLen-4:]

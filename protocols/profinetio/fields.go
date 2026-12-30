@@ -36,7 +36,7 @@ func DescribeDCERPCFields(raw []byte, status uint32, hasStatus bool) []core.Fiel
 		{Name: "ActivityID", Raw: formatUUID(pkt.ActivityID)[:13] + "...", Value: formatUUID(pkt.ActivityID)},
 		{Name: "SeqNum", Raw: fmt.Sprintf("0x%08X", pkt.SeqNum), Value: fmt.Sprintf("%d", pkt.SeqNum)},
 		{Name: "OpNum", Raw: fmt.Sprintf("0x%04X", pkt.OpNum), Value: opName(pkt.OpNum)},
-		{Name: "StubLen", Raw: fmt.Sprintf("%d B", len(pkt.Stub)), Value: fmt.Sprintf("PNIO Stub %d 字节", len(pkt.Stub))},
+		{Name: "StubLen", Raw: fmt.Sprintf("%d B", len(pkt.Stub)), Value: fmt.Sprintf(core.Tr("PNIO Stub %d 字节", "PNIO Stub %d bytes"), len(pkt.Stub))},
 	}
 	if hasStatus {
 		out = append(out, core.FieldDetail{Name: "PNIOStatus", Raw: fmt.Sprintf("0x%08X", status), Value: statusText(status)})
@@ -103,7 +103,7 @@ func describeBlockField(bt uint16, body []byte) core.FieldDetail {
 			return core.FieldDetail{Name: "Block IOCRBlockRes", Raw: fmt.Sprintf("0x%04X", bt), Value: fmt.Sprintf("Type=%d Ref=%d FrameID=0x%04X", binary.BigEndian.Uint16(body[0:2]), binary.BigEndian.Uint16(body[2:4]), binary.BigEndian.Uint16(body[4:6]))}
 		}
 	case BlkAlarmCRBlockReq, BlkAlarmCRBlockRes:
-		return core.FieldDetail{Name: fmt.Sprintf("Block AlarmCR (0x%04X)", bt), Raw: fmt.Sprintf("%d B", len(body)), Value: "Alarm CR 协商块"}
+		return core.FieldDetail{Name: fmt.Sprintf("Block AlarmCR (0x%04X)", bt), Raw: fmt.Sprintf("%d B", len(body)), Value: core.Tr("Alarm CR 协商块", "Alarm CR negotiation block")}
 	case BlkARServerBlockRes:
 		if len(body) >= 2 {
 			nl := int(binary.BigEndian.Uint16(body[0:2]))
@@ -113,9 +113,9 @@ func describeBlockField(bt uint16, body []byte) core.FieldDetail {
 		}
 	case BlkExpectedSubReq:
 		subs := parseExpectedSubmoduleBlock(body)
-		return core.FieldDetail{Name: "Block ExpectedSubmodule", Raw: fmt.Sprintf("0x%04X (%dB)", bt, len(body)), Value: fmt.Sprintf("%d 个预期子模块", len(subs))}
+		return core.FieldDetail{Name: "Block ExpectedSubmodule", Raw: fmt.Sprintf("0x%04X (%dB)", bt, len(body)), Value: fmt.Sprintf(core.Tr("%d 个预期子模块", "%d expected submodules"), len(subs))}
 	case BlkModuleDiffBlock:
-		return core.FieldDetail{Name: "Block ModuleDiffBlock", Raw: fmt.Sprintf("0x%04X (%dB)", bt, len(body)), Value: "模块差异与 SubmoduleState(FormatInd=1)"}
+		return core.FieldDetail{Name: "Block ModuleDiffBlock", Raw: fmt.Sprintf("0x%04X (%dB)", bt, len(body)), Value: core.Tr("模块差异与 SubmoduleState(FormatInd=1)", "Module diff & SubmoduleState(FormatInd=1)")}
 	case BlkIODReadReqHeader, BlkIODReadResHeader, BlkIODWriteReqHeader, BlkIODWriteResHeader:
 		if h, err := decodeRWHeader(body); err == nil {
 			val := fmt.Sprintf("API=%d Slot=%d/%d Index=0x%04X Len=%d", h.API, h.Slot, h.Subslot, h.Index, h.DataLen)
@@ -129,7 +129,7 @@ func describeBlockField(bt uint16, body []byte) core.FieldDetail {
 			return core.FieldDetail{Name: fmt.Sprintf("Block Control (0x%04X)", bt), Raw: fmt.Sprintf("Key=%d", sk), Value: fmt.Sprintf("ControlCommand=0x%04X", cmd)}
 		}
 	case BlkIM0:
-		return core.FieldDetail{Name: "Block I&M0", Raw: fmt.Sprintf("0x%04X (%dB)", bt, len(body)), Value: "设备标识信息 (VendorID/OrderID/Serial/Rev)"}
+		return core.FieldDetail{Name: "Block I&M0", Raw: fmt.Sprintf("0x%04X (%dB)", bt, len(body)), Value: core.Tr("设备标识信息 (VendorID/OrderID/Serial/Rev)", "Device identity (VendorID/OrderID/Serial/Rev)")}
 	case BlkIM1:
 		return core.FieldDetail{Name: "Block I&M1", Raw: fmt.Sprintf("0x%04X (%dB)", bt, len(body)), Value: strings.TrimSpace(string(body))}
 	case BlkIM2, BlkIM3, BlkIM4:
@@ -152,7 +152,7 @@ func DescribeRTUDPFields(f RTUDPFrame) []core.FieldDetail {
 	}
 	return []core.FieldDetail{
 		{Name: "FrameID", Raw: fmt.Sprintf("0x%04X", f.FrameID), Value: dir},
-		{Name: "C_SDU", Raw: formatHex(f.CSDU), Value: fmt.Sprintf("过程数据+IOxS 共 %d 字节", len(f.CSDU))},
+		{Name: "C_SDU", Raw: formatHex(f.CSDU), Value: fmt.Sprintf(core.Tr("过程数据+IOxS 共 %d 字节", "Process data + IOxS (%d bytes)"), len(f.CSDU))},
 		{Name: "CycleCounter", Raw: fmt.Sprintf("0x%04X", f.CycleCounter), Value: fmt.Sprintf("%d", f.CycleCounter)},
 		{Name: "DataStatus", Raw: fmt.Sprintf("0x%02X", f.DataStatus), Value: dataStatusText(f.DataStatus)},
 		{Name: "TransferStatus", Raw: fmt.Sprintf("0x%02X", f.TransferStatus), Value: trText},
@@ -178,10 +178,10 @@ func DescribeRTAPDUFields(p RTAPDU) []core.FieldDetail {
 	}
 	out := []core.FieldDetail{
 		{Name: "FrameID", Raw: fmt.Sprintf("0x%04X", p.FrameID), Value: prio},
-		{Name: "Endpoints", Raw: fmt.Sprintf("Dst=%d Src=%d", p.AlarmDstEndpoint, p.AlarmSrcEndpoint), Value: "Alarm CR 端点"},
+		{Name: "Endpoints", Raw: fmt.Sprintf("Dst=%d Src=%d", p.AlarmDstEndpoint, p.AlarmSrcEndpoint), Value: core.Tr("Alarm CR 端点", "Alarm CR endpoints")},
 		{Name: "PDUType", Raw: fmt.Sprintf("0x%02X", p.PDUType), Value: pType},
 		{Name: "AddFlags", Raw: fmt.Sprintf("0x%02X", p.AddFlags), Value: fmt.Sprintf("Window=%d TACK=%t", p.AddFlags&0x0F, p.AddFlags&0x10 != 0)},
-		{Name: "SeqNum", Raw: fmt.Sprintf("S=%d A=%d", p.SendSeqNum, p.AckSeqNum), Value: "Send/Ack 序号"},
+		{Name: "SeqNum", Raw: fmt.Sprintf("S=%d A=%d", p.SendSeqNum, p.AckSeqNum), Value: core.Tr("Send/Ack 序号", "Send/Ack seq numbers")},
 	}
 	if p.PDUType == RTAPDUErr {
 		out = append(out, core.FieldDetail{Name: "PNIOStatus", Raw: fmt.Sprintf("0x%08X", p.PNIOStatus), Value: statusText(p.PNIOStatus)})

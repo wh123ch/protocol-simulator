@@ -54,13 +54,13 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 				cfg.CertDir = cdir
 				if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
 					if werr := core.WriteJSONFileAtomic(p, cfg); werr != nil {
-						s.logSys("ERROR", "创建默认配置失败: "+werr.Error(), true)
+						s.logSys("ERROR", core.Tr("创建默认配置失败: ", "Failed to create default config: ")+werr.Error(), true)
 					}
 					s.ApplyConfig(cfg)
 				} else if err == nil {
 					var loaded ServerConfig
 					if rerr := core.ReadJSONFile(p, &loaded); rerr != nil {
-						s.logSys("ERROR", "读取配置文件失败: "+rerr.Error(), true)
+						s.logSys("ERROR", core.Tr("读取配置文件失败: ", "Failed to read config file: ")+rerr.Error(), true)
 					} else {
 						if loaded.CertDir == "" {
 							loaded.CertDir = cdir
@@ -230,7 +230,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		return si.snapshot(), nil
 
 	default:
-		return nil, fmt.Errorf("未知 HTTP/2 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 HTTP/2 服务端指令: %s", "unknown HTTP/2 server command: %s"), method)
 	}
 }
 
@@ -348,6 +348,6 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 		return ci.client.SnapshotMap(), ci.client.Reconnect()
 
 	default:
-		return nil, fmt.Errorf("未知 HTTP/2 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 HTTP/2 客户端指令: %s", "unknown HTTP/2 client command: %s"), method)
 	}
 }

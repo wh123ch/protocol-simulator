@@ -245,7 +245,7 @@ func (s *Server) sendCONWithRetry(conn *net.UDPConn, addr *net.UDPAddr, mid uint
 				s.mu.Lock()
 				delete(s.observers, obsKey)
 				s.mu.Unlock()
-				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr.String(), FC: "OBS-RST", Summary: fmt.Sprintf("收到 RST，已取消 Observe %s", obsKey)})
+				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr.String(), FC: "OBS-RST", Summary: fmt.Sprintf(core.Tr("收到 RST，已取消 Observe %s", "Received RST, cancelled Observe %s"), obsKey)})
 			}
 			return
 		case <-t.C:
@@ -264,7 +264,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("CoAP 服务端已在运行中")
+		return errors.New(core.Tr("CoAP 服务端已在运行中", "CoAP server is already running"))
 	}
 	s.cfg = cfg
 	s.loadResourcesLocked(cfg)
@@ -325,7 +325,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.running = true
 	s.mu.Unlock()
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("CoAP 服务端已启动 (%s): UDP %s | TCP %s | Multicast %s", strings.ToUpper(cfg.Transport), s.listenAddr, s.tcpAddr, s.mcastAddr)})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf(core.Tr("CoAP 服务端已启动 (%s): UDP %s | TCP %s | Multicast %s", "CoAP server started (%s): UDP %s | TCP %s | Multicast %s"), strings.ToUpper(cfg.Transport), s.listenAddr, s.tcpAddr, s.mcastAddr)})
 	if conn != nil {
 		s.wg.Add(1)
 		go s.serveUDP(conn, false)
@@ -361,7 +361,7 @@ func (s *Server) Stop() error {
 		_ = c.Close()
 	}
 	s.wg.Wait()
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "CoAP 服务端已停止"})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("CoAP 服务端已停止", "CoAP server stopped")})
 	return nil
 }
 
@@ -382,13 +382,13 @@ func (s *Server) serveTCP(ln net.Listener) {
 			}
 			s.tcpConns[conn] = true
 			s.mu.Unlock()
-			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "CONNECT", Summary: fmt.Sprintf("CoAP/TCP 客户端已连接: %s", peer)})
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("CoAP/TCP 客户端已连接: %s", "CoAP/TCP client connected: %s"), peer)})
 			defer func() {
 				_ = conn.Close()
 				s.mu.Lock()
 				delete(s.tcpConns, conn)
 				s.mu.Unlock()
-				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "DISCONNECT", Summary: fmt.Sprintf("CoAP/TCP 客户端已断开: %s", peer)})
+				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "DISCONNECT", Summary: fmt.Sprintf(core.Tr("CoAP/TCP 客户端已断开: %s", "CoAP/TCP client disconnected: %s"), peer)})
 			}()
 			for {
 				req, raw, err := ReadTCPMessage(conn)
@@ -458,7 +458,7 @@ func (s *Server) serveUDP(conn *net.UDPConn, isMulticast bool) {
 				s.mu.Unlock()
 				s.dedupHits.Add(1)
 				_, _ = conn.WriteToUDP(cached, remote)
-				s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: "DEDUP", Summary: fmt.Sprintf("重复 MsgID=%d 命中去重缓存，重发应答", req.MsgID), RawHex: FormatHex(cached), Fields: DescribeRawFields(cached)})
+				s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: "DEDUP", Summary: fmt.Sprintf(core.Tr("重复 MsgID=%d 命中去重缓存，重发应答", "Duplicate MsgID=%d hit dedup cache, resent reply"), req.MsgID), RawHex: FormatHex(cached), Fields: DescribeRawFields(cached)})
 				continue
 			}
 			s.mu.Unlock()
@@ -479,7 +479,7 @@ func (s *Server) serveUDP(conn *net.UDPConn, isMulticast bool) {
 			emptyAck, _ := EncodeMessage(Message{Type: TypeACK, Code: CodeEmpty, MsgID: req.MsgID})
 			_, _ = conn.WriteToUDP(emptyAck, remote)
 			s.cacheDedup(dedupKey, emptyAck)
-			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: "ACK", Summary: fmt.Sprintf("空 ACK mid=%d (Separate 延迟 %dms)", req.MsgID, sepDelay.Milliseconds()), RawHex: FormatHex(emptyAck), Fields: DescribeRawFields(emptyAck)})
+			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: "ACK", Summary: fmt.Sprintf(core.Tr("空 ACK mid=%d (Separate 延迟 %dms)", "Empty ACK mid=%d (Separate delay %dms)"), req.MsgID, sepDelay.Milliseconds()), RawHex: FormatHex(emptyAck), Fields: DescribeRawFields(emptyAck)})
 			s.sepSent.Add(1)
 			s.wg.Add(1)
 			go func() {
@@ -850,7 +850,7 @@ func (s *Server) handleRequest(peerKey string, udpRemote *net.UDPAddr, tcpConn n
 func applyJSONMergePatch(orig, patch []byte) ([]byte, error) {
 	var pObj map[string]any
 	if err := json.Unmarshal(patch, &pObj); err != nil {
-		return nil, errors.New("PATCH 载荷必须是合法 JSON 对象 (RFC 7396)")
+		return nil, errors.New(core.Tr("PATCH 载荷必须是合法 JSON 对象 (RFC 7396)", "PATCH payload must be a valid JSON object (RFC 7396)"))
 	}
 	var base map[string]any
 	if err := json.Unmarshal(orig, &base); err != nil || base == nil {
@@ -1000,19 +1000,19 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.Transport == "tcp" {
 		tc, err := net.DialTimeout("tcp", addr, time.Duration(cfg.RequestTimeoutMs)*time.Millisecond)
 		if err != nil {
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 CoAP/TCP 服务端 %s 失败: %v", addr, err), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("连接 CoAP/TCP 服务端 %s 失败: %v", "Failed to connect to CoAP/TCP server %s: %v"), addr, err), IsError: true})
 			return err
 		}
 		tconn = tc
 	} else {
 		ra, err := net.ResolveUDPAddr("udp", addr)
 		if err != nil {
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("解析 CoAP/UDP 地址 %s 失败: %v", addr, err), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("解析 CoAP/UDP 地址 %s 失败: %v", "Failed to resolve CoAP/UDP address %s: %v"), addr, err), IsError: true})
 			return err
 		}
 		uc, err := net.DialUDP("udp", nil, ra)
 		if err != nil {
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 CoAP/UDP 服务端 %s 失败: %v", addr, err), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("连接 CoAP/UDP 服务端 %s 失败: %v", "Failed to connect to CoAP/UDP server %s: %v"), addr, err), IsError: true})
 			return err
 		}
 		uconn = uc
@@ -1033,7 +1033,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.stopCh = stopCh
 	c.reconnectCh = rch
 	c.mu.Unlock()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "CONNECT", Summary: fmt.Sprintf("CoAP 客户端已连接到 %s (%s)", addr, strings.ToUpper(cfg.Transport))})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("CoAP 客户端已连接到 %s (%s)", "CoAP client connected to %s (%s)"), addr, strings.ToUpper(cfg.Transport))})
 	c.host.Emit("coap:client_status", c.Status())
 	if tconn != nil {
 		c.wg.Add(3)
@@ -1051,7 +1051,7 @@ func (c *Client) Reconnect() error {
 	c.mu.Lock()
 	if !c.running || c.cfg.Transport != "tcp" || c.stopCh == nil {
 		c.mu.Unlock()
-		return errors.New("当前非运行中的 CoAP/TCP 会话")
+		return errors.New(core.Tr("当前非运行中的 CoAP/TCP 会话", "Not an active CoAP/TCP session"))
 	}
 	tc := c.tcpConn
 	c.tcpConn = nil
@@ -1088,7 +1088,7 @@ func (c *Client) markTCPDisconnected(conn net.Conn, err error) {
 	rch := c.reconnectCh
 	c.mu.Unlock()
 	_ = old.Close()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISCONNECT", Summary: fmt.Sprintf("与 CoAP/TCP 服务端 %s 的连接已断开: %v", peer, err), IsError: true})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISCONNECT", Summary: fmt.Sprintf(core.Tr("与 CoAP/TCP 服务端 %s 的连接已断开: %v", "Disconnected from CoAP/TCP server %s: %v"), peer, err), IsError: true})
 	c.host.Emit("coap:client_status", c.Status())
 	if autoRec && rch != nil {
 		select {
@@ -1157,7 +1157,7 @@ func (c *Client) reconnectTCPLoop(stopCh chan struct{}, rch chan bool) {
 					c.state = core.ConnStateDisconnected
 				}
 				c.mu.Unlock()
-				c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf("重连 CoAP/TCP %s 失败: %v", addr, err), IsError: true})
+				c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf(core.Tr("重连 CoAP/TCP %s 失败: %v", "Reconnect to CoAP/TCP %s failed: %v"), addr, err), IsError: true})
 				c.host.Emit("coap:client_status", c.Status())
 				if !cfg.AutoReconnect {
 					break
@@ -1176,7 +1176,7 @@ func (c *Client) reconnectTCPLoop(stopCh chan struct{}, rch chan bool) {
 			c.wg.Add(1)
 			go c.readTCPLoop(tc, stopCh)
 			c.mu.Unlock()
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf("重新连接 CoAP/TCP 成功: %s", addr)})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf(core.Tr("重新连接 CoAP/TCP 成功: %s", "Reconnected to CoAP/TCP successfully: %s"), addr)})
 			c.host.Emit("coap:client_status", c.Status())
 			break
 		}
@@ -1202,7 +1202,7 @@ func (c *Client) Stop() error {
 		_ = tc.Close()
 	}
 	c.wg.Wait()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "CoAP 客户端已断开并停止"})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("CoAP 客户端已断开并停止", "CoAP client disconnected and stopped")})
 	c.host.Emit("coap:client_status", c.Status())
 	return nil
 }
@@ -1304,7 +1304,7 @@ func (c *Client) sendOnce(m Message) (Message, error) {
 	remote := c.remote
 	c.mu.RUnlock()
 	if uc == nil && tc == nil {
-		return Message{}, errors.New("CoAP 客户端未启动")
+		return Message{}, errors.New(core.Tr("CoAP 客户端未启动", "CoAP client is not started"))
 	}
 	m.MsgID = uint16(c.nextMsgID.Add(1))
 	if len(m.Token) == 0 && m.Code != CodeEmpty {
@@ -1349,7 +1349,7 @@ func (c *Client) sendOnce(m Message) (Message, error) {
 		case resp := <-ch:
 			return resp, nil
 		case <-t.C:
-			return Message{}, errors.New("CoAP TCP 等待应答超时")
+			return Message{}, errors.New(core.Tr("CoAP TCP 等待应答超时", "CoAP TCP timed out waiting for response"))
 		}
 	}
 
@@ -1378,7 +1378,7 @@ func (c *Client) sendOnce(m Message) (Message, error) {
 			wait *= 2
 		}
 	}
-	return Message{}, errors.New("CoAP 等待应答超时（已达最大重传次数）")
+	return Message{}, errors.New(core.Tr("CoAP 等待应答超时（已达最大重传次数）", "CoAP timed out waiting for response (max retransmits reached)"))
 }
 
 func (c *Client) Request(method, path, payload string, observe bool, blockSz int) (map[string]any, error) {
@@ -1469,7 +1469,7 @@ func (c *Client) RequestEx(opt RequestOptions) (map[string]any, error) {
 			}
 			lastResp = resp
 			if more && resp.Code != CodeContinue {
-				return map[string]any{"code": CodeString(resp.Code), "payload": string(resp.Payload)}, fmt.Errorf("Block1 预期 2.31 Continue，实际 %s", CodeString(resp.Code))
+				return map[string]any{"code": CodeString(resp.Code), "payload": string(resp.Payload)}, fmt.Errorf(core.Tr("Block1 预期 2.31 Continue，实际 %s", "Block1 expected 2.31 Continue, got %s"), CodeString(resp.Code))
 			}
 		}
 		et, _ := lastResp.GetBytesOpt(OptETag)
@@ -1669,7 +1669,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		si.srv.ApplyConfig(DefaultServerConfig())
 		return si.srv.GetConfig(), nil
 	default:
-		return nil, fmt.Errorf("未知 CoAP 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 CoAP 服务端指令: %s", "Unknown CoAP server command: %s"), method)
 	}
 }
 
@@ -1705,6 +1705,6 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 	case "reconnect":
 		return map[string]any{"ok": ci.cli.Reconnect() == nil}, nil
 	default:
-		return nil, fmt.Errorf("未知 CoAP 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 CoAP 客户端指令: %s", "Unknown CoAP client command: %s"), method)
 	}
 }

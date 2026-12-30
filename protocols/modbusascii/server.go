@@ -131,9 +131,9 @@ func (s *Server) ListenAddr() string {
 	cfg := s.cfg
 	s.mu.RUnlock()
 	if cfg.PortName == "" {
-		return fmt.Sprintf("serial://未选择 (%s)", core.FormatSerialSummary(cfg.SerialConfig))
+		return fmt.Sprintf(core.Tr("serial://未选择 (%s)", "serial://unselected (%s)"), core.FormatSerialSummary(cfg.SerialConfig))
 	}
-	return fmt.Sprintf("serial://%s (%s, 字符超时=%dms)", cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig), cfg.InterCharTimeoutMs)
+	return fmt.Sprintf(core.Tr("serial://%s (%s, 字符超时=%dms)", "serial://%s (%s, inter-char=%dms)"), cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig), cfg.InterCharTimeoutMs)
 }
 
 func (s *Server) Stats() ServerStats {
@@ -168,7 +168,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running || s.starting {
 		s.mu.Unlock()
-		return errors.New("Modbus-ASCII 服务端已在运行中")
+		return errors.New(core.Tr("Modbus-ASCII 服务端已在运行中", "Modbus-ASCII server is already running"))
 	}
 	s.starting = true
 	opener := s.openStream
@@ -193,7 +193,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		s.mu.Unlock()
 		reader.close()
 		_ = port.Close()
-		return errors.New("Modbus-ASCII 服务端已在运行中")
+		return errors.New(core.Tr("Modbus-ASCII 服务端已在运行中", "Modbus-ASCII server is already running"))
 	}
 	s.cfg = cfg
 	s.port = port
@@ -207,7 +207,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	go s.notifyLoop(stopCh)
 	s.mu.Unlock()
 
-	s.logSys("START", fmt.Sprintf("Modbus-ASCII 服务端已打开串口 %s (%s, 字符超时=%dms)", cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig), cfg.InterCharTimeoutMs), false)
+	s.logSys("START", fmt.Sprintf(core.Tr("Modbus-ASCII 服务端已打开串口 %s (%s, 字符超时=%dms)", "Modbus-ASCII server opened serial port %s (%s, inter-char=%dms)"), cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig), cfg.InterCharTimeoutMs), false)
 	s.emitStats()
 	return nil
 }
@@ -244,7 +244,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.logSys("STOP", "Modbus-ASCII 服务端已关闭串口并停止", false)
+	s.logSys("STOP", core.Tr("Modbus-ASCII 服务端已关闭串口并停止", "Modbus-ASCII server closed serial port and stopped"), false)
 	s.emitStats()
 	return nil
 }
@@ -326,7 +326,7 @@ func (s *Server) serveLoop(port io.ReadWriteCloser, reader *asciiStreamReader, s
 			s.gov.IncRx(len(raw))
 			s.gov.IncError()
 			sum, fields, _ := DescribeASCIIFrame(raw, true)
-			sum = "[字符超时] " + sum
+			sum = core.Tr("[字符超时] ", "[Inter-Char Timeout] ") + sum
 			s.gov.SetLastSummary(sum)
 			s.statsDirty.Store(true)
 			s.logFrame(core.FrameLog{
@@ -346,7 +346,7 @@ func (s *Server) serveLoop(port io.ReadWriteCloser, reader *asciiStreamReader, s
 				return
 			default:
 			}
-			s.logSys("ERROR", fmt.Sprintf("串口 %s 读取异常: %v", peer, err), true)
+			s.logSys("ERROR", fmt.Sprintf(core.Tr("串口 %s 读取异常: %v", "Serial port %s read error: %v"), peer, err), true)
 			return
 		}
 		if len(raw) == 0 {
@@ -448,19 +448,19 @@ func (s *Server) serveLoop(port io.ReadWriteCloser, reader *asciiStreamReader, s
 				s.noResp.Add(1)
 				s.gov.IncDropped()
 				s.statsDirty.Store(true)
-				s.logSys("FAULT", fmt.Sprintf("异常注入(%s): 从站=%d FC=%s 静默丢弃(不应答)", outcome.RuleID, unit, fcHex), true)
+				s.logSys("FAULT", fmt.Sprintf(core.Tr("异常注入(%s): 从站=%d FC=%s 静默丢弃(不应答)", "Fault injection (%s): slave=%d FC=%s silently dropped (no response)"), outcome.RuleID, unit, fcHex), true)
 				continue
 			case core.FaultDelay:
-				s.logSys("FAULT", fmt.Sprintf("异常注入(%s): 从站=%d FC=%s 延时 %v", outcome.RuleID, unit, fcHex, outcome.Delay), false)
+				s.logSys("FAULT", fmt.Sprintf(core.Tr("异常注入(%s): 从站=%d FC=%s 延时 %v", "Fault injection (%s): slave=%d FC=%s delayed %v"), outcome.RuleID, unit, fcHex, outcome.Delay), false)
 				if !sleepOrStop(outcome.Delay, stopCh) {
 					return
 				}
 			case core.FaultErrorCode:
 				code := parseFaultErrorCode(outcome.ErrorCode)
 				injectedExc = &modbustcp.ModbusError{FC: fc, Code: code}
-				s.logSys("FAULT", fmt.Sprintf("异常注入(%s): 从站=%d FC=%s 返回异常码 0x%02X", outcome.RuleID, unit, fcHex, code), true)
+				s.logSys("FAULT", fmt.Sprintf(core.Tr("异常注入(%s): 从站=%d FC=%s 返回异常码 0x%02X", "Fault injection (%s): slave=%d FC=%s returning exception 0x%02X"), outcome.RuleID, unit, fcHex, code), true)
 			case core.FaultCorruptChecksum, core.FaultTruncate:
-				s.logSys("FAULT", fmt.Sprintf("异常注入(%s): 从站=%d FC=%s 执行 %s", outcome.RuleID, unit, fcHex, outcome.Action), true)
+				s.logSys("FAULT", fmt.Sprintf(core.Tr("异常注入(%s): 从站=%d FC=%s 执行 %s", "Fault injection (%s): slave=%d FC=%s applying %s"), outcome.RuleID, unit, fcHex, outcome.Action), true)
 			}
 		}
 
@@ -500,7 +500,7 @@ func (s *Server) serveLoop(port io.ReadWriteCloser, reader *asciiStreamReader, s
 				return
 			default:
 			}
-			s.logSys("ERROR", fmt.Sprintf("串口 %s 写入应答失败: %v", peer, werr), true)
+			s.logSys("ERROR", fmt.Sprintf(core.Tr("串口 %s 写入应答失败: %v", "Serial port %s response write failed: %v"), peer, werr), true)
 			return
 		}
 		s.responses.Add(1)

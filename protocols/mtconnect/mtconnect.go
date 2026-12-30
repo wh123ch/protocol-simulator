@@ -163,7 +163,7 @@ func (s *Server) UpdateItem(id, val string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("DataItem 不存在: %s", id)
+	return fmt.Errorf(core.Tr("DataItem 不存在: %s", "DataItem does not exist: %s"), id)
 }
 
 func (s *Server) Start(cfg ServerConfig) error {
@@ -190,7 +190,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.listenAddr = ln.Addr().String()
 	s.mu.Unlock()
 
-	s.log(core.DirSYS, "", "START", fmt.Sprintf("MTConnect Agent 已监听 HTTP %s", s.listenAddr))
+	s.log(core.DirSYS, "", "START", fmt.Sprintf(core.Tr("MTConnect Agent 已监听 HTTP %s", "MTConnect Agent listening on HTTP %s"), s.listenAddr))
 	go func() { _ = srv.Serve(ln) }()
 	return nil
 }
@@ -209,7 +209,7 @@ func (s *Server) Stop() error {
 	if ln != nil {
 		_ = ln.Close()
 	}
-	s.log(core.DirSYS, "", "STOP", "MTConnect Agent 已停止")
+	s.log(core.DirSYS, "", "STOP", core.Tr("MTConnect Agent 已停止", "MTConnect Agent stopped"))
 	return nil
 }
 
@@ -419,7 +419,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.running = true
 	c.mu.Unlock()
 	if c.host != nil {
-		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("MTConnect 客户端已就绪 → http://%s", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))})
+		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf(core.Tr("MTConnect 客户端已就绪 → http://%s", "MTConnect client ready → http://%s"), net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))})
 	}
 	return nil
 }
@@ -428,7 +428,7 @@ func (c *Client) Stop() error {
 	c.running = false
 	c.mu.Unlock()
 	if c.host != nil {
-		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, FC: "STOP", Summary: "MTConnect 客户端已停止"})
+		c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("MTConnect 客户端已停止", "MTConnect client stopped")})
 	}
 	return nil
 }
@@ -437,7 +437,7 @@ func (c *Client) Fetch(path string) (string, error) {
 	c.mu.RLock()
 	if !c.running {
 		c.mu.RUnlock()
-		return "", errors.New("MTConnect 客户端未启动")
+		return "", errors.New(core.Tr("MTConnect 客户端未启动", "MTConnect client is not started"))
 	}
 	url := fmt.Sprintf("http://%s%s", net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port)), path)
 	c.mu.RUnlock()
@@ -447,7 +447,7 @@ func (c *Client) Fetch(path string) (string, error) {
 	resp, err := c.hc.Get(url)
 	if err != nil {
 		if c.host != nil {
-			c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, Peer: url, FC: "ERROR", Summary: fmt.Sprintf("请求 %s 失败: %v", url, err), IsError: true})
+			c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, Peer: url, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("请求 %s 失败: %v", "Request to %s failed: %v"), url, err), IsError: true})
 		}
 		return "", err
 	}
@@ -551,7 +551,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return si.srv.GetConfig().Items, nil
 	default:
-		return nil, fmt.Errorf("未知 MTConnect 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 MTConnect 服务端指令: %s", "Unknown MTConnect server command: %s"), method)
 	}
 }
 
@@ -583,7 +583,7 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return map[string]any{"xml": body}, nil
 	default:
-		return nil, fmt.Errorf("未知 MTConnect 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 MTConnect 客户端指令: %s", "Unknown MTConnect client command: %s"), method)
 	}
 }
 

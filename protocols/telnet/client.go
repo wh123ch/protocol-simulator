@@ -254,7 +254,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("Telnet 客户端已在运行")
+		return errors.New(core.Tr("Telnet 客户端已在运行", "Telnet client is already running"))
 	}
 	c.cfg = cfg
 	c.remoteAddr = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
@@ -281,7 +281,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.resetSessionStateLocked()
 	c.mu.Unlock()
 
-	c.logSys(fmt.Sprintf("已建立 Telnet 连接: %s", c.remoteAddr), false)
+	c.logSys(fmt.Sprintf(core.Tr("已建立 Telnet 连接: %s", "Telnet connected: %s"), c.remoteAddr), false)
 	c.emitStatus()
 
 	c.wg.Add(3)
@@ -318,7 +318,7 @@ func (c *Client) Stop() error {
 		_ = conn.Close()
 	}
 	c.wg.Wait()
-	c.logSys("Telnet 客户端已断开", false)
+	c.logSys(core.Tr("Telnet 客户端已断开", "Telnet client disconnected"), false)
 	c.emitStatus()
 	return nil
 }
@@ -329,7 +329,7 @@ func (c *Client) Reconnect() error {
 	conn := c.conn
 	c.mu.RUnlock()
 	if !running {
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "Client is not started"))
 	}
 	if conn != nil {
 		_ = conn.Close()
@@ -345,7 +345,7 @@ func (c *Client) dial(cfg ClientConfig) (net.Conn, error) {
 	}
 	conn, err := d.Dial("tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("连接 %s 失败: %w", addr, err)
+		return nil, fmt.Errorf(core.Tr("连接 %s 失败: %w", "Failed to connect to %s: %w"), addr, err)
 	}
 	if tc, ok := conn.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
@@ -372,7 +372,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 		c.conn = nil
 		c.localAddr = ""
 		if c.lastErr == "" {
-			c.lastErr = "服务端关闭连接"
+			c.lastErr = core.Tr("服务端关闭连接", "Server closed connection")
 		}
 		cfg := c.cfg
 		if cfg.AutoReconnect {
@@ -383,7 +383,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 		peer := c.remoteAddr
 		c.mu.Unlock()
 		c.emitStatus()
-		c.logSys(fmt.Sprintf("与服务端 %s 的连接已断开", peer), true)
+		c.logSys(fmt.Sprintf(core.Tr("与服务端 %s 的连接已断开", "Disconnected from server %s"), peer), true)
 
 		if !cfg.AutoReconnect {
 			return
@@ -403,7 +403,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 				c.lastErr = err.Error()
 				c.mu.Unlock()
 				c.emitStatus()
-				c.logSys(fmt.Sprintf("Telnet 重连失败: %v", err), true)
+				c.logSys(fmt.Sprintf(core.Tr("Telnet 重连失败: %v", "Telnet reconnect failed: %v"), err), true)
 				continue
 			}
 			conn = next
@@ -415,7 +415,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 			c.resetSessionStateLocked()
 			c.mu.Unlock()
 			c.emitStatus()
-			c.logSys("Telnet 重新连接成功", false)
+			c.logSys(core.Tr("Telnet 重新连接成功", "Telnet reconnected successfully"), false)
 			break
 		}
 	}
@@ -435,7 +435,7 @@ func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
 				c.mu.Lock()
 				c.lastErr = err.Error()
 				c.mu.Unlock()
-				c.logSys(fmt.Sprintf("Telnet 接收错误: %v", err), true)
+				c.logSys(fmt.Sprintf(core.Tr("Telnet 接收错误: %v", "Telnet receive error: %v"), err), true)
 			}
 			return
 		}
@@ -633,7 +633,7 @@ func (c *Client) sendLineMasked(line string, masked bool) error {
 	raw := append(EscapeIAC([]byte(line)), []byte(ending)...)
 	summary := line
 	if masked {
-		summary = "****** (密码已脱敏)"
+		summary = core.Tr("****** (密码已脱敏)", "****** (password redacted)")
 	}
 	c.commands.Add(1)
 	c.stDirty.Store(true)
@@ -664,7 +664,7 @@ func (c *Client) SendHex(hexStr string) error {
 		return err
 	}
 	if len(raw) == 0 {
-		return errors.New("十六进制内容不能为空")
+		return errors.New(core.Tr("十六进制内容不能为空", "Hex payload cannot be empty"))
 	}
 	return c.sendRaw(raw, fmt.Sprintf("RAW (%dB)", len(raw)), false)
 }
@@ -675,7 +675,7 @@ func (c *Client) sendRaw(raw []byte, summary string, hideHex bool) error {
 	peer := c.remoteAddr
 	c.mu.RUnlock()
 	if conn == nil {
-		return errors.New("当前未建立 Telnet 连接，请先点击“启动连接”")
+		return errors.New(core.Tr("当前未建立 Telnet 连接，请先点击“启动连接”", "No active Telnet connection; click \"Start Connection\" first"))
 	}
 	c.writeMu.Lock()
 	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
@@ -741,16 +741,16 @@ func (c *Client) pollLoop(stopCh chan struct{}) {
 				switch strings.ToLower(tk.Action) {
 				case "ayt":
 					err = c.SendCommand(CmdAYT)
-					val = "已发送 IAC AYT"
+					val = core.Tr("已发送 IAC AYT", "Sent IAC AYT")
 				case "nop":
 					err = c.SendCommand(CmdNOP)
-					val = "已发送 IAC NOP"
+					val = core.Tr("已发送 IAC NOP", "Sent IAC NOP")
 				case "command":
 					if tk.Command == "" {
-						err = errors.New("命令为空")
+						err = errors.New(core.Tr("命令为空", "Command is empty"))
 					} else {
 						err = c.SendLine(tk.Command)
-						val = "已发送: " + tk.Command
+						val = core.Tr("已发送: ", "Sent: ") + tk.Command
 					}
 				}
 				lat := float64(time.Since(start).Microseconds()) / 1000.0

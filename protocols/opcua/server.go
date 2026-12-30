@@ -171,13 +171,13 @@ func NewServer(host core.Host) *Server {
 		cert, created, err := LoadOrCreateCert(certPath, keyPath, "ProtoSim OPC UA Server", cfg.ApplicationURI)
 		if err != nil {
 			s.cert, _ = GenerateSelfSignedCert("ProtoSim OPC UA Server", cfg.ApplicationURI)
-			host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf("持久化默认服务端证书失败，已回退内存证书: %v", err), IsError: true})
+			host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf(core.Tr("持久化默认服务端证书失败，已回退内存证书: %v", "Failed to persist default server cert, using in-memory cert: %v"), err), IsError: true})
 		} else {
 			s.cert = cert
 			if created {
-				host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf("已生成默认 OPC UA 服务端证书: %s", certPath)})
+				host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf(core.Tr("已生成默认 OPC UA 服务端证书: %s", "Generated default OPC UA server cert: %s"), certPath)})
 			} else {
-				host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf("已加载默认 OPC UA 服务端证书: %s", certPath)})
+				host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CERT", Summary: fmt.Sprintf(core.Tr("已加载默认 OPC UA 服务端证书: %s", "Loaded default OPC UA server cert: %s"), certPath)})
 			}
 		}
 	} else {
@@ -334,7 +334,7 @@ func (s *Server) WriteNodeByString(nodeIDStr, dataType, valStr string) error {
 	}
 	st := s.as.WriteAttr(nid, AttrValue, NewDataValue(v, StatusGood))
 	if st != StatusGood {
-		return fmt.Errorf("写入失败: %s", StatusCodeName(st))
+		return fmt.Errorf(core.Tr("写入失败: %s", "Write failed: %s"), StatusCodeName(st))
 	}
 	s.host.Emit("opcua:nodes", s.ListNodes())
 	return nil
@@ -345,7 +345,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("OPC UA 服务端已在运行中")
+		return errors.New(core.Tr("OPC UA 服务端已在运行中", "OPC UA server is already running"))
 	}
 	s.cfg = cfg
 	if s.cert == nil {
@@ -356,7 +356,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		s.mu.Unlock()
-		return fmt.Errorf("监听 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("监听 %s 失败: %w", "Failed to listen on %s: %w"), addr, err)
 	}
 	s.ln = ln
 	s.listenAddr = ln.Addr().String()
@@ -367,7 +367,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.host.Log(core.FrameLog{
 		Direction: core.DirSYS,
 		FC:        "START",
-		Summary:   fmt.Sprintf("OPC UA 服务端已启动: opc.tcp://%s%s (None=%v, Basic256Sha256=%v)", s.listenAddr, cfg.EndpointPath, cfg.AllowNone, cfg.AllowBasic256Sha256),
+		Summary:   fmt.Sprintf(core.Tr("OPC UA 服务端已启动: opc.tcp://%s%s (None=%v, Basic256Sha256=%v)", "OPC UA server started: opc.tcp://%s%s (None=%v, Basic256Sha256=%v)"), s.listenAddr, cfg.EndpointPath, cfg.AllowNone, cfg.AllowBasic256Sha256),
 	})
 
 	s.wg.Add(2)
@@ -400,7 +400,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.host.Emit("opcua:sessions", s.ListSessions())
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "OPC UA 服务端已停止"})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("OPC UA 服务端已停止", "OPC UA server stopped")})
 	return nil
 }
 
@@ -448,7 +448,7 @@ func (s *Server) acceptLoop(ln net.Listener) {
 		s.mu.Lock()
 		s.conns[conn] = sc
 		s.mu.Unlock()
-		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: sc.remoteAddr, FC: "CONNECT", Summary: fmt.Sprintf("OPC UA 客户端已连接: %s", sc.remoteAddr)})
+		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: sc.remoteAddr, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("OPC UA 客户端已连接: %s", "OPC UA client connected: %s"), sc.remoteAddr)})
 
 		s.wg.Add(1)
 		go s.handleConn(sc)
@@ -466,7 +466,7 @@ func (s *Server) handleConn(sc *secureChannel) {
 			_ = sess
 		}
 		s.mu.Unlock()
-		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: sc.remoteAddr, FC: "DISCONNECT", Summary: fmt.Sprintf("OPC UA 客户端已断开: %s", sc.remoteAddr)})
+		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: sc.remoteAddr, FC: "DISCONNECT", Summary: fmt.Sprintf(core.Tr("OPC UA 客户端已断开: %s", "OPC UA client disconnected: %s"), sc.remoteAddr)})
 		s.host.Emit("opcua:sessions", s.ListSessions())
 	}()
 
@@ -521,12 +521,12 @@ func (s *Server) handleConn(sc *secureChannel) {
 			sym, err := ParseSymChunk(frame.Raw, sc.mode, sc.clientKeys)
 			if err != nil {
 				s.faults.Add(1)
-				s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: sc.remoteAddr, FC: "MSG ERR", Summary: fmt.Sprintf("对称解密/验签失败: %v", err), RawHex: FormatHex(frame.Raw), Fields: DescribeUACPFields(frame.Raw, "MSG Decrypt Error"), IsError: true})
+				s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: sc.remoteAddr, FC: "MSG ERR", Summary: fmt.Sprintf(core.Tr("对称解密/验签失败: %v", "Symmetric decrypt/verify failed: %v"), err), RawHex: FormatHex(frame.Raw), Fields: DescribeUACPFields(frame.Raw, "MSG Decrypt Error"), IsError: true})
 				_ = s.writeRaw(sc, BuildERR(StatusBadSecurityChecksFailed, err.Error()), "ERR", err.Error(), true)
 				return
 			}
 			if sym.ChannelID != sc.channelID {
-				_ = s.writeRaw(sc, BuildERR(StatusBadSecureChannelInvalid, "channelId mismatch"), "ERR", "SecureChannelId 不匹配", true)
+				_ = s.writeRaw(sc, BuildERR(StatusBadSecureChannelInvalid, "channelId mismatch"), "ERR", core.Tr("SecureChannelId 不匹配", "SecureChannelId mismatch"), true)
 				return
 			}
 			sc.reasmBuf = append(sc.reasmBuf, sym.Body...)
@@ -550,7 +550,7 @@ func (s *Server) handleConn(sc *secureChannel) {
 			s.dispatchService(sc, sym.ReqID, body)
 
 		default:
-			_ = s.writeRaw(sc, BuildERR(StatusBadUnexpectedError, "Unknown message type"), "ERR", "未知 UACP 类型 "+frame.MsgType, true)
+			_ = s.writeRaw(sc, BuildERR(StatusBadUnexpectedError, "Unknown message type"), "ERR", core.Tr("未知 UACP 类型 ", "Unknown UACP type ")+frame.MsgType, true)
 			return
 		}
 	}
@@ -585,7 +585,7 @@ func (s *Server) sendSym(sc *secureChannel, reqID uint32, serviceID uint32, body
 		Direction: core.DirTX,
 		Peer:      sc.remoteAddr,
 		FC:        ServiceName(serviceID),
-		Summary:   fmt.Sprintf("%s 响应 (reqId=%d, %d B)", ServiceName(serviceID), reqID, len(body)),
+		Summary:   fmt.Sprintf(core.Tr("%s 响应 (reqId=%d, %d B)", "%s response (reqId=%d, %d B)"), ServiceName(serviceID), reqID, len(body)),
 		RawHex:    FormatHex(chunk),
 		Fields:    DescribeUACPFields(chunk, ServiceName(serviceID)),
 		IsError:   isErr,
@@ -619,7 +619,7 @@ func (s *Server) handleOPN(sc *secureChannel, frame UACPFrame) bool {
 		// and all non-discovery services with BadSecurityPolicyRejected.
 		if !cfg.AllowBasic256Sha256 {
 			s.faults.Add(1)
-			_ = s.writeRaw(sc, BuildERR(StatusBadSecurityPolicyRej, "SecurityPolicy#None disabled"), "ERR", "已禁用 SecurityPolicy#None", true)
+			_ = s.writeRaw(sc, BuildERR(StatusBadSecurityPolicyRej, "SecurityPolicy#None disabled"), "ERR", core.Tr("已禁用 SecurityPolicy#None", "SecurityPolicy#None is disabled"), true)
 			return false
 		}
 		sc.discoveryOnly = true
@@ -628,7 +628,7 @@ func (s *Server) handleOPN(sc *secureChannel, frame UACPFrame) bool {
 	}
 	if opn.PolicyURI == SecurityPolicyBasic256Sha256 && !cfg.AllowBasic256Sha256 {
 		s.faults.Add(1)
-		_ = s.writeRaw(sc, BuildERR(StatusBadSecurityPolicyRej, "Basic256Sha256 disabled"), "ERR", "已禁用 Basic256Sha256", true)
+		_ = s.writeRaw(sc, BuildERR(StatusBadSecurityPolicyRej, "Basic256Sha256 disabled"), "ERR", core.Tr("已禁用 Basic256Sha256", "Basic256Sha256 is disabled"), true)
 		return false
 	}
 
@@ -636,7 +636,7 @@ func (s *Server) handleOPN(sc *secureChannel, frame UACPFrame) bool {
 	typeID := d.NodeID()
 	if typeID.Num != IDOpenSecureChannelReq {
 		s.faults.Add(1)
-		_ = s.writeRaw(sc, BuildERR(StatusBadInvalidArgument, "Expected OpenSecureChannelRequest"), "ERR", "非 OPN 请求", true)
+		_ = s.writeRaw(sc, BuildERR(StatusBadInvalidArgument, "Expected OpenSecureChannelRequest"), "ERR", core.Tr("非 OPN 请求", "Not an OPN request"), true)
 		return false
 	}
 	_, reqHandle, _ := d.RequestHeader()
@@ -652,17 +652,17 @@ func (s *Server) handleOPN(sc *secureChannel, frame UACPFrame) bool {
 	}
 	if opn.PolicyURI == SecurityPolicyNone && secMode != SecurityModeNone {
 		s.faults.Add(1)
-		_ = s.writeRaw(sc, BuildERR(StatusBadSecurityModeRejected, "None policy requires mode None"), "ERR", "安全模式不匹配", true)
+		_ = s.writeRaw(sc, BuildERR(StatusBadSecurityModeRejected, "None policy requires mode None"), "ERR", core.Tr("安全模式不匹配", "Security mode mismatch"), true)
 		return false
 	}
 	if opn.PolicyURI == SecurityPolicyBasic256Sha256 && secMode != SecurityModeSign && secMode != SecurityModeSignAndEncrypt {
 		s.faults.Add(1)
-		_ = s.writeRaw(sc, BuildERR(StatusBadSecurityModeRejected, "Basic256Sha256 requires Sign or SignAndEncrypt"), "ERR", "安全模式不匹配", true)
+		_ = s.writeRaw(sc, BuildERR(StatusBadSecurityModeRejected, "Basic256Sha256 requires Sign or SignAndEncrypt"), "ERR", core.Tr("安全模式不匹配", "Security mode mismatch"), true)
 		return false
 	}
 	if opn.PolicyURI == SecurityPolicyBasic256Sha256 && len(clientNonce) < 32 {
 		s.faults.Add(1)
-		_ = s.writeRaw(sc, BuildERR(StatusBadNonceInvalid, "ClientNonce must be >= 32 bytes"), "ERR", "Nonce 长度不足", true)
+		_ = s.writeRaw(sc, BuildERR(StatusBadNonceInvalid, "ClientNonce must be >= 32 bytes"), "ERR", core.Tr("Nonce 长度不足", "Nonce too short"), true)
 		return false
 	}
 
@@ -693,7 +693,7 @@ func (s *Server) handleOPN(sc *secureChannel, frame UACPFrame) bool {
 
 	modeTag := ""
 	if sc.discoveryOnly {
-		modeTag = " (仅发现)"
+		modeTag = core.Tr(" (仅发现)", " (discovery only)")
 	}
 	s.host.Log(core.FrameLog{
 		Direction: core.DirRX,
@@ -728,7 +728,7 @@ func (s *Server) handleOPN(sc *secureChannel, frame UACPFrame) bool {
 		Direction: core.DirTX,
 		Peer:      sc.remoteAddr,
 		FC:        "OPN",
-		Summary:   fmt.Sprintf("OpenSecureChannel 应答%s ch=%d tok=%d lifetime=%dms", modeTag, sc.channelID, sc.tokenID, lifetime),
+		Summary:   fmt.Sprintf(core.Tr("OpenSecureChannel 应答%s ch=%d tok=%d lifetime=%dms", "OpenSecureChannel reply%s ch=%d tok=%d lifetime=%dms"), modeTag, sc.channelID, sc.tokenID, lifetime),
 		RawHex:    FormatHex(respChunk),
 		Fields:    DescribeUACPFields(respChunk, "OpenSecureChannelResponse"),
 	})

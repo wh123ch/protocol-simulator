@@ -230,7 +230,7 @@ func (s *Server) UpdateSlotInput(api uint32, slot, sub uint16, inputHex string, 
 	sl, ok := s.slots[slotKey(api, slot, sub)]
 	if !ok {
 		s.mu.Unlock()
-		return fmt.Errorf("Slot %d/%d 不存在", slot, sub)
+		return fmt.Errorf(core.Tr("Slot %d/%d 不存在", "Slot %d/%d does not exist"), slot, sub)
 	}
 	sl.InputHex = strings.ToUpper(strings.TrimSpace(inputHex))
 	if iops != 0 {
@@ -246,7 +246,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("PROFINET-IO 服务端已在运行中")
+		return errors.New(core.Tr("PROFINET-IO 服务端已在运行中", "PROFINET-IO server is already running"))
 	}
 	s.cfg = cfg
 	s.gov.SetConfig(cfg.Governance)
@@ -289,14 +289,14 @@ func (s *Server) Start(cfg ServerConfig) error {
 	if cfg.EnableL2 && strings.TrimSpace(cfg.L2Adapter) != "" {
 		lh, lerr := core.OpenL2(cfg.L2Adapter, 1600, true, 50, "ether proto 0x8892")
 		if lerr != nil {
-			s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "WARN", Summary: fmt.Sprintf("开启 PROFINET L2 (0x8892) 失败: %v", lerr), IsError: true})
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "WARN", Summary: fmt.Sprintf(core.Tr("开启 PROFINET L2 (0x8892) 失败: %v", "Failed to open PROFINET L2 (0x8892): %v"), lerr), IsError: true})
 		} else {
 			s.l2 = lh
 			if m, merr := core.ParseMAC(cfg.L2MAC); merr == nil {
 				s.l2SrcMAC = m
 			}
 			extraWG = 1
-			s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "L2", Summary: fmt.Sprintf("已启动 PROFINET L2 0x8892 (DCP/RT Class 1/PTCP): %s MAC=%s", cfg.L2Adapter, core.FormatMAC(s.l2SrcMAC))})
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "L2", Summary: fmt.Sprintf(core.Tr("已启动 PROFINET L2 0x8892 (DCP/RT Class 1/PTCP): %s MAC=%s", "Started PROFINET L2 0x8892 (DCP/RT Class 1/PTCP): %s MAC=%s"), cfg.L2Adapter, core.FormatMAC(s.l2SrcMAC))})
 		}
 	}
 	l2Handle := s.l2
@@ -305,7 +305,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.host.Log(core.FrameLog{
 		Direction: core.DirSYS,
 		FC:        "START",
-		Summary:   fmt.Sprintf("PROFINET-IO 服务端已启动: DCE/RPC UDP %s, RT_CLASS_UDP/RTA UDP %s", s.listenAddr, s.rtAddr),
+		Summary:   fmt.Sprintf(core.Tr("PROFINET-IO 服务端已启动: DCE/RPC UDP %s, RT_CLASS_UDP/RTA UDP %s", "PROFINET-IO server started: DCE/RPC UDP %s, RT_CLASS_UDP/RTA UDP %s"), s.listenAddr, s.rtAddr),
 	})
 	s.wg.Add(3 + extraWG)
 	go s.serveDCERPC(conn)
@@ -345,7 +345,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "PROFINET-IO 服务端已停止"})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("PROFINET-IO 服务端已停止", "PROFINET-IO server stopped")})
 	return nil
 }
 
@@ -444,7 +444,7 @@ func (s *Server) serveDCERPC(conn *net.UDPConn) {
 
 		if s.gov.IsOpDisabled(op) {
 			s.gov.IncDropped()
-			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISABLED", Summary: fmt.Sprintf("RPC 操作 %s 已被禁用，已忽略", op), IsError: true})
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISABLED", Summary: fmt.Sprintf(core.Tr("RPC 操作 %s 已被禁用，已忽略", "RPC operation %s is disabled, ignored"), op), IsError: true})
 			continue
 		}
 		if d := s.gov.ResponseDelay(); d > 0 {
@@ -453,7 +453,7 @@ func (s *Server) serveDCERPC(conn *net.UDPConn) {
 		var faultOut core.FaultOutcome
 		if fo, hit := s.gov.MatchFault(op, peer); hit {
 			faultOut = fo
-			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "FAULT", Summary: fmt.Sprintf("命中故障规则 %s: op=%s action=%s", fo.RuleID, op, fo.Action), IsError: true})
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "FAULT", Summary: fmt.Sprintf(core.Tr("命中故障规则 %s: op=%s action=%s", "Fault rule hit %s: op=%s action=%s"), fo.RuleID, op, fo.Action), IsError: true})
 			switch fo.Action {
 			case core.FaultDelay:
 				time.Sleep(fo.Delay)
@@ -495,7 +495,7 @@ func (s *Server) serveDCERPC(conn *net.UDPConn) {
 			Direction: core.DirTX,
 			Peer:      peer,
 			FC:        op,
-			Summary:   fmt.Sprintf("DCE/RPC %s 应答 %s", op, statusText(status)),
+			Summary:   fmt.Sprintf(core.Tr("DCE/RPC %s 应答 %s", "DCE/RPC %s reply %s"), op, statusText(status)),
 			RawHex:    formatHex(out),
 			Fields:    DescribeDCERPCFields(out, status, true),
 			IsError:   status != StatusOK,
@@ -527,7 +527,7 @@ func (s *Server) sendRPCResp(conn *net.UDPConn, remote *net.UDPAddr, req DCERPCP
 		Direction: core.DirTX,
 		Peer:      remote.String(),
 		FC:        opName(req.OpNum),
-		Summary:   fmt.Sprintf("DCE/RPC %s 故障注入应答 %s", opName(req.OpNum), statusText(status)),
+		Summary:   fmt.Sprintf(core.Tr("DCE/RPC %s 故障注入应答 %s", "DCE/RPC %s fault-injected reply %s"), opName(req.OpNum), statusText(status)),
 		RawHex:    formatHex(out),
 		Fields:    DescribeDCERPCFields(out, status, true),
 		IsError:   status != StatusOK,
@@ -601,7 +601,7 @@ func (s *Server) RaiseAlarm(slot, sub, alarmType uint16, msg string) AlarmEntry 
 				Direction: core.DirTX,
 				Peer:      p.String(),
 				FC:        "RTA-ALM",
-				Summary:   fmt.Sprintf("推送 RTA Alarm seq=%d Slot=%d/%d %s", seq, slot, sub, alarmTypeName(alarmType)),
+				Summary:   fmt.Sprintf(core.Tr("推送 RTA Alarm seq=%d Slot=%d/%d %s", "Pushed RTA Alarm seq=%d Slot=%d/%d %s"), seq, slot, sub, alarmTypeName(alarmType)),
 				RawHex:    formatHex(raw),
 				Fields:    DescribeRTAPDUFields(pdu),
 				IsError:   true,
@@ -956,8 +956,8 @@ func (s *Server) serveRT(conn *net.UDPConn) {
 		if len(raw) < 2 {
 			s.gov.IncError()
 			s.host.Log(core.FrameLog{
-				Direction: core.DirRX, Peer: peer, FC: "BAD-RT", Summary: "RT/RTA 帧不足 2 字节",
-				RawHex: formatHex(raw), Fields: []core.FieldDetail{{Name: "Error", Raw: formatHex(raw), Value: "帧长度不足 2 字节"}}, IsError: true,
+				Direction: core.DirRX, Peer: peer, FC: "BAD-RT", Summary: core.Tr("RT/RTA 帧不足 2 字节", "RT/RTA frame shorter than 2 bytes"),
+				RawHex: formatHex(raw), Fields: []core.FieldDetail{{Name: "Error", Raw: formatHex(raw), Value: core.Tr("帧长度不足 2 字节", "Frame length shorter than 2 bytes")}}, IsError: true,
 			})
 			continue
 		}

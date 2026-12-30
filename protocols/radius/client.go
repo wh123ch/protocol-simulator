@@ -91,13 +91,13 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("RADIUS 客户端已在运行")
+		return errors.New(core.Tr("RADIUS 客户端已在运行", "RADIUS client is already running"))
 	}
 	c.cfg = cfg
 	c.running = true
 	c.lastError = ""
 	c.mu.Unlock()
-	c.logSys("CONNECT", fmt.Sprintf("RADIUS 客户端就绪，目标 udp://%s (Auth=%d, Acct=%d, CoA=%d, MsgAuth=%v)",
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("RADIUS 客户端就绪，目标 udp://%s (Auth=%d, Acct=%d, CoA=%d, MsgAuth=%v)", "RADIUS client ready, target udp://%s (Auth=%d, Acct=%d, CoA=%d, MsgAuth=%v)"),
 		cfg.Host, cfg.Port, cfg.AcctPort, cfg.CoAPort, cfg.SendMessageAuth), false)
 	c.emitStatus()
 	return nil
@@ -116,7 +116,7 @@ func (c *Client) Stop() error {
 	if ac != nil {
 		_ = ac.Close()
 	}
-	c.logSys("STOP", "RADIUS 客户端已停止", false)
+	c.logSys("STOP", core.Tr("RADIUS 客户端已停止", "RADIUS client stopped"), false)
 	c.emitStatus()
 	return nil
 }
@@ -148,10 +148,10 @@ func (c *Client) applyNASAttrs(p *Packet, cfg ClientConfig) {
 func (c *Client) AuthPAP(req PAPAuthRequest) (ClientHistory, error) {
 	cfg := c.GetConfig()
 	if !c.isRunning() {
-		return ClientHistory{}, errors.New("RADIUS 客户端未启动")
+		return ClientHistory{}, errors.New(core.Tr("RADIUS 客户端未启动", "RADIUS client is not started"))
 	}
 	if cfg.Secret == "" {
-		return ClientHistory{}, errors.New("共享密钥不能为空")
+		return ClientHistory{}, errors.New(core.Tr("共享密钥不能为空", "shared secret cannot be empty"))
 	}
 	reqAuth, err := RandomAuthenticator()
 	if err != nil {
@@ -176,7 +176,7 @@ func (c *Client) AuthPAP(req PAPAuthRequest) (ClientHistory, error) {
 	if strings.TrimSpace(req.StateHex) != "" {
 		sb, derr := hex.DecodeString(strings.ReplaceAll(strings.TrimSpace(req.StateHex), " ", ""))
 		if derr != nil {
-			return ClientHistory{}, fmt.Errorf("无效 State HEX: %w", derr)
+			return ClientHistory{}, fmt.Errorf(core.Tr("无效 State HEX: %w", "invalid State HEX: %w"), derr)
 		}
 		p.AddAttr(AttrState, sb)
 	}
@@ -193,10 +193,10 @@ func (c *Client) AuthPAP(req PAPAuthRequest) (ClientHistory, error) {
 func (c *Client) AuthCHAP(req CHAPAuthRequest) (ClientHistory, error) {
 	cfg := c.GetConfig()
 	if !c.isRunning() {
-		return ClientHistory{}, errors.New("RADIUS 客户端未启动")
+		return ClientHistory{}, errors.New(core.Tr("RADIUS 客户端未启动", "RADIUS client is not started"))
 	}
 	if cfg.Secret == "" {
-		return ClientHistory{}, errors.New("共享密钥不能为空")
+		return ClientHistory{}, errors.New(core.Tr("共享密钥不能为空", "shared secret cannot be empty"))
 	}
 	reqAuth, err := RandomAuthenticator()
 	if err != nil {
@@ -207,7 +207,7 @@ func (c *Client) AuthCHAP(req CHAPAuthRequest) (ClientHistory, error) {
 	if strings.TrimSpace(req.ChallengeHex) != "" {
 		ch, derr := hex.DecodeString(strings.ReplaceAll(strings.TrimSpace(req.ChallengeHex), " ", ""))
 		if derr != nil || len(ch) < 5 {
-			return ClientHistory{}, errors.New("CHAP-Challenge HEX 无效 (需至少 5 字节)")
+			return ClientHistory{}, errors.New(core.Tr("CHAP-Challenge HEX 无效 (需至少 5 字节)", "invalid CHAP-Challenge HEX (minimum 5 bytes)"))
 		}
 		challenge = ch
 		explicitChallenge = true
@@ -237,13 +237,13 @@ func (c *Client) AuthCHAP(req CHAPAuthRequest) (ClientHistory, error) {
 func (c *Client) SendAcct(req AcctRequest) (ClientHistory, error) {
 	cfg := c.GetConfig()
 	if !c.isRunning() {
-		return ClientHistory{}, errors.New("RADIUS 客户端未启动")
+		return ClientHistory{}, errors.New(core.Tr("RADIUS 客户端未启动", "RADIUS client is not started"))
 	}
 	if cfg.AcctPort <= 0 {
-		return ClientHistory{}, errors.New("未配置计费端口 (acctPort=0)")
+		return ClientHistory{}, errors.New(core.Tr("未配置计费端口 (acctPort=0)", "accounting port is not configured (acctPort=0)"))
 	}
 	if cfg.Secret == "" {
-		return ClientHistory{}, errors.New("共享密钥不能为空")
+		return ClientHistory{}, errors.New(core.Tr("共享密钥不能为空", "shared secret cannot be empty"))
 	}
 	status := req.StatusType
 	if status == 0 {
@@ -287,13 +287,13 @@ func (c *Client) SendAcct(req AcctRequest) (ClientHistory, error) {
 func (c *Client) SendDynamicAuth(req DynamicAuthRequest) (ClientHistory, error) {
 	cfg := c.GetConfig()
 	if !c.isRunning() {
-		return ClientHistory{}, errors.New("RADIUS 客户端未启动")
+		return ClientHistory{}, errors.New(core.Tr("RADIUS 客户端未启动", "RADIUS client is not started"))
 	}
 	if cfg.CoAPort <= 0 {
-		return ClientHistory{}, errors.New("未配置 CoA/DM 端口 (coaPort=0)")
+		return ClientHistory{}, errors.New(core.Tr("未配置 CoA/DM 端口 (coaPort=0)", "CoA/DM port is not configured (coaPort=0)"))
 	}
 	if cfg.Secret == "" {
-		return ClientHistory{}, errors.New("共享密钥不能为空")
+		return ClientHistory{}, errors.New(core.Tr("共享密钥不能为空", "shared secret cannot be empty"))
 	}
 	code := CodeCoARequest
 	label := "CoA"
@@ -342,7 +342,7 @@ func (c *Client) SendRawHex(target, hexStr string) error {
 		kind = "COA"
 	}
 	if port <= 0 {
-		return fmt.Errorf("目标 %s 端口未配置", target)
+		return fmt.Errorf(core.Tr("目标 %s 端口未配置", "target %s port is not configured"), target)
 	}
 	raddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(port)))
 	if err != nil {
@@ -460,7 +460,7 @@ func (c *Client) exchange(cfg ClientConfig, port int, logKind, label, user, sid 
 			if hasMA {
 				if maErr != nil || !validMA {
 					rec.MsgAuthOK = "FAIL"
-					rec.Error = "应答 Message-Authenticator (80) 校验失败，已丢弃"
+					rec.Error = core.Tr("应答 Message-Authenticator (80) 校验失败，已丢弃", "Reply Message-Authenticator (80) verification failed, dropped")
 					c.totalErr.Add(1)
 					c.setLastErr(rec.Error)
 					c.recordHistory(rec)
@@ -471,7 +471,7 @@ func (c *Client) exchange(cfg ClientConfig, port int, logKind, label, user, sid 
 			authOK := VerifyResponseAuth(dp, reqAuth, cfg.Secret)
 			rec.AuthOK = authOK
 			if cfg.VerifyResponseAuth && !authOK {
-				rec.Error = "应答 Response Authenticator 校验失败（共享密钥不匹配或报文被篡改）"
+				rec.Error = core.Tr("应答 Response Authenticator 校验失败（共享密钥不匹配或报文被篡改）", "Reply Response Authenticator verification failed (secret mismatch or packet tampered)")
 				c.totalErr.Add(1)
 				c.setLastErr(rec.Error)
 				c.recordHistory(rec)
@@ -489,7 +489,7 @@ func (c *Client) exchange(cfg ClientConfig, port int, logKind, label, user, sid 
 	rec.LatencyMs = time.Since(start).Milliseconds()
 
 	if respRaw == nil {
-		rec.Error = "等待 RADIUS 应答超时（可能密钥错误、被静音丢弃或端口未监听）"
+		rec.Error = core.Tr("等待 RADIUS 应答超时（可能密钥错误、被静音丢弃或端口未监听）", "Timed out waiting for RADIUS reply (wrong secret, silent drop, or port unreachable)")
 		c.totalErr.Add(1)
 		c.setLastErr(rec.Error)
 		c.recordHistory(rec)
@@ -523,7 +523,7 @@ func (c *Client) exchange(cfg ClientConfig, port int, logKind, label, user, sid 
 		c.setLastErr(rec.Error)
 	default:
 		rec.Status = "异常"
-		rec.Error = fmt.Sprintf("非预期应答码 %d", dp.Code)
+		rec.Error = fmt.Sprintf(core.Tr("非预期应答码 %d", "Unexpected response code %d"), dp.Code)
 		c.totalErr.Add(1)
 	}
 	c.recordHistory(rec)

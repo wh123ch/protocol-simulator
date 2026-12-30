@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"protosim/core"
 )
 
 // BusTransport abstracts a Lawicel SLCAN ASCII serial channel (\r-terminated).
@@ -49,7 +51,7 @@ func (t *BusTransport) SendRaw(line string) error {
 	closed := t.closed
 	t.mu.Unlock()
 	if closed || rwc == nil {
-		return errors.New("SLCAN 串口未打开")
+		return errors.New(core.Tr("SLCAN 串口未打开", "SLCAN serial port is not open"))
 	}
 	_, err := rwc.Write([]byte(line))
 	return err
@@ -132,7 +134,7 @@ func (t *BusTransport) readLoop() {
 				} else if b == '\a' {
 					// BEL indicates SLCAN error/NACK per slcan-core.c:455
 					if t.onErr != nil {
-						t.onErr(acc.String()+"\a", errors.New("SLCAN 适配器返回 BEL (0x07) 拒绝/错误"))
+						t.onErr(acc.String()+"\a", errors.New(core.Tr("SLCAN 适配器返回 BEL (0x07) 拒绝/错误", "SLCAN adapter returned BEL (0x07) NACK/error")))
 					}
 					acc.Reset()
 				} else {

@@ -24,7 +24,7 @@ func DescribeHTTPWireFields(raw []byte) []core.FieldDetail {
 	}
 	lines := strings.Split(strings.ReplaceAll(head, "\r\n", "\n"), "\n")
 	if len(lines) == 0 {
-		return []core.FieldDetail{{Name: "HTTP", Raw: FormatHex(raw[:min(len(raw), 16)]), Value: fmt.Sprintf("%d 字节", len(raw))}}
+		return []core.FieldDetail{{Name: "HTTP", Raw: FormatHex(raw[:min(len(raw), 16)]), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(raw))}}
 	}
 	startLine := lines[0]
 	label := "RequestLine"

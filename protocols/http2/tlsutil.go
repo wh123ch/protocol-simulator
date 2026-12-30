@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"protosim/core"
 )
 
 const (
@@ -32,7 +34,7 @@ func EnsureServerTLSConfig(certDir string) (*tls.Config, string, error) {
 		return buildServerTLSConfig(cert), "memory", nil
 	}
 	if err := os.MkdirAll(certDir, 0o755); err != nil {
-		return nil, "", fmt.Errorf("创建证书目录失败: %w", err)
+		return nil, "", fmt.Errorf(core.Tr("创建证书目录失败: %w", "failed to create certificate directory: %w"), err)
 	}
 	certPath := filepath.Join(certDir, certFileName)
 	keyPath := filepath.Join(certDir, keyFileName)
@@ -45,10 +47,10 @@ func EnsureServerTLSConfig(certDir string) (*tls.Config, string, error) {
 		return nil, "", err
 	}
 	if err := os.WriteFile(certPath, certPEM, 0o644); err != nil {
-		return nil, "", fmt.Errorf("写入默认证书失败: %w", err)
+		return nil, "", fmt.Errorf(core.Tr("写入默认证书失败: %w", "failed to write default certificate: %w"), err)
 	}
 	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
-		return nil, "", fmt.Errorf("写入默认私钥失败: %w", err)
+		return nil, "", fmt.Errorf(core.Tr("写入默认私钥失败: %w", "failed to write default private key: %w"), err)
 	}
 	return buildServerTLSConfig(cert), certPath, nil
 }
@@ -85,7 +87,7 @@ func generateSelfSignedCert() (tls.Certificate, error) {
 func generateSelfSignedCertPEM() (tls.Certificate, []byte, []byte, error) {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return tls.Certificate{}, nil, nil, fmt.Errorf("生成 ECDSA 私钥失败: %w", err)
+		return tls.Certificate{}, nil, nil, fmt.Errorf(core.Tr("生成 ECDSA 私钥失败: %w", "failed to generate ECDSA private key: %w"), err)
 	}
 	serialLimit := new(big.Int).Lsh(big.NewInt(1), 128)
 	serial, err := rand.Int(rand.Reader, serialLimit)
@@ -109,7 +111,7 @@ func generateSelfSignedCertPEM() (tls.Certificate, []byte, []byte, error) {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
 	if err != nil {
-		return tls.Certificate{}, nil, nil, fmt.Errorf("签发自签名证书失败: %w", err)
+		return tls.Certificate{}, nil, nil, fmt.Errorf(core.Tr("签发自签名证书失败: %w", "failed to issue self-signed certificate: %w"), err)
 	}
 	keyDER, err := x509.MarshalECPrivateKey(priv)
 	if err != nil {

@@ -14,37 +14,37 @@ import (
 // into non-empty FieldDetail slices with non-empty Name entries.
 func DescribeRTPSFields(raw []byte) []core.FieldDetail {
 	if len(raw) == 0 {
-		return []core.FieldDetail{{Name: "状态", Raw: "", Value: "空报文"}}
+		return []core.FieldDetail{{Name: core.Tr("状态", "Status"), Raw: "", Value: core.Tr("空报文", "Empty packet")}}
 	}
 	if len(raw) < HeaderLen {
 		return []core.FieldDetail{{
-			Name:  "异常短帧",
+			Name:  core.Tr("异常短帧", "Short frame"),
 			Raw:   strings.ToUpper(hex.EncodeToString(raw)),
-			Value: fmt.Sprintf("仅 %d 字节，不足 RTPS 20 字节报头", len(raw)),
+			Value: fmt.Sprintf(core.Tr("仅 %d 字节，不足 RTPS 20 字节报头", "Only %d bytes, shorter than 20-byte RTPS header"), len(raw)),
 		}}
 	}
 	fields := []core.FieldDetail{
-		{Name: "协议魔数", Raw: strings.ToUpper(hex.EncodeToString(raw[0:4])), Value: fmt.Sprintf("%q (%s)", string(raw[0:4]), cond(string(raw[0:4]) == RTPSMagic, "合法 RTPS", "非法魔数"))},
-		{Name: "协议版本", Raw: fmt.Sprintf("%02X %02X", raw[4], raw[5]), Value: fmt.Sprintf("RTPS %d.%d", raw[4], raw[5])},
-		{Name: "厂商标识 VendorID", Raw: fmt.Sprintf("%02X %02X", raw[6], raw[7]), Value: fmt.Sprintf("0x%02X%02X", raw[6], raw[7])},
-		{Name: "参与者 GuidPrefix", Raw: strings.ToUpper(hex.EncodeToString(raw[8:20])), Value: "12 字节全局前缀"},
+		{Name: core.Tr("协议魔数", "Protocol Magic"), Raw: strings.ToUpper(hex.EncodeToString(raw[0:4])), Value: fmt.Sprintf("%q (%s)", string(raw[0:4]), cond(string(raw[0:4]) == RTPSMagic, core.Tr("合法 RTPS", "Valid RTPS"), core.Tr("非法魔数", "Invalid magic")))},
+		{Name: core.Tr("协议版本", "Protocol Version"), Raw: fmt.Sprintf("%02X %02X", raw[4], raw[5]), Value: fmt.Sprintf("RTPS %d.%d", raw[4], raw[5])},
+		{Name: core.Tr("厂商标识 VendorID", "VendorID"), Raw: fmt.Sprintf("%02X %02X", raw[6], raw[7]), Value: fmt.Sprintf("0x%02X%02X", raw[6], raw[7])},
+		{Name: core.Tr("参与者 GuidPrefix", "Participant GuidPrefix"), Raw: strings.ToUpper(hex.EncodeToString(raw[8:20])), Value: core.Tr("12 字节全局前缀", "12-byte global prefix")},
 	}
 	msg, err := DecodeMessage(raw)
 	if err != nil {
-		fields = append(fields, core.FieldDetail{Name: "报文校验错误", Raw: "", Value: err.Error()})
+		fields = append(fields, core.FieldDetail{Name: core.Tr("报文校验错误", "Packet validation error"), Raw: "", Value: err.Error()})
 		return fields
 	}
 	for i, sm := range msg.Submessages {
-		pfx := fmt.Sprintf("子消息[%d] ", i+1)
+		pfx := fmt.Sprintf(core.Tr("子消息[%d] ", "SubMsg[%d] "), i+1)
 		fields = append(fields, core.FieldDetail{
 			Name:  pfx + SubmessageLabel(sm.ID),
 			Raw:   fmt.Sprintf("ID=0x%02X Flags=0x%02X Len=%d", sm.ID, sm.Flags, len(sm.Body)),
-			Value: fmt.Sprintf("E=%d (小端LE=%v)", sm.Flags&1, (sm.Flags&1) == 1),
+			Value: fmt.Sprintf(core.Tr("E=%d (小端LE=%v)", "E=%d (Little-Endian=%v)"), sm.Flags&1, (sm.Flags&1) == 1),
 		})
 		switch sm.ID {
 		case SubInfoTS:
 			if (sm.Flags & FlagInvTS) != 0 {
-				fields = append(fields, core.FieldDetail{Name: pfx + "时间戳", Raw: "FLAG_I", Value: "无效/清除时间戳"})
+				fields = append(fields, core.FieldDetail{Name: pfx + core.Tr("时间戳", "Timestamp"), Raw: "FLAG_I", Value: core.Tr("无效/清除时间戳", "Invalid/cleared timestamp")})
 			} else if len(sm.Body) >= 8 {
 				sec := binary.LittleEndian.Uint32(sm.Body[0:4])
 				frac := binary.LittleEndian.Uint32(sm.Body[4:8])
@@ -61,7 +61,7 @@ func DescribeRTPSFields(raw []byte) []core.FieldDetail {
 					tsVal = time.Unix(int64(sec), ns).Format("2006-01-02 15:04:05.000")
 				}
 				fields = append(fields, core.FieldDetail{
-					Name:  pfx + "时间戳 Time_t",
+					Name:  pfx + core.Tr("时间戳 Time_t", "Timestamp Time_t"),
 					Raw:   strings.ToUpper(hex.EncodeToString(sm.Body[0:8])),
 					Value: tsVal,
 				})
@@ -69,9 +69,9 @@ func DescribeRTPSFields(raw []byte) []core.FieldDetail {
 		case SubInfoDST:
 			if len(sm.Body) >= 12 {
 				fields = append(fields, core.FieldDetail{
-					Name:  pfx + "目标 GuidPrefix",
+					Name:  pfx + core.Tr("目标 GuidPrefix", "Target GuidPrefix"),
 					Raw:   strings.ToUpper(hex.EncodeToString(sm.Body[0:12])),
-					Value: "定向单播/指定参与者",
+					Value: core.Tr("定向单播/指定参与者", "Directed unicast / target participant"),
 				})
 			}
 		case SubHeartbeat:
@@ -81,7 +81,7 @@ func DescribeRTPSFields(raw []byte) []core.FieldDetail {
 				copy(wid[:], sm.Body[4:8])
 				fields = append(fields,
 					core.FieldDetail{Name: pfx + "Reader/Writer", Raw: fmt.Sprintf("%X / %X", rid, wid), Value: fmt.Sprintf("%s ← %s", EntityIDLabel(rid), EntityIDLabel(wid))},
-					core.FieldDetail{Name: pfx + "序号范围", Raw: fmt.Sprintf("count=%d", binary.LittleEndian.Uint32(sm.Body[24:28])), Value: fmt.Sprintf("firstSN=%d .. lastSN=%d (F=%v, L=%v)", decodeSN(sm.Body[8:16]), decodeSN(sm.Body[16:24]), sm.Flags&FlagFinal != 0, sm.Flags&FlagLive != 0)},
+					core.FieldDetail{Name: pfx + core.Tr("序号范围", "Sequence Range"), Raw: fmt.Sprintf("count=%d", binary.LittleEndian.Uint32(sm.Body[24:28])), Value: fmt.Sprintf("firstSN=%d .. lastSN=%d (F=%v, L=%v)", decodeSN(sm.Body[8:16]), decodeSN(sm.Body[16:24]), sm.Flags&FlagFinal != 0, sm.Flags&FlagLive != 0)},
 				)
 			}
 		case SubAckNack:
@@ -96,7 +96,7 @@ func DescribeRTPSFields(raw []byte) []core.FieldDetail {
 				}
 				fields = append(fields,
 					core.FieldDetail{Name: pfx + "Reader/Writer", Raw: fmt.Sprintf("%X / %X", rid, wid), Value: fmt.Sprintf("%s → %s", EntityIDLabel(rid), EntityIDLabel(wid))},
-					core.FieldDetail{Name: pfx + "确认/缺口", Raw: fmt.Sprintf("count=%d F=%v", cnt, sm.Flags&FlagFinal != 0), Value: fmt.Sprintf("base=%d, numBits=%d, 缺失=%v", sns.Base, sns.NumBits, sns.Missing)},
+					core.FieldDetail{Name: pfx + core.Tr("确认/缺口", "Ack/Gap"), Raw: fmt.Sprintf("count=%d F=%v", cnt, sm.Flags&FlagFinal != 0), Value: fmt.Sprintf(core.Tr("base=%d, numBits=%d, 缺失=%v", "base=%d, numBits=%d, missing=%v"), sns.Base, sns.NumBits, sns.Missing)},
 				)
 			}
 		case SubGap:
@@ -107,9 +107,9 @@ func DescribeRTPSFields(raw []byte) []core.FieldDetail {
 				gs := decodeSN(sm.Body[8:16])
 				sns, _, _ := decodeSNSet(sm.Body[16:])
 				fields = append(fields, core.FieldDetail{
-					Name:  pfx + "跳过序号范围",
+					Name:  pfx + core.Tr("跳过序号范围", "Skipped Sequence Range"),
 					Raw:   fmt.Sprintf("%X -> %X", wid, rid),
-					Value: fmt.Sprintf("gapStart=%d, 附加跳过=%v", gs, sns.Missing),
+					Value: fmt.Sprintf(core.Tr("gapStart=%d, 附加跳过=%v", "gapStart=%d, extra=%v"), gs, sns.Missing),
 				})
 			}
 		case SubData:
@@ -140,14 +140,14 @@ func DescribeRTPSFields(raw []byte) []core.FieldDetail {
 						ps, _, _ := parseParameterList(sm.Body[off:])
 						for i, p := range ps {
 							if i >= 12 {
-								fields = append(fields, core.FieldDetail{Name: pfx + "其余参数", Raw: "...", Value: fmt.Sprintf("共 %d 项 PID", len(ps))})
+								fields = append(fields, core.FieldDetail{Name: pfx + core.Tr("其余参数", "Remaining Params"), Raw: "...", Value: fmt.Sprintf(core.Tr("共 %d 项 PID", "%d PIDs total"), len(ps))})
 								break
 							}
 							fields = append(fields, describeParam(pfx, p))
 						}
 					} else {
 						fields = append(fields, core.FieldDetail{
-							Name:  pfx + "CDR_LE 样本载荷",
+							Name:  pfx + core.Tr("CDR_LE 样本载荷", "CDR_LE Sample Payload"),
 							Raw:   fmt.Sprintf("Encap=0x%04X (%d B)", enc, len(sm.Body)-off),
 							Value: UnwrapCDRPayload(sm.Body[off:]),
 						})

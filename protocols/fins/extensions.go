@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"time"
+
+	"protosim/core"
 )
 
 // Additional Omron FINS bit-level memory area codes.
@@ -253,7 +255,7 @@ func (c *Client) ReadClock() (time.Time, error) {
 		return time.Time{}, err
 	}
 	if len(d) < 6 {
-		return time.Time{}, errors.New("FINS 0701 时钟应答过短")
+		return time.Time{}, errors.New(core.Tr("FINS 0701 时钟应答过短", "FINS 0701 clock response too short"))
 	}
 	return time.Date(2000+fromBCD(d[0]), time.Month(fromBCD(d[1])), fromBCD(d[2]),
 		fromBCD(d[3]), fromBCD(d[4]), fromBCD(d[5]), 0, time.Local), nil

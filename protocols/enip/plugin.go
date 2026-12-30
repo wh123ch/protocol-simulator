@@ -38,7 +38,7 @@ func (f *factory) DefaultConfigFileName(role core.Role) string {
 
 func (f *factory) DefaultConfigJSON(role core.Role) ([]byte, error) {
 	if role != core.RoleServer {
-		return nil, fmt.Errorf("不支持的角色: %s", role)
+		return nil, fmt.Errorf(core.Tr("不支持的角色: %s", "Unsupported role: %s"), role)
 	}
 	return marshalServerFileConfig(DefaultServerFileConfig())
 }
@@ -63,7 +63,7 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 	case core.RoleClient:
 		return &clientInstance{client: NewClient(host)}, nil
 	default:
-		return nil, fmt.Errorf("不支持的角色: %s", role)
+		return nil, fmt.Errorf(core.Tr("不支持的角色: %s", "Unsupported role: %s"), role)
 	}
 }
 
@@ -192,7 +192,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		}
 		return map[string]any{"ok": true}, si.server.SetTagValue(p.Name, p.DataType, p.Value)
 	default:
-		return nil, fmt.Errorf("未知 ENIP 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 ENIP 服务端指令: %s", "Unknown ENIP server command: %s"), method)
 	}
 }
 
@@ -288,6 +288,6 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 		}
 		return ci.client.SetPolls(tasks), nil
 	default:
-		return nil, fmt.Errorf("未知 ENIP 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 ENIP 客户端指令: %s", "Unknown ENIP client command: %s"), method)
 	}
 }

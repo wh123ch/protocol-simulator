@@ -105,13 +105,13 @@ func (c *Client) Start(cfg ClientConfig) error {
 		raddr, err := net.ResolveUDPAddr("udp", addr)
 		if err != nil {
 			c.setState(core.ConnStateDisconnected, err.Error())
-			c.logSys("ERROR", fmt.Sprintf("解析 UDP 地址 %s 失败: %v", addr, err), true)
+			c.logSys("ERROR", fmt.Sprintf(core.Tr("解析 UDP 地址 %s 失败: %v", "Failed to resolve UDP address %s: %v"), addr, err), true)
 			return err
 		}
 		uc, err := net.DialUDP("udp", nil, raddr)
 		if err != nil {
 			c.setState(core.ConnStateDisconnected, err.Error())
-			c.logSys("ERROR", fmt.Sprintf("创建 UDP 会话 %s 失败: %v", addr, err), true)
+			c.logSys("ERROR", fmt.Sprintf(core.Tr("创建 UDP 会话 %s 失败: %v", "Failed to create UDP session %s: %v"), addr, err), true)
 			return err
 		}
 		c.mu.Lock()
@@ -123,7 +123,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		c.lastError = ""
 		c.stopCh = make(chan struct{})
 		c.mu.Unlock()
-		c.logSys("CONNECT", fmt.Sprintf("NFSv3 UDP 客户端就绪: %s", c.remoteAddr), false)
+		c.logSys("CONNECT", fmt.Sprintf(core.Tr("NFSv3 UDP 客户端就绪: %s", "NFSv3 UDP client ready: %s"), c.remoteAddr), false)
 		c.emit()
 		return nil
 	}
@@ -131,7 +131,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	conn, err := net.DialTimeout("tcp", addr, timeout)
 	if err != nil {
 		c.setState(core.ConnStateDisconnected, err.Error())
-		c.logSys("ERROR", fmt.Sprintf("连接 NFSv3 TCP 服务端 %s 失败: %v", addr, err), true)
+		c.logSys("ERROR", fmt.Sprintf(core.Tr("连接 NFSv3 TCP 服务端 %s 失败: %v", "Failed to connect to NFSv3 TCP server %s: %v"), addr, err), true)
 		c.emit()
 		return err
 	}
@@ -154,7 +154,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	go c.reconnectLoop(stopCh, rch)
 	c.mu.Unlock()
 
-	c.logSys("CONNECT", fmt.Sprintf("已连接 NFSv3 TCP 服务端: %s", remote), false)
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("已连接 NFSv3 TCP 服务端: %s", "Connected to NFSv3 TCP server: %s"), remote), false)
 	c.emit()
 	return nil
 }
@@ -185,14 +185,14 @@ func (c *Client) Stop() error {
 	if uc != nil {
 		_ = uc.Close()
 	}
-	c.failAllPending(errors.New("客户端已停止"))
+	c.failAllPending(errors.New(core.Tr("客户端已停止", "client stopped")))
 	c.wg.Wait()
 
 	c.sessMu.Lock()
 	c.mounted = false
 	c.sessMu.Unlock()
 
-	c.logSys("STOP", "NFSv3 客户端已停止", false)
+	c.logSys("STOP", core.Tr("NFSv3 客户端已停止", "NFSv3 client stopped"), false)
 	c.emit()
 	return nil
 }
@@ -201,11 +201,11 @@ func (c *Client) Reconnect() error {
 	c.mu.Lock()
 	if !c.running || c.stopCh == nil {
 		c.mu.Unlock()
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "client is not started"))
 	}
 	if c.cfg.Transport == "udp" {
 		c.mu.Unlock()
-		return errors.New("UDP 模式无需重连")
+		return errors.New(core.Tr("UDP 模式无需重连", "reconnect not needed in UDP mode"))
 	}
 	conn := c.conn
 	c.conn = nil
@@ -215,7 +215,7 @@ func (c *Client) Reconnect() error {
 
 	if conn != nil {
 		_ = conn.Close()
-		c.failAllPending(errors.New("正在手动重连"))
+		c.failAllPending(errors.New(core.Tr("正在手动重连", "manual reconnect in progress")))
 	}
 	c.emit()
 	select {
@@ -306,9 +306,9 @@ func (c *Client) markDisconnected(conn net.Conn, err error) {
 	_ = old.Close()
 	c.failAllPending(err)
 
-	msg := fmt.Sprintf("NFSv3 TCP 连接已断开: %s (%v)", remote, err)
+	msg := fmt.Sprintf(core.Tr("NFSv3 TCP 连接已断开: %s (%v)", "NFSv3 TCP connection closed: %s (%v)"), remote, err)
 	if autoRec {
-		msg += "，准备自动重连"
+		msg += core.Tr("，准备自动重连", ", scheduling auto-reconnect")
 	}
 	c.logSys("DISCONNECT", msg, true)
 	c.emit()
@@ -385,7 +385,7 @@ func (c *Client) reconnectLoop(stopCh chan struct{}, rch chan bool) {
 					c.state = core.ConnStateDisconnected
 				}
 				c.mu.Unlock()
-				c.logSys("ERROR", fmt.Sprintf("NFSv3 自动重连 %s 失败: %v", addr, err), true)
+				c.logSys("ERROR", fmt.Sprintf(core.Tr("NFSv3 自动重连 %s 失败: %v", "NFSv3 auto-reconnect to %s failed: %v"), addr, err), true)
 				c.emit()
 				if !autoRec {
 					break
@@ -410,7 +410,7 @@ func (c *Client) reconnectLoop(stopCh chan struct{}, rch chan bool) {
 			go c.readLoop(conn, remote, stopCh)
 			c.mu.Unlock()
 
-			c.logSys("RECONNECT", fmt.Sprintf("已重新连接 NFSv3 TCP 服务端: %s", remote), false)
+			c.logSys("RECONNECT", fmt.Sprintf(core.Tr("已重新连接 NFSv3 TCP 服务端: %s", "Reconnected to NFSv3 TCP server: %s"), remote), false)
 			c.emit()
 			break
 		}
@@ -446,7 +446,7 @@ func (c *Client) callRPC(prog, vers, proc uint32, args []byte) (RPCReply, error)
 	c.mu.RUnlock()
 
 	if !running {
-		return RPCReply{}, errors.New("NFS 客户端尚未启动")
+		return RPCReply{}, errors.New(core.Tr("NFS 客户端尚未启动", "NFS client is not started"))
 	}
 
 	xid := c.xidSeq.Add(1)
@@ -456,7 +456,7 @@ func (c *Client) callRPC(prog, vers, proc uint32, args []byte) (RPCReply, error)
 
 	if isUDP {
 		if uc == nil {
-			return RPCReply{}, errors.New("UDP 连接未就绪")
+			return RPCReply{}, errors.New(core.Tr("UDP 连接未就绪", "UDP connection is not ready"))
 		}
 		c.udpIOMu.Lock()
 		defer c.udpIOMu.Unlock()
@@ -476,7 +476,7 @@ func (c *Client) callRPC(prog, vers, proc uint32, args []byte) (RPCReply, error)
 			n, err := uc.Read(buf)
 			if err != nil {
 				c.totalErr.Add(1)
-				return RPCReply{}, fmt.Errorf("UDP 等待应答失败/超时: %w", err)
+				return RPCReply{}, fmt.Errorf(core.Tr("UDP 等待应答失败/超时: %w", "UDP reply failed/timed out: %w"), err)
 			}
 			raw := append([]byte(nil), buf[:n]...)
 			rxid, mtype, perr := PeekMsgType(raw)
@@ -498,7 +498,7 @@ func (c *Client) callRPC(prog, vers, proc uint32, args []byte) (RPCReply, error)
 	}
 
 	if conn == nil {
-		return RPCReply{}, errors.New("TCP 连接未建立或已断开")
+		return RPCReply{}, errors.New(core.Tr("TCP 连接未建立或已断开", "TCP connection not established or closed"))
 	}
 	ch := make(chan rpcReplyEvent, 1)
 	c.pendingMu.Lock()
@@ -539,27 +539,27 @@ func (c *Client) callRPC(prog, vers, proc uint32, args []byte) (RPCReply, error)
 		delete(c.pending, xid)
 		c.pendingMu.Unlock()
 		c.totalErr.Add(1)
-		return RPCReply{}, fmt.Errorf("RPC %s.%s 等待应答超时 (%s)", ProgramName(prog), ProcName(prog, proc), timeout)
+		return RPCReply{}, fmt.Errorf(core.Tr("RPC %s.%s 等待应答超时 (%s)", "RPC %s.%s timed out waiting for reply (%s)"), ProgramName(prog), ProcName(prog, proc), timeout)
 	case <-stopCh:
 		c.pendingMu.Lock()
 		delete(c.pending, xid)
 		c.pendingMu.Unlock()
-		return RPCReply{}, errors.New("客户端已停止")
+		return RPCReply{}, errors.New(core.Tr("客户端已停止", "client stopped"))
 	}
 }
 
 func checkReplyStatus(rep RPCReply) (RPCReply, error) {
 	if rep.ReplyStat == ReplyDenied {
 		if rep.RejectStat == RejectRPCMismatch {
-			return rep, fmt.Errorf("RPC 被拒绝: %s (支持版本 %d..%d)", RejectStatText(rep.RejectStat), rep.Low, rep.High)
+			return rep, fmt.Errorf(core.Tr("RPC 被拒绝: %s (支持版本 %d..%d)", "RPC denied: %s (supported versions %d..%d)"), RejectStatText(rep.RejectStat), rep.Low, rep.High)
 		}
-		return rep, fmt.Errorf("RPC 被拒绝: %s / %s", RejectStatText(rep.RejectStat), AuthStatText(rep.AuthStat))
+		return rep, fmt.Errorf(core.Tr("RPC 被拒绝: %s / %s", "RPC denied: %s / %s"), RejectStatText(rep.RejectStat), AuthStatText(rep.AuthStat))
 	}
 	if rep.AcceptStat != AcceptSuccess {
 		if rep.AcceptStat == AcceptProgMismatch {
-			return rep, fmt.Errorf("RPC 执行失败: %s (支持版本 %d..%d)", AcceptStatText(rep.AcceptStat), rep.Low, rep.High)
+			return rep, fmt.Errorf(core.Tr("RPC 执行失败: %s (支持版本 %d..%d)", "RPC failed: %s (supported versions %d..%d)"), AcceptStatText(rep.AcceptStat), rep.Low, rep.High)
 		}
-		return rep, fmt.Errorf("RPC 执行失败: %s", AcceptStatText(rep.AcceptStat))
+		return rep, fmt.Errorf(core.Tr("RPC 执行失败: %s", "RPC failed: %s"), AcceptStatText(rep.AcceptStat))
 	}
 	return rep, nil
 }
@@ -568,11 +568,11 @@ func parseFH(fhHex string) ([]byte, error) {
 	clean := strings.TrimSpace(fhHex)
 	clean = strings.ReplaceAll(clean, " ", "")
 	if clean == "" {
-		return nil, errors.New("文件句柄为空，请先挂载导出目录")
+		return nil, errors.New(core.Tr("文件句柄为空，请先挂载导出目录", "file handle is empty; mount an export first"))
 	}
 	b, err := hex.DecodeString(clean)
 	if err != nil {
-		return nil, fmt.Errorf("非法文件句柄 HEX: %w", err)
+		return nil, fmt.Errorf(core.Tr("非法文件句柄 HEX: %w", "invalid file handle HEX: %w"), err)
 	}
 	return b, nil
 }
@@ -628,7 +628,7 @@ func (c *Client) PortmapDump() ([]PortmapEntry, error) {
 		prot, e3 := d.ReadUint32()
 		port, e4 := d.ReadUint32()
 		if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
-			return nil, errors.New("PORTMAP DUMP 解码截断")
+			return nil, errors.New(core.Tr("PORTMAP DUMP 解码截断", "PORTMAP DUMP decode truncated"))
 		}
 		pn := fmt.Sprintf("%d", prot)
 		if prot == IPProtoTCP {
@@ -780,7 +780,7 @@ func (c *Client) MountDump() ([]MountRecord, error) {
 		h, e1 := d.ReadString(MntNameLen)
 		p, e2 := d.ReadString(MntPathLen)
 		if e1 != nil || e2 != nil {
-			return nil, errors.New("MOUNT DUMP 解码截断")
+			return nil, errors.New(core.Tr("MOUNT DUMP 解码截断", "MOUNT DUMP decode truncated"))
 		}
 		out = append(out, MountRecord{Hostname: h, DirPath: p})
 	}
@@ -799,7 +799,7 @@ func (c *Client) defaultDirFH(fhHex string) (string, error) {
 	if c.rootFhHex != "" {
 		return c.rootFhHex, nil
 	}
-	return "", errors.New("尚未挂载，请先执行 MNT 挂载")
+	return "", errors.New(core.Tr("尚未挂载，请先执行 MNT 挂载", "not mounted; run MNT first"))
 }
 
 func (c *Client) Lookup(dirFhHex, name string) (string, *FAttrInfo, error) {
@@ -847,7 +847,7 @@ func (c *Client) resolvePath(relPath string) (string, *FAttrInfo, error) {
 	cur := c.rootFhHex
 	c.sessMu.RUnlock()
 	if cur == "" {
-		return "", nil, errors.New("尚未挂载，请先执行 MNT 挂载")
+		return "", nil, errors.New(core.Tr("尚未挂载，请先执行 MNT 挂载", "not mounted; run MNT first"))
 	}
 	norm := normalizeRelPath(relPath)
 	if norm == "" {
@@ -1032,7 +1032,7 @@ func (c *Client) readDirImpl(dirFhHex string, plus bool, dirLabel string) ([]Dir
 			name, e2 := d.ReadString(MntNameLen * 4)
 			ck, e3 := d.ReadUint64()
 			if e1 != nil || e2 != nil || e3 != nil {
-				return nil, errors.New("READDIR 响应截断")
+				return nil, errors.New(core.Tr("READDIR 响应截断", "READDIR response truncated"))
 			}
 			item := DirEntryItem{FileID: fid, Name: name, Cookie: ck}
 			if plus {
@@ -1401,7 +1401,7 @@ func (c *Client) FSStat(fhHex string) (*FSStatInfo, error) {
 	af, e6 := d.ReadUint64()
 	inv, e7 := d.ReadUint32()
 	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || e6 != nil || e7 != nil {
-		return nil, errors.New("FSSTAT 响应截断")
+		return nil, errors.New(core.Tr("FSSTAT 响应截断", "FSSTAT response truncated"))
 	}
 	info := &FSStatInfo{TBytes: tb, FBytes: fb, ABytes: ab, TFiles: tf, FFiles: ff, AFiles: af, InvarSec: inv}
 	c.sessMu.Lock()
@@ -1449,7 +1449,7 @@ func (c *Client) FSInfo(fhHex string) (*FSInfoData, error) {
 	_, e9 := readNFSTime(d)
 	props, e10 := d.ReadUint32()
 	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || e6 != nil || e7 != nil || e8 != nil || e9 != nil || e10 != nil {
-		return nil, errors.New("FSINFO 响应截断")
+		return nil, errors.New(core.Tr("FSINFO 响应截断", "FSINFO response truncated"))
 	}
 	info := &FSInfoData{
 		RTMax: rtm, RTPref: rtp, RTMult: rtmu,
@@ -1497,7 +1497,7 @@ func (c *Client) PathConf(fhHex string) (*PathConfData, error) {
 	ci, e5 := d.ReadBool()
 	cp, e6 := d.ReadBool()
 	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || e6 != nil {
-		return nil, errors.New("PATHCONF 响应截断")
+		return nil, errors.New(core.Tr("PATHCONF 响应截断", "PATHCONF response truncated"))
 	}
 	info := &PathConfData{LinkMax: lm, NameMax: nm, NoTrunc: nt, ChownRestricted: cr, CaseInsensitive: ci, CasePreserving: cp}
 	c.sessMu.Lock()
@@ -1515,11 +1515,11 @@ func (c *Client) SendRawHex(hexStr string) error {
 		return r
 	}, hexStr)
 	if clean == "" {
-		return errors.New("HEX 内容为空")
+		return errors.New(core.Tr("HEX 内容为空", "HEX content is empty"))
 	}
 	raw, err := hex.DecodeString(clean)
 	if err != nil {
-		return fmt.Errorf("HEX 格式错误: %w", err)
+		return fmt.Errorf(core.Tr("HEX 格式错误: %w", "invalid HEX format: %w"), err)
 	}
 	c.mu.RLock()
 	isTCP := c.cfg.Transport != "udp"
@@ -1530,7 +1530,7 @@ func (c *Client) SendRawHex(hexStr string) error {
 
 	if isTCP {
 		if conn == nil {
-			return errors.New("TCP 连接未建立")
+			return errors.New(core.Tr("TCP 连接未建立", "TCP connection not established"))
 		}
 		c.writeMu.Lock()
 		_ = conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
@@ -1546,7 +1546,7 @@ func (c *Client) SendRawHex(hexStr string) error {
 		return nil
 	}
 	if uc == nil {
-		return errors.New("UDP 会话未建立")
+		return errors.New(core.Tr("UDP 会话未建立", "UDP session not established"))
 	}
 	_, err = uc.Write(raw)
 	if err != nil {

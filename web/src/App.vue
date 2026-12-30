@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { VideoPlay, VideoPause, Close } from '@element-plus/icons-vue'
 import {
@@ -11,9 +11,12 @@ import {
   stopSim,
   getLogs,
   clearLogs,
+  setWindowTitle,
+  setBackendLanguage,
   onEvent,
   formatError,
 } from './api'
+import { locale, elementLocale, localeOptions, setLocale, t, protoDisplayName, protoDisplayDesc, protoOptionLabel } from './i18n'
 import ModbusServer from './components/ModbusServer.vue'
 import ModbusClient from './components/ModbusClient.vue'
 import ModbusRtuServer from './components/ModbusRtuServer.vue'
@@ -162,7 +165,7 @@ const filteredProtocols = computed(() => {
   const list = state.value.protocols || []
   if (!kw) return list
   return list.filter((p) => {
-    const hay = `${p.id || ''} ${p.name || ''} ${p.version || ''} ${p.description || ''}`.toLowerCase()
+    const hay = `${p.id || ''} ${p.name || ''} ${protoDisplayName(p)} ${p.version || ''} ${p.description || ''} ${protoDisplayDesc(p)}`.toLowerCase()
     return hay.includes(kw)
   })
 })
@@ -171,7 +174,19 @@ function onProtoFilter(val) {
 }
 
 const isServer = computed(() => state.value.role === 'server')
-const roleTitle = computed(() => (isServer.value ? '服务端' : '客户端'))
+const roleTitle = computed(() => (isServer.value ? t('app.roleServer') : t('app.roleClient')))
+
+function syncWindowTitle() {
+  setWindowTitle(t(isServer.value ? 'app.windowTitleServer' : 'app.windowTitleClient'))
+  setBackendLanguage(locale.value)
+}
+
+function onLocaleChange(next) {
+  setLocale(next)
+  syncWindowTitle()
+}
+
+watch(locale, () => syncWindowTitle())
 
 function updateClock() {
   if (!state.value.running || !startMs) {
@@ -200,14 +215,14 @@ function applyState(st) {
 
 async function onProtocolChange(id) {
   if (state.value.running) {
-    ElMessage.warning('模拟运行中不能切换协议，请先停止模拟')
+    ElMessage.warning(t('app.warnRunningSwitch'))
     return
   }
   try {
     await selectProtocol(id)
     logs.value = []
     errorText.value = ''
-    ElMessage.success(`已切换协议: ${id}`)
+    ElMessage.success(t('app.switchedProto', { id }))
   } catch (e) {
     ElMessage.error(formatError(e))
     applyState(await getState())
@@ -246,6 +261,7 @@ onMounted(async () => {
   await waitForBackend()
   const st = await getState()
   applyState(st)
+  syncWindowTitle()
   if (st.running) startMs = Date.now()
   logs.value = (await getLogs(500)) || []
 
@@ -269,6 +285,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <el-config-provider :locale="elementLocale">
   <div class="app-shell">
     <!-- Top Header Bar -->
     <header class="topbar">
@@ -276,20 +293,20 @@ onBeforeUnmount(() => {
         <div class="brand">
           <div class="brand-mark" :class="state.role">PS</div>
           <div>
-            <div class="brand-title">协议模拟器</div>
+            <div class="brand-title">{{ t('app.title') }}</div>
           </div>
           <span class="role-badge" :class="state.role">{{ roleTitle }}</span>
         </div>
 
         <div class="proto-switcher">
-          <span class="proto-label">协议:</span>
+          <span class="proto-label">{{ t('app.protocol') }}</span>
           <el-select
             :model-value="state.selected"
             :disabled="state.running"
             filterable
             :filter-method="onProtoFilter"
-            placeholder="搜索或选择协议"
-            no-match-text="未找到匹配协议"
+            :placeholder="t('app.protoPlaceholder')"
+            :no-match-text="t('app.protoNoMatch')"
             style="width: 280px"
             @visible-change="(v) => { if (!v) protoSearch = '' }"
             @change="onProtocolChange"
@@ -298,7 +315,7 @@ onBeforeUnmount(() => {
               v-for="p in filteredProtocols"
               :key="p.id"
               :value="p.id"
-              :label="p.available ? `${p.name} (${p.version})` : `${p.name} — 待开发`"
+              :label="protoOptionLabel(p)"
               :disabled="!p.available"
             />
           </el-select>
@@ -306,9 +323,19 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="topbar-right">
+        <span class="proto-label">{{ t('app.langLabel') }}</span>
+        <el-select
+          :model-value="locale"
+          :title="t('app.langSwitchTitle')"
+          size="small"
+          style="width: 102px"
+          @change="onLocaleChange"
+        >
+          <el-option v-for="opt in localeOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
+        </el-select>
         <span class="status-pill" :class="{ running: state.running }">
           <span class="dot"></span>
-          {{ state.running ? (isServer ? '监听运行中' : '模拟运行中') : '已停止' }}
+          {{ state.running ? (isServer ? t('app.statusListening') : t('app.statusRunning')) : t('app.statusStopped') }}
         </span>
         <span v-if="state.running" class="runtime-text mono">{{ elapsed }}</span>
         <el-button
@@ -318,7 +345,7 @@ onBeforeUnmount(() => {
           size="default"
           @click="onToggleRun"
         >
-          {{ state.running ? (isServer ? '停止模拟' : '断开连接') : (isServer ? '启动服务' : '启动连接') }}
+          {{ state.running ? (isServer ? t('app.btnStopServer') : t('app.btnDisconnect')) : (isServer ? t('app.btnStartServer') : t('app.btnConnect')) }}
         </el-button>
       </div>
     </header>
@@ -669,12 +696,13 @@ onBeforeUnmount(() => {
         <QuicServer v-else-if="state.selected === 'quic' && isServer" ref="panelRef" :running="state.running" />
         <QuicClient v-else-if="state.selected === 'quic' && !isServer" ref="panelRef" :running="state.running" />
         <div v-else class="placeholder-panel">
-          <strong>{{ state.selected }} 尚未实现</strong>
-          <span class="muted">请选择 Modbus-TCP 开始模拟</span>
+          <strong>{{ t('app.notImplemented', { id: state.selected }) }}</strong>
+          <span class="muted">{{ t('app.selectHint') }}</span>
         </div>
       </div>
 
       <FrameLogPanel :logs="logs" :prefix="`${state.selected}-${state.role}`" @clear="onClearLogs" />
     </main>
   </div>
+  </el-config-provider>
 </template>

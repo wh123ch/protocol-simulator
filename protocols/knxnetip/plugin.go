@@ -118,7 +118,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return si.srv.ListPoints(), nil
 	default:
-		return nil, fmt.Errorf("未知 KNXnet/IP 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 KNXnet/IP 服务端指令: %s", "Unknown KNXnet/IP server command: %s"), method)
 	}
 }
 
@@ -170,6 +170,6 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return map[string]any{"ok": true}, ci.cli.GroupWrite(p.Address, p.DPT, p.Value)
 	default:
-		return nil, fmt.Errorf("未知 KNXnet/IP 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 KNXnet/IP 客户端指令: %s", "Unknown KNXnet/IP client command: %s"), method)
 	}
 }

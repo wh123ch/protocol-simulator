@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"protosim/core"
 )
 
 // Serial Line V1.02 §2.5.2 framing limits & serial-only function codes.
@@ -52,11 +54,11 @@ func LRC(data []byte) byte {
 // EncodeASCIIFrame builds ':' + uppercase hex(SlaveAddr + PDU + LRC) + '\r\n'.
 func EncodeASCIIFrame(slaveAddr uint8, pdu []byte) ([]byte, error) {
 	if len(pdu) == 0 {
-		return nil, errors.New("Modbus-ASCII PDU 不能为空")
+		return nil, errors.New(core.Tr("Modbus-ASCII PDU 不能为空", "Modbus-ASCII PDU cannot be empty"))
 	}
 	binLen := 1 + len(pdu) + 1
 	if binLen > MaxASCIIPayloadBytes {
-		return nil, fmt.Errorf("Modbus-ASCII ADU 超过最大长度 513 字符 (二进制载荷 %d > %d)", binLen, MaxASCIIPayloadBytes)
+		return nil, fmt.Errorf(core.Tr("Modbus-ASCII ADU 超过最大长度 513 字符 (二进制载荷 %d > %d)", "Modbus-ASCII ADU exceeds 513-char limit (binary payload %d > %d)"), binLen, MaxASCIIPayloadBytes)
 	}
 	bin := make([]byte, binLen)
 	bin[0] = slaveAddr
@@ -134,30 +136,30 @@ func fromHexNibble(c byte) (val byte, isLower bool, ok bool) {
 func DecodeASCIIFrame(raw []byte, strictUppercase bool) (ASCIIFrame, error) {
 	f := ASCIIFrame{RawASCII: append([]byte(nil), raw...)}
 	if len(raw) == 0 {
-		return f, errors.New("ASCII 帧为空")
+		return f, errors.New(core.Tr("ASCII 帧为空", "ASCII frame is empty"))
 	}
 	if raw[0] != ASCIIStartByte {
-		return f, fmt.Errorf("ASCII 帧起始符非法: 期望 ':' (0x3A)，实际 0x%02X", raw[0])
+		return f, fmt.Errorf(core.Tr("ASCII 帧起始符非法: 期望 ':' (0x3A)，实际 0x%02X", "Invalid ASCII frame start byte: expected ':' (0x3A), got 0x%02X"), raw[0])
 	}
 	if len(raw) < 3 || raw[len(raw)-2] != ASCIIEndCR || raw[len(raw)-1] != ASCIIEndLF {
-		return f, errors.New("ASCII 帧缺少合法结束符 CR LF (0x0D 0x0A)")
+		return f, errors.New(core.Tr("ASCII 帧缺少合法结束符 CR LF (0x0D 0x0A)", "ASCII frame missing valid CR LF (0x0D 0x0A) trailer"))
 	}
 	if len(raw) > MaxASCIIFrameLen {
-		return f, fmt.Errorf("ASCII 帧超长 (%d 字符 > %d)", len(raw), MaxASCIIFrameLen)
+		return f, fmt.Errorf(core.Tr("ASCII 帧超长 (%d 字符 > %d)", "ASCII frame too long (%d chars > %d)"), len(raw), MaxASCIIFrameLen)
 	}
 	body := raw[1 : len(raw)-2]
 	if len(body)%2 != 0 {
-		return f, fmt.Errorf("ASCII 帧十六进制载荷长度为奇数 (%d 字符)", len(body))
+		return f, fmt.Errorf(core.Tr("ASCII 帧十六进制载荷长度为奇数 (%d 字符)", "ASCII frame hex payload has odd length (%d chars)"), len(body))
 	}
 	bin := make([]byte, len(body)/2)
 	for i := 0; i < len(bin); i++ {
 		hi, lo1, ok1 := fromHexNibble(body[i*2])
 		if !ok1 {
-			return f, fmt.Errorf("ASCII 帧偏移 %d 含非法十六进制字符 0x%02X", 1+i*2, body[i*2])
+			return f, fmt.Errorf(core.Tr("ASCII 帧偏移 %d 含非法十六进制字符 0x%02X", "ASCII frame offset %d has invalid hex char 0x%02X"), 1+i*2, body[i*2])
 		}
 		lo, lo2, ok2 := fromHexNibble(body[i*2+1])
 		if !ok2 {
-			return f, fmt.Errorf("ASCII 帧偏移 %d 含非法十六进制字符 0x%02X", 2+i*2, body[i*2+1])
+			return f, fmt.Errorf(core.Tr("ASCII 帧偏移 %d 含非法十六进制字符 0x%02X", "ASCII frame offset %d has invalid hex char 0x%02X"), 2+i*2, body[i*2+1])
 		}
 		if lo1 || lo2 {
 			f.HasLowercase = true
@@ -166,7 +168,7 @@ func DecodeASCIIFrame(raw []byte, strictUppercase bool) (ASCIIFrame, error) {
 	}
 	f.RawBytes = bin
 	if len(raw) < MinASCIIFrameLen || len(bin) < 3 {
-		return f, fmt.Errorf("ASCII 帧过短 (%d 字符 < %d)", len(raw), MinASCIIFrameLen)
+		return f, fmt.Errorf(core.Tr("ASCII 帧过短 (%d 字符 < %d)", "ASCII frame too short (%d chars < %d)"), len(raw), MinASCIIFrameLen)
 	}
 	f.SlaveAddr = bin[0]
 	f.PDU = append([]byte(nil), bin[1:len(bin)-1]...)
@@ -179,10 +181,10 @@ func DecodeASCIIFrame(raw []byte, strictUppercase bool) (ASCIIFrame, error) {
 	f.LRCValid = sum == 0 && f.LRC == f.CalcLRC
 
 	if strictUppercase && f.HasLowercase {
-		return f, errors.New("ASCII 帧包含小写十六进制字符 (a-f)，严格模式下仅允许大写 0-9, A-F")
+		return f, errors.New(core.Tr("ASCII 帧包含小写十六进制字符 (a-f)，严格模式下仅允许大写 0-9, A-F", "ASCII frame contains lowercase hex chars (a-f); strict mode allows only uppercase 0-9, A-F"))
 	}
 	if !f.LRCValid {
-		return f, fmt.Errorf("LRC 校验失败: 帧值=0x%02X 计算值=0x%02X", f.LRC, f.CalcLRC)
+		return f, fmt.Errorf(core.Tr("LRC 校验失败: 帧值=0x%02X 计算值=0x%02X", "LRC check failed: frame=0x%02X calc=0x%02X"), f.LRC, f.CalcLRC)
 	}
 	return f, nil
 }
@@ -227,7 +229,7 @@ func DecodeErrFC(raw []byte, strictUppercase bool) string {
 // isBroadcastAllowed checks Modbus Serial Line V1.02 §2.2 broadcast rules.
 func isBroadcastAllowed(pdu []byte) (bool, string) {
 	if len(pdu) == 0 {
-		return false, "广播帧 PDU 不能为空"
+		return false, core.Tr("广播帧 PDU 不能为空", "Broadcast PDU cannot be empty")
 	}
 	fc := pdu[0]
 	switch fc {
@@ -237,9 +239,9 @@ func isBroadcastAllowed(pdu []byte) (bool, string) {
 		if len(pdu) == 5 && binary.BigEndian.Uint16(pdu[1:3]) == DiagClearCounters {
 			return true, ""
 		}
-		return false, "广播地址 0 下功能码 0x08 仅允许子功能 0x000A (清除计数器，5B PDU)"
+		return false, core.Tr("广播地址 0 下功能码 0x08 仅允许子功能 0x000A (清除计数器，5B PDU)", "Broadcast address 0 with FC 0x08 only permits sub-function 0x000A (Clear Counters, 5B PDU)")
 	default:
-		return false, fmt.Sprintf("规范禁止对功能码 0x%02X 使用广播地址 0（仅允许写功能码 0x05/0x06/0x0F/0x10/0x16 与 0x08/0x000A）", fc)
+		return false, fmt.Sprintf(core.Tr("规范禁止对功能码 0x%02X 使用广播地址 0（仅允许写功能码 0x05/0x06/0x0F/0x10/0x16 与 0x08/0x000A）", "Broadcast address 0 is prohibited for FC 0x%02X (only write FCs 0x05/0x06/0x0F/0x10/0x16 and 0x08/0x000A allowed)"), fc)
 	}
 }
 

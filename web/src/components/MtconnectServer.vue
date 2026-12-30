@@ -3,6 +3,7 @@ import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Plus, Delete } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
+import { tr } from '../i18n'
 
 defineProps({ running: Boolean })
 const tab = ref('items')
@@ -22,8 +23,8 @@ async function loadSnapshot(includeConfig = false) {
   listenAddr.value = s.listenAddr || ''
   if (s.stats) Object.assign(stats, s.stats)
 }
-async function onUpdate(row) { try { await invoke('update_item', { id: row.id, value: row.value }); ElMessage.success(`${row.name} 已更新`) } catch (e) { ElMessage.error(formatError(e)) } }
-async function onSave() { try { await invoke('update_config', buildConfigPayload()); await loadSnapshot(true); ElMessage.success('已保存 mtconnect-server.json') } catch (e) { ElMessage.error(formatError(e)) } }
+async function onUpdate(row) { try { await invoke('update_item', { id: row.id, value: row.value }); ElMessage.success(tr(`${row.name} 已更新`, `${row.name} updated`)) } catch (e) { ElMessage.error(formatError(e)) } }
+async function onSave() { try { await invoke('update_config', buildConfigPayload()); await loadSnapshot(true); ElMessage.success(tr('已保存 mtconnect-server.json', 'Saved mtconnect-server.json')) } catch (e) { ElMessage.error(formatError(e)) } }
 
 const unsubs = []; let timer = null
 onMounted(async () => {
@@ -41,27 +42,27 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
         <div class="stat-card"><div class="stat-label">/probe</div><div class="stat-val">{{ stats.probeHits }}</div></div>
         <div class="stat-card"><div class="stat-label">/current</div><div class="stat-val ok">{{ stats.currentHits }}</div></div>
         <div class="stat-card"><div class="stat-label">/sample / /assets</div><div class="stat-val">{{ stats.sampleHits }} / {{ stats.assetHits }}</div></div>
-        <div class="stat-card"><div class="stat-label">序列号 / 缓冲</div><div class="stat-val">{{ stats.lastSeq }} / {{ stats.historyCount }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('序列号 / 缓冲', 'Seq / Buffer') }}</div><div class="stat-val">{{ stats.lastSeq }} / {{ stats.historyCount }}</div></div>
       </div>
-      <div class="toolbar"><span class="muted mono">HTTP: {{ listenAddr || config.port }} | Device: {{ config.deviceName }}</span><el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button></div>
+      <div class="toolbar"><span class="muted mono">HTTP: {{ listenAddr || config.port }} | Device: {{ config.deviceName }}</span><el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">{{ tr('刷新', 'Refresh') }}</el-button></div>
       <el-table :data="config.items" border stripe size="small" max-height="260">
         <el-table-column prop="id" label="ID" width="80" class-name="mono" />
-        <el-table-column prop="name" label="名称" width="125" />
-        <el-table-column prop="category" label="分类" width="85" />
-        <el-table-column prop="type" label="类型" width="140" class-name="mono" />
-        <el-table-column label="值" min-width="120"><template #default="{ row }"><el-input v-model="row.value" size="small" class="mono" /></template></el-table-column>
-        <el-table-column label="操作" width="58"><template #default="{ row }"><el-button size="small" type="primary" link @click="onUpdate(row)">应用</el-button></template></el-table-column>
+        <el-table-column prop="name" :label="tr('名称', 'Name')" width="125" />
+        <el-table-column prop="category" :label="tr('分类', 'Category')" width="92" />
+        <el-table-column prop="type" :label="tr('类型', 'Type')" width="140" class-name="mono" />
+        <el-table-column :label="tr('值', 'Value')" min-width="120"><template #default="{ row }"><el-input v-model="row.value" size="small" class="mono" /></template></el-table-column>
+        <el-table-column :label="tr('操作', 'Action')" width="68"><template #default="{ row }"><el-button size="small" type="primary" link @click="onUpdate(row)">{{ tr('应用', 'Apply') }}</el-button></template></el-table-column>
       </el-table>
     </el-tab-pane>
-    <el-tab-pane label="服务配置" name="config">
-      <div class="toolbar"><span class="muted">配置：<span class="mono">{{ configPath || 'mtconnect-server.json' }}</span></span><div class="toolbar-group"><el-button size="small" :icon="Plus" @click="config.items.push({ id: 'item_' + config.items.length, name: 'new_item', category: 'SAMPLE', type: 'POSITION', value: '0' })">新增项</el-button><el-button size="small" type="primary" @click="onSave">保存配置</el-button></div></div>
+    <el-tab-pane :label="tr('服务配置', 'Server Config')" name="config">
+      <div class="toolbar"><span class="muted">{{ tr('配置：', 'Config: ') }}<span class="mono">{{ configPath || 'mtconnect-server.json' }}</span></span><div class="toolbar-group"><el-button size="small" :icon="Plus" @click="config.items.push({ id: 'item_' + config.items.length, name: 'new_item', category: 'SAMPLE', type: 'POSITION', value: '0' })">{{ tr('新增项', 'Add Item') }}</el-button><el-button size="small" type="primary" @click="onSave">{{ tr('保存配置', 'Save Config') }}</el-button></div></div>
       <div class="section-card">
-        <el-form size="small" :inline="true" label-width="85px">
-          <el-form-item label="监听地址"><el-input v-model="config.host" style="width:120px" /></el-form-item>
-          <el-form-item label="传输层协议"><el-select model-value="TCP" style="width:85px"><el-option value="TCP" label="TCP" /></el-select></el-form-item>
-          <el-form-item label="HTTP 端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
-          <el-form-item label="设备 ID"><el-input v-model="config.deviceId" style="width:110px" /></el-form-item>
-          <el-form-item label="设备名称"><el-input v-model="config.deviceName" style="width:160px" /></el-form-item>
+        <el-form size="small" :inline="true" label-width="105px">
+          <el-form-item :label="tr('监听地址', 'Listen Addr')"><el-input v-model="config.host" style="width:120px" /></el-form-item>
+          <el-form-item :label="tr('传输层协议', 'Transport')"><el-select model-value="TCP" style="width:85px"><el-option value="TCP" label="TCP" /></el-select></el-form-item>
+          <el-form-item :label="tr('HTTP 端口', 'HTTP Port')"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
+          <el-form-item :label="tr('设备 ID', 'Device ID')"><el-input v-model="config.deviceId" style="width:110px" /></el-form-item>
+          <el-form-item :label="tr('设备名称', 'Device Name')"><el-input v-model="config.deviceName" style="width:160px" /></el-form-item>
         </el-form>
       </div>
     </el-tab-pane>

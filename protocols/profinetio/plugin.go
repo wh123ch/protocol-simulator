@@ -181,7 +181,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return si.srv.GetConfig(), nil
 	default:
-		return nil, fmt.Errorf("未知 PROFINET-IO 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 PROFINET-IO 服务端指令: %s", "Unknown PROFINET-IO server command: %s"), method)
 	}
 }
 
@@ -303,6 +303,6 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return ci.cli.SetPolls(tasks), nil
 	default:
-		return nil, fmt.Errorf("未知 PROFINET-IO 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 PROFINET-IO 客户端指令: %s", "Unknown PROFINET-IO client command: %s"), method)
 	}
 }

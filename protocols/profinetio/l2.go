@@ -112,7 +112,7 @@ func EncodeDCPFrame(f DCPFrame) []byte {
 
 func DecodeDCPFrame(payload []byte) (DCPFrame, error) {
 	if len(payload) < 12 {
-		return DCPFrame{}, errors.New("PN-DCP 帧长度不足 12 字节")
+		return DCPFrame{}, errors.New(core.Tr("PN-DCP 帧长度不足 12 字节", "PN-DCP frame shorter than 12 bytes"))
 	}
 	f := DCPFrame{
 		FrameID:       binary.BigEndian.Uint16(payload[0:2]),
@@ -123,7 +123,7 @@ func DecodeDCPFrame(payload []byte) (DCPFrame, error) {
 	}
 	dataLen := int(binary.BigEndian.Uint16(payload[10:12]))
 	if 12+dataLen > len(payload) {
-		return f, fmt.Errorf("PN-DCP 数据长度越界: 声明 %d, 可用 %d", dataLen, len(payload)-12)
+		return f, fmt.Errorf(core.Tr("PN-DCP 数据长度越界: 声明 %d, 可用 %d", "PN-DCP data length out of bounds: declared %d, available %d"), dataLen, len(payload)-12)
 	}
 	off := 12
 	end := 12 + dataLen
@@ -300,6 +300,6 @@ func DescribePTCPL2Fields(eth core.EthFrame, payload []byte) []core.FieldDetail 
 	}
 	return []core.FieldDetail{
 		{Name: "Ethernet L2", Raw: fmt.Sprintf("%s → %s", core.FormatMAC(eth.Src), core.FormatMAC(eth.Dst)), Value: "EtherType=0x8892"},
-		{Name: "PN-PTCP FrameID", Raw: fmt.Sprintf("0x%04X", fid), Value: fmt.Sprintf("SeqID=%d (软件模式无硬件 ns 时间戳)", seq)},
+		{Name: "PN-PTCP FrameID", Raw: fmt.Sprintf("0x%04X", fid), Value: fmt.Sprintf(core.Tr("SeqID=%d (软件模式无硬件 ns 时间戳)", "SeqID=%d (software mode, no HW ns timestamp)"), seq)},
 	}
 }

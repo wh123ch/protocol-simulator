@@ -96,7 +96,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		st, _, _, _ := c.mgr.State()
 		if st != core.ConnStateStopped {
 			c.mu.Unlock()
-			return errors.New("SOCKS5 客户端已在运行")
+			return errors.New(core.Tr("SOCKS5 客户端已在运行", "SOCKS5 client is already running"))
 		}
 	}
 	c.cfg = cfg
@@ -118,18 +118,18 @@ func (c *Client) Start(cfg ClientConfig) error {
 			return append([]byte(nil), buf[:n]...), nil
 		},
 		OnDisconnected: func(peer string, err error, willReconnect bool) {
-			msg := fmt.Sprintf("SOCKS5 控制连接已断开 (%s): %v", peer, err)
+			msg := fmt.Sprintf(core.Tr("SOCKS5 控制连接已断开 (%s): %v", "SOCKS5 control connection disconnected (%s): %v"), peer, err)
 			if willReconnect {
-				msg += "，等待自动重连"
+				msg += core.Tr("，等待自动重连", "; waiting for auto-reconnect")
 			}
 			c.logSys("DISCONNECT", peer, msg, true)
 			c.emitSnapshot()
 		},
 		OnReconnectResult: func(peer string, err error) {
 			if err == nil {
-				c.logSys("RECONNECT", peer, fmt.Sprintf("SOCKS5 控制连接重连成功: %s", peer), false)
+				c.logSys("RECONNECT", peer, fmt.Sprintf(core.Tr("SOCKS5 控制连接重连成功: %s", "SOCKS5 control connection reconnected: %s"), peer), false)
 			} else {
-				c.logSys("ERROR", peer, fmt.Sprintf("SOCKS5 控制连接重连失败: %v", err), true)
+				c.logSys("ERROR", peer, fmt.Sprintf(core.Tr("SOCKS5 控制连接重连失败: %v", "SOCKS5 control connection reconnect failed: %v"), err), true)
 			}
 			c.emitSnapshot()
 		},
@@ -143,14 +143,14 @@ func (c *Client) Start(cfg ClientConfig) error {
 	peer, err := mgr.Start()
 	if err != nil {
 		c.totalErr.Add(1)
-		c.logSys("ERROR", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), fmt.Sprintf("SOCKS5 连接失败: %v", err), true)
+		c.logSys("ERROR", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), fmt.Sprintf(core.Tr("SOCKS5 连接失败: %v", "SOCKS5 connection failed: %v"), err), true)
 		c.mu.Lock()
 		c.mgr = nil
 		c.mu.Unlock()
 		c.emitSnapshot()
 		return err
 	}
-	c.logSys("CONNECT", peer, fmt.Sprintf("SOCKS5 控制连接已建立: %s (方法=%s)", peer, c.Status()["selectedMethod"]), false)
+	c.logSys("CONNECT", peer, fmt.Sprintf(core.Tr("SOCKS5 控制连接已建立: %s (方法=%s)", "SOCKS5 control connection established: %s (method=%s)"), peer, c.Status()["selectedMethod"]), false)
 	c.emitSnapshot()
 	return nil
 }
@@ -167,7 +167,7 @@ func (c *Client) Stop() error {
 	c.mgr = nil
 	c.selectedMethod = ""
 	c.mu.Unlock()
-	c.logSys("STOP", "", "SOCKS5 客户端已停止", false)
+	c.logSys("STOP", "", core.Tr("SOCKS5 客户端已停止", "SOCKS5 client stopped"), false)
 	c.emitSnapshot()
 	return nil
 }
@@ -177,7 +177,7 @@ func (c *Client) Reconnect() error {
 	mgr := c.mgr
 	c.mu.RUnlock()
 	if mgr == nil {
-		return errors.New("SOCKS5 客户端未启动")
+		return errors.New(core.Tr("SOCKS5 客户端未启动", "SOCKS5 client is not started"))
 	}
 	return mgr.Reconnect()
 }
@@ -263,7 +263,7 @@ func (c *Client) dialAndHandshake(cfg ClientConfig, recordMethod bool) (net.Conn
 	}
 	if chosen == MethodNoAccept {
 		_ = conn.Close()
-		return nil, errors.New("服务端返回 0xFF: 无可接受的认证方法 (NO ACCEPTABLE METHODS)")
+		return nil, errors.New(core.Tr("服务端返回 0xFF: 无可接受的认证方法 (NO ACCEPTABLE METHODS)", "Server returned 0xFF: NO ACCEPTABLE METHODS"))
 	}
 	if chosen == MethodUserPass {
 		authReq, err := EncodeAuthRequest(cfg.Username, cfg.Password)
@@ -291,11 +291,11 @@ func (c *Client) dialAndHandshake(cfg ClientConfig, recordMethod bool) (net.Conn
 		}
 		if st != AuthStatusSuccess {
 			_ = conn.Close()
-			return nil, fmt.Errorf("RFC 1929 认证失败: STATUS=0x%02X", st)
+			return nil, fmt.Errorf(core.Tr("RFC 1929 认证失败: STATUS=0x%02X", "RFC 1929 auth failed: STATUS=0x%02X"), st)
 		}
 	} else if chosen != MethodNoAuth {
 		_ = conn.Close()
-		return nil, fmt.Errorf("服务端选择了客户端不支持的认证方法 0x%02X (%s)", chosen, MethodName(chosen))
+		return nil, fmt.Errorf(core.Tr("服务端选择了客户端不支持的认证方法 0x%02X (%s)", "Server selected unsupported auth method 0x%02X (%s)"), chosen, MethodName(chosen))
 	}
 
 	_ = conn.SetDeadline(time.Time{})
@@ -399,7 +399,7 @@ func (c *Client) ConnectAndSend(p ConnectAndSendParams) (ActionRecord, error) {
 	rec.RepCode = RepCodeText(rep.Rep)
 	rec.BindAddr = rep.Addr.HostPort(rep.Port)
 	if rep.Rep != RepSucceeded {
-		err = fmt.Errorf("CONNECT 失败: %s", RepCodeText(rep.Rep))
+		err = fmt.Errorf(core.Tr("CONNECT 失败: %s", "CONNECT failed: %s"), RepCodeText(rep.Rep))
 		rec.Error = err.Error()
 		rec.LatencyMs = msSince(start)
 		c.recordAction(rec)
@@ -534,7 +534,7 @@ func (c *Client) BindRequest(p BindRequestParams) (ActionRecord, error) {
 	rec.RepCode = RepCodeText(rep1.Rep)
 	rec.BindAddr = rep1.Addr.HostPort(rep1.Port)
 	if rep1.Rep != RepSucceeded {
-		err = fmt.Errorf("BIND 首次应答失败: %s", RepCodeText(rep1.Rep))
+		err = fmt.Errorf(core.Tr("BIND 首次应答失败: %s", "BIND first reply failed: %s"), RepCodeText(rep1.Rep))
 		rec.Error = err.Error()
 		rec.LatencyMs = msSince(start)
 		c.recordAction(rec)
@@ -579,7 +579,7 @@ func (c *Client) BindRequest(p BindRequestParams) (ActionRecord, error) {
 	rec.RepCode = RepCodeText(rep2.Rep)
 	rec.BindAddr2 = rep2.Addr.HostPort(rep2.Port)
 	if rep2.Rep != RepSucceeded {
-		err = fmt.Errorf("BIND 二次应答失败: %s", RepCodeText(rep2.Rep))
+		err = fmt.Errorf(core.Tr("BIND 二次应答失败: %s", "BIND second reply failed: %s"), RepCodeText(rep2.Rep))
 		rec.Error = err.Error()
 		rec.LatencyMs = msSince(start)
 		c.recordAction(rec)
@@ -708,7 +708,7 @@ func (c *Client) UDPAssociateSend(p UDPAssociateSendParams) (ActionRecord, error
 	relayAddrStr := net.JoinHostPort(relayHost, strconv.Itoa(int(rep.Port)))
 	rec.BindAddr = relayAddrStr
 	if rep.Rep != RepSucceeded {
-		err = fmt.Errorf("UDP ASSOCIATE 失败: %s", RepCodeText(rep.Rep))
+		err = fmt.Errorf(core.Tr("UDP ASSOCIATE 失败: %s", "UDP ASSOCIATE failed: %s"), RepCodeText(rep.Rep))
 		rec.Error = err.Error()
 		rec.LatencyMs = msSince(start)
 		c.recordAction(rec)

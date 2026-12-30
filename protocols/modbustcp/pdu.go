@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+
+	"protosim/core"
 )
 
 // Public Modbus-TCP function codes (AP V1.1b3 §5.1).
@@ -70,7 +72,7 @@ type ModbusError struct {
 }
 
 func (e *ModbusError) Error() string {
-	return fmt.Sprintf("Modbus 异常 FC=0x%02X, 异常码=0x%02X (%s)", e.FC, e.Code, ExceptionCodeName(e.Code))
+	return fmt.Sprintf(core.Tr("Modbus 异常 FC=0x%02X, 异常码=0x%02X (%s)", "Modbus exception FC=0x%02X, code=0x%02X (%s)"), e.FC, e.Code, ExceptionCodeName(e.Code))
 }
 
 // ExceptionPDU encodes an exception response PDU: (FC + 0x80) || ExceptionCode.
@@ -84,52 +86,52 @@ func FunctionCodeName(fc byte) string {
 	var name string
 	switch base {
 	case FCReadCoils:
-		name = "读线圈"
+		name = core.Tr("读线圈", "Read Coils")
 	case FCReadDiscreteInputs:
-		name = "读离散输入"
+		name = core.Tr("读离散输入", "Read Discrete Inputs")
 	case FCReadHoldingRegisters:
-		name = "读保持寄存器"
+		name = core.Tr("读保持寄存器", "Read Holding Registers")
 	case FCReadInputRegisters:
-		name = "读输入寄存器"
+		name = core.Tr("读输入寄存器", "Read Input Registers")
 	case FCWriteSingleCoil:
-		name = "写单个线圈"
+		name = core.Tr("写单个线圈", "Write Single Coil")
 	case FCWriteSingleRegister:
-		name = "写单个寄存器"
+		name = core.Tr("写单个寄存器", "Write Single Register")
 	case 0x07:
-		name = "读异常状态(仅串口)"
+		name = core.Tr("读异常状态(仅串口)", "Read Exception Status (Serial only)")
 	case 0x08:
-		name = "诊断(仅串口)"
+		name = core.Tr("诊断(仅串口)", "Diagnostics (Serial only)")
 	case 0x0B:
-		name = "获取通信事件计数(仅串口)"
+		name = core.Tr("获取通信事件计数(仅串口)", "Get Comm Event Counter (Serial only)")
 	case 0x0C:
-		name = "获取通信事件日志(仅串口)"
+		name = core.Tr("获取通信事件日志(仅串口)", "Get Comm Event Log (Serial only)")
 	case FCWriteMultipleCoils:
-		name = "写多个线圈"
+		name = core.Tr("写多个线圈", "Write Multiple Coils")
 	case FCWriteMultipleRegisters:
-		name = "写多个寄存器"
+		name = core.Tr("写多个寄存器", "Write Multiple Registers")
 	case 0x11:
-		name = "报告从站ID(仅串口)"
+		name = core.Tr("报告从站ID(仅串口)", "Report Server ID (Serial only)")
 	case 0x14:
-		name = "读文件记录"
+		name = core.Tr("读文件记录", "Read File Record")
 	case 0x15:
-		name = "写文件记录"
+		name = core.Tr("写文件记录", "Write File Record")
 	case FCMaskWriteRegister:
-		name = "掩码写寄存器"
+		name = core.Tr("掩码写寄存器", "Mask Write Register")
 	case FCReadWriteMultipleRegisters:
-		name = "读写多个寄存器"
+		name = core.Tr("读写多个寄存器", "Read/Write Multiple Registers")
 	case FCReadFIFOQueue:
-		name = "读FIFO队列"
+		name = core.Tr("读FIFO队列", "Read FIFO Queue")
 	case FCEncapsulatedInterface:
-		name = "封装接口传输/读设备标识"
+		name = core.Tr("封装接口传输/读设备标识", "Encapsulated Interface / Read Device ID")
 	default:
 		if base >= 65 && base <= 72 || base >= 100 && base <= 110 {
-			name = "用户自定义功能码"
+			name = core.Tr("用户自定义功能码", "User-Defined Function Code")
 		} else {
-			name = "未知/保留功能码"
+			name = core.Tr("未知/保留功能码", "Unknown/Reserved Function Code")
 		}
 	}
 	if fc&0x80 != 0 {
-		return name + " [异常]"
+		return name + core.Tr(" [异常]", " [Exception]")
 	}
 	return name
 }
@@ -138,25 +140,25 @@ func FunctionCodeName(fc byte) string {
 func ExceptionCodeName(code byte) string {
 	switch code {
 	case ExcIllegalFunction:
-		return "非法功能码 (ILLEGAL FUNCTION)"
+		return core.Tr("非法功能码 (ILLEGAL FUNCTION)", "ILLEGAL FUNCTION")
 	case ExcIllegalDataAddress:
-		return "非法数据地址 (ILLEGAL DATA ADDRESS)"
+		return core.Tr("非法数据地址 (ILLEGAL DATA ADDRESS)", "ILLEGAL DATA ADDRESS")
 	case ExcIllegalDataValue:
-		return "非法数据值 (ILLEGAL DATA VALUE)"
+		return core.Tr("非法数据值 (ILLEGAL DATA VALUE)", "ILLEGAL DATA VALUE")
 	case ExcServerDeviceFailure:
-		return "服务端设备故障 (SERVER DEVICE FAILURE)"
+		return core.Tr("服务端设备故障 (SERVER DEVICE FAILURE)", "SERVER DEVICE FAILURE")
 	case ExcAcknowledge:
-		return "已确认 (ACKNOWLEDGE)"
+		return core.Tr("已确认 (ACKNOWLEDGE)", "ACKNOWLEDGE")
 	case ExcServerDeviceBusy:
-		return "服务端忙 (SERVER DEVICE BUSY)"
+		return core.Tr("服务端忙 (SERVER DEVICE BUSY)", "SERVER DEVICE BUSY")
 	case ExcMemoryParityError:
-		return "内存奇偶校验错误 (MEMORY PARITY ERROR)"
+		return core.Tr("内存奇偶校验错误 (MEMORY PARITY ERROR)", "MEMORY PARITY ERROR")
 	case ExcGatewayPathUnavailable:
-		return "网关路径不可用 (GATEWAY PATH UNAVAILABLE)"
+		return core.Tr("网关路径不可用 (GATEWAY PATH UNAVAILABLE)", "GATEWAY PATH UNAVAILABLE")
 	case ExcGatewayTargetNoResponse:
-		return "网关目标设备无响应 (GATEWAY TARGET NO RESPONSE)"
+		return core.Tr("网关目标设备无响应 (GATEWAY TARGET NO RESPONSE)", "GATEWAY TARGET NO RESPONSE")
 	default:
-		return fmt.Sprintf("未知异常码 (0x%02X)", code)
+		return fmt.Sprintf(core.Tr("未知异常码 (0x%02X)", "Unknown exception code (0x%02X)"), code)
 	}
 }
 
@@ -257,10 +259,10 @@ func (c DeviceIDConfig) ConformityLevel() byte {
 
 func BuildReadBitsReq(fc byte, start, qty uint16) ([]byte, error) {
 	if fc != FCReadCoils && fc != FCReadDiscreteInputs {
-		return nil, fmt.Errorf("无效的读位功能码: 0x%02X", fc)
+		return nil, fmt.Errorf(core.Tr("无效的读位功能码: 0x%02X", "Invalid read-bits function code: 0x%02X"), fc)
 	}
 	if qty < 1 || qty > MaxReadBits {
-		return nil, fmt.Errorf("数量超出范围 (1..%d): %d", MaxReadBits, qty)
+		return nil, fmt.Errorf(core.Tr("数量超出范围 (1..%d): %d", "Quantity out of range (1..%d): %d"), MaxReadBits, qty)
 	}
 	pdu := make([]byte, 5)
 	pdu[0] = fc
@@ -271,10 +273,10 @@ func BuildReadBitsReq(fc byte, start, qty uint16) ([]byte, error) {
 
 func BuildReadRegsReq(fc byte, start, qty uint16) ([]byte, error) {
 	if fc != FCReadHoldingRegisters && fc != FCReadInputRegisters {
-		return nil, fmt.Errorf("无效的读寄存器功能码: 0x%02X", fc)
+		return nil, fmt.Errorf(core.Tr("无效的读寄存器功能码: 0x%02X", "Invalid read-registers function code: 0x%02X"), fc)
 	}
 	if qty < 1 || qty > MaxReadRegs {
-		return nil, fmt.Errorf("数量超出范围 (1..%d): %d", MaxReadRegs, qty)
+		return nil, fmt.Errorf(core.Tr("数量超出范围 (1..%d): %d", "Quantity out of range (1..%d): %d"), MaxReadRegs, qty)
 	}
 	pdu := make([]byte, 5)
 	pdu[0] = fc
@@ -306,7 +308,7 @@ func BuildWriteSingleRegReq(addr, val uint16) []byte {
 func BuildWriteMultiCoilsReq(start uint16, values []bool) ([]byte, error) {
 	qty := len(values)
 	if qty < 1 || qty > MaxWriteBits {
-		return nil, fmt.Errorf("写入线圈数量超出范围 (1..%d): %d", MaxWriteBits, qty)
+		return nil, fmt.Errorf(core.Tr("写入线圈数量超出范围 (1..%d): %d", "Write coils quantity out of range (1..%d): %d"), MaxWriteBits, qty)
 	}
 	packed := PackBits(values)
 	pdu := make([]byte, 6+len(packed))
@@ -321,7 +323,7 @@ func BuildWriteMultiCoilsReq(start uint16, values []bool) ([]byte, error) {
 func BuildWriteMultiRegsReq(start uint16, values []uint16) ([]byte, error) {
 	qty := len(values)
 	if qty < 1 || qty > MaxWriteRegs {
-		return nil, fmt.Errorf("写入寄存器数量超出范围 (1..%d): %d", MaxWriteRegs, qty)
+		return nil, fmt.Errorf(core.Tr("写入寄存器数量超出范围 (1..%d): %d", "Write registers quantity out of range (1..%d): %d"), MaxWriteRegs, qty)
 	}
 	pdu := make([]byte, 6+qty*2)
 	pdu[0] = FCWriteMultipleRegisters
@@ -345,11 +347,11 @@ func BuildMaskWriteRegReq(addr, andMask, orMask uint16) []byte {
 
 func BuildReadWriteMultiRegsReq(readStart, readQty, writeStart uint16, writeValues []uint16) ([]byte, error) {
 	if readQty < 1 || readQty > MaxReadRegs {
-		return nil, fmt.Errorf("读取数量超出范围 (1..%d): %d", MaxReadRegs, readQty)
+		return nil, fmt.Errorf(core.Tr("读取数量超出范围 (1..%d): %d", "Read quantity out of range (1..%d): %d"), MaxReadRegs, readQty)
 	}
 	wQty := len(writeValues)
 	if wQty < 1 || wQty > MaxReadWriteWriteRegs {
-		return nil, fmt.Errorf("写入数量超出范围 (1..%d): %d", MaxReadWriteWriteRegs, wQty)
+		return nil, fmt.Errorf(core.Tr("写入数量超出范围 (1..%d): %d", "Write quantity out of range (1..%d): %d"), MaxReadWriteWriteRegs, wQty)
 	}
 	pdu := make([]byte, 10+wQty*2)
 	pdu[0] = FCReadWriteMultipleRegisters
@@ -373,7 +375,7 @@ func BuildReadFIFOQueueReq(ptrAddr uint16) []byte {
 
 func BuildReadDeviceIDReq(readDevIDCode, objectID uint8) ([]byte, error) {
 	if readDevIDCode < 0x01 || readDevIDCode > 0x04 {
-		return nil, fmt.Errorf("ReadDeviceIDCode 非法 (1..4): %d", readDevIDCode)
+		return nil, fmt.Errorf(core.Tr("ReadDeviceIDCode 非法 (1..4): %d", "Invalid ReadDeviceIDCode (1..4): %d"), readDevIDCode)
 	}
 	return []byte{FCEncapsulatedInterface, MEIReadDeviceID, readDevIDCode, objectID}, nil
 }
@@ -406,17 +408,17 @@ type ParsedResponse struct {
 // - Mismatched FC or malformed payload returns an error (negative confirmation).
 func ParseResponse(reqPDU, rspPDU []byte) (*ParsedResponse, error) {
 	if len(reqPDU) == 0 {
-		return nil, errors.New("请求 PDU 为空")
+		return nil, errors.New(core.Tr("请求 PDU 为空", "Request PDU is empty"))
 	}
 	if len(rspPDU) == 0 {
-		return nil, errors.New("应答 PDU 为空")
+		return nil, errors.New(core.Tr("应答 PDU 为空", "Response PDU is empty"))
 	}
 	reqFC := reqPDU[0]
 	rspFC := rspPDU[0]
 
 	if rspFC == (reqFC | 0x80) {
 		if len(rspPDU) != 2 {
-			return nil, fmt.Errorf("异常应答长度错误: %d", len(rspPDU))
+			return nil, fmt.Errorf(core.Tr("异常应答长度错误: %d", "Invalid exception response length: %d"), len(rspPDU))
 		}
 		code := rspPDU[1]
 		return &ParsedResponse{
@@ -429,7 +431,7 @@ func ParseResponse(reqPDU, rspPDU []byte) (*ParsedResponse, error) {
 	}
 
 	if rspFC != reqFC {
-		return nil, fmt.Errorf("应答功能码不匹配: 期望 0x%02X, 实际 0x%02X", reqFC, rspFC)
+		return nil, fmt.Errorf(core.Tr("应答功能码不匹配: 期望 0x%02X, 实际 0x%02X", "Response function code mismatch: expected 0x%02X, got 0x%02X"), reqFC, rspFC)
 	}
 
 	pr := &ParsedResponse{
@@ -440,11 +442,11 @@ func ParseResponse(reqPDU, rspPDU []byte) (*ParsedResponse, error) {
 	switch rspFC {
 	case FCReadCoils, FCReadDiscreteInputs:
 		if len(rspPDU) < 2 {
-			return nil, errors.New("读位应答长度不足")
+			return nil, errors.New(core.Tr("读位应答长度不足", "Read-bits response too short"))
 		}
 		byteCount := int(rspPDU[1])
 		if len(rspPDU) != 2+byteCount {
-			return nil, fmt.Errorf("读位应答字节数不匹配: ByteCount=%d, 实际=%d", byteCount, len(rspPDU)-2)
+			return nil, fmt.Errorf(core.Tr("读位应答字节数不匹配: ByteCount=%d, 实际=%d", "Read-bits response byte count mismatch: ByteCount=%d, actual=%d"), byteCount, len(rspPDU)-2)
 		}
 		count := byteCount * 8
 		if len(reqPDU) >= 5 {
@@ -452,7 +454,7 @@ func ParseResponse(reqPDU, rspPDU []byte) (*ParsedResponse, error) {
 			reqQty := int(binary.BigEndian.Uint16(reqPDU[3:5]))
 			expectedBytes := (reqQty + 7) / 8
 			if byteCount != expectedBytes {
-				return nil, fmt.Errorf("读位应答 ByteCount 与请求数量不符: 期望 %d, 实际 %d", expectedBytes, byteCount)
+				return nil, fmt.Errorf(core.Tr("读位应答 ByteCount 与请求数量不符: 期望 %d, 实际 %d", "Read-bits response ByteCount mismatch: expected %d, got %d"), expectedBytes, byteCount)
 			}
 			count = reqQty
 			pr.StartAddress = reqAddr
@@ -462,17 +464,17 @@ func ParseResponse(reqPDU, rspPDU []byte) (*ParsedResponse, error) {
 
 	case FCReadHoldingRegisters, FCReadInputRegisters:
 		if len(rspPDU) < 2 {
-			return nil, errors.New("读寄存器应答长度不足")
+			return nil, errors.New(core.Tr("读寄存器应答长度不足", "Read-registers response too short"))
 		}
 		byteCount := int(rspPDU[1])
 		if byteCount%2 != 0 || len(rspPDU) != 2+byteCount {
-			return nil, fmt.Errorf("读寄存器应答字节数非法: ByteCount=%d, 实际=%d", byteCount, len(rspPDU)-2)
+			return nil, fmt.Errorf(core.Tr("读寄存器应答字节数非法: ByteCount=%d, 实际=%d", "Invalid read-registers response byte count: ByteCount=%d, actual=%d"), byteCount, len(rspPDU)-2)
 		}
 		if len(reqPDU) >= 5 {
 			pr.StartAddress = binary.BigEndian.Uint16(reqPDU[1:3])
 			reqQty := int(binary.BigEndian.Uint16(reqPDU[3:5]))
 			if byteCount != reqQty*2 {
-				return nil, fmt.Errorf("读寄存器应答 ByteCount 与请求数量不符: 期望 %d, 实际 %d", reqQty*2, byteCount)
+				return nil, fmt.Errorf(core.Tr("读寄存器应答 ByteCount 与请求数量不符: 期望 %d, 实际 %d", "Read-registers response ByteCount mismatch: expected %d, got %d"), reqQty*2, byteCount)
 			}
 		}
 		qty := byteCount / 2
@@ -484,14 +486,14 @@ func ParseResponse(reqPDU, rspPDU []byte) (*ParsedResponse, error) {
 
 	case FCWriteSingleCoil, FCWriteSingleRegister:
 		if len(rspPDU) != 5 {
-			return nil, fmt.Errorf("写单个应答长度错误: %d", len(rspPDU))
+			return nil, fmt.Errorf(core.Tr("写单个应答长度错误: %d", "Invalid write-single response length: %d"), len(rspPDU))
 		}
 		pr.StartAddress = binary.BigEndian.Uint16(rspPDU[1:3])
 		pr.WriteValue = binary.BigEndian.Uint16(rspPDU[3:5])
 		pr.Quantity = 1
 		if rspFC == FCWriteSingleCoil {
 			if pr.WriteValue != 0x0000 && pr.WriteValue != 0xFF00 {
-				return nil, fmt.Errorf("写单个线圈应答值非法: 0x%04X", pr.WriteValue)
+				return nil, fmt.Errorf(core.Tr("写单个线圈应答值非法: 0x%04X", "Invalid write-single-coil response value: 0x%04X"), pr.WriteValue)
 			}
 			pr.Bits = []bool{pr.WriteValue == 0xFF00}
 		} else {
@@ -500,14 +502,14 @@ func ParseResponse(reqPDU, rspPDU []byte) (*ParsedResponse, error) {
 
 	case FCWriteMultipleCoils, FCWriteMultipleRegisters:
 		if len(rspPDU) != 5 {
-			return nil, fmt.Errorf("写多个应答长度错误: %d", len(rspPDU))
+			return nil, fmt.Errorf(core.Tr("写多个应答长度错误: %d", "Invalid write-multiple response length: %d"), len(rspPDU))
 		}
 		pr.StartAddress = binary.BigEndian.Uint16(rspPDU[1:3])
 		pr.Quantity = binary.BigEndian.Uint16(rspPDU[3:5])
 
 	case FCMaskWriteRegister:
 		if len(rspPDU) != 7 {
-			return nil, fmt.Errorf("掩码写应答长度错误: %d", len(rspPDU))
+			return nil, fmt.Errorf(core.Tr("掩码写应答长度错误: %d", "Invalid mask-write response length: %d"), len(rspPDU))
 		}
 		pr.StartAddress = binary.BigEndian.Uint16(rspPDU[1:3])
 		pr.AndMask = binary.BigEndian.Uint16(rspPDU[3:5])
@@ -515,17 +517,17 @@ func ParseResponse(reqPDU, rspPDU []byte) (*ParsedResponse, error) {
 
 	case FCReadWriteMultipleRegisters:
 		if len(rspPDU) < 2 {
-			return nil, errors.New("读写多寄存器应答长度不足")
+			return nil, errors.New(core.Tr("读写多寄存器应答长度不足", "Read/write-multiple-registers response too short"))
 		}
 		byteCount := int(rspPDU[1])
 		if byteCount%2 != 0 || len(rspPDU) != 2+byteCount {
-			return nil, fmt.Errorf("读写多寄存器应答字节数非法: ByteCount=%d, 实际=%d", byteCount, len(rspPDU)-2)
+			return nil, fmt.Errorf(core.Tr("读写多寄存器应答字节数非法: ByteCount=%d, 实际=%d", "Invalid read/write-multiple-registers response byte count: ByteCount=%d, actual=%d"), byteCount, len(rspPDU)-2)
 		}
 		if len(reqPDU) >= 5 {
 			pr.StartAddress = binary.BigEndian.Uint16(reqPDU[1:3])
 			reqReadQty := int(binary.BigEndian.Uint16(reqPDU[3:5]))
 			if byteCount != reqReadQty*2 {
-				return nil, fmt.Errorf("读写多寄存器应答 ByteCount 不符: 期望 %d, 实际 %d", reqReadQty*2, byteCount)
+				return nil, fmt.Errorf(core.Tr("读写多寄存器应答 ByteCount 不符: 期望 %d, 实际 %d", "Read/write-multiple-registers response ByteCount mismatch: expected %d, got %d"), reqReadQty*2, byteCount)
 			}
 		}
 		qty := byteCount / 2
@@ -537,15 +539,15 @@ func ParseResponse(reqPDU, rspPDU []byte) (*ParsedResponse, error) {
 
 	case FCReadFIFOQueue:
 		if len(rspPDU) < 5 {
-			return nil, fmt.Errorf("读FIFO应答长度不足: %d", len(rspPDU))
+			return nil, fmt.Errorf(core.Tr("读FIFO应答长度不足: %d", "Read-FIFO response too short: %d"), len(rspPDU))
 		}
 		byteCount := int(binary.BigEndian.Uint16(rspPDU[1:3]))
 		fifoCount := int(binary.BigEndian.Uint16(rspPDU[3:5]))
 		if len(rspPDU) != 3+byteCount || byteCount != 2+fifoCount*2 {
-			return nil, fmt.Errorf("读FIFO应答字节数不匹配: ByteCount=%d, FIFOCount=%d", byteCount, fifoCount)
+			return nil, fmt.Errorf(core.Tr("读FIFO应答字节数不匹配: ByteCount=%d, FIFOCount=%d", "Read-FIFO response byte count mismatch: ByteCount=%d, FIFOCount=%d"), byteCount, fifoCount)
 		}
 		if fifoCount > MaxFIFOCount {
-			return nil, fmt.Errorf("FIFO 数量超过上限 %d: %d", MaxFIFOCount, fifoCount)
+			return nil, fmt.Errorf(core.Tr("FIFO 数量超过上限 %d: %d", "FIFO count exceeds limit %d: %d"), MaxFIFOCount, fifoCount)
 		}
 		if len(reqPDU) >= 3 {
 			pr.StartAddress = binary.BigEndian.Uint16(reqPDU[1:3])
@@ -566,13 +568,13 @@ func ParseResponse(reqPDU, rspPDU []byte) (*ParsedResponse, error) {
 			objs := make([]DeviceObject, 0, numObjs)
 			for i := 0; i < numObjs; i++ {
 				if pos+2 > len(rspPDU) {
-					return nil, errors.New("设备标识对象头越界")
+					return nil, errors.New(core.Tr("设备标识对象头越界", "Device ID object header out of bounds"))
 				}
 				id := rspPDU[pos]
 				objLen := int(rspPDU[pos+1])
 				pos += 2
 				if pos+objLen > len(rspPDU) {
-					return nil, errors.New("设备标识对象数据越界")
+					return nil, errors.New(core.Tr("设备标识对象数据越界", "Device ID object data out of bounds"))
 				}
 				objs = append(objs, DeviceObject{
 					ID:    id,
@@ -581,7 +583,7 @@ func ParseResponse(reqPDU, rspPDU []byte) (*ParsedResponse, error) {
 				pos += objLen
 			}
 			if pos != len(rspPDU) {
-				return nil, errors.New("设备标识应答存在多余字节")
+				return nil, errors.New(core.Tr("设备标识应答存在多余字节", "Device ID response has trailing bytes"))
 			}
 			pr.DeviceObjects = objs
 		}

@@ -155,7 +155,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	ch := s.stopCh
 	s.mu.Unlock()
-	s.log(core.DirSYS, "", "START", fmt.Sprintf("Sparkplug B 内置 Broker+EdgeNode 已监听 TCP %s (%s/%s)", s.listenAddr, s.cfg.GroupID, s.cfg.EdgeNodeID))
+	s.log(core.DirSYS, "", "START", fmt.Sprintf(core.Tr("Sparkplug B 内置 Broker+EdgeNode 已监听 TCP %s (%s/%s)", "Sparkplug B embedded Broker+EdgeNode listening on TCP %s (%s/%s)"), s.listenAddr, s.cfg.GroupID, s.cfg.EdgeNodeID))
 	s.wg.Add(1)
 	go s.acceptLoop(ln, ch)
 	return nil
@@ -195,7 +195,7 @@ func (s *Server) Stop() error {
 		_ = c.conn.Close()
 	}
 	s.wg.Wait()
-	s.log(core.DirSYS, "", "STOP", "Sparkplug B 服务端已停止")
+	s.log(core.DirSYS, "", "STOP", core.Tr("Sparkplug B 服务端已停止", "Sparkplug B server stopped"))
 	return nil
 }
 
@@ -289,13 +289,13 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 func (s *Server) serveClient(bc *brokerClient) {
 	defer s.wg.Done()
 	peer := bc.conn.RemoteAddr().String()
-	s.log(core.DirSYS, peer, "CONNECT", fmt.Sprintf("Sparkplug B 客户端已连接: %s", peer))
+	s.log(core.DirSYS, peer, "CONNECT", fmt.Sprintf(core.Tr("Sparkplug B 客户端已连接: %s", "Sparkplug B client connected: %s"), peer))
 	defer func() {
 		s.mu.Lock()
 		delete(s.clients, bc)
 		s.mu.Unlock()
 		_ = bc.conn.Close()
-		s.log(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf("Sparkplug B 客户端已断开: %s", peer))
+		s.log(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf(core.Tr("Sparkplug B 客户端已断开: %s", "Sparkplug B client disconnected: %s"), peer))
 	}()
 	for {
 		hdr, body, err := readMQTTPacket(bc.conn)
@@ -341,7 +341,7 @@ func (s *Server) serveClient(bc *brokerClient) {
 		case mqttPUBLISH:
 			qos := (hdr >> 1) & 0x03
 			if topic, payload, perr := parsePublish(body, qos); perr == nil {
-				s.logRaw(core.DirRX, topic, "PUBLISH", fmt.Sprintf("收到 %s (%d B)", topic, len(payload)), payload)
+				s.logRaw(core.DirRX, topic, "PUBLISH", fmt.Sprintf(core.Tr("收到 %s (%d B)", "Received %s (%d B)"), topic, len(payload)), payload)
 				if strings.Contains(topic, "/NCMD/") {
 					if pl, derr := DecodePayload(payload); derr == nil {
 						for _, m := range pl.Metrics {
@@ -470,7 +470,7 @@ func (c *Client) dialSPB(cfg ClientConfig) (net.Conn, error) {
 	hdr, ackBody, err := readMQTTPacket(conn)
 	if err != nil || hdr != mqttCONNACK {
 		_ = conn.Close()
-		return nil, errors.New("MQTT CONNACK 失败")
+		return nil, errors.New(core.Tr("MQTT CONNACK 失败", "MQTT CONNACK failed"))
 	}
 	c.logRaw(core.DirRX, addr, "CONNACK", "MQTT CONNACK rc=0", append([]byte{hdr}, ackBody...))
 	stateTopic := "spBv1.0/STATE/" + cfg.HostAppID
@@ -482,7 +482,7 @@ func (c *Client) dialSPB(cfg ClientConfig) (net.Conn, error) {
 	subBody = append(subBody, 0x00)
 	subPkt := encodeMQTTPacket(mqttSUBSCRIBE, subBody)
 	_, _ = conn.Write(subPkt)
-	c.logRaw(core.DirTX, subFilter, "SUBSCRIBE", "订阅 "+subFilter, subPkt)
+	c.logRaw(core.DirTX, subFilter, "SUBSCRIBE", core.Tr("订阅 ", "Subscribe ")+subFilter, subPkt)
 	return conn, nil
 }
 
@@ -512,7 +512,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		c.lastError = err.Error()
 		c.mu.Unlock()
 		if c.host != nil {
-			c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 Sparkplug B 服务端 %s 失败: %v", addr, err), IsError: true})
+			c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("连接 Sparkplug B 服务端 %s 失败: %v", "Failed to connect to Sparkplug B server %s: %v"), addr, err), IsError: true})
 		}
 		return err
 	}
@@ -529,7 +529,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Unlock()
 	c.wg.Add(1)
 	go c.connLoop(conn, stopCh)
-	c.log(core.DirSYS, addr, "CONNECT", fmt.Sprintf("已连接并订阅 spBv1.0/%s/#", cfg.GroupID))
+	c.log(core.DirSYS, addr, "CONNECT", fmt.Sprintf(core.Tr("已连接并订阅 spBv1.0/%s/#", "Connected and subscribed to spBv1.0/%s/#"), cfg.GroupID))
 	return nil
 }
 
@@ -537,7 +537,7 @@ func (c *Client) Reconnect() error {
 	c.mu.Lock()
 	if !c.running || c.stopCh == nil {
 		c.mu.Unlock()
-		return errors.New("Sparkplug B 客户端未启动")
+		return errors.New(core.Tr("Sparkplug B 客户端未启动", "Sparkplug B client is not started"))
 	}
 	conn := c.conn
 	rch := c.reconnectCh
@@ -575,13 +575,13 @@ func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
 		} else {
 			c.state = "disconnected"
 		}
-		c.lastError = "连接已断开"
+		c.lastError = core.Tr("连接已断开", "Connection disconnected")
 		c.mu.Unlock()
 		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 		if cfg.AutoReconnect {
-			c.log(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf("与 Sparkplug B 服务端 %s 连接已断开，准备重连", addr))
+			c.log(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf(core.Tr("与 Sparkplug B 服务端 %s 连接已断开，准备重连", "Disconnected from Sparkplug B server %s, preparing to reconnect"), addr))
 		} else {
-			c.log(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf("与 Sparkplug B 服务端 %s 连接已断开", addr))
+			c.log(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf(core.Tr("与 Sparkplug B 服务端 %s 连接已断开", "Disconnected from Sparkplug B server %s"), addr))
 		}
 		interval := time.Duration(cfg.ReconnectIntervalMs) * time.Millisecond
 		if interval < 500*time.Millisecond {
@@ -616,7 +616,7 @@ func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
 					c.state = "disconnected"
 				}
 				c.mu.Unlock()
-				c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 Sparkplug B %s 失败: %v", addr, err))
+				c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf(core.Tr("重连 Sparkplug B %s 失败: %v", "Failed to reconnect Sparkplug B %s: %v"), addr, err))
 				continue
 			}
 			conn = next
@@ -626,7 +626,7 @@ func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
 			c.state = "connected"
 			c.lastError = ""
 			c.mu.Unlock()
-			c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 Sparkplug B 服务端成功: %s", addr))
+			c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf(core.Tr("重新连接 Sparkplug B 服务端成功: %s", "Reconnected to Sparkplug B server: %s"), addr))
 			break
 		}
 	}
@@ -651,7 +651,7 @@ func (c *Client) Stop() error {
 		_ = conn.Close()
 	}
 	c.wg.Wait()
-	c.log(core.DirSYS, "", "STOP", "Sparkplug B 客户端已断开")
+	c.log(core.DirSYS, "", "STOP", core.Tr("Sparkplug B 客户端已断开", "Sparkplug B client disconnected"))
 	return nil
 }
 
@@ -708,10 +708,10 @@ func (c *Client) publish(topic string, payload []byte) error {
 	conn := c.conn
 	c.mu.RUnlock()
 	if conn == nil {
-		return errors.New("Sparkplug B 客户端未连接")
+		return errors.New(core.Tr("Sparkplug B 客户端未连接", "Sparkplug B client is not connected"))
 	}
 	_, err := conn.Write(buildPublish(topic, payload, false))
-	c.logRaw(core.DirTX, topic, "CMD", fmt.Sprintf("发送 %s (%d B)", topic, len(payload)), payload)
+	c.logRaw(core.DirTX, topic, "CMD", fmt.Sprintf(core.Tr("发送 %s (%d B)", "Sent %s (%d B)"), topic, len(payload)), payload)
 	return err
 }
 
@@ -819,7 +819,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		si.srv.PublishData(metrics)
 		return map[string]any{"ok": true}, nil
 	default:
-		return nil, fmt.Errorf("未知 Sparkplug B 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 Sparkplug B 服务端指令: %s", "Unknown Sparkplug B server command: %s"), method)
 	}
 }
 
@@ -852,7 +852,7 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return map[string]any{"ok": true}, ci.cli.SendDeviceCmd(p.Name, p.DataType, p.Value)
 	default:
-		return nil, fmt.Errorf("未知 Sparkplug B 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 Sparkplug B 客户端指令: %s", "Unknown Sparkplug B client command: %s"), method)
 	}
 }
 

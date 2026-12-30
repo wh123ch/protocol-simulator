@@ -124,7 +124,7 @@ func (c *Client) StartWithIO(cfg ClientConfig, rwc io.ReadWriteCloser) error {
 	if c.running {
 		c.mu.Unlock()
 		_ = rwc.Close()
-		return errors.New("PROFIBUS 主站已打开")
+		return errors.New(core.Tr("PROFIBUS 主站已打开", "PROFIBUS master is already open"))
 	}
 	c.cfg = cfg
 	c.rwc = rwc
@@ -139,7 +139,7 @@ func (c *Client) StartWithIO(cfg ClientConfig, rwc io.ReadWriteCloser) error {
 
 	c.host.Log(core.FrameLog{
 		Direction: core.DirSYS, FC: "CONNECT",
-		Summary: fmt.Sprintf("已打开 PROFIBUS DP-V0 主站串口 %s (%s)", cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig)),
+		Summary: fmt.Sprintf(core.Tr("已打开 PROFIBUS DP-V0 主站串口 %s (%s)", "Opened PROFIBUS DP-V0 master serial port %s (%s)"), cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig)),
 	})
 	c.host.Emit("pb:client_status", c.Status())
 	c.wg.Add(1)
@@ -167,7 +167,7 @@ func (c *Client) Stop() error {
 		_ = rwc.Close()
 	}
 	c.wg.Wait()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "PROFIBUS DP-V0 主站串口已关闭"})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("PROFIBUS DP-V0 主站串口已关闭", "PROFIBUS DP-V0 master serial port closed")})
 	c.host.Emit("pb:client_status", c.Status())
 	return nil
 }
@@ -191,7 +191,7 @@ func (c *Client) transact(f FDLFrame, label string, expectResp bool) (FDLFrame, 
 	timeout := time.Duration(c.cfg.TimeoutMs) * time.Millisecond
 	c.mu.RUnlock()
 	if rwc == nil {
-		return FDLFrame{}, errors.New("PROFIBUS 串口未打开")
+		return FDLFrame{}, errors.New(core.Tr("PROFIBUS 串口未打开", "PROFIBUS serial port is not open"))
 	}
 	raw, err := EncodeFDL(f)
 	if err != nil {
@@ -234,7 +234,7 @@ func (c *Client) transact(f FDLFrame, label string, expectResp bool) (FDLFrame, 
 				c.mu.Unlock()
 				c.host.Log(core.FrameLog{
 					Direction: core.DirRX, Peer: fmt.Sprintf("Slave#%d", rf.SA), FC: label + "_Res",
-					Summary: fmt.Sprintf("PROFIBUS %s 应答 (%dB)", label, len(rraw)),
+					Summary: fmt.Sprintf(core.Tr("PROFIBUS %s 应答 (%dB)", "PROFIBUS %s response (%dB)"), label, len(rraw)),
 					RawHex:  formatHex(rraw), Fields: DescribeFDLFields(rraw),
 				})
 				return rf, nil
@@ -246,7 +246,7 @@ func (c *Client) transact(f FDLFrame, label string, expectResp bool) (FDLFrame, 
 			}
 		}
 	}
-	return FDLFrame{}, fmt.Errorf("PROFIBUS %s 等待从站应答超时", label)
+	return FDLFrame{}, fmt.Errorf(core.Tr("PROFIBUS %s 等待从站应答超时", "PROFIBUS %s timed out waiting for slave response"), label)
 }
 
 func (c *Client) FDLStat() (map[string]any, error) {

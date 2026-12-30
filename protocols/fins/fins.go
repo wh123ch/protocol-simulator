@@ -88,11 +88,11 @@ func readTCPFrame(r io.Reader) (cmd, errCode uint32, body []byte, err error) {
 		return 0, 0, nil, err
 	}
 	if string(hdr[0:4]) != "FINS" {
-		return 0, 0, nil, errors.New("无效 FINS/TCP 魔数")
+		return 0, 0, nil, errors.New(core.Tr("无效 FINS/TCP 魔数", "Invalid FINS/TCP magic header"))
 	}
 	ln := binary.BigEndian.Uint32(hdr[4:8])
 	if ln < 8 || ln > 65536 {
-		return 0, 0, nil, fmt.Errorf("无效 FINS/TCP 长度: %d", ln)
+		return 0, 0, nil, fmt.Errorf(core.Tr("无效 FINS/TCP 长度: %d", "Invalid FINS/TCP length: %d"), ln)
 	}
 	cmd = binary.BigEndian.Uint32(hdr[8:12])
 	errCode = binary.BigEndian.Uint32(hdr[12:16])
@@ -235,7 +235,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		s.uconn = uc
 		s.listenAddr = uc.LocalAddr().String()
 		s.mu.Unlock()
-		s.log(core.DirSYS, "", "START", fmt.Sprintf("Omron FINS 服务端已监听 UDP %s", s.listenAddr))
+		s.log(core.DirSYS, "", "START", fmt.Sprintf(core.Tr("Omron FINS 服务端已监听 UDP %s", "Omron FINS server listening on UDP %s"), s.listenAddr))
 		s.wg.Add(1)
 		go s.udpLoop(uc, s.stopCh)
 		return nil
@@ -248,7 +248,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.ln = ln
 	s.listenAddr = ln.Addr().String()
 	s.mu.Unlock()
-	s.log(core.DirSYS, "", "START", fmt.Sprintf("Omron FINS/TCP 服务端已监听 %s", s.listenAddr))
+	s.log(core.DirSYS, "", "START", fmt.Sprintf(core.Tr("Omron FINS/TCP 服务端已监听 %s", "Omron FINS/TCP server listening on %s"), s.listenAddr))
 	s.wg.Add(1)
 	go s.acceptLoop(ln, s.stopCh)
 	return nil
@@ -282,7 +282,7 @@ func (s *Server) Stop() error {
 		_ = uc.Close()
 	}
 	s.wg.Wait()
-	s.log(core.DirSYS, "", "STOP", "Omron FINS 服务端已停止")
+	s.log(core.DirSYS, "", "STOP", core.Tr("Omron FINS 服务端已停止", "Omron FINS server stopped"))
 	return nil
 }
 
@@ -312,13 +312,13 @@ func (s *Server) serveTCP(c net.Conn) {
 	}
 	s.conns[c] = true
 	s.mu.Unlock()
-	s.log(core.DirSYS, peer, "CONNECT", fmt.Sprintf("FINS/TCP 客户端已连接: %s", peer))
+	s.log(core.DirSYS, peer, "CONNECT", fmt.Sprintf(core.Tr("FINS/TCP 客户端已连接: %s", "FINS/TCP client connected: %s"), peer))
 	defer func() {
 		_ = c.Close()
 		s.mu.Lock()
 		delete(s.conns, c)
 		s.mu.Unlock()
-		s.log(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf("FINS/TCP 客户端已断开: %s", peer))
+		s.log(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf(core.Tr("FINS/TCP 客户端已断开: %s", "FINS/TCP client disconnected: %s"), peer))
 	}()
 	for {
 		cmd, _, body, err := readTCPFrame(c)
@@ -327,7 +327,7 @@ func (s *Server) serveTCP(c net.Conn) {
 		}
 		switch cmd {
 		case TCPCmdNodeReq:
-			s.logRaw(core.DirRX, peer, "NODE_REQ", fmt.Sprintf("节点地址请求 bodyLen=%d", len(body)), body)
+			s.logRaw(core.DirRX, peer, "NODE_REQ", fmt.Sprintf(core.Tr("节点地址请求 bodyLen=%d", "Node address request bodyLen=%d"), len(body)), body)
 			s.mu.Lock()
 			reqNode := byte(0)
 			if len(body) >= 4 {
@@ -346,11 +346,11 @@ func (s *Server) serveTCP(c net.Conn) {
 			res[3] = reqNode
 			res[7] = srvNode
 			_ = writeTCPFrame(c, TCPCmdNodeRes, 0, res[:])
-			s.logRaw(core.DirTX, peer, "NODE_RES", fmt.Sprintf("分配 ClientNode=%d ServerNode=%d", reqNode, srvNode), res[:])
+			s.logRaw(core.DirTX, peer, "NODE_RES", fmt.Sprintf(core.Tr("分配 ClientNode=%d ServerNode=%d", "Assigned ClientNode=%d ServerNode=%d"), reqNode, srvNode), res[:])
 		case TCPCmdFrame:
 			resp := s.handleFINS(peer, body)
 			_ = writeTCPFrame(c, TCPCmdFrame, 0, resp)
-			s.logRaw(core.DirTX, peer, "FINS_RSP", fmt.Sprintf("FINS 响应 (%d B)", len(resp)), resp)
+			s.logRaw(core.DirTX, peer, "FINS_RSP", fmt.Sprintf(core.Tr("FINS 响应 (%d B)", "FINS response (%d B)"), len(resp)), resp)
 		}
 	}
 }
@@ -371,7 +371,7 @@ func (s *Server) udpLoop(uc *net.UDPConn, stopCh chan struct{}) {
 		peer := remote.String()
 		resp := s.handleFINS(peer, buf[:n])
 		_, _ = uc.WriteToUDP(resp, remote)
-		s.logRaw(core.DirTX, peer, "FINS_RSP", fmt.Sprintf("FINS UDP 响应 (%d B)", len(resp)), resp)
+		s.logRaw(core.DirTX, peer, "FINS_RSP", fmt.Sprintf(core.Tr("FINS UDP 响应 (%d B)", "FINS UDP response (%d B)"), len(resp)), resp)
 	}
 }
 
@@ -539,12 +539,12 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.Transport == "udp" {
 		ua, err := net.ResolveUDPAddr("udp", addr)
 		if err != nil {
-			c.logErr("ERROR", fmt.Sprintf("解析 FINS UDP 地址 %s 失败: %v", addr, err))
+			c.logErr("ERROR", fmt.Sprintf(core.Tr("解析 FINS UDP 地址 %s 失败: %v", "Failed to resolve FINS UDP address %s: %v"), addr, err))
 			return err
 		}
 		uc, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
 		if err != nil {
-			c.logErr("ERROR", fmt.Sprintf("绑定 FINS UDP 端口失败: %v", err))
+			c.logErr("ERROR", fmt.Sprintf(core.Tr("绑定 FINS UDP 端口失败: %v", "Failed to bind FINS UDP port: %v"), err))
 			return err
 		}
 		c.mu.Lock()
@@ -558,7 +558,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		}
 		c.serverNode = cfg.ServerNode
 		c.mu.Unlock()
-		c.log(core.DirSYS, addr, "START", fmt.Sprintf("FINS/UDP 客户端已就绪 → %s", addr))
+		c.log(core.DirSYS, addr, "START", fmt.Sprintf(core.Tr("FINS/UDP 客户端已就绪 → %s", "FINS/UDP client ready → %s"), addr))
 		return nil
 	}
 
@@ -576,13 +576,13 @@ func (c *Client) Start(cfg ClientConfig) error {
 			req[3] = cfg.ClientNode
 			if err := writeTCPFrame(conn, TCPCmdNodeReq, 0, req[:]); err != nil {
 				_ = conn.Close()
-				return nil, fmt.Errorf("发送 FINS 节点握手失败: %w", err)
+				return nil, fmt.Errorf(core.Tr("发送 FINS 节点握手失败: %w", "Failed to send FINS node handshake: %w"), err)
 			}
-			c.logRaw(core.DirTX, addr, "NODE_REQ", "节点地址请求", req[:])
+			c.logRaw(core.DirTX, addr, "NODE_REQ", core.Tr("节点地址请求", "Node address request"), req[:])
 			cmd, ec, body, err := readTCPFrame(conn)
 			if err != nil || cmd != TCPCmdNodeRes || ec != 0 || len(body) < 8 {
 				_ = conn.Close()
-				return nil, fmt.Errorf("FINS/TCP 节点握手失败: cmd=%d err=0x%X %v", cmd, ec, err)
+				return nil, fmt.Errorf(core.Tr("FINS/TCP 节点握手失败: cmd=%d err=0x%X %v", "FINS/TCP node handshake failed: cmd=%d err=0x%X %v"), cmd, ec, err)
 			}
 			c.logRaw(core.DirRX, addr, "NODE_RES", fmt.Sprintf("ClientNode=%d ServerNode=%d", body[3], body[7]), body)
 			c.mu.Lock()
@@ -598,21 +598,21 @@ func (c *Client) Start(cfg ClientConfig) error {
 				return nil, err
 			}
 			if ec != 0 {
-				return nil, fmt.Errorf("FINS/TCP 错误码: 0x%X", ec)
+				return nil, fmt.Errorf(core.Tr("FINS/TCP 错误码: 0x%X", "FINS/TCP error code: 0x%X"), ec)
 			}
 			return body, nil
 		},
 		OnDisconnected: func(peer string, err error, _ bool) {
-			c.logErr("DISCONNECT", fmt.Sprintf("与 FINS/TCP 服务端 %s 的连接已断开: %v", peer, err))
+			c.logErr("DISCONNECT", fmt.Sprintf(core.Tr("与 FINS/TCP 服务端 %s 的连接已断开: %v", "Disconnected from FINS/TCP server %s: %v"), peer, err))
 		},
 		OnReconnectResult: func(peer string, err error) {
 			if err != nil {
-				c.logErr("RECONNECT", fmt.Sprintf("重连 FINS/TCP %s 失败: %v", addr, err))
+				c.logErr("RECONNECT", fmt.Sprintf(core.Tr("重连 FINS/TCP %s 失败: %v", "Failed to reconnect FINS/TCP %s: %v"), addr, err))
 			} else {
 				c.mu.Lock()
 				cn, sn := c.clientNode, c.serverNode
 				c.mu.Unlock()
-				c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 FINS/TCP 成功: %s (ClientNode=%d ServerNode=%d)", addr, cn, sn))
+				c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf(core.Tr("重新连接 FINS/TCP 成功: %s (ClientNode=%d ServerNode=%d)", "Reconnected FINS/TCP: %s (ClientNode=%d ServerNode=%d)"), addr, cn, sn))
 			}
 		},
 		OnStateChange: func(state, lastErr string) {
@@ -624,14 +624,14 @@ func (c *Client) Start(cfg ClientConfig) error {
 	})
 
 	if _, err := cli.Start(); err != nil {
-		c.logErr("ERROR", fmt.Sprintf("连接 FINS/TCP 服务端 %s 失败: %v", addr, err))
+		c.logErr("ERROR", fmt.Sprintf(core.Tr("连接 FINS/TCP 服务端 %s 失败: %v", "Failed to connect to FINS/TCP server %s: %v"), addr, err))
 		return err
 	}
 	c.mu.Lock()
 	c.tcpCli = cli
 	cn, sn := c.clientNode, c.serverNode
 	c.mu.Unlock()
-	c.log(core.DirSYS, addr, "CONNECT", fmt.Sprintf("已连接到 FINS/TCP 服务端 %s (ClientNode=%d ServerNode=%d)", addr, cn, sn))
+	c.log(core.DirSYS, addr, "CONNECT", fmt.Sprintf(core.Tr("已连接到 FINS/TCP 服务端 %s (ClientNode=%d ServerNode=%d)", "Connected to FINS/TCP server %s (ClientNode=%d ServerNode=%d)"), addr, cn, sn))
 	return nil
 }
 
@@ -640,7 +640,7 @@ func (c *Client) Reconnect() error {
 	cli := c.tcpCli
 	c.mu.Unlock()
 	if cli == nil {
-		return errors.New("当前非运行中的 TCP 会话")
+		return errors.New(core.Tr("当前非运行中的 TCP 会话", "No active TCP session running"))
 	}
 	return cli.Reconnect()
 }
@@ -659,7 +659,7 @@ func (c *Client) Stop() error {
 	if u != nil {
 		_ = u.Close()
 	}
-	c.log(core.DirSYS, "", "STOP", "FINS 客户端已断开并停止")
+	c.log(core.DirSYS, "", "STOP", core.Tr("FINS 客户端已断开并停止", "FINS client disconnected and stopped"))
 	return nil
 }
 
@@ -682,14 +682,14 @@ func (c *Client) exchange(mrc, src byte, payload []byte) ([]byte, error) {
 	if u != nil {
 		_ = u.SetDeadline(time.Now().Add(2 * time.Second))
 		if _, err := u.WriteToUDP(fins, ua); err != nil {
-			c.logErr("ERROR", fmt.Sprintf("FINS/UDP 发送失败: %v", err))
+			c.logErr("ERROR", fmt.Sprintf(core.Tr("FINS/UDP 发送失败: %v", "FINS/UDP send failed: %v"), err))
 			return nil, err
 		}
 		c.logRaw(core.DirTX, peer, fc, fmt.Sprintf("FINS UDP %s (%d B)", fc, len(fins)), fins)
 		buf := make([]byte, 2048)
 		n, _, err := u.ReadFromUDP(buf)
 		if err != nil {
-			c.logErr("ERROR", fmt.Sprintf("FINS/UDP 接收失败: %v", err))
+			c.logErr("ERROR", fmt.Sprintf(core.Tr("FINS/UDP 接收失败: %v", "FINS/UDP receive failed: %v"), err))
 			return nil, err
 		}
 		resp = buf[:n]
@@ -703,11 +703,11 @@ func (c *Client) exchange(mrc, src byte, payload []byte) ([]byte, error) {
 			return nil, err
 		}
 	} else {
-		return nil, errors.New("FINS 客户端未连接")
+		return nil, errors.New(core.Tr("FINS 客户端未连接", "FINS client is not connected"))
 	}
-	c.logRaw(core.DirRX, peer, fc, fmt.Sprintf("FINS 响应 %s (%d B)", fc, len(resp)), resp)
+	c.logRaw(core.DirRX, peer, fc, fmt.Sprintf(core.Tr("FINS 响应 %s (%d B)", "FINS response %s (%d B)"), fc, len(resp)), resp)
 	if len(resp) < 14 {
-		return nil, errors.New("FINS 应答过短")
+		return nil, errors.New(core.Tr("FINS 应答过短", "FINS response too short"))
 	}
 	endCode := binary.BigEndian.Uint16(resp[12:14])
 	if endCode != 0 {
@@ -850,7 +850,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		si.srv.WriteWord(parseAreaCode(p.Area), p.Addr, p.Value)
 		return map[string]any{"ok": true}, nil
 	default:
-		return nil, fmt.Errorf("未知 FINS 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 FINS 服务端指令: %s", "Unknown FINS server command: %s"), method)
 	}
 }
 
@@ -894,7 +894,7 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 		m, err := ci.cli.ReadControllerModel()
 		return map[string]any{"model": m}, err
 	default:
-		return nil, fmt.Errorf("未知 FINS 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 FINS 客户端指令: %s", "Unknown FINS client command: %s"), method)
 	}
 }
 

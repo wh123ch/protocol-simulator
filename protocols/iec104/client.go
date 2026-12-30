@@ -339,7 +339,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("IEC 104 客户端已在运行")
+		return errors.New(core.Tr("IEC 104 客户端已在运行", "IEC 104 client is already running"))
 	}
 	c.cfg = cfg
 	c.remoteAddr = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
@@ -374,7 +374,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.pendingTestFR = 0
 	c.mu.Unlock()
 
-	c.logSys(fmt.Sprintf("已建立 IEC 104 TCP 连接: %s", c.remoteAddr), false)
+	c.logSys(fmt.Sprintf(core.Tr("已建立 IEC 104 TCP 连接: %s", "Established IEC 104 TCP connection: %s"), c.remoteAddr), false)
 	c.emitStatus()
 
 	c.wg.Add(2)
@@ -413,7 +413,7 @@ func (c *Client) Stop() error {
 		_ = conn.Close()
 	}
 	c.wg.Wait()
-	c.logSys("IEC 104 客户端已断开", false)
+	c.logSys(core.Tr("IEC 104 客户端已断开", "IEC 104 client disconnected"), false)
 	c.emitStatus()
 	return nil
 }
@@ -424,7 +424,7 @@ func (c *Client) Reconnect() error {
 	running := c.running
 	c.mu.RUnlock()
 	if !running {
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "Client not started"))
 	}
 	if conn != nil {
 		_ = conn.Close()
@@ -440,7 +440,7 @@ func (c *Client) dial(cfg ClientConfig) (net.Conn, error) {
 	}
 	conn, err := d.Dial("tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("连接 %s 失败: %w", addr, err)
+		return nil, fmt.Errorf(core.Tr("连接 %s 失败: %w", "Failed to connect to %s: %w"), addr, err)
 	}
 	if tc, ok := conn.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
@@ -476,7 +476,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 		c.localAddr = ""
 		cfg := c.cfg
 		if c.lastErr == "" {
-			c.lastErr = "服务端关闭连接"
+			c.lastErr = core.Tr("服务端关闭连接", "Server closed connection")
 		}
 		if cfg.AutoReconnect {
 			c.connState = "reconnecting"
@@ -485,7 +485,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 		}
 		c.mu.Unlock()
 		c.emitStatus()
-		c.logSys(fmt.Sprintf("IEC 104 连接已断开: %s", c.remoteAddr), true)
+		c.logSys(fmt.Sprintf(core.Tr("IEC 104 连接已断开: %s", "IEC 104 connection closed: %s"), c.remoteAddr), true)
 		if !cfg.AutoReconnect {
 			return
 		}
@@ -504,7 +504,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 				c.lastErr = err.Error()
 				c.mu.Unlock()
 				c.emitStatus()
-				c.logSys(fmt.Sprintf("IEC 104 重连失败: %v", err), true)
+				c.logSys(fmt.Sprintf(core.Tr("IEC 104 重连失败: %v", "IEC 104 reconnect failed: %v"), err), true)
 				continue
 			}
 			conn = next
@@ -525,7 +525,7 @@ func (c *Client) connManagerLoop(initial net.Conn, stopCh chan struct{}) {
 			c.pendingTestFR = 0
 			c.mu.Unlock()
 			c.emitStatus()
-			c.logSys("IEC 104 重新连接成功", false)
+			c.logSys(core.Tr("IEC 104 重新连接成功", "IEC 104 reconnected successfully"), false)
 			if cfg.AutoStartDT {
 				_ = c.StartDT()
 			}
@@ -592,14 +592,14 @@ func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
 		case FrameS:
 			if !c.ackSent(apdu.RecvNo) {
 				c.totalErr.Add(1)
-				c.logSys(fmt.Sprintf("收到非法 S 帧确认 N(R)=%d", apdu.RecvNo), true)
+				c.logSys(fmt.Sprintf(core.Tr("收到非法 S 帧确认 N(R)=%d", "Received invalid S-frame ACK N(R)=%d"), apdu.RecvNo), true)
 				return
 			}
 
 		case FrameI:
 			if !c.ackSent(apdu.RecvNo) {
 				c.totalErr.Add(1)
-				c.logSys(fmt.Sprintf("收到非法 I 帧 N(R)=%d", apdu.RecvNo), true)
+				c.logSys(fmt.Sprintf(core.Tr("收到非法 I 帧 N(R)=%d", "Received invalid I-frame N(R)=%d"), apdu.RecvNo), true)
 				return
 			}
 			c.mu.Lock()
@@ -607,7 +607,7 @@ func (c *Client) readLoop(conn net.Conn, stopCh chan struct{}) {
 				exp := c.recvSeq
 				c.mu.Unlock()
 				c.totalErr.Add(1)
-				c.logSys(fmt.Sprintf("I 帧序号失步: 期望 %d, 收到 %d", exp, apdu.SendNo), true)
+				c.logSys(fmt.Sprintf(core.Tr("I 帧序号失步: 期望 %d, 收到 %d", "I-frame sequence mismatch: expected %d, got %d"), exp, apdu.SendNo), true)
 				return
 			}
 			c.recvSeq = SeqNext(c.recvSeq)
@@ -652,14 +652,14 @@ func (c *Client) timerLoop(conn net.Conn, connDone, stopCh chan struct{}, wg *sy
 			}
 			if !c.testFRDeadline.IsZero() && now.After(c.testFRDeadline) {
 				closeConn = true
-				reason = "t1 超时: 未收到 TESTFR con"
+				reason = core.Tr("t1 超时: 未收到 TESTFR con", "t1 timeout: TESTFR con not received")
 			} else if len(c.unackedSent) > 0 && now.Sub(c.unackedSent[0].sentAt) >= time.Duration(cfg.T1)*time.Second {
 				closeConn = true
-				reason = "t1 超时: I 帧未收到确认"
+				reason = core.Tr("t1 超时: I 帧未收到确认", "t1 timeout: I-frame ACK not received")
 			} else if now.After(c.nextT3) {
 				if c.pendingTestFR >= 3 {
 					closeConn = true
-					reason = "TESTFR 连续无响应"
+					reason = core.Tr("TESTFR 连续无响应", "TESTFR consecutive no response")
 				} else {
 					needTest = true
 					c.nextT3 = now.Add(time.Duration(cfg.T3) * time.Second)
@@ -831,7 +831,7 @@ func (c *Client) sendU(uFunc byte) error {
 	t1 := c.cfg.T1
 	c.mu.RUnlock()
 	if conn == nil {
-		return errors.New("当前未建立 IEC 104 连接")
+		return errors.New(core.Tr("当前未建立 IEC 104 连接", "No active IEC 104 connection"))
 	}
 	raw := EncodeUFrame(uFunc)
 	c.writeMu.Lock()
@@ -903,7 +903,7 @@ func (c *Client) sendASDU(asdu ASDU) (map[string]any, error) {
 		conn := c.conn
 		if conn == nil {
 			c.mu.Unlock()
-			return nil, errors.New("当前未建立 IEC 104 连接，请先点击“启动连接”")
+			return nil, errors.New(core.Tr("当前未建立 IEC 104 连接，请先点击“启动连接”", "No active IEC 104 connection; please start the connection first"))
 		}
 		if len(c.unackedSent) < cfg.K {
 			ns = c.sendSeq
@@ -932,11 +932,11 @@ func (c *Client) sendASDU(asdu ASDU) (map[string]any, error) {
 		}
 		c.mu.Unlock()
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("发送窗口已满 (k=%d)，等待子站确认超时", cfg.K)
+			return nil, fmt.Errorf(core.Tr("发送窗口已满 (k=%d)，等待子站确认超时", "Send window full (k=%d), timed out waiting for outstation ACK"), cfg.K)
 		}
 		select {
 		case <-stopCh:
-			return nil, errors.New("客户端已停止")
+			return nil, errors.New(core.Tr("客户端已停止", "Client stopped"))
 		case <-time.After(15 * time.Millisecond):
 		}
 	}
@@ -1171,7 +1171,7 @@ func (c *Client) ActivateParameter(ca uint16, ioa uint32, qpa uint8, deact bool)
 
 func (c *Client) QueryLog(ca uint16, nof uint16, startMs, stopMs int64) (map[string]any, error) {
 	if nof == 0 {
-		return nil, errors.New("NOF 必须大于 0")
+		return nil, errors.New(core.Tr("NOF 必须大于 0", "NOF must be greater than 0"))
 	}
 	now := time.Now()
 	if startMs <= 0 {
@@ -1201,7 +1201,7 @@ func (c *Client) SendRawAPDU(hexStr string) (map[string]any, error) {
 	conn := c.conn
 	c.mu.RUnlock()
 	if conn == nil {
-		return nil, errors.New("当前未建立 IEC 104 连接")
+		return nil, errors.New(core.Tr("当前未建立 IEC 104 连接", "No active IEC 104 connection"))
 	}
 	c.writeMu.Lock()
 	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
@@ -1221,7 +1221,7 @@ func (c *Client) beginFileSession() (chan ASDU, func(), error) {
 	c.fileMu.Lock()
 	defer c.fileMu.Unlock()
 	if c.fileCh != nil {
-		return nil, nil, errors.New("当前已有正在进行的文件传输操作")
+		return nil, nil, errors.New(core.Tr("当前已有正在进行的文件传输操作", "A file transfer operation is already in progress"))
 	}
 	ch := make(chan ASDU, 256)
 	c.fileCh = ch
@@ -1242,9 +1242,9 @@ func (c *Client) waitFileASDU(ch chan ASDU, timeout time.Duration) (ASDU, error)
 	case a := <-ch:
 		return a, nil
 	case <-t.C:
-		return ASDU{}, errors.New("等待子站文件传输响应超时")
+		return ASDU{}, errors.New(core.Tr("等待子站文件传输响应超时", "Timed out waiting for outstation file transfer response"))
 	case <-stopCh:
-		return ASDU{}, errors.New("客户端已停止")
+		return ASDU{}, errors.New(core.Tr("客户端已停止", "Client stopped"))
 	}
 }
 
@@ -1296,10 +1296,10 @@ func (c *Client) BrowseFiles(ca uint16) ([]FileEntry, error) {
 
 func (c *Client) DownloadFile(ca uint16, nof uint16, localPath string) (map[string]any, error) {
 	if nof == 0 {
-		return nil, errors.New("NOF 必须大于 0")
+		return nil, errors.New(core.Tr("NOF 必须大于 0", "NOF must be greater than 0"))
 	}
 	if localPath == "" {
-		return nil, errors.New("保存路径不能为空")
+		return nil, errors.New(core.Tr("保存路径不能为空", "Save path cannot be empty"))
 	}
 	ch, done, err := c.beginFileSession()
 	if err != nil {
@@ -1322,7 +1322,7 @@ func (c *Client) DownloadFile(ca uint16, nof uint16, localPath string) (map[stri
 		return nil, err
 	}
 	if fr.TypeID != F_FR_NA_1 || len(fr.Objects) == 0 || (fr.Objects[0].Qualifier&0x80) != 0 {
-		return nil, fmt.Errorf("子站拒绝文件选择 (NOF=%d)", nof)
+		return nil, fmt.Errorf(core.Tr("子站拒绝文件选择 (NOF=%d)", "Outstation rejected file selection (NOF=%d)"), nof)
 	}
 	totalLen := fr.Objects[0].FileLen
 
@@ -1340,7 +1340,7 @@ func (c *Client) DownloadFile(ca uint16, nof uint16, localPath string) (map[stri
 		return nil, err
 	}
 	if sr.TypeID != F_SR_NA_1 || len(sr.Objects) == 0 || (sr.Objects[0].Qualifier&0x80) != 0 {
-		return nil, fmt.Errorf("子站节未就绪 (NOF=%d)", nof)
+		return nil, fmt.Errorf(core.Tr("子站节未就绪 (NOF=%d)", "Outstation section not ready (NOF=%d)"), nof)
 	}
 	nos := sr.Objects[0].NOS
 
@@ -1383,7 +1383,7 @@ func (c *Client) DownloadFile(ca uint16, nof uint16, localPath string) (map[stri
 					CA:      ca,
 					Objects: []InfoObject{{NOF: nof, NOS: nos, Qualifier: AFQAckSectionNeg}},
 				})
-				return nil, fmt.Errorf("校验失败 (len=%d/%d, chs=0x%02X/0x%02X)", len(buf), totalLen, chs, o.Checksum)
+				return nil, fmt.Errorf(core.Tr("校验失败 (len=%d/%d, chs=0x%02X/0x%02X)", "Checksum mismatch (len=%d/%d, chs=0x%02X/0x%02X)"), len(buf), totalLen, chs, o.Checksum)
 			}
 			// 5. ACK_SECTION_POS
 			if _, err := c.sendASDU(ASDU{
@@ -1404,7 +1404,7 @@ func (c *Client) DownloadFile(ca uint16, nof uint16, localPath string) (map[stri
 		return nil, err
 	}
 	if lsf.TypeID != F_LS_NA_1 {
-		return nil, fmt.Errorf("未收到文件结束帧 F_LS_NA_1，收到 T%d", lsf.TypeID)
+		return nil, fmt.Errorf(core.Tr("未收到文件结束帧 F_LS_NA_1，收到 T%d", "Expected file end frame F_LS_NA_1, got T%d"), lsf.TypeID)
 	}
 	if _, err := c.sendASDU(ASDU{
 		TypeID:  F_AF_NA_1,
@@ -1422,20 +1422,20 @@ func (c *Client) DownloadFile(ca uint16, nof uint16, localPath string) (map[stri
 		return nil, err
 	}
 	elapsed := float64(time.Since(start).Microseconds()) / 1000.0
-	c.logSys(fmt.Sprintf("IEC 104 文件下载成功: NOF=%d → %s (%d B, %d 段, %.1f ms)", nof, localPath, len(buf), segments, elapsed), false)
+	c.logSys(fmt.Sprintf(core.Tr("IEC 104 文件下载成功: NOF=%d → %s (%d B, %d 段, %.1f ms)", "IEC 104 file downloaded: NOF=%d → %s (%d B, %d segs, %.1f ms)"), nof, localPath, len(buf), segments, elapsed), false)
 	return map[string]any{"nof": nof, "localPath": localPath, "bytes": len(buf), "segments": segments, "latencyMs": elapsed}, nil
 }
 
 func (c *Client) UploadFile(ca uint16, nof uint16, localPath string) (map[string]any, error) {
 	if nof == 0 {
-		return nil, errors.New("NOF 必须大于 0 (1..65535)")
+		return nil, errors.New(core.Tr("NOF 必须大于 0 (1..65535)", "NOF must be greater than 0 (1..65535)"))
 	}
 	data, err := os.ReadFile(localPath)
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > maxIEC104FileSize {
-		return nil, fmt.Errorf("文件超出 16MB 上限: %d", len(data))
+		return nil, fmt.Errorf(core.Tr("文件超出 16MB 上限: %d", "File exceeds 16MB limit: %d"), len(data))
 	}
 	ch, done, err := c.beginFileSession()
 	if err != nil {
@@ -1460,10 +1460,10 @@ func (c *Client) UploadFile(ca uint16, nof uint16, localPath string) (map[string
 		return nil, err
 	}
 	if r1.TypeID == F_AF_NA_1 {
-		return nil, fmt.Errorf("子站拒绝接收文件 NOF=%d", nof)
+		return nil, fmt.Errorf(core.Tr("子站拒绝接收文件 NOF=%d", "Outstation rejected file upload NOF=%d"), nof)
 	}
 	if r1.TypeID != F_SC_NA_1 || len(r1.Objects) == 0 || (r1.Objects[0].Qualifier&0x0F) != SCQRequestFile {
-		return nil, fmt.Errorf("未收到子站 REQUEST_FILE，收到 T%d", r1.TypeID)
+		return nil, fmt.Errorf(core.Tr("未收到子站 REQUEST_FILE，收到 T%d", "Expected REQUEST_FILE from outstation, got T%d"), r1.TypeID)
 	}
 
 	// 2. F_SR_NA_1
@@ -1480,7 +1480,7 @@ func (c *Client) UploadFile(ca uint16, nof uint16, localPath string) (map[string
 		return nil, err
 	}
 	if r2.TypeID != F_SC_NA_1 || len(r2.Objects) == 0 || (r2.Objects[0].Qualifier&0x0F) != SCQRequestSection {
-		return nil, fmt.Errorf("未收到子站 REQUEST_SECTION，收到 T%d", r2.TypeID)
+		return nil, fmt.Errorf(core.Tr("未收到子站 REQUEST_SECTION，收到 T%d", "Expected REQUEST_SECTION from outstation, got T%d"), r2.TypeID)
 	}
 
 	// 3. Send F_SG_NA_1*
@@ -1524,7 +1524,7 @@ func (c *Client) UploadFile(ca uint16, nof uint16, localPath string) (map[string
 		return nil, err
 	}
 	if ackSec.TypeID != F_AF_NA_1 || len(ackSec.Objects) == 0 || (ackSec.Objects[0].Qualifier&0x0F) != AFQAckSectionPos {
-		return nil, fmt.Errorf("子站节校验否定 (NOF=%d)", nof)
+		return nil, fmt.Errorf(core.Tr("子站节校验否定 (NOF=%d)", "Outstation section checksum NACK (NOF=%d)"), nof)
 	}
 
 	// 5. F_LS_NA_1(file) -> ACK_FILE_POS
@@ -1541,11 +1541,11 @@ func (c *Client) UploadFile(ca uint16, nof uint16, localPath string) (map[string
 		return nil, err
 	}
 	if ackFile.TypeID != F_AF_NA_1 || len(ackFile.Objects) == 0 || (ackFile.Objects[0].Qualifier&0x0F) != AFQAckFilePos {
-		return nil, fmt.Errorf("子站文件确认否定 (NOF=%d)", nof)
+		return nil, fmt.Errorf(core.Tr("子站文件确认否定 (NOF=%d)", "Outstation file confirm NACK (NOF=%d)"), nof)
 	}
 
 	elapsed := float64(time.Since(start).Microseconds()) / 1000.0
-	c.logSys(fmt.Sprintf("IEC 104 文件上传成功: %s → NOF=%d (%d B, %d 段, %.1f ms)", localPath, nof, len(data), segments, elapsed), false)
+	c.logSys(fmt.Sprintf(core.Tr("IEC 104 文件上传成功: %s → NOF=%d (%d B, %d 段, %.1f ms)", "IEC 104 file uploaded: %s → NOF=%d (%d B, %d segs, %.1f ms)"), localPath, nof, len(data), segments, elapsed), false)
 	return map[string]any{"nof": nof, "localPath": localPath, "bytes": len(data), "segments": segments, "latencyMs": elapsed}, nil
 }
 
@@ -1568,7 +1568,7 @@ func (c *Client) DeleteFile(ca uint16, nof uint16) (map[string]any, error) {
 		return nil, err
 	}
 	if ack.TypeID != F_AF_NA_1 || len(ack.Objects) == 0 || (ack.Objects[0].Qualifier&0x0F) != AFQAckFilePos {
-		return nil, fmt.Errorf("子站拒绝删除文件 NOF=%d", nof)
+		return nil, fmt.Errorf(core.Tr("子站拒绝删除文件 NOF=%d", "Outstation rejected file deletion NOF=%d"), nof)
 	}
 	return map[string]any{"ok": true, "nof": nof}, nil
 }
@@ -1626,28 +1626,28 @@ func (c *Client) notifyLoop(stopCh chan struct{}) {
 				switch tk.Action {
 				case "gi":
 					_, err = c.GeneralInterrogation(tk.CA, 20)
-					note = fmt.Sprintf("总召已发送 (CA=%d, 当前点位=%d)", tk.CA, len(c.ListPoints()))
+					note = fmt.Sprintf(core.Tr("总召已发送 (CA=%d, 当前点位=%d)", "GI sent (CA=%d, points=%d)"), tk.CA, len(c.ListPoints()))
 				case "ci":
 					_, err = c.CounterInterrogation(tk.CA, 5)
-					note = fmt.Sprintf("计数量总召已发送 (CA=%d)", tk.CA)
+					note = fmt.Sprintf(core.Tr("计数量总召已发送 (CA=%d)", "CI sent (CA=%d)"), tk.CA)
 				case "read":
 					_, err = c.ReadPoint(tk.CA, tk.IOA)
 					c.ptMu.Lock()
 					if pt, ok := c.points[pointKey{ca: tk.CA, ioa: tk.IOA}]; ok {
 						note = pt.ValueText
 					} else {
-						note = fmt.Sprintf("读点已发送 (CA=%d, IOA=%d)", tk.CA, tk.IOA)
+						note = fmt.Sprintf(core.Tr("读点已发送 (CA=%d, IOA=%d)", "Read sent (CA=%d, IOA=%d)"), tk.CA, tk.IOA)
 					}
 					c.ptMu.Unlock()
 				case "clock":
 					_, err = c.ClockSync(tk.CA, time.Now().UnixMilli())
-					note = "对时已发送 " + time.Now().Format("15:04:05")
+					note = core.Tr("对时已发送 ", "Clock sync sent ") + time.Now().Format("15:04:05")
 				case "test":
 					_, err = c.TestCommand(tk.CA, 0x55AA)
-					note = fmt.Sprintf("测试命令已发送 (CA=%d)", tk.CA)
+					note = fmt.Sprintf(core.Tr("测试命令已发送 (CA=%d)", "Test cmd sent (CA=%d)"), tk.CA)
 				case "test_fr":
 					err = c.TestFR()
-					note = "TESTFR 心跳已发送"
+					note = core.Tr("TESTFR 心跳已发送", "TESTFR heartbeat sent")
 				}
 				lat := float64(time.Since(start).Microseconds()) / 1000.0
 				at := time.Now().Format("15:04:05")

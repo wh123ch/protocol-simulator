@@ -1,8 +1,9 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { listSerialPorts, formatError } from '../api'
+import { tr } from '../i18n'
 
 const props = defineProps({
   modelValue: { type: Object, required: true },
@@ -24,11 +25,11 @@ const loadingPorts = ref(false)
 
 const baudOptions = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200]
 const dataBitOptions = [5, 6, 7, 8]
-const parityOptions = [
-  { value: 'N', label: '无 (N)' },
-  { value: 'E', label: '偶 (E)' },
-  { value: 'O', label: '奇 (O)' },
-]
+const parityOptions = computed(() => [
+  { value: 'N', label: tr('无 (N)', 'None (N)') },
+  { value: 'E', label: tr('偶 (E)', 'Even (E)') },
+  { value: 'O', label: tr('奇 (O)', 'Odd (O)') },
+])
 const stopBitOptions = ['1', '1.5', '2']
 
 async function refreshPorts(notify = false) {
@@ -40,10 +41,10 @@ async function refreshPorts(notify = false) {
       props.modelValue.portName = ports.value[0].name
     }
     if (notify) {
-      ElMessage.success(ports.value.length ? `已刷新串口 (${ports.value.length} 个)` : '未检测到可用系统串口')
+      ElMessage.success(ports.value.length ? tr(`已刷新串口 (${ports.value.length} 个)`, `Refreshed serial ports (${ports.value.length})`) : tr('未检测到可用系统串口', 'No serial ports detected'))
     }
   } catch (e) {
-    ElMessage.error(`获取系统串口失败: ${formatError(e)}`)
+    ElMessage.error(tr(`获取系统串口失败: ${formatError(e)}`, `Failed to list serial ports: ${formatError(e)}`))
   } finally {
     loadingPorts.value = false
   }
@@ -58,7 +59,7 @@ defineExpose({ refreshPorts })
 
 <template>
   <div class="serial-config-bar">
-    <span class="muted">串口号</span>
+    <span class="muted">{{ tr('串口号', 'Port') }}</span>
     <el-select
       v-model="modelValue.portName"
       :disabled="disabled"
@@ -66,9 +67,9 @@ defineExpose({ refreshPorts })
       allow-create
       default-first-option
       size="small"
-      style="width: 118px"
-      :placeholder="ports.length ? '选择串口' : '无串口(可手输)'"
-      no-data-text="未检测到系统串口"
+      style="width: 122px"
+      :placeholder="ports.length ? tr('选择串口', 'Select port') : tr('无串口(可手输)', 'No port (editable)')"
+      :no-data-text="tr('未检测到系统串口', 'No serial ports detected')"
     >
       <el-option v-for="p in ports" :key="p.name" :value="p.name" :label="p.name" />
     </el-select>
@@ -77,24 +78,24 @@ defineExpose({ refreshPorts })
       :icon="Refresh"
       :loading="loadingPorts"
       :disabled="disabled"
-      title="刷新系统串口列表"
+      :title="tr('刷新系统串口列表', 'Refresh serial port list')"
       @click="refreshPorts(true)"
     />
 
     <template v-if="showMode && modeOptions.length">
-      <span class="muted">通信方式</span>
+      <span class="muted">{{ tr('通信方式', 'Transport') }}</span>
       <el-select
         :model-value="mode"
         :disabled="disabled"
         size="small"
-        style="width: 118px"
+        style="width: 122px"
         @change="(v) => emit('update:mode', v)"
       >
         <el-option v-for="opt in modeOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
       </el-select>
     </template>
 
-    <span class="muted">波特率</span>
+    <span class="muted">{{ tr('波特率', 'Baud') }}</span>
     <el-select
       v-model="modelValue.baudRate"
       :disabled="disabled"
@@ -108,23 +109,23 @@ defineExpose({ refreshPorts })
       <el-option v-for="b in baudOptions" :key="b" :value="b" :label="String(b)" />
     </el-select>
 
-    <span class="muted">数据位</span>
+    <span class="muted">{{ tr('数据位', 'Data') }}</span>
     <el-select v-model="modelValue.dataBits" :disabled="disabled" size="small" style="width: 62px">
       <el-option v-for="d in dataBitOptions" :key="d" :value="d" :label="String(d)" />
     </el-select>
 
-    <span class="muted">校验位</span>
-    <el-select v-model="modelValue.parity" :disabled="disabled" size="small" style="width: 82px">
+    <span class="muted">{{ tr('校验位', 'Parity') }}</span>
+    <el-select v-model="modelValue.parity" :disabled="disabled" size="small" style="width: 96px">
       <el-option v-for="p in parityOptions" :key="p.value" :value="p.value" :label="p.label" />
     </el-select>
 
-    <span class="muted">停止位</span>
+    <span class="muted">{{ tr('停止位', 'Stop') }}</span>
     <el-select v-model="modelValue.stopBits" :disabled="disabled" size="small" style="width: 66px">
       <el-option v-for="s in stopBitOptions" :key="s" :value="s" :label="s" />
     </el-select>
 
     <template v-if="showTimeout">
-      <span class="muted">超时(ms)</span>
+      <span class="muted">{{ tr('超时(ms)', 'Timeout(ms)') }}</span>
       <el-input-number
         v-model="modelValue.timeoutMs"
         :disabled="disabled"
@@ -138,7 +139,7 @@ defineExpose({ refreshPorts })
     </template>
 
     <template v-if="showFrameGap">
-      <span class="muted" title="0 表示按规范自动计算帧间隔 (如 Modbus t3.5)">帧间隔(ms)</span>
+      <span class="muted" :title="tr('0 表示按规范自动计算帧间隔 (如 Modbus t3.5)', '0 = auto-compute inter-frame gap per spec (e.g. Modbus t3.5)')">{{ tr('帧间隔(ms)', 'Gap(ms)') }}</span>
       <el-input-number
         v-model="modelValue.frameGapMs"
         :disabled="disabled"

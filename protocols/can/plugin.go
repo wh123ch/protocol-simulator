@@ -151,7 +151,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return si.srv.GetConfig(), nil
 	default:
-		return nil, fmt.Errorf("未知 CAN 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 CAN 服务端指令: %s", "Unknown CAN server command: %s"), method)
 	}
 }
 
@@ -216,6 +216,6 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return ci.cli.SetPolls(tasks), nil
 	default:
-		return nil, fmt.Errorf("未知 CAN 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 CAN 客户端指令: %s", "Unknown CAN client command: %s"), method)
 	}
 }

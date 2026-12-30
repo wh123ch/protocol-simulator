@@ -115,19 +115,19 @@ func normalizeStopBits(s string) string {
 // ValidateSerialConfig checks required fields before opening a real OS serial port.
 func ValidateSerialConfig(cfg SerialConfig) error {
 	if strings.TrimSpace(cfg.PortName) == "" {
-		return errors.New("请先选择或填写串口号（如 COM3）")
+		return errors.New(Tr("请先选择或填写串口号（如 COM3）", "Please select or enter a serial port name (e.g. COM3)"))
 	}
 	if cfg.BaudRate <= 0 {
-		return fmt.Errorf("无效波特率: %d", cfg.BaudRate)
+		return fmt.Errorf(Tr("无效波特率: %d", "Invalid baud rate: %d"), cfg.BaudRate)
 	}
 	if cfg.DataBits < 5 || cfg.DataBits > 8 {
-		return fmt.Errorf("无效数据位: %d (支持 5/6/7/8)", cfg.DataBits)
+		return fmt.Errorf(Tr("无效数据位: %d (支持 5/6/7/8)", "Invalid data bits: %d (supported: 5/6/7/8)"), cfg.DataBits)
 	}
 	if normalizeParity(cfg.Parity) == "" {
-		return fmt.Errorf("无效校验位: %q (支持 N/E/O)", cfg.Parity)
+		return fmt.Errorf(Tr("无效校验位: %q (支持 N/E/O)", "Invalid parity: %q (supported: N/E/O)"), cfg.Parity)
 	}
 	if normalizeStopBits(cfg.StopBits) == "" {
-		return fmt.Errorf("无效停止位: %q (支持 1/1.5/2)", cfg.StopBits)
+		return fmt.Errorf(Tr("无效停止位: %q (支持 1/1.5/2)", "Invalid stop bits: %q (supported: 1/1.5/2)"), cfg.StopBits)
 	}
 	return nil
 }
@@ -181,7 +181,7 @@ func SerialMode(cfg SerialConfig) (*serial.Mode, error) {
 func ListSerialPorts() ([]SerialPortInfo, error) {
 	names, err := serial.GetPortsList()
 	if err != nil {
-		return []SerialPortInfo{}, fmt.Errorf("枚举系统串口失败: %w", err)
+		return []SerialPortInfo{}, fmt.Errorf(Tr("枚举系统串口失败: %w", "Failed to enumerate serial ports: %w"), err)
 	}
 	sort.Slice(names, func(i, j int) bool {
 		return serialPortLess(names[i], names[j])
@@ -220,11 +220,11 @@ func OpenSerial(cfg SerialConfig) (io.ReadWriteCloser, error) {
 	}
 	port, err := serial.Open(cfg.PortName, mode)
 	if err != nil {
-		return nil, fmt.Errorf("打开串口 %s (%s) 失败: %w", cfg.PortName, FormatSerialSummary(cfg), err)
+		return nil, fmt.Errorf(Tr("打开串口 %s (%s) 失败: %w", "Failed to open serial port %s (%s): %w"), cfg.PortName, FormatSerialSummary(cfg), err)
 	}
 	if err := port.SetReadTimeout(SerialPortReadTimeout); err != nil {
 		_ = port.Close()
-		return nil, fmt.Errorf("设置串口 %s 读取超时失败: %w", cfg.PortName, err)
+		return nil, fmt.Errorf(Tr("设置串口 %s 读取超时失败: %w", "Failed to set read timeout on serial port %s: %w"), cfg.PortName, err)
 	}
 	return port, nil
 }

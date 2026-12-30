@@ -110,13 +110,13 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("SOCKS5 服务端已在运行")
+		return errors.New(core.Tr("SOCKS5 服务端已在运行", "SOCKS5 server is already running"))
 	}
 	s.mu.Unlock()
 
 	ln, err := net.Listen("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))
 	if err != nil {
-		s.logSys("ERROR", fmt.Sprintf("SOCKS5 TCP 监听 %s:%d 失败: %v", cfg.Host, cfg.Port, err), true)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("SOCKS5 TCP 监听 %s:%d 失败: %v", "SOCKS5 TCP listen on %s:%d failed: %v"), cfg.Host, cfg.Port, err), true)
 		return err
 	}
 
@@ -137,13 +137,13 @@ func (s *Server) Start(cfg ServerConfig) error {
 		s.startEchoTarget(cfg.EchoPort, stopCh)
 	}
 
-	authDesc := "允许免认证(0x00)"
+	authDesc := core.Tr("允许免认证(0x00)", "No-Auth allowed (0x00)")
 	if cfg.RequireAuth {
-		authDesc = "强制用户名/密码(0x02)"
+		authDesc = core.Tr("强制用户名/密码(0x02)", "Username/Password required (0x02)")
 	} else if cfg.AllowUserPass {
-		authDesc = "免认证(0x00)/用户密码(0x02)"
+		authDesc = core.Tr("免认证(0x00)/用户密码(0x02)", "No-Auth (0x00) / Username/Password (0x02)")
 	}
-	s.logSys("START", fmt.Sprintf("SOCKS5 服务启动: tcp://%s (%s, CONNECT=%v, BIND=%v, UDP=%v)",
+	s.logSys("START", fmt.Sprintf(core.Tr("SOCKS5 服务启动: tcp://%s (%s, CONNECT=%v, BIND=%v, UDP=%v)", "SOCKS5 server started: tcp://%s (%s, CONNECT=%v, BIND=%v, UDP=%v)"),
 		ln.Addr().String(), authDesc, cfg.EnableConnect, cfg.EnableBind, cfg.EnableUDP), false)
 
 	go s.acceptLoop(ln, stopCh)
@@ -201,7 +201,7 @@ func (s *Server) Stop() error {
 
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.logSys("STOP", "SOCKS5 服务已停止", false)
+	s.logSys("STOP", core.Tr("SOCKS5 服务已停止", "SOCKS5 server stopped"), false)
 	s.emitData(true)
 	return nil
 }
@@ -333,7 +333,7 @@ func (s *Server) handleConn(connID string, conn net.Conn, stopCh <-chan struct{}
 		StartedAt:  nowStr,
 		UpdatedAt:  nowStr,
 	}
-	s.logSys("CONNECT", fmt.Sprintf("SOCKS5 客户端已连接: %s (id=%s)", peer, connID), false)
+	s.logSys("CONNECT", fmt.Sprintf(core.Tr("SOCKS5 客户端已连接: %s (id=%s)", "SOCKS5 client connected: %s (id=%s)"), peer, connID), false)
 	s.saveSession(sess)
 	s.emitData(false)
 
@@ -341,7 +341,7 @@ func (s *Server) handleConn(connID string, conn net.Conn, stopCh <-chan struct{}
 		_ = conn.Close()
 		s.unregisterConn(conn)
 		s.gov.UnregisterConn(connID)
-		s.logSys("DISCONNECT", fmt.Sprintf("SOCKS5 客户端已断开: %s (id=%s)", peer, connID), false)
+		s.logSys("DISCONNECT", fmt.Sprintf(core.Tr("SOCKS5 客户端已断开: %s (id=%s)", "SOCKS5 client disconnected: %s (id=%s)"), peer, connID), false)
 		s.emitData(false)
 	}()
 
@@ -365,7 +365,7 @@ func (s *Server) handleConn(connID string, conn net.Conn, stopCh <-chan struct{}
 	if s.gov.IsOpDisabled("AUTH") {
 		s.gov.IncDropped()
 		s.sendRaw(conn, connID, peer, EncodeMethodChoice(MethodNoAccept), "method", true)
-		sess.Status, sess.Error = "拒绝", "AUTH 已被禁用"
+		sess.Status, sess.Error = "拒绝", core.Tr("AUTH 已被禁用", "AUTH is disabled")
 		s.saveSession(sess)
 		return
 	}
@@ -378,7 +378,7 @@ func (s *Server) handleConn(connID string, conn net.Conn, stopCh <-chan struct{}
 
 	if fo, hit := s.gov.MatchFault("AUTH", peer); hit {
 		if s.handlePreRelayFault(conn, connID, peer, fo, EncodeMethodChoice(MethodNoAccept), "method", stopCh) {
-			sess.Status, sess.Error = "拒绝", "命中认证异常注入"
+			sess.Status, sess.Error = "拒绝", core.Tr("命中认证异常注入", "Auth fault injection triggered")
 			s.saveSession(sess)
 			return
 		}
@@ -392,7 +392,7 @@ func (s *Server) handleConn(connID string, conn net.Conn, stopCh <-chan struct{}
 	}
 	if chosen == MethodNoAccept {
 		s.gov.IncError()
-		sess.Status, sess.Error = "拒绝", "无匹配认证方法 (0xFF)"
+		sess.Status, sess.Error = "拒绝", core.Tr("无匹配认证方法 (0xFF)", "No acceptable auth method (0xFF)")
 		s.saveSession(sess)
 		return
 	}
@@ -419,7 +419,7 @@ func (s *Server) handleConn(connID string, conn net.Conn, stopCh <-chan struct{}
 			s.authFailCnt.Add(1)
 			s.gov.IncError()
 			_ = s.sendRaw(conn, connID, peer, EncodeAuthReply(AuthStatusFailure), "auth_rep", true)
-			sess.Status, sess.Error = "拒绝", fmt.Sprintf("用户 %s 认证失败 (0x01)", authReq.Username)
+			sess.Status, sess.Error = "拒绝", fmt.Sprintf(core.Tr("用户 %s 认证失败 (0x01)", "User %s auth failed (0x01)"), authReq.Username)
 			s.saveSession(sess)
 			return
 		}
@@ -472,7 +472,7 @@ func (s *Server) handleConn(connID string, conn net.Conn, stopCh <-chan struct{}
 	if s.gov.IsOpDisabled(opName) {
 		s.gov.IncDropped()
 		s.sendReply(conn, connID, peer, RepNotAllowedByRuleset, zeroAddr(), 0)
-		sess.Status, sess.Error = "拒绝", fmt.Sprintf("命令 %s 已被禁用", opName)
+		sess.Status, sess.Error = "拒绝", fmt.Sprintf(core.Tr("命令 %s 已被禁用", "Command %s is disabled"), opName)
 		s.saveSession(sess)
 		return
 	}
@@ -487,11 +487,11 @@ func (s *Server) handleConn(connID string, conn net.Conn, stopCh <-chan struct{}
 		switch fo.Action {
 		case core.FaultDrop:
 			s.gov.IncDropped()
-			sess.Status, sess.Error = "拒绝", "故障注入丢包"
+			sess.Status, sess.Error = "拒绝", core.Tr("故障注入丢包", "Fault injection: packet dropped")
 			s.saveSession(sess)
 			return
 		case core.FaultDisconnect:
-			sess.Status, sess.Error = "拒绝", "故障注入断开"
+			sess.Status, sess.Error = "拒绝", core.Tr("故障注入断开", "Fault injection: disconnected")
 			s.saveSession(sess)
 			return
 		case core.FaultDelay:
@@ -501,14 +501,14 @@ func (s *Server) handleConn(connID string, conn net.Conn, stopCh <-chan struct{}
 		case core.FaultErrorCode:
 			code := parseRepCode(fo.ErrorCode)
 			s.sendReply(conn, connID, peer, code, zeroAddr(), 0)
-			sess.Status, sess.Error = "拒绝", "故障注入: "+RepCodeText(code)
+			sess.Status, sess.Error = "拒绝", core.Tr("故障注入: ", "Fault injection: ")+RepCodeText(code)
 			s.saveSession(sess)
 			return
 		case core.FaultCorruptChecksum, core.FaultTruncate:
 			repRaw, _ := EncodeReply(RepSucceeded, zeroAddr(), 0)
 			bad := core.ApplyFrameFault(fo.Action, repRaw)
 			_ = s.sendRaw(conn, connID, peer, bad, "reply", true)
-			sess.Status, sess.Error = "失败", "故障注入破坏报文"
+			sess.Status, sess.Error = "失败", core.Tr("故障注入破坏报文", "Fault injection: corrupted packet")
 			s.saveSession(sess)
 			return
 		}
@@ -524,7 +524,7 @@ func (s *Server) handleConn(connID string, conn net.Conn, stopCh <-chan struct{}
 	default:
 		s.gov.IncError()
 		s.sendReply(conn, connID, peer, RepCmdNotSupported, zeroAddr(), 0)
-		sess.Status, sess.Error = "拒绝", fmt.Sprintf("不支持命令 0x%02X", req.Cmd)
+		sess.Status, sess.Error = "拒绝", fmt.Sprintf(core.Tr("不支持命令 0x%02X", "Unsupported command 0x%02X"), req.Cmd)
 		s.saveSession(sess)
 	}
 }
@@ -607,14 +607,14 @@ func (s *Server) handleConnect(connID string, clientConn net.Conn, req Request, 
 	s.connectCnt.Add(1)
 	if !cfg.EnableConnect {
 		s.sendReply(clientConn, connID, peer, RepCmdNotSupported, zeroAddr(), 0)
-		sess.Status, sess.Error = "拒绝", "服务端已禁用 CONNECT"
+		sess.Status, sess.Error = "拒绝", core.Tr("服务端已禁用 CONNECT", "CONNECT is disabled on server")
 		s.saveSession(*sess)
 		return
 	}
 	if !s.isTargetAllowed(req.Addr, cfg) {
 		s.gov.IncError()
 		s.sendReply(clientConn, connID, peer, RepNotAllowedByRuleset, zeroAddr(), 0)
-		sess.Status, sess.Error = "拒绝", "目标地址被规则集拦截"
+		sess.Status, sess.Error = "拒绝", core.Tr("目标地址被规则集拦截", "Target address blocked by ruleset")
 		s.saveSession(*sess)
 		return
 	}
@@ -658,7 +658,7 @@ func (s *Server) handleBind(connID string, clientConn net.Conn, req Request, cfg
 	s.bindCnt.Add(1)
 	if !cfg.EnableBind {
 		s.sendReply(clientConn, connID, peer, RepCmdNotSupported, zeroAddr(), 0)
-		sess.Status, sess.Error = "拒绝", "服务端已禁用 BIND"
+		sess.Status, sess.Error = "拒绝", core.Tr("服务端已禁用 BIND", "BIND is disabled on server")
 		s.saveSession(*sess)
 		return
 	}
@@ -710,7 +710,7 @@ func (s *Server) handleBind(connID string, clientConn net.Conn, req Request, cfg
 		}
 		s.gov.IncError()
 		s.sendReply(clientConn, connID, peer, repCode, zeroAddr(), 0)
-		sess.Status, sess.Error = "失败", "等待入站连接失败: "+err.Error()
+		sess.Status, sess.Error = "失败", core.Tr("等待入站连接失败: ", "Waiting for inbound connection failed: ")+err.Error()
 		s.saveSession(*sess)
 		return
 	}
@@ -744,7 +744,7 @@ func (s *Server) handleUDPAssociate(connID string, clientConn net.Conn, req Requ
 	s.udpAssocCnt.Add(1)
 	if !cfg.EnableUDP {
 		s.sendReply(clientConn, connID, peer, RepCmdNotSupported, zeroAddr(), 0)
-		sess.Status, sess.Error = "拒绝", "服务端已禁用 UDP ASSOCIATE"
+		sess.Status, sess.Error = "拒绝", core.Tr("服务端已禁用 UDP ASSOCIATE", "UDP ASSOCIATE is disabled on server")
 		s.saveSession(*sess)
 		return
 	}

@@ -171,7 +171,7 @@ func (s *Server) StartTLS(addr, basicUser, basicPass string) (net.Listener, erro
 	s.ln = ln
 	s.listenAddr = ln.Addr().String()
 	s.mu.Unlock()
-	s.log(core.DirSYS, "", "START_TLS", fmt.Sprintf("OCPP WSS CSMS 已监听 wss://%s/ocpp/<ChargeBoxID>", ln.Addr().String()))
+	s.log(core.DirSYS, "", "START_TLS", fmt.Sprintf(core.Tr("OCPP WSS CSMS 已监听 wss://%s/ocpp/<ChargeBoxID>", "OCPP WSS CSMS listening on wss://%s/ocpp/<ChargeBoxID>"), ln.Addr().String()))
 	go func() { _ = srv.Serve(ln) }()
 	return ln, nil
 }
@@ -203,7 +203,7 @@ func (c *Client) DialWSS(url, subproto, basicUser, basicPass string) error {
 	c.mu.Unlock()
 	c.wg.Add(1)
 	go c.readLoop(conn, c.stopCh)
-	c.log(core.DirSYS, url, "CONNECT_WSS", "OCPP WSS 已连接 ("+subproto+")")
+	c.log(core.DirSYS, url, "CONNECT_WSS", core.Tr("OCPP WSS 已连接 (", "OCPP WSS connected (")+subproto+")")
 	return nil
 }
 

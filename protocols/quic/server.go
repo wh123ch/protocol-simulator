@@ -134,7 +134,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("QUIC 服务端已在运行")
+		return errors.New(core.Tr("QUIC 服务端已在运行", "QUIC server is already running"))
 	}
 	certDir := cfg.CertDir
 	if certDir == "" && s.host != nil && s.host.ConfigDir() != "" {
@@ -144,7 +144,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Unlock()
 
 	if err := s.EnsureCerts(certDir); err != nil {
-		s.logSys("ERROR", "准备 QUIC TLS 证书失败: "+err.Error(), true)
+		s.logSys("ERROR", core.Tr("准备 QUIC TLS 证书失败: ", "Failed to prepare QUIC TLS certificate: ")+err.Error(), true)
 		return err
 	}
 	addr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))
@@ -153,7 +153,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	conn, err := net.ListenUDP("udp", addr)
 	if err != nil {
-		s.logSys("ERROR", fmt.Sprintf("QUIC UDP 监听 %s 失败: %v", addr.String(), err), true)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("QUIC UDP 监听 %s 失败: %v", "QUIC UDP listen on %s failed: %v"), addr.String(), err), true)
 		return err
 	}
 
@@ -170,7 +170,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.wg.Add(2)
 	s.mu.Unlock()
 
-	s.logSys("START", fmt.Sprintf("QUIC v1 服务启动: udp://%s (ALPN=%s, 模式=%s, 证书=%s)",
+	s.logSys("START", fmt.Sprintf(core.Tr("QUIC v1 服务启动: udp://%s (ALPN=%s, 模式=%s, 证书=%s)", "QUIC v1 server started: udp://%s (ALPN=%s, mode=%s, certs=%s)"),
 		conn.LocalAddr().String(), cfg.ALPN, cfg.EchoMode, cfg.CertDir), false)
 	go s.serveLoop(conn, stopCh)
 	go s.timerLoop(stopCh)
@@ -197,9 +197,10 @@ func (s *Server) Stop() error {
 	s.mu.Unlock()
 
 	for _, sess := range active {
-		sess.qc.sendConnectionClose(ErrNoError, "服务端停止")
+		reason := core.Tr("服务端停止", "Server stopped")
+		sess.qc.sendConnectionClose(ErrNoError, reason)
 		sess.qc.closeLocal()
-		s.logSessionClosed(sess, "服务端停止")
+		s.logSessionClosed(sess, reason)
 	}
 	if stopCh != nil {
 		close(stopCh)
@@ -209,7 +210,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.logSys("STOP", "QUIC v1 服务已停止", false)
+	s.logSys("STOP", core.Tr("QUIC v1 服务已停止", "QUIC v1 server stopped"), false)
 	s.emitData(true)
 	return nil
 }
@@ -237,11 +238,12 @@ func (s *Server) CloseSession(id string) error {
 	}
 	s.mu.Unlock()
 	if target == nil {
-		return fmt.Errorf("未找到 QUIC 会话 %s", id)
+		return fmt.Errorf(core.Tr("未找到 QUIC 会话 %s", "QUIC session %s not found"), id)
 	}
-	target.qc.sendConnectionClose(ErrNoError, "管理员手动关闭")
+	reason := core.Tr("管理员手动关闭", "Closed manually by admin")
+	target.qc.sendConnectionClose(ErrNoError, reason)
 	target.qc.closeLocal()
-	s.logSessionClosed(target, "管理员手动关闭")
+	s.logSessionClosed(target, reason)
 	s.emitData(true)
 	return nil
 }
@@ -283,25 +285,25 @@ func (s *Server) serveLoop(conn *net.UDPConn, stopCh <-chan struct{}) {
 		if sess == nil {
 			if !hdr.IsLong || hdr.LongType != LongTypeInitial {
 				s.gov.IncDropped()
-				s.logPacket(core.DirRX, peer, datagram, "", 0, nil, false, nil, "未匹配到活跃 QUIC 会话")
+				s.logPacket(core.DirRX, peer, datagram, "", 0, nil, false, nil, core.Tr("未匹配到活跃 QUIC 会话", "No active QUIC session matched"))
 				continue
 			}
 			if hdr.Version != QUICVersion1 {
 				s.gov.IncError()
 				s.badPackets.Add(1)
-				s.logPacket(core.DirRX, peer, datagram, "Initial", 0, nil, false, nil, fmt.Sprintf("不支持的 QUIC 版本 0x%08X", hdr.Version))
+				s.logPacket(core.DirRX, peer, datagram, "Initial", 0, nil, false, nil, fmt.Sprintf(core.Tr("不支持的 QUIC 版本 0x%08X", "Unsupported QUIC version 0x%08X"), hdr.Version))
 				continue
 			}
 			if len(datagram) < MinInitialDatagramSize {
 				s.gov.IncError()
 				s.badPackets.Add(1)
-				s.logPacket(core.DirRX, peer, datagram, "Initial", 0, nil, false, nil, fmt.Sprintf("客户端 Initial 数据报不足 1200B (%dB, RFC 9000 §14.1)", len(datagram)))
+				s.logPacket(core.DirRX, peer, datagram, "Initial", 0, nil, false, nil, fmt.Sprintf(core.Tr("客户端 Initial 数据报不足 1200B (%dB, RFC 9000 §14.1)", "Client Initial datagram shorter than 1200B (%dB, RFC 9000 §14.1)"), len(datagram)))
 				continue
 			}
 			cfg := s.GetConfig()
 			if s.gov.IsOpDisabled("INITIAL") {
 				s.gov.IncDropped()
-				s.logPacket(core.DirRX, peer, datagram, "Initial", 0, nil, false, nil, "INITIAL 握手已被禁用")
+				s.logPacket(core.DirRX, peer, datagram, "Initial", 0, nil, false, nil, core.Tr("INITIAL 握手已被禁用", "INITIAL handshake is disabled"))
 				continue
 			}
 			// Check IP whitelist / max connections via ServerGov.
@@ -319,13 +321,13 @@ func (s *Server) serveLoop(conn *net.UDPConn, stopCh <-chan struct{}) {
 				}
 				if !allowed {
 					s.gov.IncRejected()
-					s.logPacket(core.DirRX, peer, datagram, "Initial", 0, nil, false, nil, fmt.Sprintf("IP %s 不在白名单中，拒绝握手", hostIP))
+					s.logPacket(core.DirRX, peer, datagram, "Initial", 0, nil, false, nil, fmt.Sprintf(core.Tr("IP %s 不在白名单中，拒绝握手", "IP %s not in whitelist, handshake rejected"), hostIP))
 					continue
 				}
 			}
 			if cfg.Governance.MaxConnections > 0 && curCount >= cfg.Governance.MaxConnections {
 				s.gov.IncRejected()
-				s.logPacket(core.DirRX, peer, datagram, "Initial", 0, nil, false, nil, fmt.Sprintf("已达最大会话数 %d，拒绝握手", cfg.Governance.MaxConnections))
+				s.logPacket(core.DirRX, peer, datagram, "Initial", 0, nil, false, nil, fmt.Sprintf(core.Tr("已达最大会话数 %d，拒绝握手", "Max sessions (%d) reached, handshake rejected"), cfg.Governance.MaxConnections))
 				continue
 			}
 			if d := s.gov.ResponseDelay(); d > 0 {
@@ -335,7 +337,7 @@ func (s *Server) serveLoop(conn *net.UDPConn, stopCh <-chan struct{}) {
 				switch fo.Action {
 				case core.FaultDrop:
 					s.gov.IncDropped()
-					s.logPacket(core.DirRX, peer, datagram, "Initial", 0, nil, false, nil, "故障注入丢弃 INITIAL")
+					s.logPacket(core.DirRX, peer, datagram, "Initial", 0, nil, false, nil, core.Tr("故障注入丢弃 INITIAL", "Fault injection: dropped INITIAL"))
 					continue
 				case core.FaultDelay:
 					time.Sleep(fo.Delay)
@@ -343,7 +345,7 @@ func (s *Server) serveLoop(conn *net.UDPConn, stopCh <-chan struct{}) {
 					bad := core.ApplyFrameFault(fo.Action, datagram)
 					_, _ = conn.WriteToUDP(bad, raddr)
 					s.gov.IncTx(len(bad))
-					s.logPacket(core.DirTX, peer, bad, "Initial", 0, nil, false, nil, "故障注入损坏/截断报文")
+					s.logPacket(core.DirTX, peer, bad, "Initial", 0, nil, false, nil, core.Tr("故障注入损坏/截断报文", "Fault injection: corrupted/truncated packet"))
 					continue
 				}
 			}
@@ -351,7 +353,7 @@ func (s *Server) serveLoop(conn *net.UDPConn, stopCh <-chan struct{}) {
 			sess, nerr = s.createSession(conn, raddr, hdr.SCID, hdr.DCID, cfg)
 			if nerr != nil {
 				s.gov.IncError()
-				s.logSys("ERROR", "创建 QUIC 会话失败: "+nerr.Error(), true)
+				s.logSys("ERROR", core.Tr("创建 QUIC 会话失败: ", "Failed to create QUIC session: ")+nerr.Error(), true)
 				continue
 			}
 		}
@@ -430,7 +432,7 @@ func (s *Server) createSession(conn *net.UDPConn, raddr *net.UDPAddr, clientSCID
 		onHandshake: func(suite uint16, alpn string, peerTP TransportParams) {
 			s.handshakeOK.Add(1)
 			s.gov.SetPeerIdentity(peerStr, fmt.Sprintf("%s / %s", alpn, CipherSuiteName(suite)))
-			s.logSys("CONNECT", fmt.Sprintf("QUIC 会话已建立: %s (%s, ALPN=%s, 套件=%s, maxData=%d)",
+			s.logSys("CONNECT", fmt.Sprintf(core.Tr("QUIC 会话已建立: %s (%s, ALPN=%s, 套件=%s, maxData=%d)", "QUIC session established: %s (%s, ALPN=%s, suite=%s, maxData=%d)"),
 				peerStr, sid, alpn, CipherSuiteName(suite), peerTP.InitialMaxData), false)
 			s.emitData(false)
 		},
@@ -463,7 +465,7 @@ func (s *Server) createSession(conn *net.UDPConn, raddr *net.UDPAddr, clientSCID
 	if !s.running {
 		s.mu.Unlock()
 		qc.closeLocal()
-		return nil, errors.New("服务正在停止")
+		return nil, errors.New(core.Tr("服务正在停止", "Server is stopping"))
 	}
 	s.sessions[localKey] = sess
 	s.byOrigDCID[origKey] = sess
@@ -528,7 +530,7 @@ func (s *Server) handleStreamData(sess *serverSession, streamID uint64, data []b
 			if v, perr := strconv.ParseUint(fo.ErrorCode, 0, 64); perr == nil {
 				code = v
 			}
-			sess.qc.sendConnectionClose(code, "故障注入关闭")
+			sess.qc.sendConnectionClose(code, core.Tr("故障注入关闭", "Fault injection close"))
 			return
 		}
 	}
@@ -603,7 +605,7 @@ func (s *Server) logSessionClosed(sess *serverSession, reason string) {
 			peer = sess.qc.peerAddr.String()
 		}
 		sess.qc.mu.Unlock()
-		s.logSys("DISCONNECT", fmt.Sprintf("QUIC 会话断开: %s (%s) 原因: %s", peer, sess.id, reason), false)
+		s.logSys("DISCONNECT", fmt.Sprintf(core.Tr("QUIC 会话断开: %s (%s) 原因: %s", "QUIC session disconnected: %s (%s) reason: %s"), peer, sess.id, reason), false)
 	})
 }
 

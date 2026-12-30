@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"protosim/core"
 )
 
 // Windows FILETIME epoch delta: 100ns ticks between 1601-01-01 and 1970-01-01.
@@ -77,18 +79,18 @@ func (n NodeID) String() string {
 func ParseNodeID(raw string) (NodeID, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return NodeID{}, errors.New("NodeId 不能为空")
+		return NodeID{}, errors.New(core.Tr("NodeId 不能为空", "NodeId cannot be empty"))
 	}
 	ns := uint16(0)
 	rest := s
 	if strings.HasPrefix(strings.ToLower(rest), "ns=") {
 		semi := strings.IndexByte(rest, ';')
 		if semi < 0 {
-			return NodeID{}, fmt.Errorf("无效 NodeId: %s", raw)
+			return NodeID{}, fmt.Errorf(core.Tr("无效 NodeId: %s", "Invalid NodeId: %s"), raw)
 		}
 		v, err := strconv.ParseUint(rest[3:semi], 10, 16)
 		if err != nil {
-			return NodeID{}, fmt.Errorf("无效 Namespace: %s", raw)
+			return NodeID{}, fmt.Errorf(core.Tr("无效 Namespace: %s", "Invalid Namespace: %s"), raw)
 		}
 		ns = uint16(v)
 		rest = rest[semi+1:]
@@ -96,7 +98,7 @@ func ParseNodeID(raw string) (NodeID, error) {
 	if strings.HasPrefix(rest, "i=") {
 		v, err := strconv.ParseUint(rest[2:], 10, 32)
 		if err != nil {
-			return NodeID{}, fmt.Errorf("无效数字 NodeId: %s", raw)
+			return NodeID{}, fmt.Errorf(core.Tr("无效数字 NodeId: %s", "Invalid numeric NodeId: %s"), raw)
 		}
 		return NumericNodeID(ns, uint32(v)), nil
 	}
@@ -243,7 +245,7 @@ func ParseVariantString(dataTypeName, raw string) (Variant, error) {
 		if low == "false" || low == "0" || low == "off" {
 			return Variant{Type: TypeBoolean, Value: false}, nil
 		}
-		return Variant{}, fmt.Errorf("无效 Boolean: %s", raw)
+		return Variant{}, fmt.Errorf(core.Tr("无效 Boolean: %s", "Invalid Boolean: %s"), raw)
 	case TypeSByte:
 		v, err := strconv.ParseInt(s, 0, 8)
 		return Variant{Type: TypeSByte, Value: int8(v)}, err
@@ -602,7 +604,7 @@ func (d *Decoder) need(n int) bool {
 		return false
 	}
 	if n < 0 || d.off+n > len(d.b) {
-		d.err = fmt.Errorf("解码越界: offset=%d need=%d total=%d", d.off, n, len(d.b))
+		d.err = fmt.Errorf(core.Tr("解码越界: offset=%d need=%d total=%d", "Decode out of bounds: offset=%d need=%d total=%d"), d.off, n, len(d.b))
 		return false
 	}
 	return true
@@ -667,7 +669,7 @@ func (d *Decoder) String() string {
 		return ""
 	}
 	if n > 16*1024*1024 {
-		d.err = fmt.Errorf("String 长度异常: %d", n)
+		d.err = fmt.Errorf(core.Tr("String 长度异常: %d", "Invalid String length: %d"), n)
 		return ""
 	}
 	return string(d.Raw(int(n)))
@@ -679,7 +681,7 @@ func (d *Decoder) ByteString() []byte {
 		return nil
 	}
 	if n > 16*1024*1024 {
-		d.err = fmt.Errorf("ByteString 长度异常: %d", n)
+		d.err = fmt.Errorf(core.Tr("ByteString 长度异常: %d", "Invalid ByteString length: %d"), n)
 		return nil
 	}
 	return d.Raw(int(n))
@@ -717,7 +719,7 @@ func (d *Decoder) NodeID() NodeID {
 		ns := d.Uint16()
 		return NodeID{Namespace: ns, Kind: 3, Bytes: d.ByteString()}
 	default:
-		d.err = fmt.Errorf("未知 NodeId 编码: 0x%02X", enc)
+		d.err = fmt.Errorf(core.Tr("未知 NodeId 编码: 0x%02X", "Unknown NodeId encoding: 0x%02X"), enc)
 		return NodeID{}
 	}
 }
@@ -747,7 +749,7 @@ func (d *Decoder) ExpandedNodeID() NodeID {
 		ns := d.Uint16()
 		n = NodeID{Namespace: ns, Kind: 3, Bytes: d.ByteString()}
 	default:
-		d.err = fmt.Errorf("未知 ExpandedNodeId 编码: 0x%02X", enc)
+		d.err = fmt.Errorf(core.Tr("未知 ExpandedNodeId 编码: 0x%02X", "Unknown ExpandedNodeId encoding: 0x%02X"), enc)
 		return NodeID{}
 	}
 	if enc&0x80 != 0 {
@@ -828,7 +830,7 @@ func (d *Decoder) Variant() Variant {
 		return Variant{Type: t, Array: true}
 	}
 	if n > 100000 {
-		d.err = fmt.Errorf("Variant 数组长度异常: %d", n)
+		d.err = fmt.Errorf(core.Tr("Variant 数组长度异常: %d", "Invalid Variant array length: %d"), n)
 		return Variant{}
 	}
 	arr := make([]any, n)
@@ -896,7 +898,7 @@ func (d *Decoder) variantScalar(t byte) any {
 		d.DiagnosticInfo()
 		return nil
 	default:
-		d.err = fmt.Errorf("不支持的 Variant 类型 ID: %d", t)
+		d.err = fmt.Errorf(core.Tr("不支持的 Variant 类型 ID: %d", "Unsupported Variant type ID: %d"), t)
 		return nil
 	}
 }

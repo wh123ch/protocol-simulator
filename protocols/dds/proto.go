@@ -11,6 +11,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"protosim/core"
 )
 
 const (
@@ -247,7 +249,7 @@ func encodeSNSet(base uint64, missing []uint64) []byte {
 
 func decodeSNSet(src []byte) (SequenceNumberSet, int, error) {
 	if len(src) < 12 {
-		return SequenceNumberSet{}, 0, errors.New("SequenceNumberSet 过短")
+		return SequenceNumberSet{}, 0, errors.New(core.Tr("SequenceNumberSet 过短", "SequenceNumberSet too short"))
 	}
 	base := decodeSN(src[0:8])
 	numBits := binary.LittleEndian.Uint32(src[8:12])
@@ -257,7 +259,7 @@ func decodeSNSet(src []byte) (SequenceNumberSet, int, error) {
 	words := int((numBits + 31) / 32)
 	need := 12 + words*4
 	if len(src) < need {
-		return SequenceNumberSet{}, 0, errors.New("SequenceNumberSet 位图越界")
+		return SequenceNumberSet{}, 0, errors.New(core.Tr("SequenceNumberSet 位图越界", "SequenceNumberSet bitmap out of bounds"))
 	}
 	var missing []uint64
 	for i := uint32(0); i < numBits; i++ {
@@ -303,10 +305,10 @@ func EncodeMessage(prefix [12]byte, subs ...Submessage) []byte {
 // DecodeMessage parses a raw RTPS UDP datagram.
 func DecodeMessage(raw []byte) (Message, error) {
 	if len(raw) < HeaderLen {
-		return Message{}, fmt.Errorf("RTPS 报文过短: %d 字节 (最小 %d)", len(raw), HeaderLen)
+		return Message{}, fmt.Errorf(core.Tr("RTPS 报文过短: %d 字节 (最小 %d)", "RTPS packet too short: %d bytes (min %d)"), len(raw), HeaderLen)
 	}
 	if string(raw[0:4]) != RTPSMagic {
-		return Message{}, fmt.Errorf("RTPS 魔数非法: %q (期望 %q)", string(raw[0:4]), RTPSMagic)
+		return Message{}, fmt.Errorf(core.Tr("RTPS 魔数非法: %q (期望 %q)", "Invalid RTPS magic: %q (expected %q)"), string(raw[0:4]), RTPSMagic)
 	}
 	var msg Message
 	msg.Header.Major = raw[4]
@@ -334,17 +336,17 @@ func DecodeMessage(raw []byte) (Message, error) {
 			}
 			if pos < len(raw) {
 				if id == SubData && (flags&FlagData != 0) && (flags&FlagKey != 0) {
-					return msg, errors.New("DATA 子消息标志非法: D=1 与 K=1 不可同时置位 (§9.4.5.4)")
+					return msg, errors.New(core.Tr("DATA 子消息标志非法: D=1 与 K=1 不可同时置位 (§9.4.5.4)", "Invalid DATA submessage flags: D=1 and K=1 cannot both be set (§9.4.5.4)"))
 				}
 				msg.Submessages = append(msg.Submessages, Submessage{ID: id, Flags: flags, Body: raw[pos:]})
 				break
 			}
 		}
 		if pos+int(nextLen) > len(raw) {
-			return msg, fmt.Errorf("子消息 0x%02X 长度越界 (声明 %d, 剩余 %d)", id, nextLen, len(raw)-pos)
+			return msg, fmt.Errorf(core.Tr("子消息 0x%02X 长度越界 (声明 %d, 剩余 %d)", "Submessage 0x%02X length out of bounds (declared %d, remaining %d)"), id, nextLen, len(raw)-pos)
 		}
 		if id == SubData && (flags&FlagData != 0) && (flags&FlagKey != 0) {
-			return msg, errors.New("DATA 子消息标志非法: D=1 与 K=1 不可同时置位 (§9.4.5.4)")
+			return msg, errors.New(core.Tr("DATA 子消息标志非法: D=1 与 K=1 不可同时置位 (§9.4.5.4)", "Invalid DATA submessage flags: D=1 and K=1 cannot both be set (§9.4.5.4)"))
 		}
 		msg.Submessages = append(msg.Submessages, Submessage{ID: id, Flags: flags, Body: raw[pos : pos+int(nextLen)]})
 		pos += int(nextLen)
@@ -536,7 +538,7 @@ func parseParameterList(buf []byte) ([]Param, uint16, error) {
 
 func parseParameterListEnd(buf []byte) ([]Param, uint16, int, error) {
 	if len(buf) < 4 {
-		return nil, 0, 0, errors.New("参数列表过短")
+		return nil, 0, 0, errors.New(core.Tr("参数列表过短", "Parameter list too short"))
 	}
 	encap := binary.BigEndian.Uint16(buf[0:2])
 	pos := 4
@@ -557,7 +559,7 @@ func parseParameterListEnd(buf []byte) ([]Param, uint16, int, error) {
 			return out, encap, pos, nil
 		}
 		if pos+plen > len(buf) {
-			return out, encap, pos, fmt.Errorf("PID 0x%04X 长度越界 (%d)", pid, plen)
+			return out, encap, pos, fmt.Errorf(core.Tr("PID 0x%04X 长度越界 (%d)", "PID 0x%04X length out of bounds (%d)"), pid, plen)
 		}
 		out = append(out, Param{ID: pid, Val: buf[pos : pos+plen]})
 		pos += plen
@@ -714,16 +716,16 @@ func durabilityRank(d string) int {
 // CheckQoSCompatible implements DDS Request-vs-Offered (RxO) compatibility check.
 func CheckQoSCompatible(offered, requested QoSPolicy) (bool, string) {
 	if strings.EqualFold(requested.Reliability, "RELIABLE") && !strings.EqualFold(offered.Reliability, "RELIABLE") {
-		return false, "INCOMPATIBLE_QOS: Reliability 不兼容 (订阅要求 RELIABLE，发布为 BEST_EFFORT)"
+		return false, core.Tr("INCOMPATIBLE_QOS: Reliability 不兼容 (订阅要求 RELIABLE，发布为 BEST_EFFORT)", "INCOMPATIBLE_QOS: Reliability incompatible (reader requires RELIABLE, writer offers BEST_EFFORT)")
 	}
 	if durabilityRank(requested.Durability) > durabilityRank(offered.Durability) {
-		return false, fmt.Sprintf("INCOMPATIBLE_QOS: Durability 不兼容 (订阅=%s > 发布=%s)", requested.Durability, offered.Durability)
+		return false, fmt.Sprintf(core.Tr("INCOMPATIBLE_QOS: Durability 不兼容 (订阅=%s > 发布=%s)", "INCOMPATIBLE_QOS: Durability incompatible (reader=%s > writer=%s)"), requested.Durability, offered.Durability)
 	}
 	if requested.Ownership != "" && offered.Ownership != "" && !strings.EqualFold(requested.Ownership, offered.Ownership) {
-		return false, fmt.Sprintf("INCOMPATIBLE_QOS: Ownership 不一致 (订阅=%s, 发布=%s)", requested.Ownership, offered.Ownership)
+		return false, fmt.Sprintf(core.Tr("INCOMPATIBLE_QOS: Ownership 不一致 (订阅=%s, 发布=%s)", "INCOMPATIBLE_QOS: Ownership mismatch (reader=%s, writer=%s)"), requested.Ownership, offered.Ownership)
 	}
 	if strings.TrimSpace(requested.Partition) != strings.TrimSpace(offered.Partition) {
-		return false, fmt.Sprintf("PARTITION 不匹配 (订阅=%q, 发布=%q)", requested.Partition, offered.Partition)
+		return false, fmt.Sprintf(core.Tr("PARTITION 不匹配 (订阅=%q, 发布=%q)", "PARTITION mismatch (reader=%q, writer=%q)"), requested.Partition, offered.Partition)
 	}
 	return true, "COMPATIBLE"
 }
@@ -733,33 +735,33 @@ func CheckQoSCompatible(offered, requested QoSPolicy) (bool, string) {
 func SubmessageLabel(id byte) string {
 	switch id {
 	case SubHeaderExt:
-		return "RTPS_HE (扩展报头)"
+		return core.Tr("RTPS_HE (扩展报头)", "RTPS_HE (Header Extension)")
 	case SubPad:
-		return "PAD (填充)"
+		return core.Tr("PAD (填充)", "PAD (Padding)")
 	case SubAckNack:
-		return "ACKNACK (确认/重传请求)"
+		return core.Tr("ACKNACK (确认/重传请求)", "ACKNACK (Ack/Nack)")
 	case SubHeartbeat:
-		return "HEARTBEAT (序号心跳)"
+		return core.Tr("HEARTBEAT (序号心跳)", "HEARTBEAT (Sequence Heartbeat)")
 	case SubGap:
-		return "GAP (序号跳过)"
+		return core.Tr("GAP (序号跳过)", "GAP (Sequence Gap)")
 	case SubInfoTS:
-		return "INFO_TS (时间戳)"
+		return core.Tr("INFO_TS (时间戳)", "INFO_TS (Timestamp)")
 	case SubInfoSRC:
-		return "INFO_SRC (源参与者)"
+		return core.Tr("INFO_SRC (源参与者)", "INFO_SRC (Source Participant)")
 	case SubInfoReplyIP4:
-		return "INFO_REPLY_IP4 (IPv4应答地址)"
+		return core.Tr("INFO_REPLY_IP4 (IPv4应答地址)", "INFO_REPLY_IP4 (IPv4 Reply Locator)")
 	case SubInfoDST:
-		return "INFO_DST (目标参与者)"
+		return core.Tr("INFO_DST (目标参与者)", "INFO_DST (Destination Participant)")
 	case SubInfoReply:
-		return "INFO_REPLY (应答地址)"
+		return core.Tr("INFO_REPLY (应答地址)", "INFO_REPLY (Reply Locator)")
 	case SubNackFrag:
-		return "NACK_FRAG (分片重传请求)"
+		return core.Tr("NACK_FRAG (分片重传请求)", "NACK_FRAG (Fragment Nack)")
 	case SubHeartbeatFrag:
-		return "HEARTBEAT_FRAG (分片心跳)"
+		return core.Tr("HEARTBEAT_FRAG (分片心跳)", "HEARTBEAT_FRAG (Fragment Heartbeat)")
 	case SubData:
-		return "DATA (数据/发现载荷)"
+		return core.Tr("DATA (数据/发现载荷)", "DATA (Data/Discovery Payload)")
 	case SubDataFrag:
-		return "DATA_FRAG (分片数据)"
+		return core.Tr("DATA_FRAG (分片数据)", "DATA_FRAG (Fragmented Data)")
 	default:
 		return fmt.Sprintf("SubMsg(0x%02X)", id)
 	}
@@ -878,7 +880,7 @@ func msgSummary(msg Message) string {
 		names = append(names, label)
 	}
 	if len(names) == 0 {
-		return "RTPS 空消息"
+		return core.Tr("RTPS 空消息", "RTPS empty message")
 	}
 	return strings.Join(names, " + ")
 }

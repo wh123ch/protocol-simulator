@@ -126,7 +126,7 @@ func (c *Client) StartWithIO(cfg ClientConfig, rwc io.ReadWriteCloser, initSLCAN
 	if c.running {
 		c.mu.Unlock()
 		_ = rwc.Close()
-		return errors.New("CAN 客户端已打开")
+		return errors.New(core.Tr("CAN 客户端已打开", "CAN client is already open"))
 	}
 	c.cfg = cfg
 	c.running = true
@@ -140,13 +140,13 @@ func (c *Client) StartWithIO(cfg ClientConfig, rwc io.ReadWriteCloser, initSLCAN
 	if initSLCAN {
 		cmds, err := bus.InitSLCAN(cfg.CanBitrate, cfg.ListenOnly)
 		if err != nil {
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: "SLCAN 初始化失败: " + err.Error(), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "ERROR", Summary: core.Tr("SLCAN 初始化失败: ", "SLCAN init failed: ") + err.Error(), IsError: true})
 		} else {
 			for _, cmd := range cmds {
 				c.host.Log(core.FrameLog{
 					Direction: core.DirTX,
 					FC:        "CTRL:" + cmd[:1],
-					Summary:   fmt.Sprintf("SLCAN 初始化命令 %s", strings.TrimRight(cmd, "\r")),
+					Summary:   fmt.Sprintf(core.Tr("SLCAN 初始化命令 %s", "SLCAN init command %s"), strings.TrimRight(cmd, "\r")),
 					RawHex:    strings.TrimRight(cmd, "\r"),
 					Fields:    DescribeSLCANFields(cmd),
 				})
@@ -156,7 +156,7 @@ func (c *Client) StartWithIO(cfg ClientConfig, rwc io.ReadWriteCloser, initSLCAN
 	c.host.Log(core.FrameLog{
 		Direction: core.DirSYS,
 		FC:        "CONNECT",
-		Summary:   fmt.Sprintf("已打开 CAN SLCAN 串口 %s (%s, CAN %dk)", cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig), cfg.CanBitrate/1000),
+		Summary:   fmt.Sprintf(core.Tr("已打开 CAN SLCAN 串口 %s (%s, CAN %dk)", "Opened CAN SLCAN serial port %s (%s, CAN %dk)"), cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig), cfg.CanBitrate/1000),
 	})
 	c.host.Emit("can:client_status", c.Status())
 	c.wg.Add(1)
@@ -184,7 +184,7 @@ func (c *Client) Stop() error {
 		_ = bus.Close()
 	}
 	c.wg.Wait()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "CAN SLCAN 串口已关闭"})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("CAN SLCAN 串口已关闭", "CAN SLCAN serial port closed")})
 	c.host.Emit("can:client_status", c.Status())
 	return nil
 }
@@ -194,7 +194,7 @@ func (c *Client) SendFrame(f Frame) (string, error) {
 	bus := c.bus
 	c.mu.RUnlock()
 	if bus == nil {
-		return "", errors.New("CAN 串口未打开")
+		return "", errors.New(core.Tr("CAN 串口未打开", "CAN serial port is not open"))
 	}
 	line, err := bus.SendFrame(f)
 	if err != nil {
@@ -225,7 +225,7 @@ func (c *Client) SendRawSLCAN(cmd string) error {
 	bus := c.bus
 	c.mu.RUnlock()
 	if bus == nil {
-		return errors.New("CAN 串口未打开")
+		return errors.New(core.Tr("CAN 串口未打开", "CAN serial port is not open"))
 	}
 	if !strings.HasSuffix(cmd, "\r") {
 		cmd += "\r"
@@ -236,7 +236,7 @@ func (c *Client) SendRawSLCAN(cmd string) error {
 	c.host.Log(core.FrameLog{
 		Direction: core.DirTX,
 		FC:        "CTRL",
-		Summary:   fmt.Sprintf("SLCAN 指令 %s", strings.TrimRight(cmd, "\r")),
+		Summary:   fmt.Sprintf(core.Tr("SLCAN 指令 %s", "SLCAN command %s"), strings.TrimRight(cmd, "\r")),
 		RawHex:    strings.TrimRight(cmd, "\r"),
 		Fields:    DescribeSLCANFields(cmd),
 	})
@@ -271,7 +271,7 @@ func (c *Client) onCtrl(rawLine string, ctrl string) {
 	c.host.Log(core.FrameLog{
 		Direction: core.DirRX,
 		FC:        "CTRL",
-		Summary:   fmt.Sprintf("SLCAN 控制回显 %s", ctrl),
+		Summary:   fmt.Sprintf(core.Tr("SLCAN 控制回显 %s", "SLCAN control echo %s"), ctrl),
 		RawHex:    strings.TrimRight(rawLine, "\r"),
 		Fields:    DescribeSLCANFields(rawLine),
 	})

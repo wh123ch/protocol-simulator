@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"protosim/core"
 )
 
 // EtherCAT Frame Header constants (packet-ethercat-frame.h:27-31, packet-ethercat-frame.c:38-46, 137-139).
@@ -296,17 +298,17 @@ func EncodeFrame(f Frame) ([]byte, error) {
 		f.Type = ECATFrameTypeCmd
 	}
 	if len(f.Datagrams) == 0 {
-		return nil, errors.New("EtherCAT 帧至少需要 1 个子数据报")
+		return nil, errors.New(core.Tr("EtherCAT 帧至少需要 1 个子数据报", "EtherCAT frame requires at least 1 datagram"))
 	}
 	total := 0
 	for _, dg := range f.Datagrams {
 		if len(dg.Data) > int(ECATLenMask) {
-			return nil, fmt.Errorf("子数据报数据长度 %d 超过 2047", len(dg.Data))
+			return nil, fmt.Errorf(core.Tr("子数据报数据长度 %d 超过 2047", "Datagram data length %d exceeds 2047"), len(dg.Data))
 		}
 		total += ECATDatagramHdr + len(dg.Data) + ECATDatagramWKC
 	}
 	if total > int(ECATLenMask) {
-		return nil, fmt.Errorf("EtherCAT 帧总长度 %d 超过 2047", total)
+		return nil, fmt.Errorf(core.Tr("EtherCAT 帧总长度 %d 超过 2047", "EtherCAT frame total length %d exceeds 2047"), total)
 	}
 	out := make([]byte, 2+total)
 	hdr := (uint16(f.Type&0x0F) << 12) | uint16(total&0x07FF)
@@ -337,25 +339,25 @@ func EncodeFrame(f Frame) ([]byte, error) {
 // DecodeFrame parses a complete EtherCAT frame (UDP datagram or TCP frame).
 func DecodeFrame(raw []byte) (Frame, error) {
 	if len(raw) < 2 {
-		return Frame{}, errors.New("EtherCAT 帧不足 2 字节")
+		return Frame{}, errors.New(core.Tr("EtherCAT 帧不足 2 字节", "EtherCAT frame shorter than 2 bytes"))
 	}
 	hdr := binary.LittleEndian.Uint16(raw[0:2])
 	length := int(hdr & ECATLenMask)
 	ftype := (hdr >> 12) & 0x0F
 	if 2+length > len(raw) {
-		return Frame{}, fmt.Errorf("EtherCAT 帧长度越界: 声明 %d B, 实际 %d B", length, len(raw)-2)
+		return Frame{}, fmt.Errorf(core.Tr("EtherCAT 帧长度越界: 声明 %d B, 实际 %d B", "EtherCAT frame length out of bounds: declared %d B, actual %d B"), length, len(raw)-2)
 	}
 	f := Frame{Type: ftype}
 	end := 2 + length
 	off := 2
 	for off < end {
 		if off+ECATDatagramHdr+ECATDatagramWKC > end {
-			return Frame{}, errors.New("EtherCAT 子数据报头尾不完整")
+			return Frame{}, errors.New(core.Tr("EtherCAT 子数据报头尾不完整", "Incomplete EtherCAT datagram header/footer"))
 		}
 		dlenWord := binary.LittleEndian.Uint16(raw[off+6 : off+8])
 		dlen := int(dlenWord & ECATLenMask)
 		if off+ECATDatagramHdr+dlen+ECATDatagramWKC > end {
-			return Frame{}, fmt.Errorf("EtherCAT 子数据报载荷越界: %d B", dlen)
+			return Frame{}, fmt.Errorf(core.Tr("EtherCAT 子数据报载荷越界: %d B", "EtherCAT datagram payload out of bounds: %d B"), dlen)
 		}
 		dg := Datagram{
 			Cmd:         raw[off],
@@ -375,7 +377,7 @@ func DecodeFrame(raw []byte) (Frame, error) {
 		}
 	}
 	if len(f.Datagrams) == 0 {
-		return Frame{}, errors.New("EtherCAT 帧未包含子数据报")
+		return Frame{}, errors.New(core.Tr("EtherCAT 帧未包含子数据报", "EtherCAT frame contains no datagrams"))
 	}
 	return f, nil
 }
@@ -408,7 +410,7 @@ func EncodeMailboxHeader(h MailboxHeader) []byte {
 
 func DecodeMailboxHeader(b []byte) (MailboxHeader, error) {
 	if len(b) < 6 {
-		return MailboxHeader{}, errors.New("Mailbox 头不足 6 字节")
+		return MailboxHeader{}, errors.New(core.Tr("Mailbox 头不足 6 字节", "Mailbox header shorter than 6 bytes"))
 	}
 	ctrl := binary.LittleEndian.Uint16(b[4:6])
 	return MailboxHeader{
@@ -479,23 +481,23 @@ func stateName(st uint8) string {
 
 func alStatusCodeText(code uint16) string {
 	m := map[uint16]string{
-		0x0000: "No error (正常)",
-		0x0001: "Unspecified error (未指定错误)",
-		0x0002: "No memory (内存不足)",
-		0x0011: "Invalid requested state change (非法状态迁移)",
-		0x0012: "Unknown requested state (未知状态)",
+		0x0000: core.Tr("No error (正常)", "No error"),
+		0x0001: core.Tr("Unspecified error (未指定错误)", "Unspecified error"),
+		0x0002: core.Tr("No memory (内存不足)", "No memory"),
+		0x0011: core.Tr("Invalid requested state change (非法状态迁移)", "Invalid requested state change"),
+		0x0012: core.Tr("Unknown requested state (未知状态)", "Unknown requested state"),
 		0x0013: "Bootstrap not supported",
 		0x0014: "No valid firmware",
 		0x0015: "Invalid bootstrap mailbox configuration",
-		0x0016: "Invalid mailbox configuration (SM0/SM1 邮箱配置错误)",
+		0x0016: core.Tr("Invalid mailbox configuration (SM0/SM1 邮箱配置错误)", "Invalid mailbox configuration (SM0/SM1)"),
 		0x0017: "Invalid sync manager configuration",
 		0x0018: "No valid inputs available",
 		0x0019: "No valid outputs",
 		0x001A: "Synchronization error",
 		0x001B: "Sync manager watchdog",
 		0x001C: "Invalid sync manager types",
-		0x001D: "Invalid output configuration (SM2 错误)",
-		0x001E: "Invalid input configuration (SM3 错误)",
+		0x001D: core.Tr("Invalid output configuration (SM2 错误)", "Invalid output configuration (SM2)"),
+		0x001E: core.Tr("Invalid input configuration (SM3 错误)", "Invalid input configuration (SM3)"),
 		0x0030: "Invalid DC SYNC configuration",
 		0x0043: "MBX_COE error",
 		0x0044: "MBX_FOE error",
@@ -611,7 +613,7 @@ func parseHexBytes(s string) ([]byte, error) {
 		return nil, nil
 	}
 	if len(cleaned)%2 != 0 {
-		return nil, errors.New("十六进制长度必须为偶数")
+		return nil, errors.New(core.Tr("十六进制长度必须为偶数", "Hex string length must be even"))
 	}
 	return hex.DecodeString(cleaned)
 }

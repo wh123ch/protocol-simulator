@@ -127,7 +127,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return si.srv.GetConfig(), nil
 	default:
-		return nil, fmt.Errorf("未知 BACnet/IP 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 BACnet/IP 服务端指令: %s", "Unknown BACnet/IP server command: %s"), method)
 	}
 }
 
@@ -307,6 +307,6 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return ci.cli.SetPolls(tasks), nil
 	default:
-		return nil, fmt.Errorf("未知 BACnet/IP 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 BACnet/IP 客户端指令: %s", "Unknown BACnet/IP client command: %s"), method)
 	}
 }

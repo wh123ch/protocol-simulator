@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+
+	"protosim/core"
 )
 
 const (
@@ -173,7 +175,7 @@ func MarshalDataset(fields []DatasetField) ([]byte, error) {
 				_ = binary.Write(&buf, binary.BigEndian, c)
 			}
 		default:
-			return nil, fmt.Errorf("未知 TRDP 字段类型: %s", f.Type)
+			return nil, fmt.Errorf(core.Tr("未知 TRDP 字段类型: %s", "Unknown TRDP field type: %s"), f.Type)
 		}
 	}
 	return buf.Bytes(), nil
@@ -189,73 +191,73 @@ func UnmarshalDataset(fields []DatasetField, raw []byte) ([]DatasetField, error)
 		switch t {
 		case "BOOL8":
 			if off+1 > len(raw) {
-				return out, errors.New("dataset 越界 (BOOL8)")
+				return out, errors.New(core.Tr("dataset 越界 (BOOL8)", "dataset out of bounds (BOOL8)"))
 			}
 			cp.Value = strconv.FormatBool(raw[off] != 0)
 			off++
 		case "CHAR8":
 			if off+1 > len(raw) {
-				return out, errors.New("dataset 越界 (CHAR8)")
+				return out, errors.New(core.Tr("dataset 越界 (CHAR8)", "dataset out of bounds (CHAR8)"))
 			}
 			cp.Value = string(raw[off : off+1])
 			off++
 		case "INT8":
 			if off+1 > len(raw) {
-				return out, errors.New("dataset 越界 (INT8)")
+				return out, errors.New(core.Tr("dataset 越界 (INT8)", "dataset out of bounds (INT8)"))
 			}
 			cp.Value = strconv.Itoa(int(int8(raw[off])))
 			off++
 		case "UINT8":
 			if off+1 > len(raw) {
-				return out, errors.New("dataset 越界 (UINT8)")
+				return out, errors.New(core.Tr("dataset 越界 (UINT8)", "dataset out of bounds (UINT8)"))
 			}
 			cp.Value = strconv.Itoa(int(raw[off]))
 			off++
 		case "INT16":
 			if off+2 > len(raw) {
-				return out, errors.New("dataset 越界 (INT16)")
+				return out, errors.New(core.Tr("dataset 越界 (INT16)", "dataset out of bounds (INT16)"))
 			}
 			cp.Value = strconv.Itoa(int(int16(binary.BigEndian.Uint16(raw[off : off+2]))))
 			off += 2
 		case "UINT16":
 			if off+2 > len(raw) {
-				return out, errors.New("dataset 越界 (UINT16)")
+				return out, errors.New(core.Tr("dataset 越界 (UINT16)", "dataset out of bounds (UINT16)"))
 			}
 			cp.Value = strconv.FormatUint(uint64(binary.BigEndian.Uint16(raw[off:off+2])), 10)
 			off += 2
 		case "INT32":
 			if off+4 > len(raw) {
-				return out, errors.New("dataset 越界 (INT32)")
+				return out, errors.New(core.Tr("dataset 越界 (INT32)", "dataset out of bounds (INT32)"))
 			}
 			cp.Value = strconv.FormatInt(int64(int32(binary.BigEndian.Uint32(raw[off:off+4]))), 10)
 			off += 4
 		case "UINT32":
 			if off+4 > len(raw) {
-				return out, errors.New("dataset 越界 (UINT32)")
+				return out, errors.New(core.Tr("dataset 越界 (UINT32)", "dataset out of bounds (UINT32)"))
 			}
 			cp.Value = strconv.FormatUint(uint64(binary.BigEndian.Uint32(raw[off:off+4])), 10)
 			off += 4
 		case "INT64":
 			if off+8 > len(raw) {
-				return out, errors.New("dataset 越界 (INT64)")
+				return out, errors.New(core.Tr("dataset 越界 (INT64)", "dataset out of bounds (INT64)"))
 			}
 			cp.Value = strconv.FormatInt(int64(binary.BigEndian.Uint64(raw[off:off+8])), 10)
 			off += 8
 		case "UINT64":
 			if off+8 > len(raw) {
-				return out, errors.New("dataset 越界 (UINT64)")
+				return out, errors.New(core.Tr("dataset 越界 (UINT64)", "dataset out of bounds (UINT64)"))
 			}
 			cp.Value = strconv.FormatUint(binary.BigEndian.Uint64(raw[off:off+8]), 10)
 			off += 8
 		case "REAL32":
 			if off+4 > len(raw) {
-				return out, errors.New("dataset 越界 (REAL32)")
+				return out, errors.New(core.Tr("dataset 越界 (REAL32)", "dataset out of bounds (REAL32)"))
 			}
 			cp.Value = strconv.FormatFloat(float64(math.Float32frombits(binary.BigEndian.Uint32(raw[off:off+4]))), 'f', 3, 32)
 			off += 4
 		case "REAL64":
 			if off+8 > len(raw) {
-				return out, errors.New("dataset 越界 (REAL64)")
+				return out, errors.New(core.Tr("dataset 越界 (REAL64)", "dataset out of bounds (REAL64)"))
 			}
 			cp.Value = strconv.FormatFloat(math.Float64frombits(binary.BigEndian.Uint64(raw[off:off+8])), 'f', 6, 64)
 			off += 8
@@ -333,20 +335,20 @@ func encodePD(p PDPacket) []byte {
 
 func decodePD(raw []byte) (PDPacket, error) {
 	if len(raw) < PDHeaderLen {
-		return PDPacket{}, errors.New("TRDP PD 报文不足 40 字节")
+		return PDPacket{}, errors.New(core.Tr("TRDP PD 报文不足 40 字节", "TRDP PD packet shorter than 40 bytes"))
 	}
 	ver := binary.BigEndian.Uint16(raw[4:6])
 	if ver != ProtocolVersion {
-		return PDPacket{}, fmt.Errorf("TRDP 协议版本不匹配: 0x%04X (期望 0x0100)", ver)
+		return PDPacket{}, fmt.Errorf(core.Tr("TRDP 协议版本不匹配: 0x%04X (期望 0x0100)", "TRDP protocol version mismatch: 0x%04X (expected 0x0100)"), ver)
 	}
 	gotFCS := binary.LittleEndian.Uint32(raw[36:40])
 	expFCS := crc32.ChecksumIEEE(raw[:36])
 	if gotFCS != expFCS {
-		return PDPacket{}, fmt.Errorf("TRDP PD headerFcs CRC32 校验失败: got=0x%08X exp=0x%08X", gotFCS, expFCS)
+		return PDPacket{}, fmt.Errorf(core.Tr("TRDP PD headerFcs CRC32 校验失败: got=0x%08X exp=0x%08X", "TRDP PD headerFcs CRC32 mismatch: got=0x%08X exp=0x%08X"), gotFCS, expFCS)
 	}
 	dsLen := int(binary.BigEndian.Uint32(raw[20:24]))
 	if PDHeaderLen+dsLen > len(raw) {
-		return PDPacket{}, errors.New("TRDP PD datasetLength 越界")
+		return PDPacket{}, errors.New(core.Tr("TRDP PD datasetLength 越界", "TRDP PD datasetLength out of bounds"))
 	}
 	return PDPacket{
 		SeqCounter:   binary.BigEndian.Uint32(raw[0:4]),
@@ -387,16 +389,16 @@ func encodeMD(m MDPacket) []byte {
 
 func decodeMDHeader(hdr []byte) (MDPacket, uint32, error) {
 	if len(hdr) < MDHeaderLen {
-		return MDPacket{}, 0, errors.New("TRDP MD 报文头不足 116 字节")
+		return MDPacket{}, 0, errors.New(core.Tr("TRDP MD 报文头不足 116 字节", "TRDP MD header shorter than 116 bytes"))
 	}
 	ver := binary.BigEndian.Uint16(hdr[4:6])
 	if ver != ProtocolVersion {
-		return MDPacket{}, 0, fmt.Errorf("TRDP 协议版本不匹配: 0x%04X", ver)
+		return MDPacket{}, 0, fmt.Errorf(core.Tr("TRDP 协议版本不匹配: 0x%04X", "TRDP protocol version mismatch: 0x%04X"), ver)
 	}
 	gotFCS := binary.LittleEndian.Uint32(hdr[112:116])
 	expFCS := crc32.ChecksumIEEE(hdr[:112])
 	if gotFCS != expFCS {
-		return MDPacket{}, 0, fmt.Errorf("TRDP MD headerFcs CRC32 校验失败: got=0x%08X exp=0x%08X", gotFCS, expFCS)
+		return MDPacket{}, 0, fmt.Errorf(core.Tr("TRDP MD headerFcs CRC32 校验失败: got=0x%08X exp=0x%08X", "TRDP MD headerFcs CRC32 mismatch: got=0x%08X exp=0x%08X"), gotFCS, expFCS)
 	}
 	var sid [16]byte
 	copy(sid[:], hdr[28:44])
@@ -422,7 +424,7 @@ func decodeMD(raw []byte) (MDPacket, error) {
 		return m, err
 	}
 	if MDHeaderLen+int(dsLen) > len(raw) {
-		return m, errors.New("TRDP MD datasetLength 越界")
+		return m, errors.New(core.Tr("TRDP MD datasetLength 越界", "TRDP MD datasetLength out of bounds"))
 	}
 	m.Dataset = append([]byte(nil), raw[MDHeaderLen:MDHeaderLen+int(dsLen)]...)
 	return m, nil
@@ -438,7 +440,7 @@ func readTCPMD(r io.Reader) (MDPacket, []byte, error) {
 		return m, hdr, err
 	}
 	if dsLen > 65536 {
-		return m, hdr, fmt.Errorf("TRDP MD dataset 过大: %d", dsLen)
+		return m, hdr, fmt.Errorf(core.Tr("TRDP MD dataset 过大: %d", "TRDP MD dataset too large: %d"), dsLen)
 	}
 	pad := paddedLen(int(dsLen))
 	body := make([]byte, pad)
@@ -485,7 +487,7 @@ func parseHexBytes(s string) ([]byte, error) {
 		return nil, nil
 	}
 	if len(cleaned)%2 != 0 {
-		return nil, errors.New("十六进制长度必须为偶数")
+		return nil, errors.New(core.Tr("十六进制长度必须为偶数", "Hex string length must be even"))
 	}
 	return hex.DecodeString(cleaned)
 }

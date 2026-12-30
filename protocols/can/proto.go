@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"protosim/core"
 )
 
 const (
@@ -133,7 +135,7 @@ func BitrateCmd(bps int) (string, error) {
 	if cmd, ok := SLCANBitrateTable[bps]; ok {
 		return cmd + "\r", nil
 	}
-	return "", fmt.Errorf("SLCAN 不支持的标准速率: %d bps (支持 S0..S8: 10k..1000k)", bps)
+	return "", fmt.Errorf(core.Tr("SLCAN 不支持的标准速率: %d bps (支持 S0..S8: 10k..1000k)", "Unsupported SLCAN standard bitrate: %d bps (supported S0..S8: 10k..1000k)"), bps)
 }
 
 func ParseBitrateCode(cmd string) (int, bool) {
@@ -159,27 +161,27 @@ func EncodeSLCAN(f Frame) (string, error) {
 		return "e1a\r", nil
 	}
 	if f.IsFD {
-		return "", errors.New("Linux 内核 slcan-core.c 仅支持 Classic CAN 2.0A/B，不支持 CAN FD 扩展命令")
+		return "", errors.New(core.Tr("Linux 内核 slcan-core.c 仅支持 Classic CAN 2.0A/B，不支持 CAN FD 扩展命令", "Linux slcan-core.c only supports Classic CAN 2.0A/B, not CAN FD extensions"))
 	}
 	dlc := f.DLC
 	if !f.IsRTR {
 		if len(f.Data) > 8 {
-			return "", fmt.Errorf("Classic CAN 载荷长度 %d 超过 8 字节", len(f.Data))
+			return "", fmt.Errorf(core.Tr("Classic CAN 载荷长度 %d 超过 8 字节", "Classic CAN payload length %d exceeds 8 bytes"), len(f.Data))
 		}
 		dlc = byte(len(f.Data))
 	} else if dlc > 8 {
-		return "", fmt.Errorf("RTR DLC %d 超过 8", dlc)
+		return "", fmt.Errorf(core.Tr("RTR DLC %d 超过 8", "RTR DLC %d exceeds 8"), dlc)
 	}
 	var sb strings.Builder
 	if f.IsRTR {
 		if f.IsExt {
 			if f.ID > CAN_EFF_MASK {
-				return "", fmt.Errorf("扩展帧 ID 0x%X 越界", f.ID)
+				return "", fmt.Errorf(core.Tr("扩展帧 ID 0x%X 越界", "Extended frame ID 0x%X out of range"), f.ID)
 			}
 			fmt.Fprintf(&sb, "R%08X%d\r", f.ID, dlc)
 		} else {
 			if f.ID > CAN_SFF_MASK {
-				return "", fmt.Errorf("标准帧 ID 0x%X 越界", f.ID)
+				return "", fmt.Errorf(core.Tr("标准帧 ID 0x%X 越界", "Standard frame ID 0x%X out of range"), f.ID)
 			}
 			fmt.Fprintf(&sb, "r%03X%d\r", f.ID, dlc)
 		}
@@ -187,12 +189,12 @@ func EncodeSLCAN(f Frame) (string, error) {
 	}
 	if f.IsExt {
 		if f.ID > CAN_EFF_MASK {
-			return "", fmt.Errorf("扩展帧 ID 0x%X 越界", f.ID)
+			return "", fmt.Errorf(core.Tr("扩展帧 ID 0x%X 越界", "Extended frame ID 0x%X out of range"), f.ID)
 		}
 		fmt.Fprintf(&sb, "T%08X%d", f.ID, dlc)
 	} else {
 		if f.ID > CAN_SFF_MASK {
-			return "", fmt.Errorf("标准帧 ID 0x%X 越界", f.ID)
+			return "", fmt.Errorf(core.Tr("标准帧 ID 0x%X 越界", "Standard frame ID 0x%X out of range"), f.ID)
 		}
 		fmt.Fprintf(&sb, "t%03X%d", f.ID, dlc)
 	}
@@ -209,7 +211,7 @@ func EncodeSLCAN(f Frame) (string, error) {
 func DecodeSLCAN(line string) (f Frame, isCtrl bool, ctrlCmd string, err error) {
 	line = strings.TrimRight(line, "\r\n\a")
 	if line == "" {
-		return Frame{}, false, "", errors.New("空 SLCAN 帧")
+		return Frame{}, false, "", errors.New(core.Tr("空 SLCAN 帧", "Empty SLCAN frame"))
 	}
 	lead := line[0]
 	switch lead {
@@ -219,7 +221,7 @@ func DecodeSLCAN(line string) (f Frame, isCtrl bool, ctrlCmd string, err error) 
 		if len(line) == 2 && line[1] >= '0' && line[1] <= '8' {
 			return Frame{}, true, line, nil
 		}
-		return Frame{}, false, "", fmt.Errorf("非法 SLCAN 速率命令: %q", line)
+		return Frame{}, false, "", fmt.Errorf(core.Tr("非法 SLCAN 速率命令: %q", "Invalid SLCAN bitrate command: %q"), line)
 	case 's':
 		// Distinguish slcan-core.c async status frame: s<a|w|p|b><rxcnt:3><txcnt:3> (len=8)
 		// from BTR command s<btr> (slcand.c:242-246)
@@ -234,11 +236,11 @@ func DecodeSLCAN(line string) (f Frame, isCtrl bool, ctrlCmd string, err error) 
 	case 'e':
 		// Error frame: e<len:1 digit><codes...> (slcan-core.c:247-340)
 		if len(line) < 2 || line[1] < '0' || line[1] > '9' {
-			return Frame{}, false, "", fmt.Errorf("非法 SLCAN 错误帧: %q", line)
+			return Frame{}, false, "", fmt.Errorf(core.Tr("非法 SLCAN 错误帧: %q", "Invalid SLCAN error frame: %q"), line)
 		}
 		n := int(line[1] - '0')
 		if len(line) < 2+n {
-			return Frame{}, false, "", fmt.Errorf("SLCAN 错误帧长度不足: %q", line)
+			return Frame{}, false, "", fmt.Errorf(core.Tr("SLCAN 错误帧长度不足: %q", "SLCAN error frame too short: %q"), line)
 		}
 		return Frame{IsErr: true, ErrStr: line[2 : 2+n]}, false, "", nil
 	case 't', 'T', 'r', 'R':
@@ -249,15 +251,15 @@ func DecodeSLCAN(line string) (f Frame, isCtrl bool, ctrlCmd string, err error) 
 			idLen = 8
 		}
 		if len(line) < 1+idLen+1 {
-			return Frame{}, false, "", fmt.Errorf("SLCAN 帧过短: %q", line)
+			return Frame{}, false, "", fmt.Errorf(core.Tr("SLCAN 帧过短: %q", "SLCAN frame too short: %q"), line)
 		}
 		idVal, e := strconv.ParseUint(line[1:1+idLen], 16, 32)
 		if e != nil {
-			return Frame{}, false, "", fmt.Errorf("SLCAN ID 非法: %q", line[1:1+idLen])
+			return Frame{}, false, "", fmt.Errorf(core.Tr("SLCAN ID 非法: %q", "Invalid SLCAN ID: %q"), line[1:1+idLen])
 		}
 		dlcCh := line[1+idLen]
 		if dlcCh < '0' || dlcCh > '8' {
-			return Frame{}, false, "", fmt.Errorf("SLCAN DLC 非法 (须为 0..8): %q", string(dlcCh))
+			return Frame{}, false, "", fmt.Errorf(core.Tr("SLCAN DLC 非法 (须为 0..8): %q", "Invalid SLCAN DLC (must be 0..8): %q"), string(dlcCh))
 		}
 		dlc := dlcCh - '0'
 		f = Frame{
@@ -267,25 +269,25 @@ func DecodeSLCAN(line string) (f Frame, isCtrl bool, ctrlCmd string, err error) 
 			DLC:   dlc,
 		}
 		if isExt && f.ID > CAN_EFF_MASK {
-			return Frame{}, false, "", fmt.Errorf("扩展帧 ID 0x%X 超过 29-bit", f.ID)
+			return Frame{}, false, "", fmt.Errorf(core.Tr("扩展帧 ID 0x%X 超过 29-bit", "Extended frame ID 0x%X exceeds 29 bits"), f.ID)
 		}
 		if !isExt && f.ID > CAN_SFF_MASK {
-			return Frame{}, false, "", fmt.Errorf("标准帧 ID 0x%X 超过 11-bit", f.ID)
+			return Frame{}, false, "", fmt.Errorf(core.Tr("标准帧 ID 0x%X 超过 11-bit", "Standard frame ID 0x%X exceeds 11 bits"), f.ID)
 		}
 		if !isRTR {
 			hexPart := line[1+idLen+1:]
 			if len(hexPart) != int(dlc)*2 {
-				return Frame{}, false, "", fmt.Errorf("SLCAN 载荷长度不匹配: DLC=%d 需要 %d hex 字符, 实际 %d", dlc, int(dlc)*2, len(hexPart))
+				return Frame{}, false, "", fmt.Errorf(core.Tr("SLCAN 载荷长度不匹配: DLC=%d 需要 %d hex 字符, 实际 %d", "SLCAN payload length mismatch: DLC=%d expects %d hex chars, got %d"), dlc, int(dlc)*2, len(hexPart))
 			}
 			data, e := hex.DecodeString(hexPart)
 			if e != nil {
-				return Frame{}, false, "", fmt.Errorf("SLCAN 载荷 hex 非法: %w", e)
+				return Frame{}, false, "", fmt.Errorf(core.Tr("SLCAN 载荷 hex 非法: %w", "Invalid SLCAN payload hex: %w"), e)
 			}
 			f.Data = data
 		}
 		return f, false, "", nil
 	default:
-		return Frame{}, false, "", fmt.Errorf("未知 SLCAN 前导字符 %q: %q", string(lead), line)
+		return Frame{}, false, "", fmt.Errorf(core.Tr("未知 SLCAN 前导字符 %q: %q", "Unknown SLCAN prefix %q: %q"), string(lead), line)
 	}
 }
 
@@ -311,7 +313,7 @@ func ParseHexBytes(s string) ([]byte, error) {
 		return nil, nil
 	}
 	if len(cleaned)%2 != 0 {
-		return nil, errors.New("十六进制长度必须为偶数")
+		return nil, errors.New(core.Tr("十六进制长度必须为偶数", "Hex string length must be even"))
 	}
 	return hex.DecodeString(cleaned)
 }
@@ -319,13 +321,13 @@ func ParseHexBytes(s string) ([]byte, error) {
 func slcanStateText(ch byte) string {
 	switch ch {
 	case 'a':
-		return "Error Active (主动错误)"
+		return core.Tr("Error Active (主动错误)", "Error Active")
 	case 'w':
-		return "Error Warning (错误警告, >=96)"
+		return core.Tr("Error Warning (错误警告, >=96)", "Error Warning (>=96)")
 	case 'p':
-		return "Error Passive (被动错误, >=128)"
+		return core.Tr("Error Passive (被动错误, >=128)", "Error Passive (>=128)")
 	case 'b':
-		return "Bus-Off (总线关闭, >=256)"
+		return core.Tr("Bus-Off (总线关闭, >=256)", "Bus-Off (>=256)")
 	default:
 		return string(ch)
 	}
@@ -358,13 +360,13 @@ func slcanErrCodeText(ch byte) string {
 func FrameSummary(f Frame) string {
 	if f.IsErr {
 		if f.State != 0 {
-			return fmt.Sprintf("CAN 状态帧 %s RX=%d TX=%d", slcanStateText(f.State), f.RxCnt, f.TxCnt)
+			return fmt.Sprintf(core.Tr("CAN 状态帧 %s RX=%d TX=%d", "CAN status frame %s RX=%d TX=%d"), slcanStateText(f.State), f.RxCnt, f.TxCnt)
 		}
 		var desc []string
 		for i := 0; i < len(f.ErrStr); i++ {
 			desc = append(desc, slcanErrCodeText(f.ErrStr[i]))
 		}
-		return fmt.Sprintf("CAN 错误帧 [%s]", strings.Join(desc, ", "))
+		return fmt.Sprintf(core.Tr("CAN 错误帧 [%s]", "CAN error frame [%s]"), strings.Join(desc, ", "))
 	}
 	kind := "STD"
 	idFmt := fmt.Sprintf("0x%03X", f.ID)

@@ -147,7 +147,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return si.srv.GetConfig(), nil
 	default:
-		return nil, fmt.Errorf("未知 EtherCAT 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 EtherCAT 服务端指令: %s", "Unknown EtherCAT server command: %s"), method)
 	}
 }
 
@@ -300,6 +300,6 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return ci.cli.SetPolls(tasks), nil
 	default:
-		return nil, fmt.Errorf("未知 EtherCAT 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 EtherCAT 客户端指令: %s", "Unknown EtherCAT client command: %s"), method)
 	}
 }

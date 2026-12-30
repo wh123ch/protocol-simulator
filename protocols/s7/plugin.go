@@ -40,7 +40,7 @@ func (f *factory) DefaultConfigFileName(role core.Role) string {
 
 func (f *factory) DefaultConfigJSON(role core.Role) ([]byte, error) {
 	if role != core.RoleServer {
-		return nil, fmt.Errorf("不支持的角色: %s", role)
+		return nil, fmt.Errorf(core.Tr("不支持的角色: %s", "Unsupported role: %s"), role)
 	}
 	return marshalServerFileConfig(DefaultServerFileConfig())
 }
@@ -60,13 +60,13 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 				if werr := si.persistConfig(); werr != nil {
 					host.Log(core.FrameLog{
 						Direction: core.DirSYS,
-						Summary:   fmt.Sprintf("写入默认 S7 配置文件失败 (%s): %v", defPath, werr),
+						Summary:   fmt.Sprintf(core.Tr("写入默认 S7 配置文件失败 (%s): %v", "Failed to write default S7 config file (%s): %v"), defPath, werr),
 						IsError:   true,
 					})
 				} else {
 					host.Log(core.FrameLog{
 						Direction: core.DirSYS,
-						Summary:   fmt.Sprintf("已生成默认配置文件: %s", defPath),
+						Summary:   fmt.Sprintf(core.Tr("已生成默认配置文件: %s", "Generated default config file: %s"), defPath),
 					})
 				}
 			} else if err == nil {
@@ -74,14 +74,14 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 				if lerr != nil {
 					host.Log(core.FrameLog{
 						Direction: core.DirSYS,
-						Summary:   fmt.Sprintf("加载 S7 配置文件失败，已保留默认配置 (%s): %v", defPath, lerr),
+						Summary:   fmt.Sprintf(core.Tr("加载 S7 配置文件失败，已保留默认配置 (%s): %v", "Failed to load S7 config file; keeping defaults (%s): %v"), defPath, lerr),
 						IsError:   true,
 					})
 				} else {
 					si.applyFileConfig(fc)
 					host.Log(core.FrameLog{
 						Direction: core.DirSYS,
-						Summary:   fmt.Sprintf("已加载配置文件: %s", defPath),
+						Summary:   fmt.Sprintf(core.Tr("已加载配置文件: %s", "Loaded config file: %s"), defPath),
 					})
 				}
 			}
@@ -90,7 +90,7 @@ func (f *factory) New(role core.Role, host core.Host) (core.Instance, error) {
 	case core.RoleClient:
 		return &clientInstance{client: NewClient(host)}, nil
 	default:
-		return nil, fmt.Errorf("不支持的角色: %s", role)
+		return nil, fmt.Errorf(core.Tr("不支持的角色: %s", "Unsupported role: %s"), role)
 	}
 }
 
@@ -132,7 +132,7 @@ func (si *serverInstance) Start(cfgRaw json.RawMessage) error {
 	cfg := si.server.GetConfig()
 	if len(cfgRaw) > 0 {
 		if err := json.Unmarshal(cfgRaw, &cfg); err != nil {
-			return fmt.Errorf("解析 S7 服务端配置失败: %w", err)
+			return fmt.Errorf(core.Tr("解析 S7 服务端配置失败: %w", "Failed to parse S7 server config: %w"), err)
 		}
 	}
 	if err := si.server.Start(cfg); err != nil {
@@ -276,7 +276,7 @@ func (si *serverInstance) Invoke(method string, params json.RawMessage) (any, er
 		return map[string]any{"ok": true}, nil
 
 	default:
-		return nil, fmt.Errorf("未知的 S7 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知的 S7 服务端指令: %s", "Unknown S7 server command: %s"), method)
 	}
 }
 
@@ -290,7 +290,7 @@ func (ci *clientInstance) Start(cfgRaw json.RawMessage) error {
 	cfg := DefaultClientConfig()
 	if len(cfgRaw) > 0 {
 		if err := json.Unmarshal(cfgRaw, &cfg); err != nil {
-			return fmt.Errorf("解析 S7 客户端配置失败: %w", err)
+			return fmt.Errorf(core.Tr("解析 S7 客户端配置失败: %w", "Failed to parse S7 client config: %w"), err)
 		}
 	}
 	return ci.client.Start(cfg)
@@ -381,6 +381,6 @@ func (ci *clientInstance) Invoke(method string, params json.RawMessage) (any, er
 		return ci.client.SetPolls(tasks), nil
 
 	default:
-		return nil, fmt.Errorf("未知的 S7 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知的 S7 客户端指令: %s", "Unknown S7 client command: %s"), method)
 	}
 }

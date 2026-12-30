@@ -164,7 +164,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return si.srv.GetConfig(), nil
 	default:
-		return nil, fmt.Errorf("未知 SNMP 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 SNMP 服务端指令: %s", "Unknown SNMP server command: %s"), method)
 	}
 }
 
@@ -212,6 +212,6 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 	case "reconnect":
 		return map[string]any{"ok": ci.cli.Reconnect() == nil}, nil
 	default:
-		return nil, fmt.Errorf("未知 SNMP 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 SNMP 客户端指令: %s", "Unknown SNMP client command: %s"), method)
 	}
 }

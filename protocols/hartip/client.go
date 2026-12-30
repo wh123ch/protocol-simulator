@@ -90,10 +90,10 @@ func (c *Client) Start(cfg ClientConfig) error {
 		if err != nil || resp.Status != StatusOK {
 			_ = c.Stop()
 			if err != nil {
-				c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf("HART-IP 会话建立失败: %v", err), nil, true)
+				c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf(core.Tr("HART-IP 会话建立失败: %v", "Failed to establish HART-IP session: %v"), err), nil, true)
 				return err
 			}
-			errMsg := fmt.Errorf("SessionInitiate 失败: status=0x%02X", resp.Status)
+			errMsg := fmt.Errorf(core.Tr("SessionInitiate 失败: status=0x%02X", "SessionInitiate failed: status=0x%02X"), resp.Status)
 			c.logFrame(core.DirSYS, addr, "ERROR", errMsg.Error(), nil, true)
 			return errMsg
 		}
@@ -101,7 +101,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		c.state = core.ConnStateConnected
 		c.lastError = ""
 		c.mu.Unlock()
-		c.logSys("CONNECT", fmt.Sprintf("HART-IP 会话已建立 (UDP %s)", addr))
+		c.logSys("CONNECT", fmt.Sprintf(core.Tr("HART-IP 会话已建立 (UDP %s)", "HART-IP session established (UDP %s)"), addr))
 		return nil
 	}
 
@@ -132,7 +132,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 			c.logFrame(core.DirRX, addr, rfc, rsum, EncodeFrame(resp), resp.Status != 0)
 			if resp.Status != StatusOK {
 				_ = conn.Close()
-				return nil, fmt.Errorf("SessionInitiate 失败: status=0x%02X", resp.Status)
+				return nil, fmt.Errorf(core.Tr("SessionInitiate 失败: status=0x%02X", "SessionInitiate failed: status=0x%02X"), resp.Status)
 			}
 			_ = conn.SetDeadline(time.Time{})
 			return conn, nil
@@ -145,13 +145,13 @@ func (c *Client) Start(cfg ClientConfig) error {
 			return EncodeFrame(resp), nil
 		},
 		OnDisconnected: func(peer string, err error, _ bool) {
-			c.logSys("DISCONNECT", fmt.Sprintf("与 HART-IP 服务端 %s 连接已断开: %v", peer, err))
+			c.logSys("DISCONNECT", fmt.Sprintf(core.Tr("与 HART-IP 服务端 %s 连接已断开: %v", "Disconnected from HART-IP server %s: %v"), peer, err))
 		},
 		OnReconnectResult: func(peer string, err error) {
 			if err != nil {
-				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 HART-IP %s 失败: %v", addr, err), nil, true)
+				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf(core.Tr("重连 HART-IP %s 失败: %v", "Failed to reconnect HART-IP %s: %v"), addr, err), nil, true)
 			} else {
-				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 HART-IP 会话成功: %s", addr), nil, false)
+				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf(core.Tr("重新连接 HART-IP 会话成功: %s", "Reconnected HART-IP session: %s"), addr), nil, false)
 			}
 		},
 		OnStateChange: func(state, lastErr string) {
@@ -164,14 +164,14 @@ func (c *Client) Start(cfg ClientConfig) error {
 	})
 
 	if _, err := cli.Start(); err != nil {
-		c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf("连接 HART-IP 服务端 %s 失败: %v", addr, err), nil, true)
+		c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf(core.Tr("连接 HART-IP 服务端 %s 失败: %v", "Failed to connect to HART-IP server %s: %v"), addr, err), nil, true)
 		return err
 	}
 	c.mu.Lock()
 	c.tcpCli = cli
 	c.connected = true
 	c.mu.Unlock()
-	c.logSys("CONNECT", fmt.Sprintf("HART-IP 会话已建立 (TCP %s)", addr))
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("HART-IP 会话已建立 (TCP %s)", "HART-IP session established (TCP %s)"), addr))
 	return nil
 }
 
@@ -180,7 +180,7 @@ func (c *Client) Reconnect() error {
 	cli := c.tcpCli
 	c.mu.Unlock()
 	if cli == nil {
-		return errors.New("当前非运行中的 TCP 会话")
+		return errors.New(core.Tr("当前非运行中的 TCP 会话", "No active TCP session running"))
 	}
 	return cli.Reconnect()
 }
@@ -210,7 +210,7 @@ func (c *Client) Stop() error {
 	if uc != nil {
 		_ = uc.Close()
 	}
-	c.logSys("STOP", "HART-IP 客户端已断开")
+	c.logSys("STOP", core.Tr("HART-IP 客户端已断开", "HART-IP client disconnected"))
 	return nil
 }
 
@@ -231,7 +231,7 @@ func (c *Client) exchange(f Frame) (Frame, error) {
 
 	if uc != nil {
 		if !udpOK {
-			return Frame{}, errors.New("HART-IP 客户端未连接")
+			return Frame{}, errors.New(core.Tr("HART-IP 客户端未连接", "HART-IP client is not connected"))
 		}
 		_ = uc.SetDeadline(time.Now().Add(to))
 		if _, err := uc.WriteToUDP(raw, ut); err != nil {
@@ -252,7 +252,7 @@ func (c *Client) exchange(f Frame) (Frame, error) {
 		return resp, nil
 	}
 	if cli == nil {
-		return Frame{}, errors.New("HART-IP 客户端未连接")
+		return Frame{}, errors.New(core.Tr("HART-IP 客户端未连接", "HART-IP client is not connected"))
 	}
 	rxRaw, err := cli.RoundTrip(raw, to, func(p string) {
 		c.logFrame(core.DirTX, peer, fc, sum, raw, false)
@@ -287,14 +287,14 @@ func (c *Client) SendCommand(cmd byte, data []byte) (map[string]any, error) {
 		return nil, err
 	}
 	if resp.Status != StatusOK {
-		return nil, fmt.Errorf("HART-IP 错误 status=0x%02X", resp.Status)
+		return nil, fmt.Errorf(core.Tr("HART-IP 错误 status=0x%02X", "HART-IP error status=0x%02X"), resp.Status)
 	}
 	rp, err := DecodeHARTPDU(resp.Payload)
 	if err != nil {
 		return nil, err
 	}
 	if len(rp.Data) < 2 {
-		return nil, errors.New("HART 应答缺少状态字节")
+		return nil, errors.New(core.Tr("HART 应答缺少状态字节", "HART response missing status bytes"))
 	}
 	rc, ds := rp.Data[0], rp.Data[1]
 	body := rp.Data[2:]

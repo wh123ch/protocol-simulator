@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+
+	"protosim/core"
 )
 
 const (
@@ -87,7 +89,7 @@ func (d *XDRDecoder) Rest() []byte   { return d.data[d.pos:] }
 
 func (d *XDRDecoder) ReadUint32() (uint32, error) {
 	if d.Remaining() < 4 {
-		return 0, errors.New("XDR 截断: 缺少 4B uint32")
+		return 0, errors.New(core.Tr("XDR 截断: 缺少 4B uint32", "XDR truncated: missing 4B uint32"))
 	}
 	v := binary.BigEndian.Uint32(d.data[d.pos : d.pos+4])
 	d.pos += 4
@@ -110,13 +112,13 @@ func (d *XDRDecoder) ReadBool() (bool, error) {
 	case 1:
 		return true, nil
 	default:
-		return false, fmt.Errorf("XDR 非法 bool 值: %d", v)
+		return false, fmt.Errorf(core.Tr("XDR 非法 bool 值: %d", "XDR invalid bool value: %d"), v)
 	}
 }
 
 func (d *XDRDecoder) ReadUint64() (uint64, error) {
 	if d.Remaining() < 8 {
-		return 0, errors.New("XDR 截断: 缺少 8B uint64")
+		return 0, errors.New(core.Tr("XDR 截断: 缺少 8B uint64", "XDR truncated: missing 8B uint64"))
 	}
 	v := binary.BigEndian.Uint64(d.data[d.pos : d.pos+8])
 	d.pos += 8
@@ -130,12 +132,12 @@ func (d *XDRDecoder) ReadInt64() (int64, error) {
 
 func (d *XDRDecoder) ReadFixedOpaque(n int) ([]byte, error) {
 	if n < 0 || n > xdrMaxOpaque {
-		return nil, fmt.Errorf("XDR 固定 opaque 长度非法: %d", n)
+		return nil, fmt.Errorf(core.Tr("XDR 固定 opaque 长度非法: %d", "XDR invalid fixed opaque length: %d"), n)
 	}
 	pad := xdrPad(n)
 	need := n + pad
 	if need < n || d.Remaining() < need {
-		return nil, fmt.Errorf("XDR 截断: 缺少 %dB (含 %dB 对齐填充)", need, pad)
+		return nil, fmt.Errorf(core.Tr("XDR 截断: 缺少 %dB (含 %dB 对齐填充)", "XDR truncated: missing %dB (incl. %dB alignment padding)"), need, pad)
 	}
 	out := make([]byte, n)
 	copy(out, d.data[d.pos:d.pos+n])
@@ -153,7 +155,7 @@ func (d *XDRDecoder) ReadOpaque(maxLen int) ([]byte, error) {
 		limit = maxLen
 	}
 	if uint64(ln) > uint64(limit) {
-		return nil, fmt.Errorf("XDR opaque 长度 %d 超过上限 %d", ln, limit)
+		return nil, fmt.Errorf(core.Tr("XDR opaque 长度 %d 超过上限 %d", "XDR opaque length %d exceeds limit %d"), ln, limit)
 	}
 	return d.ReadFixedOpaque(int(ln))
 }

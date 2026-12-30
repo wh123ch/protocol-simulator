@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { Delete, Download, ArrowDown, ArrowUp } from '@element-plus/icons-vue'
 import { saveTextFile } from '../api'
 import { logsToCSV } from '../utils/modbus'
+import { t } from '../i18n'
 
 const props = defineProps({
   logs: { type: Array, default: () => [] },
@@ -120,22 +121,22 @@ function fmtTx(tx) {
 
 async function onExport() {
   if (!filtered.value.length) {
-    ElMessage.warning('没有可导出的日志')
+    ElMessage.warning(t('log.emptyExport'))
     return
   }
   const csv = logsToCSV(filtered.value)
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
   try {
     const saved = await saveTextFile(`${props.prefix}-logs-${stamp}.csv`, csv)
-    if (saved) ElMessage.success(`已导出到 ${saved}`)
+    if (saved) ElMessage.success(t('log.exportedTo', { path: saved }))
   } catch (e) {
-    ElMessage.error(`导出失败: ${e}`)
+    ElMessage.error(t('log.exportFailed', { err: e }))
   }
 }
 
 function copyHex(text) {
   if (!text) return
-  navigator.clipboard?.writeText(text).then(() => ElMessage.success('已复制 HEX 报文'))
+  navigator.clipboard?.writeText(text).then(() => ElMessage.success(t('log.copiedHex')))
 }
 </script>
 
@@ -148,7 +149,7 @@ function copyHex(text) {
     <div
       v-if="!collapsed"
       class="log-resizer"
-      title="上下拖拽调整日志面板高度（双击恢复默认）"
+      :title="t('log.resizerTitle')"
       @mousedown.prevent="onResizeStart"
       @dblclick="onResetHeight"
     >
@@ -156,28 +157,28 @@ function copyHex(text) {
     </div>
     <div class="log-header">
       <div class="toolbar-group">
-        <strong style="font-size: 12px">报文与事件日志</strong>
+        <strong style="font-size: 12px">{{ t('log.title') }}</strong>
         <span class="muted mono">({{ filtered.length }} / {{ logs.length }})</span>
         <el-radio-group v-model="dirFilter" size="small">
-          <el-radio-button value="ALL">全部</el-radio-button>
+          <el-radio-button value="ALL">{{ t('log.all') }}</el-radio-button>
           <el-radio-button value="TX">TX</el-radio-button>
           <el-radio-button value="RX">RX</el-radio-button>
           <el-radio-button value="SYS">SYS</el-radio-button>
         </el-radio-group>
-        <el-checkbox v-model="onlyErrors" label="仅异常/错误" />
+        <el-checkbox v-model="onlyErrors" :label="t('log.onlyErrors')" />
         <el-input
           v-model="keyword"
-          placeholder="搜索摘要/HEX/地址/功能码"
+          :placeholder="t('log.searchPlaceholder')"
           clearable
-          style="width: 190px"
+          style="width: 215px"
         />
       </div>
       <div class="toolbar-group">
-        <el-checkbox v-model="autoScroll" label="自动滚动" />
-        <el-button :icon="Download" @click="onExport">导出CSV</el-button>
-        <el-button :icon="Delete" @click="emit('clear'); selected = null">清空</el-button>
+        <el-checkbox v-model="autoScroll" :label="t('log.autoScroll')" />
+        <el-button :icon="Download" @click="onExport">{{ t('log.exportCsv') }}</el-button>
+        <el-button :icon="Delete" @click="emit('clear'); selected = null">{{ t('log.clear') }}</el-button>
         <el-button :icon="collapsed ? ArrowUp : ArrowDown" text @click="collapsed = !collapsed">
-          {{ collapsed ? '展开' : '折叠' }}
+          {{ collapsed ? t('log.expand') : t('log.collapse') }}
         </el-button>
       </div>
     </div>
@@ -195,48 +196,48 @@ function copyHex(text) {
           style="width: 100%"
           @current-change="(row) => (selected = row)"
         >
-          <el-table-column prop="time" label="时间" width="96" class-name="mono" />
-          <el-table-column label="方向" width="58" align="center">
+          <el-table-column prop="time" :label="t('log.colTime')" width="96" class-name="mono" />
+          <el-table-column :label="t('log.colDir')" width="58" align="center">
             <template #default="{ row }">
               <span class="dir-badge" :class="row.isError && row.direction === 'SYS' ? 'ERR' : row.direction">
                 {{ row.direction }}
               </span>
             </template>
           </el-table-column>
-          <el-table-column prop="peer" label="对端" width="132" show-overflow-tooltip class-name="mono" />
-          <el-table-column label="TID" width="68" align="center" class-name="mono">
+          <el-table-column prop="peer" :label="t('log.colPeer')" width="132" show-overflow-tooltip class-name="mono" />
+          <el-table-column :label="t('log.colTid')" width="68" align="center" class-name="mono">
             <template #default="{ row }">{{ fmtTx(row.txId) }}</template>
           </el-table-column>
-          <el-table-column label="UID" width="48" align="center" class-name="mono">
+          <el-table-column :label="t('log.colUid')" width="48" align="center" class-name="mono">
             <template #default="{ row }">{{ row.unitId ?? '-' }}</template>
           </el-table-column>
-          <el-table-column label="FC" width="46" align="center" class-name="mono">
+          <el-table-column :label="t('log.colFc')" width="46" align="center" class-name="mono">
             <template #default="{ row }">{{ row.fc || '-' }}</template>
           </el-table-column>
-          <el-table-column prop="summary" label="摘要" min-width="230" show-overflow-tooltip />
-          <el-table-column prop="rawHex" label="原始报文 (HEX)" min-width="220" show-overflow-tooltip class-name="mono" />
+          <el-table-column prop="summary" :label="t('log.colSummary')" min-width="230" show-overflow-tooltip />
+          <el-table-column prop="rawHex" :label="t('log.colRawHex')" min-width="220" show-overflow-tooltip class-name="mono" />
         </el-table>
       </div>
 
       <div class="log-inspector">
         <template v-if="selected">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px">
-            <strong style="font-size: 12px">报文逐字段解析</strong>
-            <el-button v-if="selected.rawHex" link type="primary" @click="copyHex(selected.rawHex)">复制HEX</el-button>
+            <strong style="font-size: 12px">{{ t('log.inspectorTitle') }}</strong>
+            <el-button v-if="selected.rawHex" link type="primary" @click="copyHex(selected.rawHex)">{{ t('log.copyHex') }}</el-button>
           </div>
           <div class="muted" style="margin-bottom: 6px">{{ selected.summary }}</div>
           <div v-if="selected.rawHex" class="hex-box" style="margin-bottom: 8px; font-size: 11px">
             {{ selected.rawHex }}
           </div>
           <el-table v-if="selected.fields?.length" :data="selected.fields" size="small" border style="width: 100%">
-            <el-table-column prop="name" label="字段" width="128" show-overflow-tooltip class-name="mono" />
-            <el-table-column prop="raw" label="HEX" width="66" show-overflow-tooltip class-name="mono" />
-            <el-table-column prop="value" label="含义" min-width="100" show-overflow-tooltip />
+            <el-table-column prop="name" :label="t('log.fieldName')" width="128" show-overflow-tooltip class-name="mono" />
+            <el-table-column prop="raw" :label="t('log.fieldHex')" width="66" show-overflow-tooltip class-name="mono" />
+            <el-table-column prop="value" :label="t('log.fieldValue')" min-width="100" show-overflow-tooltip />
           </el-table>
-          <div v-else class="muted">{{ selected.direction === 'SYS' ? '系统事件（无报文字段）' : '暂无逐字段解析' }}</div>
+          <div v-else class="muted">{{ selected.direction === 'SYS' ? t('log.sysNoFields') : t('log.noFields') }}</div>
         </template>
         <div v-else class="placeholder-panel" style="height: 100%">
-          <span class="muted">点击左侧任意报文行查看逐字段解析</span>
+          <span class="muted">{{ t('log.pickHint') }}</span>
         </div>
       </div>
     </div>

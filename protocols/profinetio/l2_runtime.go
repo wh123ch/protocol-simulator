@@ -166,7 +166,7 @@ func (s *Server) handleL2DCP(lh core.L2Handle, eth core.EthFrame) {
 		re, _ := core.DecodeEthFrame(frame)
 		s.host.Log(core.FrameLog{
 			Direction: core.DirTX, Peer: core.FormatMAC(eth.Src), FC: "L2-DCP",
-			Summary: fmt.Sprintf("PN-DCP 应答 FrameID=0x%04X Svc=%d", resp.FrameID, resp.ServiceID),
+			Summary: fmt.Sprintf(core.Tr("PN-DCP 应答 FrameID=0x%04X Svc=%d", "PN-DCP reply FrameID=0x%04X Svc=%d"), resp.FrameID, resp.ServiceID),
 			RawHex:  formatHex(payload), Fields: DescribeDCPL2Fields(re, *resp),
 		})
 	}
@@ -226,7 +226,7 @@ func (s *Server) handleL2RT(lh core.L2Handle, eth core.EthFrame) {
 		s.gov.IncTx(len(frame))
 		s.host.Log(core.FrameLog{
 			Direction: core.DirTX, Peer: core.FormatMAC(eth.Src), FC: "L2-RT",
-			Summary: fmt.Sprintf("L2 RT Class 1 应答 FrameID=0x%04X Cycle=%d", resp.FrameID, resp.CycleCounter),
+			Summary: fmt.Sprintf(core.Tr("L2 RT Class 1 应答 FrameID=0x%04X Cycle=%d", "L2 RT Class 1 reply FrameID=0x%04X Cycle=%d"), resp.FrameID, resp.CycleCounter),
 			RawHex:  formatHex(payload), Fields: DescribeRTUDPFields(resp),
 		})
 	}
@@ -240,7 +240,7 @@ func (s *Server) SendDCPHello() error {
 	myMAC := s.l2SrcMAC
 	s.mu.RUnlock()
 	if lh == nil {
-		return errors.New("未启用 Npcap L2 通道")
+		return errors.New(core.Tr("未启用 Npcap L2 通道", "Npcap L2 channel is not enabled"))
 	}
 	f := DCPFrame{
 		FrameID:     FrameIDDCPHello,
@@ -268,7 +268,7 @@ func (s *Server) SendDCPHello() error {
 func (c *Client) DCPIdentify(stationName string, timeoutMs int) ([]DCPDeviceInfo, error) {
 	cfg := c.GetConfig()
 	if strings.TrimSpace(cfg.L2Adapter) == "" {
-		return nil, errors.New("请先在连接配置中选择 Npcap 以太网网卡")
+		return nil, errors.New(core.Tr("请先在连接配置中选择 Npcap 以太网网卡", "Select an Npcap Ethernet adapter in connection config first"))
 	}
 	srcMAC, _ := core.ParseMAC(cfg.L2MAC)
 	if timeoutMs <= 0 {
@@ -331,7 +331,7 @@ func (c *Client) DCPIdentify(stationName string, timeoutMs int) ([]DCPDeviceInfo
 func (c *Client) DCPSet(dstMACStr, stationName, ip, mask, gw string, signalFlash bool) (map[string]any, error) {
 	cfg := c.GetConfig()
 	if strings.TrimSpace(cfg.L2Adapter) == "" {
-		return nil, errors.New("请先选择 Npcap 网卡")
+		return nil, errors.New(core.Tr("请先选择 Npcap 网卡", "Select an Npcap adapter first"))
 	}
 	dstMAC, err := core.ParseMAC(dstMACStr)
 	if err != nil {
@@ -354,7 +354,7 @@ func (c *Client) DCPSet(dstMACStr, stationName, ip, mask, gw string, signalFlash
 		blocks = append(blocks, DCPBlock{Option: DCPOptControl, Suboption: DCPSubCtrlSig, Data: []byte{0x00, 0x00, 0x01, 0x00}})
 	}
 	if len(blocks) == 0 {
-		return nil, errors.New("未指定任何要设置的 DCP 块")
+		return nil, errors.New(core.Tr("未指定任何要设置的 DCP 块", "No DCP blocks specified to set"))
 	}
 	lh, err := core.OpenL2(cfg.L2Adapter, 1600, true, 50, "ether proto 0x8892")
 	if err != nil {
@@ -391,19 +391,19 @@ func (c *Client) DCPSet(dstMACStr, stationName, ip, mask, gw string, signalFlash
 		}
 		c.host.Log(core.FrameLog{
 			Direction: core.DirRX, Peer: core.FormatMAC(eth.Src), FC: "L2-DCP-SET",
-			Summary: fmt.Sprintf("PN-DCP SET 应答 OK (%d blocks)", len(df.Blocks)),
+			Summary: fmt.Sprintf(core.Tr("PN-DCP SET 应答 OK (%d blocks)", "PN-DCP SET reply OK (%d blocks)"), len(df.Blocks)),
 			RawHex:  formatHex(eth.Payload), Fields: DescribeDCPL2Fields(eth, df),
 		})
 		return map[string]any{"ok": true, "blocks": len(df.Blocks)}, nil
 	}
-	return nil, errors.New("等待 PN-DCP SET 应答超时")
+	return nil, errors.New(core.Tr("等待 PN-DCP SET 应答超时", "Timed out waiting for PN-DCP SET reply"))
 }
 
 // L2RTExchange sends a raw Ethernet II / 802.1Q PROFINET RT Class 1 frame (0x8892).
 func (c *Client) L2RTExchange(dstMACStr string, frameID uint16, outputHex string) (map[string]any, error) {
 	cfg := c.GetConfig()
 	if strings.TrimSpace(cfg.L2Adapter) == "" {
-		return nil, errors.New("请先选择 Npcap 网卡")
+		return nil, errors.New(core.Tr("请先选择 Npcap 网卡", "Select an Npcap adapter first"))
 	}
 	dstMAC, err := core.ParseMAC(dstMACStr)
 	if err != nil {
@@ -463,19 +463,19 @@ func (c *Client) L2RTExchange(dstMACStr string, frameID uint16, outputHex string
 		}
 		c.host.Log(core.FrameLog{
 			Direction: core.DirRX, Peer: core.FormatMAC(eth.Src), FC: "L2-RT",
-			Summary: fmt.Sprintf("L2 RT 应答 FrameID=0x%04X CSDU=%dB", r.FrameID, len(r.CSDU)),
+			Summary: fmt.Sprintf(core.Tr("L2 RT 应答 FrameID=0x%04X CSDU=%dB", "L2 RT reply FrameID=0x%04X CSDU=%dB"), r.FrameID, len(r.CSDU)),
 			RawHex:  formatHex(eth.Payload), Fields: DescribeRTUDPFields(r),
 		})
 		return map[string]any{"frameId": fmt.Sprintf("0x%04X", r.FrameID), "csduHex": formatHex(r.CSDU), "cycle": r.CycleCounter}, nil
 	}
-	return map[string]any{"sent": true, "note": "已发送 L2 RT 帧（超时未收到回包）"}, nil
+	return map[string]any{"sent": true, "note": core.Tr("已发送 L2 RT 帧（超时未收到回包）", "L2 RT frame sent (timed out waiting for reply)")}, nil
 }
 
 // L2PTCPAnnounce sends a basic PTCP Announce frame over 0x8892 (no hardware ns timestamp).
 func (c *Client) L2PTCPAnnounce() error {
 	cfg := c.GetConfig()
 	if strings.TrimSpace(cfg.L2Adapter) == "" {
-		return errors.New("请先选择 Npcap 网卡")
+		return errors.New(core.Tr("请先选择 Npcap 网卡", "Select an Npcap adapter first"))
 	}
 	srcMAC, _ := core.ParseMAC(cfg.L2MAC)
 	lh, err := core.OpenL2(cfg.L2Adapter, 1600, false, 50, "")
@@ -492,7 +492,7 @@ func (c *Client) L2PTCPAnnounce() error {
 	re, _ := core.DecodeEthFrame(frame)
 	c.host.Log(core.FrameLog{
 		Direction: core.DirTX, Peer: core.FormatMAC(core.PNMCastPTCPSync), FC: "L2-PTCP",
-		Summary: "PN-PTCP Announce (软件模式)",
+		Summary: core.Tr("PN-PTCP Announce (软件模式)", "PN-PTCP Announce (software mode)"),
 		RawHex:  formatHex(payload), Fields: DescribePTCPL2Fields(re, payload),
 	})
 	return nil

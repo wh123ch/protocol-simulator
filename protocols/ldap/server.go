@@ -173,7 +173,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("LDAP 服务端已在运行")
+		return errors.New(core.Tr("LDAP 服务端已在运行", "LDAP server is already running"))
 	}
 	s.mu.Unlock()
 
@@ -186,7 +186,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		}
 		tc, cp, err := loadOrCreateServerTLS(certDir, cfg.CertFile, cfg.KeyFile, cfg.Host)
 		if err != nil {
-			s.logSys("ERROR", "准备 LDAP TLS 证书失败: "+err.Error(), true)
+			s.logSys("ERROR", core.Tr("准备 LDAP TLS 证书失败: ", "Failed to prepare LDAP TLS certificate: ")+err.Error(), true)
 			return err
 		}
 		tlsCfg, certPath = tc, cp
@@ -195,7 +195,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		s.logSys("ERROR", fmt.Sprintf("LDAP TCP 监听 %s 失败: %v", addr, err), true)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("LDAP TCP 监听 %s 失败: %v", "LDAP TCP listen on %s failed: %v"), addr, err), true)
 		return err
 	}
 
@@ -206,7 +206,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		tl, terr := tls.Listen("tcp", laddr, tlsCfg)
 		if terr != nil {
 			_ = ln.Close()
-			s.logSys("ERROR", fmt.Sprintf("LDAPS TLS 监听 %s 失败: %v", laddr, terr), true)
+			s.logSys("ERROR", fmt.Sprintf(core.Tr("LDAPS TLS 监听 %s 失败: %v", "LDAPS TLS listen on %s failed: %v"), laddr, terr), true)
 			return terr
 		}
 		tlsLn = tl
@@ -237,7 +237,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.mu.Unlock()
 
-	summary := fmt.Sprintf("LDAPv3 服务启动: ldap://%s (BaseDN=%s, StartTLS=%v", ln.Addr().String(), cfg.BaseDN, cfg.EnableStartTLS)
+	summary := fmt.Sprintf(core.Tr("LDAPv3 服务启动: ldap://%s (BaseDN=%s, StartTLS=%v", "LDAPv3 server started: ldap://%s (BaseDN=%s, StartTLS=%v"), ln.Addr().String(), cfg.BaseDN, cfg.EnableStartTLS)
 	if ldapsAddr != "" {
 		summary += ", " + ldapsAddr
 	}
@@ -303,7 +303,7 @@ func (s *Server) Stop() error {
 
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.logSys("STOP", "LDAPv3 服务已停止", false)
+	s.logSys("STOP", core.Tr("LDAPv3 服务已停止", "LDAPv3 server stopped"), false)
 	s.emitData(true)
 	return nil
 }
@@ -357,7 +357,7 @@ func (s *Server) acceptLoop(ln net.Listener, isTLS bool, stopCh <-chan struct{})
 		}
 		s.gov.RegisterConn(govID, remote, "(匿名)", sc.closeAll)
 		s.gov.SetConnExtra(govID, tlsLabel)
-		s.logSys("CONNECT", fmt.Sprintf("客户端已连接: %s (%s)", remote, tlsLabel), false)
+		s.logSys("CONNECT", fmt.Sprintf(core.Tr("客户端已连接: %s (%s)", "Client connected: %s (%s)"), remote, tlsLabel), false)
 		s.emitData(false)
 
 		go s.serveConn(sc, stopCh)
@@ -371,7 +371,7 @@ func (s *Server) serveConn(sc *serverConn, stopCh <-chan struct{}) {
 		delete(s.rawConns, sc.id)
 		s.mu.Unlock()
 		s.gov.UnregisterConn(sc.govID)
-		s.logSys("DISCONNECT", fmt.Sprintf("客户端已断开: %s", sc.remote), false)
+		s.logSys("DISCONNECT", fmt.Sprintf(core.Tr("客户端已断开: %s", "Client disconnected: %s"), sc.remote), false)
 		s.emitData(false)
 		s.wg.Done()
 	}()
@@ -403,13 +403,13 @@ func (s *Server) serveConn(sc *serverConn, stopCh <-chan struct{}) {
 			s.badPackets.Add(1)
 			s.gov.IncError()
 			s.gov.TouchConn(sc.govID, 0, 0, true)
-			s.sendNoticeAndClose(sc, ResultProtocolError, "BER 解析失败: "+derr.Error())
+			s.sendNoticeAndClose(sc, ResultProtocolError, core.Tr("BER 解析失败: ", "BER decode failed: ")+derr.Error())
 			return
 		}
 
 		if msg.MessageID == 0 {
 			s.gov.IncError()
-			s.sendNoticeAndClose(sc, ResultProtocolError, "RFC 4511 §4.1.1.1: 客户端请求 messageID 不得为 0")
+			s.sendNoticeAndClose(sc, ResultProtocolError, core.Tr("RFC 4511 §4.1.1.1: 客户端请求 messageID 不得为 0", "RFC 4511 §4.1.1.1: client request messageID must not be 0"))
 			return
 		}
 
@@ -437,7 +437,7 @@ func (s *Server) serveConn(sc *serverConn, stopCh <-chan struct{}) {
 		if critFail {
 			s.sendOpResult(sc, msg.MessageID, msg.OpTag, LDAPResult{
 				ResultCode:        ResultUnavailableCriticalExtension,
-				DiagnosticMessage: "不支持的关键扩展 Control",
+				DiagnosticMessage: core.Tr("不支持的关键扩展 Control", "Unsupported critical control"),
 			})
 			continue
 		}
@@ -447,7 +447,7 @@ func (s *Server) serveConn(sc *serverConn, stopCh <-chan struct{}) {
 			s.gov.IncDropped()
 			s.sendOpResult(sc, msg.MessageID, msg.OpTag, LDAPResult{
 				ResultCode:        ResultUnwillingToPerform,
-				DiagnosticMessage: fmt.Sprintf("操作 %s 已被服务端禁用", opName),
+				DiagnosticMessage: fmt.Sprintf(core.Tr("操作 %s 已被服务端禁用", "Operation %s is disabled by server"), opName),
 			})
 			continue
 		}
@@ -526,7 +526,7 @@ func (s *Server) applyFault(sc *serverConn, msg *LDAPMessage, raw []byte, fo cor
 		}
 		s.sendOpResult(sc, msg.MessageID, msg.OpTag, LDAPResult{
 			ResultCode:        code,
-			DiagnosticMessage: "故障注入错误: " + ResultCodeText(code),
+			DiagnosticMessage: core.Tr("故障注入错误: ", "Fault-injected error: ") + ResultCodeText(code),
 		})
 		return false
 	case core.FaultCorruptChecksum, core.FaultTruncate:
@@ -554,7 +554,7 @@ func (s *Server) handleOp(sc *serverConn, msg *LDAPMessage, stopCh <-chan struct
 		if !s.canWrite(sc, cfg) {
 			s.sendResult(sc, msg.MessageID, OpModifyResponse, LDAPResult{
 				ResultCode:        ResultInsufficientAccessRights,
-				DiagnosticMessage: "匿名连接禁止修改目录（请先 Bind 或开启匿名写）",
+				DiagnosticMessage: core.Tr("匿名连接禁止修改目录（请先 Bind 或开启匿名写）", "Anonymous connection cannot modify directory (Bind first or enable anonymous write)"),
 			})
 			return false
 		}
@@ -569,7 +569,7 @@ func (s *Server) handleOp(sc *serverConn, msg *LDAPMessage, stopCh <-chan struct
 		if !s.canWrite(sc, cfg) {
 			s.sendResult(sc, msg.MessageID, OpAddResponse, LDAPResult{
 				ResultCode:        ResultInsufficientAccessRights,
-				DiagnosticMessage: "匿名连接禁止新增条目（请先 Bind 或开启匿名写）",
+				DiagnosticMessage: core.Tr("匿名连接禁止新增条目（请先 Bind 或开启匿名写）", "Anonymous connection cannot add entries (Bind first or enable anonymous write)"),
 			})
 			return false
 		}
@@ -584,7 +584,7 @@ func (s *Server) handleOp(sc *serverConn, msg *LDAPMessage, stopCh <-chan struct
 		if !s.canWrite(sc, cfg) {
 			s.sendResult(sc, msg.MessageID, OpDelResponse, LDAPResult{
 				ResultCode:        ResultInsufficientAccessRights,
-				DiagnosticMessage: "匿名连接禁止删除条目（请先 Bind 或开启匿名写）",
+				DiagnosticMessage: core.Tr("匿名连接禁止删除条目（请先 Bind 或开启匿名写）", "Anonymous connection cannot delete entries (Bind first or enable anonymous write)"),
 			})
 			return false
 		}
@@ -599,7 +599,7 @@ func (s *Server) handleOp(sc *serverConn, msg *LDAPMessage, stopCh <-chan struct
 		if !s.canWrite(sc, cfg) {
 			s.sendResult(sc, msg.MessageID, OpModifyDNResponse, LDAPResult{
 				ResultCode:        ResultInsufficientAccessRights,
-				DiagnosticMessage: "匿名连接禁止重命名/移动条目（请先 Bind 或开启匿名写）",
+				DiagnosticMessage: core.Tr("匿名连接禁止重命名/移动条目（请先 Bind 或开启匿名写）", "Anonymous connection cannot rename/move entries (Bind first or enable anonymous write)"),
 			})
 			return false
 		}
@@ -620,7 +620,7 @@ func (s *Server) handleOp(sc *serverConn, msg *LDAPMessage, stopCh <-chan struct
 
 	default:
 		s.gov.IncError()
-		s.sendNoticeAndClose(sc, ResultProtocolError, fmt.Sprintf("未支持的请求类型 [APPLICATION %d]", msg.OpTag))
+		s.sendNoticeAndClose(sc, ResultProtocolError, fmt.Sprintf(core.Tr("未支持的请求类型 [APPLICATION %d]", "Unsupported request type [APPLICATION %d]"), msg.OpTag))
 		return true
 	}
 	return false
@@ -646,14 +646,14 @@ func (s *Server) handleBind(sc *serverConn, msg *LDAPMessage, cfg ServerConfig) 
 	if br.Version != LDAPVersion3 {
 		s.sendBindResp(sc, msg.MessageID, LDAPResult{
 			ResultCode:        ResultProtocolError,
-			DiagnosticMessage: fmt.Sprintf("仅支持 LDAPv3，收到版本 %d", br.Version),
+			DiagnosticMessage: fmt.Sprintf(core.Tr("仅支持 LDAPv3，收到版本 %d", "Only LDAPv3 is supported, got version %d"), br.Version),
 		})
 		return
 	}
 	if br.AuthKind != AuthSimple {
 		s.sendBindResp(sc, msg.MessageID, LDAPResult{
 			ResultCode:        ResultAuthMethodNotSupported,
-			DiagnosticMessage: "当前仅支持 Simple 认证，不支持 SASL",
+			DiagnosticMessage: core.Tr("当前仅支持 Simple 认证，不支持 SASL", "Only Simple auth is supported; SASL is not supported"),
 		})
 		return
 	}
@@ -663,7 +663,7 @@ func (s *Server) handleBind(sc *serverConn, msg *LDAPMessage, cfg ServerConfig) 
 		if !cfg.AllowAnonymous {
 			s.sendBindResp(sc, msg.MessageID, LDAPResult{
 				ResultCode:        ResultInappropriateAuthentication,
-				DiagnosticMessage: "服务端已禁用匿名绑定",
+				DiagnosticMessage: core.Tr("服务端已禁用匿名绑定", "Anonymous bind is disabled by server"),
 			})
 			return
 		}
@@ -676,7 +676,7 @@ func (s *Server) handleBind(sc *serverConn, msg *LDAPMessage, cfg ServerConfig) 
 		if !cfg.AllowUnauthenticatedBind {
 			s.sendBindResp(sc, msg.MessageID, LDAPResult{
 				ResultCode:        ResultUnwillingToPerform,
-				DiagnosticMessage: "RFC 4513 §5.1.2: 默认拒绝未认证绑定 (空密码)",
+				DiagnosticMessage: core.Tr("RFC 4513 §5.1.2: 默认拒绝未认证绑定 (空密码)", "RFC 4513 §5.1.2: unauthenticated bind (empty password) rejected by default"),
 			})
 			return
 		}
@@ -688,7 +688,7 @@ func (s *Server) handleBind(sc *serverConn, msg *LDAPMessage, cfg ServerConfig) 
 	if cfg.RequireTLSForBind && !sc.isTLS {
 		s.sendBindResp(sc, msg.MessageID, LDAPResult{
 			ResultCode:        ResultConfidentialityRequired,
-			DiagnosticMessage: "策略要求在 TLS/StartTLS 通道上执行 Simple 密码绑定",
+			DiagnosticMessage: core.Tr("策略要求在 TLS/StartTLS 通道上执行 Simple 密码绑定", "Policy requires TLS/StartTLS for Simple password bind"),
 		})
 		return
 	}
@@ -764,14 +764,14 @@ func (s *Server) handleExtended(sc *serverConn, msg *LDAPMessage, cfg ServerConf
 		if sc.isTLS {
 			s.sendExtResp(sc, msg.MessageID, OIDStartTLS, LDAPResult{
 				ResultCode:        ResultOperationsError,
-				DiagnosticMessage: "RFC 4513 §3.1.1: 当前会话已启用 TLS",
+				DiagnosticMessage: core.Tr("RFC 4513 §3.1.1: 当前会话已启用 TLS", "RFC 4513 §3.1.1: TLS is already active on this session"),
 			})
 			return false
 		}
 		if er.HasValue && len(er.Value) > 0 {
 			s.sendExtResp(sc, msg.MessageID, OIDStartTLS, LDAPResult{
 				ResultCode:        ResultProtocolError,
-				DiagnosticMessage: "RFC 4511 §4.14.1: StartTLS 请求不得包含 requestValue",
+				DiagnosticMessage: core.Tr("RFC 4511 §4.14.1: StartTLS 请求不得包含 requestValue", "RFC 4511 §4.14.1: StartTLS request must not include requestValue"),
 			})
 			return false
 		}
@@ -781,7 +781,7 @@ func (s *Server) handleExtended(sc *serverConn, msg *LDAPMessage, cfg ServerConf
 		if !cfg.EnableStartTLS || tlsCfg == nil {
 			s.sendExtResp(sc, msg.MessageID, OIDStartTLS, LDAPResult{
 				ResultCode:        ResultUnavailable,
-				DiagnosticMessage: "服务端未启用 StartTLS",
+				DiagnosticMessage: core.Tr("服务端未启用 StartTLS", "StartTLS is not enabled on server"),
 			})
 			return false
 		}
@@ -791,7 +791,7 @@ func (s *Server) handleExtended(sc *serverConn, msg *LDAPMessage, cfg ServerConf
 		if inFlight > 0 {
 			s.sendExtResp(sc, msg.MessageID, OIDStartTLS, LDAPResult{
 				ResultCode:        ResultOperationsError,
-				DiagnosticMessage: "RFC 4513 §3.1.1: 存在未完成操作时禁止 StartTLS",
+				DiagnosticMessage: core.Tr("RFC 4513 §3.1.1: 存在未完成操作时禁止 StartTLS", "RFC 4513 §3.1.1: StartTLS forbidden while operations are in flight"),
 			})
 			return false
 		}
@@ -802,7 +802,7 @@ func (s *Server) handleExtended(sc *serverConn, msg *LDAPMessage, cfg ServerConf
 		_ = tlsConn.SetDeadline(time.Now().Add(5 * time.Second))
 		if err := tlsConn.Handshake(); err != nil {
 			s.gov.IncError()
-			s.logSys("ERROR", fmt.Sprintf("StartTLS 握手失败 (%s): %v", sc.remote, err), true)
+			s.logSys("ERROR", fmt.Sprintf(core.Tr("StartTLS 握手失败 (%s): %v", "StartTLS handshake failed (%s): %v"), sc.remote, err), true)
 			return true
 		}
 		_ = tlsConn.SetDeadline(time.Time{})
@@ -814,14 +814,14 @@ func (s *Server) handleExtended(sc *serverConn, msg *LDAPMessage, cfg ServerConf
 		s.startTLSOk.Add(1)
 		s.gov.SetConnIdentity(sc.govID, "(匿名)")
 		s.gov.SetConnExtra(sc.govID, "StartTLS(TLS)")
-		s.logSys("STARTTLS", fmt.Sprintf("会话已升级为 TLS: %s", sc.remote), false)
+		s.logSys("STARTTLS", fmt.Sprintf(core.Tr("会话已升级为 TLS: %s", "Session upgraded to TLS: %s"), sc.remote), false)
 		s.emitData(false)
 		return false
 
 	default:
 		s.sendExtResp(sc, msg.MessageID, "", LDAPResult{
 			ResultCode:        ResultProtocolError,
-			DiagnosticMessage: "不支持的扩展操作 OID: " + er.Name,
+			DiagnosticMessage: core.Tr("不支持的扩展操作 OID: ", "Unsupported extended operation OID: ") + er.Name,
 		})
 		return false
 	}

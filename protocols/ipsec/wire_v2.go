@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net"
 	"strings"
+
+	"protosim/core"
 )
 
 type V2Header struct {
@@ -122,7 +124,7 @@ func EncodeV2Header(h V2Header) []byte {
 
 func DecodeV2Header(raw []byte) (V2Header, error) {
 	if len(raw) < HeaderLen {
-		return V2Header{}, fmt.Errorf("IKEv2 报文头过短: %dB", len(raw))
+		return V2Header{}, fmt.Errorf(core.Tr("IKEv2 报文头过短: %dB", "IKEv2 header too short: %dB"), len(raw))
 	}
 	var h V2Header
 	copy(h.SPIi[:], raw[0:8])
@@ -135,7 +137,7 @@ func DecodeV2Header(raw []byte) (V2Header, error) {
 	h.MsgID = binary.BigEndian.Uint32(raw[20:24])
 	h.Length = binary.BigEndian.Uint32(raw[24:28])
 	if h.Length < HeaderLen || int(h.Length) > len(raw) {
-		return h, fmt.Errorf("IKEv2 Length 字段非法: 声明 %dB, 实际 %dB", h.Length, len(raw))
+		return h, fmt.Errorf(core.Tr("IKEv2 Length 字段非法: 声明 %dB, 实际 %dB", "Invalid IKEv2 Length field: declared %dB, actual %dB"), h.Length, len(raw))
 	}
 	return h, nil
 }
@@ -168,13 +170,13 @@ func DecodeV2Payloads(firstType byte, body []byte) ([]V2Payload, error) {
 	off := 0
 	for cur != V2PayloadNone {
 		if off+GenHdrLen > len(body) {
-			return out, fmt.Errorf("IKEv2 载荷 %s 头越界 (off=%d len=%d)", V2PayloadName(cur), off, len(body))
+			return out, fmt.Errorf(core.Tr("IKEv2 载荷 %s 头越界 (off=%d len=%d)", "IKEv2 payload %s header out of bounds (off=%d len=%d)"), V2PayloadName(cur), off, len(body))
 		}
 		next := body[off]
 		crit := (body[off+1] & 0x80) != 0
 		plen := int(binary.BigEndian.Uint16(body[off+2 : off+4]))
 		if plen < GenHdrLen || off+plen > len(body) {
-			return out, fmt.Errorf("IKEv2 载荷 %s 长度越界 (plen=%d rem=%d)", V2PayloadName(cur), plen, len(body)-off)
+			return out, fmt.Errorf(core.Tr("IKEv2 载荷 %s 长度越界 (plen=%d rem=%d)", "IKEv2 payload %s length out of bounds (plen=%d rem=%d)"), V2PayloadName(cur), plen, len(body)-off)
 		}
 		data := append([]byte(nil), body[off+GenHdrLen:off+plen]...)
 		out = append(out, V2Payload{Type: cur, Critical: crit, Data: data})
@@ -277,19 +279,19 @@ func DecodeV2SA(data []byte) ([]V2Proposal, error) {
 	off := 0
 	for off < len(data) {
 		if off+8 > len(data) {
-			return nil, errors.New("IKEv2 Proposal 头越界")
+			return nil, errors.New(core.Tr("IKEv2 Proposal 头越界", "IKEv2 Proposal header out of bounds"))
 		}
 		last := data[off]
 		pLen := int(binary.BigEndian.Uint16(data[off+2 : off+4]))
 		if pLen < 8 || off+pLen > len(data) {
-			return nil, fmt.Errorf("IKEv2 Proposal 长度非法: %d", pLen)
+			return nil, fmt.Errorf(core.Tr("IKEv2 Proposal 长度非法: %d", "Invalid IKEv2 Proposal length: %d"), pLen)
 		}
 		pNum := data[off+4]
 		protoID := data[off+5]
 		spiSize := int(data[off+6])
 		numTr := int(data[off+7])
 		if 8+spiSize > pLen {
-			return nil, errors.New("IKEv2 Proposal SPI 越界")
+			return nil, errors.New(core.Tr("IKEv2 Proposal SPI 越界", "IKEv2 Proposal SPI out of bounds"))
 		}
 		spi := append([]byte(nil), data[off+8:off+8+spiSize]...)
 		pr := V2Proposal{Num: pNum, ProtoID: protoID, SPI: spi}
@@ -297,11 +299,11 @@ func DecodeV2SA(data []byte) ([]V2Proposal, error) {
 		tEnd := off + pLen
 		for j := 0; j < numTr; j++ {
 			if tOff+8 > tEnd {
-				return nil, errors.New("IKEv2 Transform 头越界")
+				return nil, errors.New(core.Tr("IKEv2 Transform 头越界", "IKEv2 Transform header out of bounds"))
 			}
 			tLen := int(binary.BigEndian.Uint16(data[tOff+2 : tOff+4]))
 			if tLen < 8 || tOff+tLen > tEnd {
-				return nil, errors.New("IKEv2 Transform 长度非法")
+				return nil, errors.New(core.Tr("IKEv2 Transform 长度非法", "Invalid IKEv2 Transform length"))
 			}
 			tr := V2Transform{
 				Type: data[tOff+4],
@@ -310,7 +312,7 @@ func DecodeV2SA(data []byte) ([]V2Proposal, error) {
 			aOff := tOff + 8
 			for aOff < tOff+tLen {
 				if aOff+4 > tOff+tLen {
-					return nil, errors.New("IKEv2 Transform Attribute 越界")
+					return nil, errors.New(core.Tr("IKEv2 Transform Attribute 越界", "IKEv2 Transform Attribute out of bounds"))
 				}
 				rawType := binary.BigEndian.Uint16(data[aOff : aOff+2])
 				af := (rawType & 0x8000) != 0
@@ -321,7 +323,7 @@ func DecodeV2SA(data []byte) ([]V2Proposal, error) {
 				} else {
 					aLen := int(binary.BigEndian.Uint16(data[aOff+2 : aOff+4]))
 					if aOff+4+aLen > tOff+tLen {
-						return nil, errors.New("IKEv2 TLV Attribute 越界")
+						return nil, errors.New(core.Tr("IKEv2 TLV Attribute 越界", "IKEv2 TLV Attribute out of bounds"))
 					}
 					tr.Attrs = append(tr.Attrs, V2Attribute{Type: aType, AF: false, RawVal: append([]byte(nil), data[aOff+4:aOff+4+aLen]...)})
 					aOff += 4 + aLen
@@ -354,7 +356,7 @@ func EncodeV2KE(method uint16, pub []byte) []byte {
 
 func DecodeV2KE(data []byte) (method uint16, pub []byte, err error) {
 	if len(data) < 4 {
-		return 0, nil, errors.New("IKEv2 KE 载荷过短")
+		return 0, nil, errors.New(core.Tr("IKEv2 KE 载荷过短", "IKEv2 KE payload too short"))
 	}
 	return binary.BigEndian.Uint16(data[0:2]), append([]byte(nil), data[4:]...), nil
 }
@@ -363,7 +365,7 @@ func EncodeV2ID(id V2ID) []byte { return id.Body() }
 
 func DecodeV2ID(data []byte) (V2ID, error) {
 	if len(data) < 4 {
-		return V2ID{}, errors.New("IKEv2 ID 载荷过短")
+		return V2ID{}, errors.New(core.Tr("IKEv2 ID 载荷过短", "IKEv2 ID payload too short"))
 	}
 	var id V2ID
 	id.Type = data[0]
@@ -414,7 +416,7 @@ func EncodeV2Auth(method byte, data []byte) []byte {
 
 func DecodeV2Auth(data []byte) (V2Auth, error) {
 	if len(data) < 4 {
-		return V2Auth{}, errors.New("IKEv2 AUTH 载荷过短")
+		return V2Auth{}, errors.New(core.Tr("IKEv2 AUTH 载荷过短", "IKEv2 AUTH payload too short"))
 	}
 	return V2Auth{Method: data[0], Data: append([]byte(nil), data[4:]...)}, nil
 }
@@ -431,11 +433,11 @@ func EncodeV2Notify(n V2Notify) []byte {
 
 func DecodeV2Notify(data []byte) (V2Notify, error) {
 	if len(data) < 4 {
-		return V2Notify{}, errors.New("IKEv2 Notify 载荷过短")
+		return V2Notify{}, errors.New(core.Tr("IKEv2 Notify 载荷过短", "IKEv2 Notify payload too short"))
 	}
 	spiSize := int(data[1])
 	if 4+spiSize > len(data) {
-		return V2Notify{}, errors.New("IKEv2 Notify SPI 越界")
+		return V2Notify{}, errors.New(core.Tr("IKEv2 Notify SPI 越界", "IKEv2 Notify SPI out of bounds"))
 	}
 	return V2Notify{
 		ProtoID: data[0],
@@ -463,12 +465,12 @@ func EncodeV2Delete(d V2Delete) []byte {
 
 func DecodeV2Delete(data []byte) (V2Delete, error) {
 	if len(data) < 4 {
-		return V2Delete{}, errors.New("IKEv2 Delete 载荷过短")
+		return V2Delete{}, errors.New(core.Tr("IKEv2 Delete 载荷过短", "IKEv2 Delete payload too short"))
 	}
 	spiSize := int(data[1])
 	n := int(binary.BigEndian.Uint16(data[2:4]))
 	if 4+spiSize*n > len(data) {
-		return V2Delete{}, errors.New("IKEv2 Delete SPI 越界")
+		return V2Delete{}, errors.New(core.Tr("IKEv2 Delete SPI 越界", "IKEv2 Delete SPI out of bounds"))
 	}
 	d := V2Delete{ProtoID: data[0], SPISize: data[1]}
 	for i := 0; i < n; i++ {
@@ -508,14 +510,14 @@ func EncodeV2TS(list []V2TrafficSelector) []byte {
 
 func DecodeV2TS(data []byte) ([]V2TrafficSelector, error) {
 	if len(data) < 4 {
-		return nil, errors.New("IKEv2 TS 载荷过短")
+		return nil, errors.New(core.Tr("IKEv2 TS 载荷过短", "IKEv2 TS payload too short"))
 	}
 	cnt := int(data[0])
 	off := 4
 	var out []V2TrafficSelector
 	for i := 0; i < cnt; i++ {
 		if off+8 > len(data) {
-			return nil, errors.New("IKEv2 TS 条目越界")
+			return nil, errors.New(core.Tr("IKEv2 TS 条目越界", "IKEv2 TS entry out of bounds"))
 		}
 		typ := data[off]
 		proto := data[off+1]
@@ -523,7 +525,7 @@ func DecodeV2TS(data []byte) ([]V2TrafficSelector, error) {
 		sp := binary.BigEndian.Uint16(data[off+4 : off+6])
 		ep := binary.BigEndian.Uint16(data[off+6 : off+8])
 		if off+sLen > len(data) {
-			return nil, errors.New("IKEv2 TS 长度非法")
+			return nil, errors.New(core.Tr("IKEv2 TS 长度非法", "Invalid IKEv2 TS length"))
 		}
 		ts := V2TrafficSelector{Type: typ, IPProto: proto, StartPort: sp, EndPort: ep}
 		if typ == TSIPv4Range && sLen == 16 {
@@ -533,7 +535,7 @@ func DecodeV2TS(data []byte) ([]V2TrafficSelector, error) {
 			ts.StartAddr = append(net.IP(nil), data[off+8:off+24]...)
 			ts.EndAddr = append(net.IP(nil), data[off+24:off+40]...)
 		} else {
-			return nil, fmt.Errorf("不支持的 IKEv2 TS 类型/长度: %d/%d", typ, sLen)
+			return nil, fmt.Errorf(core.Tr("不支持的 IKEv2 TS 类型/长度: %d/%d", "Unsupported IKEv2 TS type/length: %d/%d"), typ, sLen)
 		}
 		out = append(out, ts)
 		off += sLen
@@ -663,46 +665,46 @@ func OpenV2Encrypted(raw []byte, encr EncrSpec, encKeyMat []byte, integ IntegSpe
 	off := 0
 	for cur != V2PayloadNone && cur != V2PayloadSK && cur != V2PayloadSKF {
 		if off+GenHdrLen > len(body) {
-			return 0, nil, nil, false, 0, 0, errors.New("未加密载荷头越界")
+			return 0, nil, nil, false, 0, 0, errors.New(core.Tr("未加密载荷头越界", "Unencrypted payload header out of bounds"))
 		}
 		next := body[off]
 		crit := (body[off+1] & 0x80) != 0
 		plen := int(binary.BigEndian.Uint16(body[off+2 : off+4]))
 		if plen < GenHdrLen || off+plen > len(body) {
-			return 0, nil, nil, false, 0, 0, errors.New("未加密载荷长度越界")
+			return 0, nil, nil, false, 0, 0, errors.New(core.Tr("未加密载荷长度越界", "Unencrypted payload length out of bounds"))
 		}
 		unenc = append(unenc, V2Payload{Type: cur, Critical: crit, Data: append([]byte(nil), body[off+GenHdrLen:off+plen]...)})
 		off += plen
 		cur = next
 	}
 	if cur != V2PayloadSK && cur != V2PayloadSKF {
-		return 0, nil, unenc, false, 0, 0, errors.New("报文不含 SK/SKF 加密载荷")
+		return 0, nil, unenc, false, 0, 0, errors.New(core.Tr("报文不含 SK/SKF 加密载荷", "Message does not contain SK/SKF encrypted payload"))
 	}
 	skStart := HeaderLen + off
 	if skStart+GenHdrLen > int(h.Length) {
-		return 0, nil, unenc, false, 0, 0, errors.New("SK/SKF 载荷头越界")
+		return 0, nil, unenc, false, 0, 0, errors.New(core.Tr("SK/SKF 载荷头越界", "SK/SKF payload header out of bounds"))
 	}
 	skNext := raw[skStart]
 	skLen := int(binary.BigEndian.Uint16(raw[skStart+2 : skStart+4]))
 	if skStart+skLen != int(h.Length) {
-		return 0, nil, unenc, false, 0, 0, errors.New("SK/SKF 必须为最后一个载荷")
+		return 0, nil, unenc, false, 0, 0, errors.New(core.Tr("SK/SKF 必须为最后一个载荷", "SK/SKF must be the last payload"))
 	}
 	prefixLen := 0
 	if cur == V2PayloadSKF {
 		isFrag = true
 		prefixLen = 4
 		if skLen < GenHdrLen+4 {
-			return 0, nil, unenc, true, 0, 0, errors.New("SKF 载荷过短")
+			return 0, nil, unenc, true, 0, 0, errors.New(core.Tr("SKF 载荷过短", "SKF payload too short"))
 		}
 		fragNum = binary.BigEndian.Uint16(raw[skStart+4 : skStart+6])
 		fragTotal = binary.BigEndian.Uint16(raw[skStart+6 : skStart+8])
 		if fragNum == 0 || fragTotal == 0 || fragNum > fragTotal {
-			return 0, nil, unenc, true, fragNum, fragTotal, errors.New("SKF 分片编号非法")
+			return 0, nil, unenc, true, fragNum, fragTotal, errors.New(core.Tr("SKF 分片编号非法", "Invalid SKF fragment number"))
 		}
 	}
 	ivStart := skStart + GenHdrLen + prefixLen
 	if ivStart+encr.IVLen > int(h.Length) {
-		return 0, nil, unenc, isFrag, fragNum, fragTotal, errors.New("SK IV 越界")
+		return 0, nil, unenc, isFrag, fragNum, fragTotal, errors.New(core.Tr("SK IV 越界", "SK IV out of bounds"))
 	}
 	iv := raw[ivStart : ivStart+encr.IVLen]
 	ctStart := ivStart + encr.IVLen
@@ -713,11 +715,11 @@ func OpenV2Encrypted(raw []byte, encr EncrSpec, encKeyMat []byte, integ IntegSpe
 		ct := raw[ctStart:h.Length]
 		pt, err = AEADOpen(encr, encKeyMat, iv, ct, aad)
 		if err != nil {
-			return 0, nil, unenc, isFrag, fragNum, fragTotal, fmt.Errorf("AEAD 验签/解密失败: %w", err)
+			return 0, nil, unenc, isFrag, fragNum, fragTotal, fmt.Errorf(core.Tr("AEAD 验签/解密失败: %w", "AEAD verify/decrypt failed: %w"), err)
 		}
 	} else {
 		if int(h.Length)-ctStart < integ.TagLen {
-			return 0, nil, unenc, isFrag, fragNum, fragTotal, errors.New("SK 密文短于 ICV")
+			return 0, nil, unenc, isFrag, fragNum, fragTotal, errors.New(core.Tr("SK 密文短于 ICV", "SK ciphertext shorter than ICV"))
 		}
 		icvStart := int(h.Length) - integ.TagLen
 		wantICV, ierr := ComputeInteg(integ, intKey, raw[:icvStart])
@@ -725,7 +727,7 @@ func OpenV2Encrypted(raw []byte, encr EncrSpec, encKeyMat []byte, integ IntegSpe
 			return 0, nil, unenc, isFrag, fragNum, fragTotal, ierr
 		}
 		if !ctEqual(wantICV, raw[icvStart:h.Length]) {
-			return 0, nil, unenc, isFrag, fragNum, fragTotal, errors.New("SK 完整性校验 (ICV) 失败")
+			return 0, nil, unenc, isFrag, fragNum, fragTotal, errors.New(core.Tr("SK 完整性校验 (ICV) 失败", "SK integrity check (ICV) failed"))
 		}
 		pt, err = DecryptRaw(encr, encKeyMat, iv, raw[ctStart:icvStart])
 		if err != nil {
@@ -733,11 +735,11 @@ func OpenV2Encrypted(raw []byte, encr EncrSpec, encKeyMat []byte, integ IntegSpe
 		}
 	}
 	if len(pt) == 0 {
-		return 0, nil, unenc, isFrag, fragNum, fragTotal, errors.New("SK 明文为空，缺少 Pad Length")
+		return 0, nil, unenc, isFrag, fragNum, fragTotal, errors.New(core.Tr("SK 明文为空，缺少 Pad Length", "SK plaintext empty, missing Pad Length"))
 	}
 	padLen := int(pt[len(pt)-1])
 	if padLen+1 > len(pt) {
-		return 0, nil, unenc, isFrag, fragNum, fragTotal, fmt.Errorf("SK Pad Length 非法: %d (pt=%d)", padLen, len(pt))
+		return 0, nil, unenc, isFrag, fragNum, fragTotal, fmt.Errorf(core.Tr("SK Pad Length 非法: %d (pt=%d)", "Invalid SK Pad Length: %d (pt=%d)"), padLen, len(pt))
 	}
 	return skNext, append([]byte(nil), pt[:len(pt)-1-padLen]...), unenc, isFrag, fragNum, fragTotal, nil
 }

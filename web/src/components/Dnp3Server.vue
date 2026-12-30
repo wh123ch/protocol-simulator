@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Delete, Refresh, Download, FolderOpened, DocumentChecked } from '@element-plus/icons-vue'
 import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
+import { tr, mapStatus } from '../i18n'
 
 defineProps({
   running: Boolean,
@@ -82,7 +83,7 @@ const filteredPoints = computed(() => {
 function formatPointVal(p) {
   if (!p) return '-'
   if (p.kind === 'bi' || p.kind === 'bo') return p.boolVal ? 'ON (1)' : 'OFF (0)'
-  if (p.kind === 'dbi') return ['中间态(0)', '分位(1)', '合位(2)', '故障(3)'][p.dbiVal & 3]
+  if (p.kind === 'dbi') return [tr('中间态(0)', 'Intermediate(0)'), tr('分位(1)', 'Open(1)'), tr('合位(2)', 'Closed(2)'), tr('故障(3)', 'Fault(3)')][p.dbiVal & 3]
   if (p.kind === 'counter') return String(p.uintVal ?? 0)
   if (p.kind === 'ai') return p.staticVar >= 1 && p.staticVar <= 4 ? String(Math.trunc(p.floatVal || 0)) : Number(p.floatVal || 0).toFixed(3)
   if (p.kind === 'ao') return p.staticVar === 1 || p.staticVar === 2 ? String(Math.trunc(p.floatVal || 0)) : Number(p.floatVal || 0).toFixed(3)
@@ -117,7 +118,7 @@ async function loadSnapshot() {
   try {
     applySnapshot(await invoke('get_snapshot'))
   } catch (e) {
-    ElMessage.error(`加载 DNP3 服务端状态失败: ${formatError(e)}`)
+    ElMessage.error(tr(`加载 DNP3 服务端状态失败: ${formatError(e)}`, `Failed to load DNP3 server state: ${formatError(e)}`))
   }
 }
 
@@ -182,7 +183,7 @@ async function submitPoint() {
     })
     points.value = Array.isArray(res) ? res : points.value
     pointDlg.value = false
-    ElMessage.success('点位已保存')
+    ElMessage.success(tr('点位已保存', 'Point saved'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -190,7 +191,11 @@ async function submitPoint() {
 
 async function onDeletePoint(row) {
   try {
-    await ElMessageBox.confirm(`确认删除点位 ${row.kind.toUpperCase()}[${row.index}] "${row.name}"？`, '确认', { type: 'warning' })
+    await ElMessageBox.confirm(
+      tr(`确认删除点位 ${row.kind.toUpperCase()}[${row.index}] "${row.name}"？`, `Delete point ${row.kind.toUpperCase()}[${row.index}] "${row.name}"?`),
+      tr('确认', 'Confirm'),
+      { type: 'warning', confirmButtonText: tr('确定', 'OK'), cancelButtonText: tr('取消', 'Cancel') },
+    )
     points.value = (await invoke('delete_point', { kind: row.kind, index: row.index })) || []
   } catch {}
 }
@@ -198,7 +203,7 @@ async function onDeletePoint(row) {
 async function onLoadDemo() {
   try {
     points.value = (await invoke('load_demo_points')) || []
-    ElMessage.success('已加载 DNP3 示例点表 (15 点覆盖全部 6 类对象)')
+    ElMessage.success(tr('已加载 DNP3 示例点表 (15 点覆盖全部 6 类对象)', 'Loaded DNP3 demo points (15 points across all 6 object types)'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -207,7 +212,7 @@ async function onLoadDemo() {
 async function onClearEvents() {
   try {
     await invoke('clear_events')
-    ElMessage.success('已清空事件缓冲区')
+    ElMessage.success(tr('已清空事件缓冲区', 'Event buffer cleared'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -238,7 +243,7 @@ function addSimRule() {
 async function saveSimRules() {
   try {
     await invoke('set_sim_rules', config.simRules)
-    ElMessage.success('仿真规则已应用并保存')
+    ElMessage.success(tr('仿真规则已应用并保存', 'Simulation rules applied and saved'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -252,7 +257,7 @@ async function onApplyConfig() {
       whitelistText.value = (updated.ipWhitelist || []).join('\n')
       config.simRules = Array.isArray(updated.simRules) ? updated.simRules.map((r) => ({ ...r })) : []
     }
-    ElMessage.success('配置已应用并保存至 dnp3-server.json')
+    ElMessage.success(tr('配置已应用并保存至 dnp3-server.json', 'Config applied and saved to dnp3-server.json'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -262,7 +267,7 @@ async function onSaveConfigFile() {
   try {
     const res = await invoke('save_config_file', { path: configPath.value.trim(), config: buildConfigPayload() })
     if (res?.configPath) configPath.value = res.configPath
-    ElMessage.success(`已保存配置: ${configPath.value}`)
+    ElMessage.success(tr(`已保存配置: ${configPath.value}`, `Config saved: ${configPath.value}`))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -271,7 +276,7 @@ async function onSaveConfigFile() {
 async function onReloadConfigFile() {
   try {
     applySnapshot(await invoke('load_config_file', { path: configPath.value.trim() }))
-    ElMessage.success('已重新加载配置文件')
+    ElMessage.success(tr('已重新加载配置文件', 'Config file reloaded'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -279,10 +284,10 @@ async function onReloadConfigFile() {
 
 async function onBrowseConfigFile() {
   try {
-    const p = await pickOpenFile('打开 DNP3 服务端配置文件', '*.json')
+    const p = await pickOpenFile(tr('打开 DNP3 服务端配置文件', 'Open DNP3 Server Config File'), '*.json')
     if (!p) return
     applySnapshot(await invoke('load_config_file', { path: p }))
-    ElMessage.success(`已切换配置: ${p}`)
+    ElMessage.success(tr(`已切换配置: ${p}`, `Switched config: ${p}`))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -294,7 +299,7 @@ async function onSaveAsConfigFile() {
     if (!p) return
     const res = await invoke('save_config_file', { path: p, config: buildConfigPayload() })
     if (res?.configPath) configPath.value = res.configPath
-    ElMessage.success(`已另存为: ${p}`)
+    ElMessage.success(tr(`已另存为: ${p}`, `Saved as: ${p}`))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -303,7 +308,7 @@ async function onSaveAsConfigFile() {
 async function onResetConfigPath() {
   try {
     applySnapshot(await invoke('reset_config_path'))
-    ElMessage.success('已恢复默认配置文件')
+    ElMessage.success(tr('已恢复默认配置文件', 'Default config file restored'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -325,45 +330,45 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
 <template>
   <el-tabs v-model="tab" class="pane-tabs">
     <!-- Tab 1: Point Database -->
-    <el-tab-pane :label="`点位数据表 (${points.length})`" name="points">
+    <el-tab-pane :label="tr(`点位数据表 (${points.length})`, `Point Table (${points.length})`)" name="points">
       <div style="display: flex; flex-direction: column; gap: 8px; height: 100%; overflow: hidden">
         <div class="toolbar" style="margin-bottom: 0">
           <div class="toolbar-group">
-            <span class="muted">对象类型:</span>
+            <span class="muted">{{ tr('对象类型:', 'Object Type:') }}</span>
             <el-select v-model="kindFilter" style="width: 155px">
-              <el-option value="__ALL__" label="全部点位" />
+              <el-option value="__ALL__" :label="tr('全部点位', 'All Points')" />
               <el-option v-for="(label, k) in KIND_LABELS" :key="k" :value="k" :label="label" />
             </el-select>
-            <el-button :icon="Refresh" @click="refreshPoints">刷新</el-button>
-            <el-button @click="onLoadDemo">加载示例点表</el-button>
-            <el-button @click="onClearEvents">清空事件 ({{ stats.class1Events + stats.class2Events + stats.class3Events }})</el-button>
+            <el-button :icon="Refresh" @click="refreshPoints">{{ tr('刷新', 'Refresh') }}</el-button>
+            <el-button @click="onLoadDemo">{{ tr('加载示例点表', 'Load Demo Points') }}</el-button>
+            <el-button @click="onClearEvents">{{ tr(`清空事件 (${stats.class1Events + stats.class2Events + stats.class3Events})`, `Clear Events (${stats.class1Events + stats.class2Events + stats.class3Events})`) }}</el-button>
           </div>
           <div class="toolbar-group">
             <el-tag size="small" :type="stats.deviceRestart ? 'warning' : 'success'">RESTART={{ stats.deviceRestart ? 1 : 0 }}</el-tag>
             <el-tag size="small" :type="stats.needTime ? 'warning' : 'success'">NEED_TIME={{ stats.needTime ? 1 : 0 }}</el-tag>
-            <el-button type="primary" :icon="Plus" @click="openNewPoint">新增点位</el-button>
+            <el-button type="primary" :icon="Plus" @click="openNewPoint">{{ tr('新增点位', 'Add Point') }}</el-button>
           </div>
         </div>
         <div class="table-scroll">
-          <el-table :data="filteredPoints" height="100%" border stripe size="small" empty-text="暂无点位">
-            <el-table-column label="对象组" width="126" class-name="mono">
+          <el-table :data="filteredPoints" height="100%" border stripe size="small" :empty-text="tr('暂无点位', 'No points')">
+            <el-table-column :label="tr('对象组', 'Object Group')" width="130" class-name="mono">
               <template #default="{ row }">{{ KIND_LABELS[row.kind] || row.kind }}</template>
             </el-table-column>
             <el-table-column prop="index" label="Index" width="66" align="right" class-name="mono" />
-            <el-table-column prop="name" label="名称" min-width="150" />
+            <el-table-column prop="name" :label="tr('名称', 'Name')" min-width="150" />
             <el-table-column label="Class" width="68" align="center" class-name="mono">
               <template #default="{ row }"><el-tag size="small" type="info">C{{ row.class }}</el-tag></template>
             </el-table-column>
-            <el-table-column label="静态/事件变体" width="110" align="center" class-name="mono">
+            <el-table-column :label="tr('静态/事件变体', 'Static/Event Var')" width="130" align="center" class-name="mono">
               <template #default="{ row }">V{{ row.staticVar }} / V{{ row.eventVar || '-' }}</template>
             </el-table-column>
-            <el-table-column label="当前值" min-width="130" class-name="mono">
+            <el-table-column :label="tr('当前值', 'Value')" min-width="130" class-name="mono">
               <template #default="{ row }">{{ formatPointVal(row) }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="108" align="center">
+            <el-table-column :label="tr('操作', 'Actions')" width="150" align="center">
               <template #default="{ row }">
-                <el-button link type="primary" @click="openEditPoint(row)">修改/变位</el-button>
-                <el-button link type="danger" @click="onDeletePoint(row)">删除</el-button>
+                <el-button link type="primary" @click="openEditPoint(row)">{{ tr('修改/变位', 'Edit/Toggle') }}</el-button>
+                <el-button link type="danger" @click="onDeletePoint(row)">{{ tr('删除', 'Delete') }}</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -372,52 +377,52 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
     </el-tab-pane>
 
     <!-- Tab 2: Connections & Stats -->
-    <el-tab-pane label="连接与统计" name="conns">
+    <el-tab-pane :label="tr('连接与统计', 'Connections & Stats')" name="conns">
       <div class="stat-grid">
-        <div class="stat-card"><div class="stat-label">活跃主站</div><div class="stat-val ok">{{ stats.activeConns }}</div></div>
-        <div class="stat-card"><div class="stat-label">接收链路帧</div><div class="stat-val">{{ stats.totalRx }}</div></div>
-        <div class="stat-card"><div class="stat-label">发送链路帧</div><div class="stat-val ok">{{ stats.totalTx }}</div></div>
-        <div class="stat-card"><div class="stat-label">主动上报</div><div class="stat-val">{{ stats.totalUnsol }}</div></div>
-        <div class="stat-card"><div class="stat-label">事件缓存 C1/C2/C3</div><div class="stat-val">{{ stats.class1Events }}/{{ stats.class2Events }}/{{ stats.class3Events }}</div></div>
-        <div class="stat-card"><div class="stat-label">事件溢出</div><div class="stat-val" :class="stats.eventOverflow ? 'err' : ''">{{ stats.eventOverflow ? '是' : '否' }}</div></div>
-        <div class="stat-card"><div class="stat-label">错误</div><div class="stat-val warn">{{ stats.totalErrors }}</div></div>
-        <div class="stat-card"><div class="stat-label">拒绝连接</div><div class="stat-val err">{{ stats.rejectedConns }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('活跃主站', 'Active Masters') }}</div><div class="stat-val ok">{{ stats.activeConns }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('接收链路帧', 'RX Link Frames') }}</div><div class="stat-val">{{ stats.totalRx }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('发送链路帧', 'TX Link Frames') }}</div><div class="stat-val ok">{{ stats.totalTx }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('主动上报', 'Unsolicited') }}</div><div class="stat-val">{{ stats.totalUnsol }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('事件缓存 C1/C2/C3', 'Event Buffer C1/C2/C3') }}</div><div class="stat-val">{{ stats.class1Events }}/{{ stats.class2Events }}/{{ stats.class3Events }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('事件溢出', 'Event Overflow') }}</div><div class="stat-val" :class="stats.eventOverflow ? 'err' : ''">{{ mapStatus(stats.eventOverflow ? '是' : '否') }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('错误', 'Errors') }}</div><div class="stat-val warn">{{ stats.totalErrors }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('拒绝连接', 'Rejected Conns') }}</div><div class="stat-val err">{{ stats.rejectedConns }}</div></div>
       </div>
       <div class="section-title">
-        <span>已连接主站 ({{ conns.length }})</span>
-        <span v-if="listenAddr" class="muted mono">当前监听: {{ listenAddr }}</span>
+        <span>{{ tr(`已连接主站 (${conns.length})`, `Connected Masters (${conns.length})`) }}</span>
+        <span v-if="listenAddr" class="muted mono">{{ tr(`当前监听: ${listenAddr}`, `Listening: ${listenAddr}`) }}</span>
       </div>
       <div class="table-scroll">
-        <el-table :data="conns" height="100%" border stripe size="small" empty-text="暂无主站连接">
+        <el-table :data="conns" height="100%" border stripe size="small" :empty-text="tr('暂无主站连接', 'No master connections')">
           <el-table-column prop="id" label="ID" width="56" align="center" class-name="mono" />
-          <el-table-column prop="remoteAddr" label="主站地址" min-width="155" class-name="mono" />
-          <el-table-column prop="masterAddr" label="链路源址" width="84" align="center" class-name="mono" />
-          <el-table-column prop="connectedAt" label="连接时间" width="88" class-name="mono" />
-          <el-table-column prop="lastActive" label="最后活动" width="88" class-name="mono" />
+          <el-table-column prop="remoteAddr" :label="tr('主站地址', 'Master Addr')" min-width="155" class-name="mono" />
+          <el-table-column prop="masterAddr" :label="tr('链路源址', 'Link Src')" width="92" align="center" class-name="mono" />
+          <el-table-column prop="connectedAt" :label="tr('连接时间', 'Connected At')" width="110" class-name="mono" />
+          <el-table-column prop="lastActive" :label="tr('最后活动', 'Last Active')" width="100" class-name="mono" />
           <el-table-column prop="rxFrames" label="RX" width="70" align="right" class-name="mono" />
           <el-table-column prop="txFrames" label="TX" width="70" align="right" class-name="mono" />
-          <el-table-column prop="unsolSent" label="上报" width="70" align="right" class-name="mono" />
-          <el-table-column prop="errors" label="错误" width="70" align="right" class-name="mono" />
-          <el-table-column label="操作" width="70" align="center">
-            <template #default="{ row }"><el-button type="danger" link @click="onDisconnectConn(row.id)">断开</el-button></template>
+          <el-table-column prop="unsolSent" :label="tr('上报', 'Unsol')" width="70" align="right" class-name="mono" />
+          <el-table-column prop="errors" :label="tr('错误', 'Errors')" width="70" align="right" class-name="mono" />
+          <el-table-column :label="tr('操作', 'Actions')" width="96" align="center">
+            <template #default="{ row }"><el-button type="danger" link @click="onDisconnectConn(row.id)">{{ tr('断开', 'Disconnect') }}</el-button></template>
           </el-table-column>
         </el-table>
       </div>
     </el-tab-pane>
 
     <!-- Tab 3: Simulation Rules -->
-    <el-tab-pane label="自动仿真与事件生成" name="sim">
+    <el-tab-pane :label="tr('自动仿真与事件生成', 'Auto Simulation & Events')" name="sim">
       <div class="section-card">
         <div class="section-title">
-          <span>点位自动仿真（变更自动写入 Class 1/2/3 事件缓冲）</span>
+          <span>{{ tr('点位自动仿真（变更自动写入 Class 1/2/3 事件缓冲）', 'Auto Simulation (changes auto-enqueue to Class 1/2/3 event buffers)') }}</span>
           <div class="toolbar-group">
-            <el-button :icon="Plus" @click="addSimRule">新增规则</el-button>
-            <el-button type="primary" @click="saveSimRules">应用仿真规则</el-button>
+            <el-button :icon="Plus" @click="addSimRule">{{ tr('新增规则', 'Add Rule') }}</el-button>
+            <el-button type="primary" @click="saveSimRules">{{ tr('应用仿真规则', 'Apply Rules') }}</el-button>
           </div>
         </div>
-        <el-table :data="config.simRules" border size="small" empty-text="暂无仿真规则">
-          <el-table-column label="启用" width="56" align="center"><template #default="{ row }"><el-switch v-model="row.enabled" /></template></el-table-column>
-          <el-table-column label="对象组" width="110">
+        <el-table :data="config.simRules" border size="small" :empty-text="tr('暂无仿真规则', 'No simulation rules')">
+          <el-table-column :label="tr('启用', 'Enabled')" width="72" align="center"><template #default="{ row }"><el-switch v-model="row.enabled" /></template></el-table-column>
+          <el-table-column :label="tr('对象组', 'Group')" width="110">
             <template #default="{ row }">
               <el-select v-model="row.kind" style="width: 100%">
                 <el-option value="bi" label="BI" />
@@ -428,99 +433,99 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
             </template>
           </el-table-column>
           <el-table-column label="Index" width="78"><template #default="{ row }"><el-input-number v-model="row.index" :min="0" :max="65535" controls-position="right" style="width: 100%" /></template></el-table-column>
-          <el-table-column label="模式" width="102">
+          <el-table-column :label="tr('模式', 'Mode')" width="114">
             <template #default="{ row }">
               <el-select v-model="row.mode" style="width: 100%">
-                <el-option value="sine" label="正弦波" />
-                <el-option value="ramp" label="递增" />
-                <el-option value="random" label="随机" />
-                <el-option value="toggle" label="翻转" />
+                <el-option value="sine" :label="tr('正弦波', 'Sine')" />
+                <el-option value="ramp" :label="tr('递增', 'Ramp')" />
+                <el-option value="random" :label="tr('随机', 'Random')" />
+                <el-option value="toggle" :label="tr('翻转', 'Toggle')" />
               </el-select>
             </template>
           </el-table-column>
           <el-table-column label="Min" width="84"><template #default="{ row }"><el-input-number v-model="row.min" controls-position="right" style="width: 100%" /></template></el-table-column>
           <el-table-column label="Max" width="84"><template #default="{ row }"><el-input-number v-model="row.max" controls-position="right" style="width: 100%" /></template></el-table-column>
           <el-table-column label="Step" width="78"><template #default="{ row }"><el-input-number v-model="row.step" controls-position="right" style="width: 100%" /></template></el-table-column>
-          <el-table-column label="周期(ms)" width="96"><template #default="{ row }"><el-input-number v-model="row.intervalMs" :min="200" :step="200" controls-position="right" style="width: 100%" /></template></el-table-column>
+          <el-table-column :label="tr('周期(ms)', 'Interval (ms)')" width="112"><template #default="{ row }"><el-input-number v-model="row.intervalMs" :min="200" :step="200" controls-position="right" style="width: 100%" /></template></el-table-column>
           <el-table-column width="50" align="center"><template #default="{ $index }"><el-button :icon="Delete" type="danger" link @click="config.simRules.splice($index, 1)" /></template></el-table-column>
         </el-table>
       </div>
     </el-tab-pane>
 
     <!-- Tab 4: Config -->
-    <el-tab-pane label="服务配置" name="config">
+    <el-tab-pane :label="tr('服务配置', 'Server Config')" name="config">
       <div style="overflow: auto; padding-right: 4px">
         <div class="section-card">
           <div class="section-title">
-            <span>配置文件</span>
-            <span class="muted" style="font-weight: 400">默认位于程序同级 protocolSim 目录 (dnp3-server.json)，启动不存在自动生成</span>
+            <span>{{ tr('配置文件', 'Config File') }}</span>
+            <span class="muted" style="font-weight: 400">{{ tr('默认位于程序同级 protocolSim 目录 (dnp3-server.json)，启动不存在自动生成', 'Stored in protocolSim/dnp3-server.json next to the app; auto-created if missing on startup') }}</span>
           </div>
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px">
             <el-input v-model="configPath" class="mono" style="flex: 1; min-width: 280px" />
-            <el-button type="primary" :icon="DocumentChecked" @click="onSaveConfigFile">保存</el-button>
-            <el-button :icon="Refresh" @click="onReloadConfigFile">重新加载</el-button>
-            <el-button :icon="FolderOpened" @click="onBrowseConfigFile">打开其他配置</el-button>
-            <el-button :icon="Download" @click="onSaveAsConfigFile">另存为</el-button>
-            <el-button @click="onResetConfigPath">恢复默认</el-button>
+            <el-button type="primary" :icon="DocumentChecked" @click="onSaveConfigFile">{{ tr('保存', 'Save') }}</el-button>
+            <el-button :icon="Refresh" @click="onReloadConfigFile">{{ tr('重新加载', 'Reload') }}</el-button>
+            <el-button :icon="FolderOpened" @click="onBrowseConfigFile">{{ tr('打开其他配置', 'Open Other Config') }}</el-button>
+            <el-button :icon="Download" @click="onSaveAsConfigFile">{{ tr('另存为', 'Save As') }}</el-button>
+            <el-button @click="onResetConfigPath">{{ tr('恢复默认', 'Reset Default') }}</el-button>
           </div>
-          <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px">默认路径：{{ defaultConfigPath }}</div>
+          <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px">{{ tr(`默认路径：${defaultConfigPath}`, `Default Path: ${defaultConfigPath}`) }}</div>
         </div>
 
         <div class="section-card">
-          <div class="section-title">监听与 Outstation 参数</div>
-          <el-form label-width="145px" style="max-width: 820px">
+          <div class="section-title">{{ tr('监听与 Outstation 参数', 'Listener & Outstation Parameters') }}</div>
+          <el-form label-width="195px" style="max-width: 900px">
             <el-row :gutter="16">
-              <el-col :span="12"><el-form-item label="监听地址"><el-input v-model="config.host" :disabled="running" class="mono" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="传输层协议"><el-select model-value="TCP" :disabled="running" style="width: 110px"><el-option value="TCP" label="TCP" /></el-select></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="监听端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="从站链路地址"><el-input-number v-model="config.localAddr" :min="0" :max="65519" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="主站源址过滤(0=任意)"><el-input-number v-model="config.masterAddr" :min="0" :max="65519" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="严格地址校验"><el-switch v-model="config.strictAddr" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="初始开启主动上报"><el-switch v-model="config.unsolicitedEnabled" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="最大并发连接"><el-input-number v-model="config.maxConnections" :min="1" :max="256" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="每类事件缓存上限"><el-input-number v-model="config.maxEventBuffer" :min="10" :max="5000" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="SBO 超时(ms)"><el-input-number v-model="config.sboTimeoutMs" :min="500" :max="60000" :step="500" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="应答延时(ms)"><el-input-number v-model="config.responseDelayMs" :min="0" :max="10000" :step="50" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item :label="tr('监听地址', 'Bind Address')"><el-input v-model="config.host" :disabled="running" class="mono" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item :label="tr('传输层协议', 'Transport')"><el-select model-value="TCP" :disabled="running" style="width: 110px"><el-option value="TCP" label="TCP" /></el-select></el-form-item></el-col>
+              <el-col :span="12"><el-form-item :label="tr('监听端口', 'Listen Port')"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item :label="tr('从站链路地址', 'Outstation Link Addr')"><el-input-number v-model="config.localAddr" :min="0" :max="65519" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item :label="tr('主站源址过滤(0=任意)', 'Master Addr Filter (0=Any)')"><el-input-number v-model="config.masterAddr" :min="0" :max="65519" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item :label="tr('严格地址校验', 'Strict Addr Check')"><el-switch v-model="config.strictAddr" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item :label="tr('初始开启主动上报', 'Enable Unsolicited Init')"><el-switch v-model="config.unsolicitedEnabled" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item :label="tr('最大并发连接', 'Max Connections')"><el-input-number v-model="config.maxConnections" :min="1" :max="256" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item :label="tr('每类事件缓存上限', 'Max Event Buffer/Class')"><el-input-number v-model="config.maxEventBuffer" :min="10" :max="5000" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item :label="tr('SBO 超时(ms)', 'SBO Timeout (ms)')"><el-input-number v-model="config.sboTimeoutMs" :min="500" :max="60000" :step="500" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item :label="tr('应答延时(ms)', 'Response Delay (ms)')"><el-input-number v-model="config.responseDelayMs" :min="0" :max="10000" :step="50" /></el-form-item></el-col>
             </el-row>
-            <el-form-item label="IP 访问控制白名单">
+            <el-form-item :label="tr('IP 访问控制白名单', 'IP Whitelist')">
               <div style="display: flex; flex-direction: column; gap: 6px; width: 100%">
-                <el-switch v-model="config.ipWhitelistEnabled" active-text="启用白名单" />
+                <el-switch v-model="config.ipWhitelistEnabled" :active-text="tr('启用白名单', 'Enable Whitelist')" />
                 <el-input v-if="config.ipWhitelistEnabled" v-model="whitelistText" type="textarea" :rows="3" class="mono" />
               </div>
             </el-form-item>
           </el-form>
-          <el-button type="primary" @click="onApplyConfig">应用配置并保存</el-button>
+          <el-button type="primary" @click="onApplyConfig">{{ tr('应用配置并保存', 'Apply & Save Config') }}</el-button>
         </div>
       </div>
     </el-tab-pane>
   </el-tabs>
 
-  <el-dialog v-model="pointDlg" title="编辑 DNP3 点位" width="460px">
-    <el-form label-width="96px">
-      <el-form-item label="对象类型">
+  <el-dialog v-model="pointDlg" :title="tr('编辑 DNP3 点位', 'Edit DNP3 Point')" width="480px">
+    <el-form label-width="120px">
+      <el-form-item :label="tr('对象类型', 'Object Type')">
         <el-select v-model="pointForm.kind" style="width: 100%">
           <el-option v-for="(label, k) in KIND_LABELS" :key="k" :value="k" :label="label" />
         </el-select>
       </el-form-item>
       <el-form-item label="Index"><el-input-number v-model="pointForm.index" :min="0" :max="65535" /></el-form-item>
-      <el-form-item label="名称"><el-input v-model="pointForm.name" /></el-form-item>
-      <el-form-item label="事件 Class"><el-select v-model="pointForm.class" style="width: 100%"><el-option :value="0" label="Class 0 (仅静态)" /><el-option :value="1" label="Class 1" /><el-option :value="2" label="Class 2" /><el-option :value="3" label="Class 3" /></el-select></el-form-item>
-      <el-form-item v-if="pointForm.kind === 'bi' || pointForm.kind === 'bo'" label="开关值"><el-switch v-model="pointForm.boolVal" active-text="ON (1)" inactive-text="OFF (0)" /></el-form-item>
-      <el-form-item v-else-if="pointForm.kind === 'dbi'" label="双点状态">
+      <el-form-item :label="tr('名称', 'Name')"><el-input v-model="pointForm.name" /></el-form-item>
+      <el-form-item :label="tr('事件 Class', 'Event Class')"><el-select v-model="pointForm.class" style="width: 100%"><el-option :value="0" :label="tr('Class 0 (仅静态)', 'Class 0 (Static Only)')" /><el-option :value="1" label="Class 1" /><el-option :value="2" label="Class 2" /><el-option :value="3" label="Class 3" /></el-select></el-form-item>
+      <el-form-item v-if="pointForm.kind === 'bi' || pointForm.kind === 'bo'" :label="tr('开关值', 'Binary Value')"><el-switch v-model="pointForm.boolVal" active-text="ON (1)" inactive-text="OFF (0)" /></el-form-item>
+      <el-form-item v-else-if="pointForm.kind === 'dbi'" :label="tr('双点状态', 'Double-bit State')">
         <el-select v-model="pointForm.dbiVal" style="width: 100%">
-          <el-option :value="0" label="中间态 (0)" />
-          <el-option :value="1" label="分位 (1)" />
-          <el-option :value="2" label="合位 (2)" />
-          <el-option :value="3" label="故障 (3)" />
+          <el-option :value="0" :label="tr('中间态 (0)', 'Intermediate (0)')" />
+          <el-option :value="1" :label="tr('分位 (1)', 'Open (1)')" />
+          <el-option :value="2" :label="tr('合位 (2)', 'Closed (2)')" />
+          <el-option :value="3" :label="tr('故障 (3)', 'Fault (3)')" />
         </el-select>
       </el-form-item>
-      <el-form-item v-else-if="pointForm.kind === 'counter'" label="计数值"><el-input-number v-model="pointForm.uintVal" :min="0" /></el-form-item>
-      <el-form-item v-else label="数值"><el-input-number v-model="pointForm.floatVal" :precision="3" /></el-form-item>
-      <el-form-item v-if="pointForm.kind !== 'bo' && pointForm.kind !== 'ao'" label="产生事件"><el-switch v-model="pointForm.emitEvent" active-text="写入对应 Class 事件缓冲" /></el-form-item>
+      <el-form-item v-else-if="pointForm.kind === 'counter'" :label="tr('计数值', 'Counter Value')"><el-input-number v-model="pointForm.uintVal" :min="0" /></el-form-item>
+      <el-form-item v-else :label="tr('数值', 'Value')"><el-input-number v-model="pointForm.floatVal" :precision="3" /></el-form-item>
+      <el-form-item v-if="pointForm.kind !== 'bo' && pointForm.kind !== 'ao'" :label="tr('产生事件', 'Emit Event')"><el-switch v-model="pointForm.emitEvent" :active-text="tr('写入对应 Class 事件缓冲', 'Enqueue to matching Class buffer')" /></el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="pointDlg = false">取消</el-button>
-      <el-button type="primary" @click="submitPoint">保存</el-button>
+      <el-button @click="pointDlg = false">{{ tr('取消', 'Cancel') }}</el-button>
+      <el-button type="primary" @click="submitPoint">{{ tr('保存', 'Save') }}</el-button>
     </template>
   </el-dialog>
 </template>

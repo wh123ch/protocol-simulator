@@ -133,7 +133,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("DDS 客户端已在运行")
+		return errors.New(core.Tr("DDS 客户端已在运行", "DDS client is already running"))
 	}
 	c.cfg = cfg
 	c.prefix = NewGuidPrefix(byte(cfg.ParticipantID))
@@ -157,7 +157,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if err != nil {
 		c.lastError = err.Error()
 		c.mu.Unlock()
-		c.logSys("ERROR", fmt.Sprintf("绑定本地 UDP 端口失败: %v", err), true)
+		c.logSys("ERROR", fmt.Sprintf(core.Tr("绑定本地 UDP 端口失败: %v", "Failed to bind local UDP port: %v"), err), true)
 		return err
 	}
 	c.conn = conn
@@ -168,7 +168,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.wg.Add(1)
 	c.mu.Unlock()
 
-	c.logSys("CONNECT", fmt.Sprintf("DDS/RTPS 对等端已启动 (local=%s → target=udp://%s)", conn.LocalAddr().String(), remote.String()), false)
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("DDS/RTPS 对等端已启动 (local=%s → target=udp://%s)", "DDS/RTPS peer started (local=%s → target=udp://%s)"), conn.LocalAddr().String(), remote.String()), false)
 	go c.readLoop(conn, stopCh)
 
 	// Announce SPDP and default SEDP subscription immediately.
@@ -197,7 +197,7 @@ func (c *Client) Stop() error {
 		_ = conn.Close()
 	}
 	c.wg.Wait()
-	c.logSys("STOP", "DDS/RTPS 客户端已停止", false)
+	c.logSys("STOP", core.Tr("DDS/RTPS 客户端已停止", "DDS/RTPS client stopped"), false)
 	c.emitSnapshot()
 	return nil
 }
@@ -477,7 +477,7 @@ func (c *Client) AnnounceSPDP() error {
 	conn := c.conn
 	c.mu.Unlock()
 	if conn == nil || remote == nil {
-		return errors.New("DDS 客户端未启动")
+		return errors.New(core.Tr("DDS 客户端未启动", "DDS client is not started"))
 	}
 	localPort := 0
 	if ua, ok := conn.LocalAddr().(*net.UDPAddr); ok {
@@ -498,7 +498,7 @@ func (c *Client) SubscribeTopic(topic, typeName string, q QoSPolicy) error {
 	conn := c.conn
 	c.mu.Unlock()
 	if conn == nil || remote == nil {
-		return errors.New("DDS 客户端未启动")
+		return errors.New(core.Tr("DDS 客户端未启动", "DDS client is not started"))
 	}
 	localPort := 0
 	if ua, ok := conn.LocalAddr().(*net.UDPAddr); ok {
@@ -515,7 +515,7 @@ func (c *Client) SendAckNack(writerIdx uint32, base uint64, missing []uint64) er
 	remote := c.remote
 	c.mu.RUnlock()
 	raw := EncodeMessage(pfx, MakeAckNack(UserReaderEntityID(1), UserWriterEntityID(writerIdx), base, missing, 1, len(missing) == 0))
-	return c.sendRawTo(remote, raw, "ACKNACK", fmt.Sprintf("手动 ACKNACK base=%d miss=%v", base, missing))
+	return c.sendRawTo(remote, raw, "ACKNACK", fmt.Sprintf(core.Tr("手动 ACKNACK base=%d miss=%v", "Manual ACKNACK base=%d miss=%v"), base, missing))
 }
 
 func (c *Client) PublishSample(topic, payload string, dispose bool) error {
@@ -556,12 +556,12 @@ func (c *Client) SendRawHex(hexStr string) error {
 	clean = strings.TrimPrefix(strings.TrimPrefix(clean, "0x"), "0X")
 	raw, err := hex.DecodeString(clean)
 	if err != nil {
-		return fmt.Errorf("十六进制解析失败: %w", err)
+		return fmt.Errorf(core.Tr("十六进制解析失败: %w", "Failed to parse hex: %w"), err)
 	}
 	c.mu.RLock()
 	remote := c.remote
 	c.mu.RUnlock()
-	return c.sendRawTo(remote, raw, "RAW", fmt.Sprintf("自定义 RTPS 帧 (%d B)", len(raw)))
+	return c.sendRawTo(remote, raw, "RAW", fmt.Sprintf(core.Tr("自定义 RTPS 帧 (%d B)", "Custom RTPS frame (%d B)"), len(raw)))
 }
 
 func (c *Client) sendRawTo(raddr *net.UDPAddr, raw []byte, fc, summary string) error {
@@ -569,7 +569,7 @@ func (c *Client) sendRawTo(raddr *net.UDPAddr, raw []byte, fc, summary string) e
 	conn := c.conn
 	c.mu.RUnlock()
 	if conn == nil || raddr == nil {
-		return errors.New("DDS 客户端未启动")
+		return errors.New(core.Tr("DDS 客户端未启动", "DDS client is not started"))
 	}
 	if _, err := conn.WriteToUDP(raw, raddr); err != nil {
 		c.totalErr.Add(1)

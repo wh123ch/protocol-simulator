@@ -261,10 +261,10 @@ func (s *Server) ApplyGovernance(g core.GovernanceConfig) {
 func (s *Server) UpsertUser(u UserAccount) error {
 	name := strings.ToLower(strings.TrimSpace(u.Username))
 	if name == "" {
-		return errors.New("用户名不能为空")
+		return errors.New(core.Tr("用户名不能为空", "Username cannot be empty"))
 	}
 	if u.Password == "" {
-		return errors.New("密码不能为空")
+		return errors.New(core.Tr("密码不能为空", "Password cannot be empty"))
 	}
 	dn := strings.TrimSpace(u.DisplayName)
 	if dn == "" {
@@ -284,7 +284,7 @@ func (s *Server) UpsertUser(u UserAccount) error {
 		s.cfg.Users = append(s.cfg.Users, UserAccount{Username: name, Password: u.Password, DisplayName: dn})
 	}
 	s.mu.Unlock()
-	s.logSys("USER", fmt.Sprintf("更新 XMPP 用户: %s@%s", name, s.GetConfig().Domain), false)
+	s.logSys("USER", fmt.Sprintf(core.Tr("更新 XMPP 用户: %s@%s", "Updated XMPP user: %s@%s"), name, s.GetConfig().Domain), false)
 	s.emitData(true)
 	return nil
 }
@@ -292,7 +292,7 @@ func (s *Server) UpsertUser(u UserAccount) error {
 func (s *Server) DeleteUser(username string) error {
 	target := strings.ToLower(strings.TrimSpace(username))
 	if target == "" {
-		return errors.New("用户名不能为空")
+		return errors.New(core.Tr("用户名不能为空", "Username cannot be empty"))
 	}
 	s.mu.Lock()
 	next := make([]UserAccount, 0, len(s.cfg.Users))
@@ -309,9 +309,9 @@ func (s *Server) DeleteUser(username string) error {
 	}
 	s.mu.Unlock()
 	if !removed {
-		return fmt.Errorf("未找到用户 %s", target)
+		return fmt.Errorf(core.Tr("未找到用户 %s", "User %s not found"), target)
 	}
-	s.logSys("USER", fmt.Sprintf("删除 XMPP 用户: %s", target), false)
+	s.logSys("USER", fmt.Sprintf(core.Tr("删除 XMPP 用户: %s", "Deleted XMPP user: %s"), target), false)
 	s.emitData(true)
 	return nil
 }
@@ -358,7 +358,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("XMPP 服务端已在运行")
+		return errors.New(core.Tr("XMPP 服务端已在运行", "XMPP server is already running"))
 	}
 	s.mu.Unlock()
 
@@ -368,14 +368,14 @@ func (s *Server) Start(cfg ServerConfig) error {
 		var terr error
 		tlsCfg, certPath, terr = loadOrGenerateServerTLSConfig(cfg.CertsDir, cfg.Domain)
 		if terr != nil {
-			s.logSys("ERROR", "加载/生成 XMPP TLS 证书失败: "+terr.Error(), true)
+			s.logSys("ERROR", core.Tr("加载/生成 XMPP TLS 证书失败: ", "Failed to load/generate XMPP TLS certificate: ")+terr.Error(), true)
 			return terr
 		}
 	}
 
 	ln, err := net.Listen("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))
 	if err != nil {
-		s.logSys("ERROR", fmt.Sprintf("XMPP TCP 监听失败: %v", err), true)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("XMPP TCP 监听失败: %v", "XMPP TCP listen failed: %v"), err), true)
 		return err
 	}
 
@@ -393,7 +393,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.wg.Add(1)
 	s.mu.Unlock()
 
-	s.logSys("START", fmt.Sprintf("XMPP 服务启动: tcp://%s (domain=%s, tlsPolicy=%s, cert=%s)",
+	s.logSys("START", fmt.Sprintf(core.Tr("XMPP 服务启动: tcp://%s (domain=%s, tlsPolicy=%s, cert=%s)", "XMPP server started: tcp://%s (domain=%s, tlsPolicy=%s, cert=%s)"),
 		ln.Addr().String(), cfg.Domain, cfg.TLSPolicy, certPath), false)
 	go s.acceptLoop(ln, stopCh)
 	s.emitData(true)
@@ -448,7 +448,7 @@ func (s *Server) Stop() error {
 	s.wg.Wait()
 
 	s.gov.MarkStopped()
-	s.logSys("STOP", "XMPP 服务已停止", false)
+	s.logSys("STOP", core.Tr("XMPP 服务已停止", "XMPP server stopped"), false)
 	s.emitData(true)
 	return nil
 }
@@ -462,7 +462,7 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh <-chan struct{}) {
 			case <-stopCh:
 				return
 			default:
-				s.logSys("ERROR", "XMPP Accept 错误: "+err.Error(), true)
+				s.logSys("ERROR", core.Tr("XMPP Accept 错误: ", "XMPP Accept error: ")+err.Error(), true)
 				return
 			}
 		}
@@ -493,7 +493,7 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh <-chan struct{}) {
 		s.mu.Unlock()
 
 		s.gov.RegisterConn(id, remote, "未认证", xc.close)
-		s.logSys("CONNECT", fmt.Sprintf("客户端接入: %s (%s)", remote, id), false)
+		s.logSys("CONNECT", fmt.Sprintf(core.Tr("客户端接入: %s (%s)", "Client connected: %s (%s)"), remote, id), false)
 		s.emitData(true)
 		go s.handleConn(xc, stopCh)
 	}
@@ -521,7 +521,7 @@ func (s *Server) handleConn(xc *xmppConn, stopCh <-chan struct{}) {
 		}
 		s.gov.UnregisterConn(xc.id)
 		xc.close()
-		s.logSys("DISCONNECT", fmt.Sprintf("客户端断开: %s (%s)", xc.remoteAddr, fJID), false)
+		s.logSys("DISCONNECT", fmt.Sprintf(core.Tr("客户端断开: %s (%s)", "Client disconnected: %s (%s)"), xc.remoteAddr, fJID), false)
 		s.emitData(true)
 		s.wg.Done()
 	}()
@@ -597,7 +597,7 @@ func (s *Server) handleStreamOpen(xc *xmppConn, ev StreamEvent) bool {
 		sid := newRandomID()
 		_ = xc.writeXML(s, buildStreamOpen(cfg.Domain, "", sid, DefaultLang), 2*time.Second)
 		s.streamErrs.Add(1)
-		_ = xc.writeXML(s, buildStreamError("unsupported-version", "仅支持 XMPP version='1.0'"), 2*time.Second)
+		_ = xc.writeXML(s, buildStreamError("unsupported-version", core.Tr("仅支持 XMPP version='1.0'", "Only XMPP version='1.0' is supported")), 2*time.Second)
 		return false
 	}
 	sid := newRandomID()
@@ -665,7 +665,7 @@ func (s *Server) handleElement(xc *xmppConn, el *XMLElement) (upgradedTLS bool, 
 	case "auth":
 		if stage != "connected" {
 			s.streamErrs.Add(1)
-			_ = xc.writeXML(s, buildStreamError("unexpected-request", "已完成认证"), 2*time.Second)
+			_ = xc.writeXML(s, buildStreamError("unexpected-request", core.Tr("已完成认证", "Already authenticated")), 2*time.Second)
 			return false, false
 		}
 		authed, keep := s.handleSASLAuth(xc, el, tlsActive)
@@ -673,7 +673,7 @@ func (s *Server) handleElement(xc *xmppConn, el *XMLElement) (upgradedTLS bool, 
 
 	case "response":
 		if stage != "connected" || !scramActive {
-			_ = xc.writeXML(s, buildSASLFailure("malformed-request", "无进行中的 SASL 质询"), 2*time.Second)
+			_ = xc.writeXML(s, buildSASLFailure("malformed-request", core.Tr("无进行中的 SASL 质询", "No SASL challenge in progress")), 2*time.Second)
 			return false, true
 		}
 		authed, keep := s.handleSASLResponse(xc, el)
@@ -683,7 +683,7 @@ func (s *Server) handleElement(xc *xmppConn, el *XMLElement) (upgradedTLS bool, 
 		xc.stateMu.Lock()
 		xc.scram = nil
 		xc.stateMu.Unlock()
-		_ = xc.writeXML(s, buildSASLFailure("aborted", "客户端中止认证"), 2*time.Second)
+		_ = xc.writeXML(s, buildSASLFailure("aborted", core.Tr("客户端中止认证", "Client aborted authentication")), 2*time.Second)
 		return false, true
 
 	case "iq":
@@ -692,7 +692,7 @@ func (s *Server) handleElement(xc *xmppConn, el *XMLElement) (upgradedTLS bool, 
 	case "message":
 		if stage != "bound" {
 			s.streamErrs.Add(1)
-			_ = xc.writeXML(s, buildStreamError("not-authorized", "必须先完成认证和资源绑定"), 2*time.Second)
+			_ = xc.writeXML(s, buildStreamError("not-authorized", core.Tr("必须先完成认证和资源绑定", "Must authenticate and bind resource first")), 2*time.Second)
 			return false, false
 		}
 		return false, s.handleMessage(xc, el)
@@ -700,14 +700,14 @@ func (s *Server) handleElement(xc *xmppConn, el *XMLElement) (upgradedTLS bool, 
 	case "presence":
 		if stage != "bound" {
 			s.streamErrs.Add(1)
-			_ = xc.writeXML(s, buildStreamError("not-authorized", "必须先完成认证和资源绑定"), 2*time.Second)
+			_ = xc.writeXML(s, buildStreamError("not-authorized", core.Tr("必须先完成认证和资源绑定", "Must authenticate and bind resource first")), 2*time.Second)
 			return false, false
 		}
 		return false, s.handlePresence(xc, el)
 
 	default:
 		s.streamErrs.Add(1)
-		_ = xc.writeXML(s, buildStreamError("unsupported-stanza-type", "不支持的顶层元素: "+el.Local), 2*time.Second)
+		_ = xc.writeXML(s, buildStreamError("unsupported-stanza-type", core.Tr("不支持的顶层元素: ", "Unsupported top-level element: ")+el.Local), 2*time.Second)
 		return false, false
 	}
 }
@@ -732,7 +732,7 @@ func (s *Server) handleStartTLS(xc *xmppConn, alreadyTLS bool) (upgraded bool, k
 	_ = tConn.SetDeadline(time.Now().Add(10 * time.Second))
 	if err := tConn.Handshake(); err != nil {
 		s.gov.IncError()
-		s.logSys("ERROR", fmt.Sprintf("STARTTLS 握手失败 (%s): %v", xc.remoteAddr, err), true)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("STARTTLS 握手失败 (%s): %v", "STARTTLS handshake failed (%s): %v"), xc.remoteAddr, err), true)
 		return false, false
 	}
 	_ = tConn.SetDeadline(time.Time{})
@@ -763,7 +763,7 @@ func (s *Server) handleSASLAuth(xc *xmppConn, el *XMLElement, tlsActive bool) (a
 	cfg := s.GetConfig()
 	if !tlsActive && cfg.TLSPolicy == TLSPolicyRequired {
 		s.authFailCnt.Add(1)
-		_ = xc.writeXML(s, buildSASLFailure("encryption-required", "必须先完成 STARTTLS 协商"), 2*time.Second)
+		_ = xc.writeXML(s, buildSASLFailure("encryption-required", core.Tr("必须先完成 STARTTLS 协商", "STARTTLS must be completed first")), 2*time.Second)
 		return false, true
 	}
 	if s.applyFaultOrDisable(xc, "AUTH", el.Attr("mechanism"), "", "") {
@@ -779,7 +779,7 @@ func (s *Server) handleSASLAuth(xc *xmppConn, el *XMLElement, tlsActive bool) (a
 	case SASLPlain:
 		if !tlsActive && !cfg.AllowPlainWithoutTLS {
 			s.authFailCnt.Add(1)
-			_ = xc.writeXML(s, buildSASLFailure("encryption-required", "未加密连接禁止 PLAIN 认证"), 2*time.Second)
+			_ = xc.writeXML(s, buildSASLFailure("encryption-required", core.Tr("未加密连接禁止 PLAIN 认证", "PLAIN authentication forbidden on unencrypted connection")), 2*time.Second)
 			return false, true
 		}
 		_, authcid, passwd, err := decodeSASLPlain(el.Text)
@@ -796,7 +796,7 @@ func (s *Server) handleSASLAuth(xc *xmppConn, el *XMLElement, tlsActive bool) (a
 		if !ok || expected != passwd {
 			s.authFailCnt.Add(1)
 			s.gov.IncError()
-			_ = xc.writeXML(s, buildSASLFailure("not-authorized", "用户名或密码错误"), 2*time.Second)
+			_ = xc.writeXML(s, buildSASLFailure("not-authorized", core.Tr("用户名或密码错误", "Invalid username or password")), 2*time.Second)
 			return false, true
 		}
 		s.completeAuth(xc, user, SASLPlain)
@@ -806,7 +806,7 @@ func (s *Server) handleSASLAuth(xc *xmppConn, el *XMLElement, tlsActive bool) (a
 		rawFirst, err := decodeBase64Flexible(el.Text)
 		if err != nil {
 			s.authFailCnt.Add(1)
-			_ = xc.writeXML(s, buildSASLFailure("incorrect-encoding", "SCRAM Base64 解码失败"), 2*time.Second)
+			_ = xc.writeXML(s, buildSASLFailure("incorrect-encoding", core.Tr("SCRAM Base64 解码失败", "SCRAM Base64 decode failed")), 2*time.Second)
 			return false, true
 		}
 		ss, serverFirst, saslErr, serr := newSCRAMServer(string(rawFirst), s.lookupPassword)
@@ -823,7 +823,7 @@ func (s *Server) handleSASLAuth(xc *xmppConn, el *XMLElement, tlsActive bool) (a
 
 	default:
 		s.authFailCnt.Add(1)
-		_ = xc.writeXML(s, buildSASLFailure("invalid-mechanism", "不支持的机制: "+mech), 2*time.Second)
+		_ = xc.writeXML(s, buildSASLFailure("invalid-mechanism", core.Tr("不支持的机制: ", "Unsupported mechanism: ")+mech), 2*time.Second)
 		return false, true
 	}
 }
@@ -834,13 +834,13 @@ func (s *Server) handleSASLResponse(xc *xmppConn, el *XMLElement) (authed bool, 
 	xc.scram = nil
 	xc.stateMu.Unlock()
 	if ss == nil {
-		_ = xc.writeXML(s, buildSASLFailure("malformed-request", "无 SCRAM 会话"), 2*time.Second)
+		_ = xc.writeXML(s, buildSASLFailure("malformed-request", core.Tr("无 SCRAM 会话", "No SCRAM session")), 2*time.Second)
 		return false, true
 	}
 	rawResp, err := decodeBase64Flexible(el.Text)
 	if err != nil {
 		s.authFailCnt.Add(1)
-		_ = xc.writeXML(s, buildSASLFailure("incorrect-encoding", "Base64 解码错误"), 2*time.Second)
+		_ = xc.writeXML(s, buildSASLFailure("incorrect-encoding", core.Tr("Base64 解码错误", "Base64 decode error")), 2*time.Second)
 		return false, true
 	}
 	serverFinal, saslErr, verr := ss.verifyClientFinal(string(rawResp))
@@ -889,11 +889,11 @@ func (s *Server) handleIQ(xc *xmppConn, el *XMLElement) bool {
 		return true
 	}
 	if typ != "get" && typ != "set" {
-		_ = xc.writeXML(s, buildStanzaError("iq", cfg.Domain, fromJID, id, "modify", "bad-request", "IQ type 非法"), 2*time.Second)
+		_ = xc.writeXML(s, buildStanzaError("iq", cfg.Domain, fromJID, id, "modify", "bad-request", core.Tr("IQ type 非法", "Invalid IQ type")), 2*time.Second)
 		return true
 	}
 	if ch == nil {
-		_ = xc.writeXML(s, buildStanzaError("iq", cfg.Domain, fromJID, id, "modify", "bad-request", "IQ 缺少子元素"), 2*time.Second)
+		_ = xc.writeXML(s, buildStanzaError("iq", cfg.Domain, fromJID, id, "modify", "bad-request", core.Tr("IQ 缺少子元素", "IQ missing child element")), 2*time.Second)
 		return true
 	}
 
@@ -901,7 +901,7 @@ func (s *Server) handleIQ(xc *xmppConn, el *XMLElement) bool {
 	if ch.Local == "bind" && ch.Space == NSBind {
 		if stage != "authenticated" && stage != "bound" {
 			s.streamErrs.Add(1)
-			_ = xc.writeXML(s, buildStreamError("not-authorized", "尚未完成 SASL 认证"), 2*time.Second)
+			_ = xc.writeXML(s, buildStreamError("not-authorized", core.Tr("尚未完成 SASL 认证", "SASL authentication not completed yet")), 2*time.Second)
 			return false
 		}
 		reqRes := strings.TrimSpace(ch.ChildText("resource"))
@@ -936,7 +936,7 @@ func (s *Server) handleIQ(xc *xmppConn, el *XMLElement) bool {
 
 	if stage != "bound" {
 		s.streamErrs.Add(1)
-		_ = xc.writeXML(s, buildStreamError("not-authorized", "必须先完成资源绑定"), 2*time.Second)
+		_ = xc.writeXML(s, buildStreamError("not-authorized", core.Tr("必须先完成资源绑定", "Resource binding required first")), 2*time.Second)
 		return false
 	}
 
@@ -997,7 +997,7 @@ func (s *Server) handleIQ(xc *xmppConn, el *XMLElement) bool {
 	}
 
 	// Unknown IQ namespace.
-	_ = xc.writeXML(s, buildStanzaError("iq", cfg.Domain, fromJID, id, "cancel", "service-unavailable", "不支持的 IQ 命名空间: "+ch.Space), 2*time.Second)
+	_ = xc.writeXML(s, buildStanzaError("iq", cfg.Domain, fromJID, id, "cancel", "service-unavailable", core.Tr("不支持的 IQ 命名空间: ", "Unsupported IQ namespace: ")+ch.Space), 2*time.Second)
 	return true
 }
 
@@ -1030,13 +1030,13 @@ func (s *Server) handleRosterIQ(xc *xmppConn, id, typ string, query *XMLElement,
 		}
 	}
 	if len(itemEls) != 1 {
-		_ = xc.writeXML(s, buildStanzaError("iq", "", fromJID, id, "modify", "bad-request", "roster set 必须且只能包含一个 item"), 2*time.Second)
+		_ = xc.writeXML(s, buildStanzaError("iq", "", fromJID, id, "modify", "bad-request", core.Tr("roster set 必须且只能包含一个 item", "roster set must contain exactly one item")), 2*time.Second)
 		return true
 	}
 	ie := itemEls[0]
 	itemJID := bareJID(ie.Attr("jid"))
 	if !isValidRosterJID(itemJID) {
-		_ = xc.writeXML(s, buildStanzaError("iq", "", fromJID, id, "modify", "jid-malformed", "名册联系人 JID 非法"), 2*time.Second)
+		_ = xc.writeXML(s, buildStanzaError("iq", "", fromJID, id, "modify", "jid-malformed", core.Tr("名册联系人 JID 非法", "Invalid roster contact JID")), 2*time.Second)
 		return true
 	}
 	subReq := strings.ToLower(strings.TrimSpace(ie.Attr("subscription")))
@@ -1335,7 +1335,7 @@ func (s *Server) flushOfflineMessages(xc *xmppConn, myBare string) {
 func (s *Server) SendServerMessage(to, msgType, subject, body string) (int, error) {
 	body = strings.TrimSpace(body)
 	if body == "" {
-		return 0, errors.New("消息内容不能为空")
+		return 0, errors.New(core.Tr("消息内容不能为空", "Message body cannot be empty"))
 	}
 	cfg := s.GetConfig()
 	if msgType == "" {
@@ -1388,9 +1388,9 @@ func (s *Server) applyFaultOrDisable(xc *xmppConn, op, target, id, stanzaKind st
 	if s.gov.IsOpDisabled(op) {
 		s.gov.IncDropped()
 		if stanzaKind != "" {
-			_ = xc.writeXML(s, buildStanzaError(stanzaKind, s.GetConfig().Domain, xc.info().JID, id, "cancel", "forbidden", "命令已禁用: "+op), 2*time.Second)
+			_ = xc.writeXML(s, buildStanzaError(stanzaKind, s.GetConfig().Domain, xc.info().JID, id, "cancel", "forbidden", core.Tr("命令已禁用: ", "Command disabled: ")+op), 2*time.Second)
 		} else {
-			_ = xc.writeXML(s, buildSASLFailure("not-authorized", "认证命令已禁用"), 2*time.Second)
+			_ = xc.writeXML(s, buildSASLFailure("not-authorized", core.Tr("认证命令已禁用", "Auth command disabled")), 2*time.Second)
 		}
 		return true
 	}
@@ -1417,9 +1417,9 @@ func (s *Server) applyFaultOrDisable(xc *xmppConn, op, target, id, stanzaKind st
 			code = "service-unavailable"
 		}
 		if stanzaKind != "" {
-			_ = xc.writeXML(s, buildStanzaError(stanzaKind, s.GetConfig().Domain, xc.info().JID, id, "cancel", code, "故障注入: "+describeStanzaError(code)), 2*time.Second)
+			_ = xc.writeXML(s, buildStanzaError(stanzaKind, s.GetConfig().Domain, xc.info().JID, id, "cancel", code, core.Tr("故障注入: ", "Fault injection: ")+describeStanzaError(code)), 2*time.Second)
 		} else {
-			_ = xc.writeXML(s, buildSASLFailure(code, "故障注入: "+describeSASLError(code)), 2*time.Second)
+			_ = xc.writeXML(s, buildSASLFailure(code, core.Tr("故障注入: ", "Fault injection: ")+describeSASLError(code)), 2*time.Second)
 		}
 		return true
 	case core.FaultCorruptChecksum:

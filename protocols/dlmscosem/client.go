@@ -109,7 +109,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 			c.logFrame(core.DirRX, addr, rfc, rsum, wf.Payload, rfc == "EXC")
 			if !ParseAAREAccepted(wf.Payload) {
 				_ = conn.Close()
-				return nil, errors.New("DLMS AARE 拒绝建立应用关联（请检查 LLS 密码）")
+				return nil, errors.New(core.Tr("DLMS AARE 拒绝建立应用关联（请检查 LLS 密码）", "DLMS AARE rejected application association (check LLS password)"))
 			}
 			_ = conn.SetDeadline(time.Time{})
 			return conn, nil
@@ -122,13 +122,13 @@ func (c *Client) Start(cfg ClientConfig) error {
 			return wf.Payload, nil
 		},
 		OnDisconnected: func(peer string, err error, _ bool) {
-			c.logSys("DISCONNECT", fmt.Sprintf("与 DLMS/COSEM 服务端 %s 连接已断开: %v", peer, err))
+			c.logSys("DISCONNECT", fmt.Sprintf(core.Tr("与 DLMS/COSEM 服务端 %s 连接已断开: %v", "Disconnected from DLMS/COSEM server %s: %v"), peer, err))
 		},
 		OnReconnectResult: func(peer string, err error) {
 			if err != nil {
-				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 DLMS/COSEM %s 失败: %v", addr, err), nil, true)
+				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf(core.Tr("重连 DLMS/COSEM %s 失败: %v", "Failed to reconnect DLMS/COSEM %s: %v"), addr, err), nil, true)
 			} else {
-				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接并建立 DLMS/COSEM 关联成功: %s", addr), nil, false)
+				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf(core.Tr("重新连接并建立 DLMS/COSEM 关联成功: %s", "Reconnected and established DLMS/COSEM association: %s"), addr), nil, false)
 			}
 		},
 		OnStateChange: func(state, lastErr string) {
@@ -140,13 +140,13 @@ func (c *Client) Start(cfg ClientConfig) error {
 	})
 
 	if _, err := cli.Start(); err != nil {
-		c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf("连接/握手 DLMS/COSEM 服务端 %s 失败: %v", addr, err), nil, true)
+		c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf(core.Tr("连接/握手 DLMS/COSEM 服务端 %s 失败: %v", "Failed to connect/handshake DLMS/COSEM server %s: %v"), addr, err), nil, true)
 		return err
 	}
 	c.mu.Lock()
 	c.tcpCli = cli
 	c.mu.Unlock()
-	c.logSys("CONNECT", fmt.Sprintf("已建立 DLMS/COSEM 关联 %s (WPort %d→%d)", addr, cfg.ClientWPort, cfg.ServerWPort))
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("已建立 DLMS/COSEM 关联 %s (WPort %d→%d)", "Established DLMS/COSEM association %s (WPort %d→%d)"), addr, cfg.ClientWPort, cfg.ServerWPort))
 	return nil
 }
 
@@ -155,7 +155,7 @@ func (c *Client) Reconnect() error {
 	cli := c.tcpCli
 	c.mu.RUnlock()
 	if cli == nil {
-		return errors.New("DLMS/COSEM 客户端未启动")
+		return errors.New(core.Tr("DLMS/COSEM 客户端未启动", "DLMS/COSEM client is not started"))
 	}
 	return cli.Reconnect()
 }
@@ -173,7 +173,7 @@ func (c *Client) Stop() error {
 			_, _ = conn.Write(EncodeWrapper(cfg.ClientWPort, cfg.ServerWPort, berTLV(TagRLRQ, berTLV(0x80, []byte{0x00}))))
 		})
 	}
-	c.logSys("STOP", "DLMS/COSEM 客户端已断开")
+	c.logSys("STOP", core.Tr("DLMS/COSEM 客户端已断开", "DLMS/COSEM client disconnected"))
 	return nil
 }
 
@@ -183,7 +183,7 @@ func (c *Client) exchange(apdu []byte) ([]byte, error) {
 	cfg := c.cfg
 	c.mu.RUnlock()
 	if cli == nil {
-		return nil, errors.New("DLMS/COSEM 客户端未连接")
+		return nil, errors.New(core.Tr("DLMS/COSEM 客户端未连接", "DLMS/COSEM client is not connected"))
 	}
 	out := EncodeWrapper(cfg.ClientWPort, cfg.ServerWPort, apdu)
 	fc, sum := DescribeAPDU(apdu)
@@ -214,10 +214,10 @@ func (c *Client) Get(classID uint16, obisStr string, attr byte) (COSEMValue, err
 		return COSEMValue{}, err
 	}
 	if len(resp) < 5 || resp[0] != TagGetResponse {
-		return COSEMValue{}, fmt.Errorf("异常 GET 应答: % X", resp)
+		return COSEMValue{}, fmt.Errorf(core.Tr("异常 GET 应答: % X", "Unexpected GET response: % X"), resp)
 	}
 	if resp[3] != 0x00 {
-		return COSEMValue{}, fmt.Errorf("Data-Access-Result 错误码: %d", resp[4])
+		return COSEMValue{}, fmt.Errorf(core.Tr("Data-Access-Result 错误码: %d", "Data-Access-Result error code: %d"), resp[4])
 	}
 	val, _, err := DecodeCOSEMData(resp[4:])
 	return val, err
@@ -244,7 +244,7 @@ func (c *Client) Set(classID uint16, obisStr string, attr byte, val COSEMValue) 
 		return err
 	}
 	if len(resp) < 4 || resp[0] != TagSetResponse || resp[3] != ResSuccess {
-		return fmt.Errorf("SET 失败: % X", resp)
+		return fmt.Errorf(core.Tr("SET 失败: % X", "SET failed: % X"), resp)
 	}
 	return nil
 }
@@ -265,7 +265,7 @@ func (c *Client) Action(classID uint16, obisStr string, method byte) error {
 		return err
 	}
 	if len(resp) < 4 || resp[0] != TagActionResponse || resp[3] != ResSuccess {
-		return fmt.Errorf("ACTION 失败: % X", resp)
+		return fmt.Errorf(core.Tr("ACTION 失败: % X", "ACTION failed: % X"), resp)
 	}
 	return nil
 }

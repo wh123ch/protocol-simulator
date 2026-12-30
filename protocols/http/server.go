@@ -189,14 +189,14 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("HTTP 服务端已在运行中")
+		return errors.New(core.Tr("HTTP 服务端已在运行中", "HTTP server is already running"))
 	}
 	s.cfg = cfg
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		s.mu.Unlock()
-		return fmt.Errorf("监听 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("监听 %s 失败: %w", "Failed to listen on %s: %w"), addr, err)
 	}
 	s.ln = ln
 	s.listenAddr = ln.Addr().String()
@@ -207,7 +207,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.host.Log(core.FrameLog{
 		Direction: core.DirSYS,
 		FC:        "START",
-		Summary:   fmt.Sprintf("HTTP/1.1 服务端已启动，监听 %s (KeepAlive=%v, StrictHost=%v, Trace=%v)", s.listenAddr, cfg.KeepAliveEnabled, cfg.StrictHostHeader, cfg.EnableTrace),
+		Summary:   fmt.Sprintf(core.Tr("HTTP/1.1 服务端已启动，监听 %s (KeepAlive=%v, StrictHost=%v, Trace=%v)", "HTTP/1.1 server started, listening on %s (KeepAlive=%v, StrictHost=%v, Trace=%v)"), s.listenAddr, cfg.KeepAliveEnabled, cfg.StrictHostHeader, cfg.EnableTrace),
 	})
 
 	s.wg.Add(1)
@@ -239,7 +239,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.host.Emit("http:conns", s.ListConns())
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "HTTP/1.1 服务端已停止"})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("HTTP/1.1 服务端已停止", "HTTP/1.1 server stopped")})
 	return nil
 }
 
@@ -304,7 +304,7 @@ func (s *Server) handleConn(hc *httpConn) {
 				Direction: core.DirTX,
 				Peer:      hc.remoteAddr,
 				FC:        "100",
-				Summary:   "发送 HTTP/1.1 100 Continue (Expect)",
+				Summary:   core.Tr("发送 HTTP/1.1 100 Continue (Expect)", "Sent HTTP/1.1 100 Continue (Expect)"),
 				RawHex:    FormatHex(interim),
 				Fields:    DescribeHTTPWireFields(interim),
 			})

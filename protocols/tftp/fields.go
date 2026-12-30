@@ -19,16 +19,16 @@ func fmtHex(b []byte) string {
 // into non-empty FieldDetail entries for the UI log inspector.
 func DescribeTFTPPacket(raw []byte) (summary, fc string, fields []core.FieldDetail, isErr bool) {
 	if len(raw) < 2 {
-		return fmt.Sprintf("TFTP 异常短包 (%dB)", len(raw)), "ERR", []core.FieldDetail{
-			{Name: "TFTP.Raw", Raw: fmtHex(raw), Value: fmt.Sprintf("%d 字节", len(raw))},
-			{Name: "TFTP.Error", Raw: "SHORT", Value: "报文长度不足 2 字节 Opcode"},
+		return fmt.Sprintf(core.Tr("TFTP 异常短包 (%dB)", "TFTP malformed short packet (%dB)"), len(raw)), "ERR", []core.FieldDetail{
+			{Name: "TFTP.Raw", Raw: fmtHex(raw), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(raw))},
+			{Name: "TFTP.Error", Raw: "SHORT", Value: core.Tr("报文长度不足 2 字节 Opcode", "Packet shorter than 2-byte Opcode")},
 		}, true
 	}
 	p, err := DecodePacket(raw)
 	if err != nil {
-		return "TFTP 解析失败: " + err.Error(), "ERR", []core.FieldDetail{
+		return core.Tr("TFTP 解析失败: ", "TFTP parse failed: ") + err.Error(), "ERR", []core.FieldDetail{
 			{Name: "TFTP.Opcode", Raw: fmt.Sprintf("0x%04X (%d)", p.Opcode, p.Opcode), Value: OpcodeName(p.Opcode)},
-			{Name: "TFTP.Raw", Raw: fmtHex(raw), Value: fmt.Sprintf("%d 字节", len(raw))},
+			{Name: "TFTP.Raw", Raw: fmtHex(raw), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(raw))},
 			{Name: "TFTP.Error", Raw: "INVALID", Value: err.Error()},
 		}, true
 	}
@@ -69,14 +69,14 @@ func DescribeTFTPPacket(raw []byte) (summary, fc string, fields []core.FieldDeta
 		fc = "DATA"
 		fields = []core.FieldDetail{
 			opField,
-			{Name: "TFTP.Block", Raw: fmt.Sprintf("0x%04X", p.Block), Value: fmt.Sprintf("块号 #%d", p.Block)},
-			{Name: "TFTP.DataLen", Raw: fmt.Sprintf("%d", len(p.Data)), Value: fmt.Sprintf("%d 字节载荷", len(p.Data))},
+			{Name: "TFTP.Block", Raw: fmt.Sprintf("0x%04X", p.Block), Value: fmt.Sprintf(core.Tr("块号 #%d", "Block #%d"), p.Block)},
+			{Name: "TFTP.DataLen", Raw: fmt.Sprintf("%d", len(p.Data)), Value: fmt.Sprintf(core.Tr("%d 字节载荷", "%d-byte payload"), len(p.Data))},
 		}
 		if len(p.Data) > 0 {
 			fields = append(fields, core.FieldDetail{
 				Name:  "TFTP.DataPreview",
 				Raw:   fmtHex(p.Data),
-				Value: fmt.Sprintf("总包长 %dB", len(raw)),
+				Value: fmt.Sprintf(core.Tr("总包长 %dB", "Total length %dB"), len(raw)),
 			})
 		}
 		return fmt.Sprintf("DATA #%d (%dB)", p.Block, len(p.Data)), fc, fields, false
@@ -85,7 +85,7 @@ func DescribeTFTPPacket(raw []byte) (summary, fc string, fields []core.FieldDeta
 		fc = "ACK"
 		fields = []core.FieldDetail{
 			opField,
-			{Name: "TFTP.Block", Raw: fmt.Sprintf("0x%04X", p.Block), Value: fmt.Sprintf("确认块号 #%d", p.Block)},
+			{Name: "TFTP.Block", Raw: fmt.Sprintf("0x%04X", p.Block), Value: fmt.Sprintf(core.Tr("确认块号 #%d", "Ack block #%d"), p.Block)},
 		}
 		return fmt.Sprintf("ACK #%d", p.Block), fc, fields, false
 
@@ -113,18 +113,18 @@ func DescribeTFTPPacket(raw []byte) (summary, fc string, fields []core.FieldDeta
 		return fmt.Sprintf("OACK [%s]", strings.Join(optText, ", ")), fc, fields, false
 
 	default:
-		return "未知 TFTP 报文", "ERR", []core.FieldDetail{opField}, true
+		return core.Tr("未知 TFTP 报文", "Unknown TFTP packet"), "ERR", []core.FieldDetail{opField}, true
 	}
 }
 
 func modeLabel(mode string) string {
 	switch strings.ToLower(mode) {
 	case ModeOctet:
-		return "octet (二进制原始字节)"
+		return core.Tr("octet (二进制原始字节)", "octet (raw binary bytes)")
 	case ModeNetASCII:
-		return "netascii (NVT 文本行转换)"
+		return core.Tr("netascii (NVT 文本行转换)", "netascii (NVT ASCII line conversion)")
 	case ModeMail:
-		return "mail (RFC 1350 已废弃)"
+		return core.Tr("mail (RFC 1350 已废弃)", "mail (deprecated in RFC 1350)")
 	default:
 		return mode
 	}

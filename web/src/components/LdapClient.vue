@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search, Lock, Promotion, Plus, Delete } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
+import { tr } from '../i18n'
 
 const props = defineProps({ running: Boolean })
 const tab = ref('search')
@@ -34,10 +35,10 @@ const status = reactive({
 
 const statusLabel = computed(() => {
   switch (status.state) {
-    case 'connected': return status.isTLS ? '已连接 (TLS)' : '已连接'
-    case 'reconnecting': return '重连中'
-    case 'disconnected': return '已断开'
-    default: return '未连接'
+    case 'connected': return status.isTLS ? tr('已连接 (TLS)', 'Connected (TLS)') : tr('已连接', 'Connected')
+    case 'reconnecting': return tr('重连中', 'Reconnecting')
+    case 'disconnected': return tr('已断开', 'Disconnected')
+    default: return tr('未连接', 'Not Connected')
   }
 })
 
@@ -79,7 +80,7 @@ function applySnap(s, includeConfig = false) {
 
 function requireConn() {
   if (!status.connected) {
-    ElMessage.warning('请先连接 LDAP 服务端')
+    ElMessage.warning(tr('请先连接 LDAP 服务端', 'Please connect to the LDAP server first'))
     return false
   }
   return true
@@ -153,7 +154,7 @@ async function doBind() {
       password: bindForm.password,
       anonymous: Boolean(bindForm.anonymous),
     })
-    if (lastOp.value.resultCode === 0) ElMessage.success('Bind 成功')
+    if (lastOp.value.resultCode === 0) ElMessage.success(tr('Bind 成功', 'Bind succeeded'))
     else ElMessage.warning(lastOp.value.resultText)
   } catch (e) { ElMessage.error(formatError(e)) }
 }
@@ -162,7 +163,7 @@ async function doWhoAmI() {
   if (!requireConn()) return
   try {
     lastOp.value = await invoke('whoami')
-    ElMessage.success(`WhoAmI: ${lastOp.value.responseText || '(匿名)'}`)
+    ElMessage.success(`WhoAmI: ${lastOp.value.responseText || tr('(匿名)', '(anonymous)')}`)
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 
@@ -170,7 +171,7 @@ async function doStartTLS() {
   if (!requireConn()) return
   try {
     lastOp.value = await invoke('start_tls')
-    if (lastOp.value.resultCode === 0) ElMessage.success('StartTLS 升级成功')
+    if (lastOp.value.resultCode === 0) ElMessage.success(tr('StartTLS 升级成功', 'StartTLS upgrade succeeded'))
     else ElMessage.warning(lastOp.value.resultText)
   } catch (e) { ElMessage.error(formatError(e)) }
 }
@@ -218,7 +219,7 @@ async function doAdd() {
       .map((a) => ({ type: a.type.trim(), values: a.valuesText.split(';').map((s) => s.trim()).filter(Boolean) }))
       .filter((a) => a.type && a.values.length)
     lastOp.value = await invoke('add', { dn: addForm.dn.trim(), attrs })
-    if (lastOp.value.resultCode === 0) ElMessage.success('Add 成功')
+    if (lastOp.value.resultCode === 0) ElMessage.success(tr('Add 成功', 'Add succeeded'))
     else ElMessage.warning(lastOp.value.resultText)
   } catch (e) { ElMessage.error(formatError(e)) }
 }
@@ -231,7 +232,7 @@ async function doModify() {
       dn: modForm.dn.trim(),
       changes: [{ operation: Number(modForm.operation), type: modForm.type.trim(), values }],
     })
-    if (lastOp.value.resultCode === 0) ElMessage.success('Modify 成功')
+    if (lastOp.value.resultCode === 0) ElMessage.success(tr('Modify 成功', 'Modify succeeded'))
     else ElMessage.warning(lastOp.value.resultText)
   } catch (e) { ElMessage.error(formatError(e)) }
 }
@@ -240,7 +241,7 @@ async function doDelete() {
   if (!requireConn()) return
   try {
     lastOp.value = await invoke('delete', { dn: delDN.value.trim() })
-    if (lastOp.value.resultCode === 0) ElMessage.success('Delete 成功')
+    if (lastOp.value.resultCode === 0) ElMessage.success(tr('Delete 成功', 'Delete succeeded'))
     else ElMessage.warning(lastOp.value.resultText)
   } catch (e) { ElMessage.error(formatError(e)) }
 }
@@ -254,7 +255,7 @@ async function doModifyDN() {
       deleteOldRDN: Boolean(modDNForm.deleteOldRDN),
       newSuperior: modDNForm.newSuperior.trim(),
     })
-    if (lastOp.value.resultCode === 0) ElMessage.success('ModifyDN 成功')
+    if (lastOp.value.resultCode === 0) ElMessage.success(tr('ModifyDN 成功', 'ModifyDN succeeded'))
     else ElMessage.warning(lastOp.value.resultText)
   } catch (e) { ElMessage.error(formatError(e)) }
 }
@@ -276,7 +277,7 @@ async function sendRaw() {
   if (!requireConn()) return
   try {
     await invoke('send_raw', { hex: rawHex.value })
-    ElMessage.success('原始 BER 报文已发送')
+    ElMessage.success(tr('原始 BER 报文已发送', 'Raw BER packet sent'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 
@@ -296,67 +297,67 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
           <span class="dot"></span>{{ statusLabel }}
         </span>
         <span v-if="status.connected" class="muted mono" style="font-size: 12px">
-          身份：{{ status.boundDN || '(匿名)' }}
+          {{ tr('身份：', 'Identity: ') }}{{ status.boundDN || tr('(匿名)', '(anonymous)') }}
         </span>
         <span class="muted mono" style="font-size: 12px">TX={{ status.totalTx }} RX={{ status.totalRx }} ERR={{ status.totalErr }}</span>
         <span v-if="status.lastError" style="color: var(--err); font-size: 12px">{{ status.lastError }}</span>
-        <el-button size="small" :icon="Refresh" :disabled="!running" style="margin-left: auto" @click="onReconnect">重连</el-button>
+        <el-button size="small" :icon="Refresh" :disabled="!running" style="margin-left: auto" @click="onReconnect">{{ tr('重连', 'Reconnect') }}</el-button>
       </div>
-      <el-form inline label-width="76px" style="margin-top: 8px">
-        <el-form-item label="目标地址"><el-input v-model="config.host" :disabled="running" class="mono" style="width: 132px" /></el-form-item>
-        <el-form-item label="传输层">
+      <el-form inline label-width="102px" style="margin-top: 8px">
+        <el-form-item :label="tr('目标地址', 'Target Host')"><el-input v-model="config.host" :disabled="running" class="mono" style="width: 132px" /></el-form-item>
+        <el-form-item :label="tr('传输层', 'Transport')">
           <el-select v-model="config.transport" :disabled="running" style="width: 78px"><el-option value="tcp" label="TCP" /></el-select>
         </el-form-item>
-        <el-form-item label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 92px" /></el-form-item>
-        <el-form-item label="TLS 模式">
-          <el-select v-model="config.tlsMode" :disabled="running" style="width: 128px">
-            <el-option value="plain" label="明文 TCP" />
+        <el-form-item :label="tr('端口', 'Port')"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 92px" /></el-form-item>
+        <el-form-item :label="tr('TLS 模式', 'TLS Mode')">
+          <el-select v-model="config.tlsMode" :disabled="running" style="width: 138px">
+            <el-option value="plain" :label="tr('明文 TCP', 'Plain TCP')" />
             <el-option value="starttls" label="StartTLS" />
-            <el-option value="ldaps" label="LDAPS 直连" />
+            <el-option value="ldaps" :label="tr('LDAPS 直连', 'LDAPS Direct')" />
           </el-select>
         </el-form-item>
-        <el-form-item label="跳过验签"><el-checkbox v-model="config.insecureSkipVerify" :disabled="running" /></el-form-item>
-        <el-form-item label="初始 Bind"><el-input v-model="config.bindDN" :disabled="running" placeholder="留空=匿名" class="mono" style="width: 185px" /></el-form-item>
-        <el-form-item label="密码"><el-input v-model="config.bindPassword" :disabled="running" show-password class="mono" style="width: 118px" /></el-form-item>
-        <el-form-item label="自动重连"><el-checkbox v-model="config.autoReconnect" :disabled="running" /></el-form-item>
-        <el-form-item label="重连间隔"><el-input-number v-model="config.reconnectIntervalMs" :min="500" :max="60000" :step="500" :disabled="running" style="width: 96px" /></el-form-item>
-        <el-form-item label="超时(ms)"><el-input-number v-model="config.timeoutMs" :min="500" :max="120000" :step="500" :disabled="running" style="width: 96px" /></el-form-item>
+        <el-form-item :label="tr('跳过验签', 'Skip Verify')"><el-checkbox v-model="config.insecureSkipVerify" :disabled="running" /></el-form-item>
+        <el-form-item :label="tr('初始 Bind', 'Initial Bind')"><el-input v-model="config.bindDN" :disabled="running" :placeholder="tr('留空=匿名', 'Blank = anon')" class="mono" style="width: 185px" /></el-form-item>
+        <el-form-item :label="tr('密码', 'Password')"><el-input v-model="config.bindPassword" :disabled="running" show-password class="mono" style="width: 118px" /></el-form-item>
+        <el-form-item :label="tr('自动重连', 'Auto Reconnect')"><el-checkbox v-model="config.autoReconnect" :disabled="running" /></el-form-item>
+        <el-form-item :label="tr('重连间隔', 'Interval (ms)')"><el-input-number v-model="config.reconnectIntervalMs" :min="500" :max="60000" :step="500" :disabled="running" style="width: 96px" /></el-form-item>
+        <el-form-item :label="tr('超时(ms)', 'Timeout (ms)')"><el-input-number v-model="config.timeoutMs" :min="500" :max="120000" :step="500" :disabled="running" style="width: 96px" /></el-form-item>
       </el-form>
     </div>
 
     <el-tabs v-model="tab" class="pane-tabs" style="flex: 1; min-height: 0">
-      <el-tab-pane label="搜索与浏览" name="search">
+      <el-tab-pane :label="tr('搜索与浏览', 'Search & Browse')" name="search">
         <div class="section-card" style="margin-bottom: 8px">
-          <el-form inline label-width="76px">
+          <el-form inline label-width="96px">
             <el-form-item label="Base DN"><el-input v-model="searchForm.baseDN" class="mono" style="width: 220px" /></el-form-item>
-            <el-form-item label="范围">
+            <el-form-item :label="tr('范围', 'Scope')">
               <el-select v-model="searchForm.scope" style="width: 138px">
                 <el-option :value="0" label="baseObject (0)" />
                 <el-option :value="1" label="singleLevel (1)" />
                 <el-option :value="2" label="wholeSubtree (2)" />
               </el-select>
             </el-form-item>
-            <el-form-item label="过滤器"><el-input v-model="searchForm.filter" class="mono" style="width: 290px" placeholder="(objectClass=*)" /></el-form-item>
-            <el-form-item label="返回属性"><el-input v-model="searchForm.attrsText" class="mono" style="width: 180px" placeholder="空=全部, *, +, 1.1" /></el-form-item>
-            <el-form-item label="数量上限"><el-input-number v-model="searchForm.sizeLimit" :min="0" style="width: 84px" /></el-form-item>
-            <el-form-item label="仅属性名"><el-checkbox v-model="searchForm.typesOnly" /></el-form-item>
+            <el-form-item :label="tr('过滤器', 'Filter')"><el-input v-model="searchForm.filter" class="mono" style="width: 290px" placeholder="(objectClass=*)" /></el-form-item>
+            <el-form-item :label="tr('返回属性', 'Attributes')"><el-input v-model="searchForm.attrsText" class="mono" style="width: 180px" :placeholder="tr('空=全部, *, +, 1.1', 'Blank=all, *, +, 1.1')" /></el-form-item>
+            <el-form-item :label="tr('数量上限', 'Size Limit')"><el-input-number v-model="searchForm.sizeLimit" :min="0" style="width: 84px" /></el-form-item>
+            <el-form-item :label="tr('仅属性名', 'Types Only')"><el-checkbox v-model="searchForm.typesOnly" /></el-form-item>
             <el-form-item>
-              <el-button type="primary" :icon="Search" :loading="searchBusy" @click="doSearch">搜索</el-button>
-              <el-button @click="doRootDSE">查询 RootDSE</el-button>
+              <el-button type="primary" :icon="Search" :loading="searchBusy" @click="doSearch">{{ tr('搜索', 'Search') }}</el-button>
+              <el-button @click="doRootDSE">{{ tr('查询 RootDSE', 'Query RootDSE') }}</el-button>
             </el-form-item>
           </el-form>
         </div>
 
         <div v-if="searchResult" class="muted mono" style="font-size: 12px; margin-bottom: 6px">
-          结果：{{ searchResult.resultText }} · 返回 {{ (searchResult.entries || []).length }} 条 · 耗时 {{ (searchResult.latencyMs || 0).toFixed(1) }} ms
+          {{ tr('结果：', 'Result: ') }}{{ searchResult.resultText }} · {{ tr(`返回 ${(searchResult.entries || []).length} 条`, `${(searchResult.entries || []).length} entries`) }} · {{ tr(`耗时 ${(searchResult.latencyMs || 0).toFixed(1)} ms`, `${(searchResult.latencyMs || 0).toFixed(1)} ms`) }}
           <span v-if="searchResult.diagnosticMessage"> · {{ searchResult.diagnosticMessage }}</span>
         </div>
         <div class="table-scroll" style="flex: 1">
-          <el-table :data="searchResult?.entries || []" border stripe size="small" max-height="320" empty-text="执行 Search 或查询 RootDSE 后展示结果">
+          <el-table :data="searchResult?.entries || []" border stripe size="small" max-height="320" :empty-text="tr('执行 Search 或查询 RootDSE 后展示结果', 'Run Search or Query RootDSE to view results')">
             <el-table-column label="DN" min-width="220" class-name="mono">
               <template #default="{ row }">{{ row.ObjectName || row.objectName || '<RootDSE>' }}</template>
             </el-table-column>
-            <el-table-column label="属性列表" min-width="340" class-name="mono">
+            <el-table-column :label="tr('属性列表', 'Attributes')" min-width="340" class-name="mono">
               <template #default="{ row }">
                 <pre style="margin: 0; white-space: pre-wrap; word-break: break-all; font-family: inherit; line-height: 1.45">{{ formatEntryAttrs(row) }}</pre>
               </template>
@@ -365,34 +366,34 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         </div>
       </el-tab-pane>
 
-      <el-tab-pane label="认证与扩展" name="auth">
+      <el-tab-pane :label="tr('认证与扩展', 'Auth & Extended')" name="auth">
         <div class="section-card">
           <div class="section-title">Simple Bind（RFC 4513 §5.1）</div>
-          <el-form inline label-width="76px">
-            <el-form-item label="匿名绑定"><el-switch v-model="bindForm.anonymous" /></el-form-item>
+          <el-form inline label-width="96px">
+            <el-form-item :label="tr('匿名绑定', 'Anonymous')"><el-switch v-model="bindForm.anonymous" /></el-form-item>
             <el-form-item label="Bind DN"><el-input v-model="bindForm.dn" :disabled="bindForm.anonymous" class="mono" style="width: 260px" /></el-form-item>
-            <el-form-item label="密码"><el-input v-model="bindForm.password" :disabled="bindForm.anonymous" show-password class="mono" style="width: 160px" /></el-form-item>
-            <el-form-item><el-button type="primary" :icon="Lock" @click="doBind">执行 Bind</el-button></el-form-item>
+            <el-form-item :label="tr('密码', 'Password')"><el-input v-model="bindForm.password" :disabled="bindForm.anonymous" show-password class="mono" style="width: 160px" /></el-form-item>
+            <el-form-item><el-button type="primary" :icon="Lock" @click="doBind">{{ tr('执行 Bind', 'Run Bind') }}</el-button></el-form-item>
           </el-form>
         </div>
 
         <div class="section-card">
-          <div class="section-title">扩展操作（StartTLS / WhoAmI / 自定义 OID）</div>
+          <div class="section-title">{{ tr('扩展操作（StartTLS / WhoAmI / 自定义 OID）', 'Extended Operations (StartTLS / WhoAmI / Custom OID)') }}</div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px">
-            <el-button type="success" :icon="Lock" :disabled="status.isTLS" @click="doStartTLS">StartTLS 升级</el-button>
+            <el-button type="success" :icon="Lock" :disabled="status.isTLS" @click="doStartTLS">{{ tr('StartTLS 升级', 'StartTLS Upgrade') }}</el-button>
             <el-button type="primary" @click="doWhoAmI">WhoAmI (1.3.6.1.4.1.4203.1.11.3)</el-button>
           </div>
-          <el-form inline label-width="76px">
+          <el-form inline label-width="96px">
             <el-form-item label="OID"><el-input v-model="extForm.oid" class="mono" style="width: 240px" /></el-form-item>
-            <el-form-item label="Value HEX"><el-input v-model="extForm.valueHex" class="mono" style="width: 200px" placeholder="可选" /></el-form-item>
-            <el-form-item><el-button :icon="Promotion" @click="doExtended">发送扩展请求</el-button></el-form-item>
+            <el-form-item label="Value HEX"><el-input v-model="extForm.valueHex" class="mono" style="width: 200px" :placeholder="tr('可选', 'Optional')" /></el-form-item>
+            <el-form-item><el-button :icon="Promotion" @click="doExtended">{{ tr('发送扩展请求', 'Send Extended') }}</el-button></el-form-item>
           </el-form>
         </div>
 
         <div v-if="lastOp" class="section-card" style="margin-bottom: 0">
-          <div class="section-title">最近操作结果</div>
+          <div class="section-title">{{ tr('最近操作结果', 'Last Operation Result') }}</div>
           <div class="mono" style="font-size: 12px; line-height: 1.7">
-            <div>MessageID: #{{ lastOp.messageId }} · Result: <strong>{{ lastOp.resultText }}</strong> · 耗时 {{ (lastOp.latencyMs || 0).toFixed(1) }} ms</div>
+            <div>MessageID: #{{ lastOp.messageId }} · Result: <strong>{{ lastOp.resultText }}</strong> · {{ (lastOp.latencyMs || 0).toFixed(1) }} ms</div>
             <div v-if="lastOp.matchedDN">MatchedDN: {{ lastOp.matchedDN }}</div>
             <div v-if="lastOp.diagnosticMessage">Diagnostic: {{ lastOp.diagnosticMessage }}</div>
             <div v-if="lastOp.responseName">ResponseName: {{ lastOp.responseName }}</div>
@@ -402,72 +403,73 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         </div>
       </el-tab-pane>
 
-      <el-tab-pane label="目录操作 (CRUD)" name="crud">
+      <el-tab-pane :label="tr('目录操作 (CRUD)', 'Directory Ops (CRUD)')" name="crud">
         <div style="overflow: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 8px; height: 100%">
           <div class="section-card" style="margin-bottom: 0">
             <div class="section-title">
-              <span>Add 新增条目</span>
+              <span>{{ tr('Add 新增条目', 'Add Entry') }}</span>
               <div class="toolbar-group">
-                <el-button size="small" :icon="Plus" @click="addForm.attrs.push({ type: '', valuesText: '' })">加属性</el-button>
-                <el-button size="small" type="primary" @click="doAdd">执行 Add</el-button>
+                <el-button size="small" :icon="Plus" @click="addForm.attrs.push({ type: '', valuesText: '' })">{{ tr('加属性', 'Add Attr') }}</el-button>
+                <el-button size="small" type="primary" @click="doAdd">{{ tr('执行 Add', 'Run Add') }}</el-button>
               </div>
             </div>
-            <el-input v-model="addForm.dn" class="mono" style="margin-bottom: 6px" placeholder="条目 DN" />
+            <el-input v-model="addForm.dn" class="mono" style="margin-bottom: 6px" :placeholder="tr('条目 DN', 'Entry DN')" />
             <el-table :data="addForm.attrs" border size="small">
-              <el-table-column label="属性" width="140"><template #default="{ row }"><el-input v-model="row.type" class="mono" /></template></el-table-column>
-              <el-table-column label="值（; 分隔）" min-width="240"><template #default="{ row }"><el-input v-model="row.valuesText" class="mono" /></template></el-table-column>
+              <el-table-column :label="tr('属性', 'Attribute')" width="140"><template #default="{ row }"><el-input v-model="row.type" class="mono" /></template></el-table-column>
+              <el-table-column :label="tr('值（; 分隔）', 'Values (; separated)')" min-width="240"><template #default="{ row }"><el-input v-model="row.valuesText" class="mono" /></template></el-table-column>
               <el-table-column width="44" align="center"><template #default="{ $index }"><el-button link type="danger" :icon="Delete" @click="addForm.attrs.splice($index, 1)" /></template></el-table-column>
             </el-table>
           </div>
 
           <div class="section-card" style="margin-bottom: 0">
             <div class="section-title">Modify / Delete / ModifyDN / Compare</div>
-            <el-form inline label-width="76px">
+            <el-form inline label-width="102px">
               <el-form-item label="Modify DN"><el-input v-model="modForm.dn" class="mono" style="width: 240px" /></el-form-item>
-              <el-form-item label="操作">
+              <el-form-item :label="tr('操作', 'Op')">
                 <el-select v-model="modForm.operation" style="width: 105px">
                   <el-option :value="0" label="add(0)" />
                   <el-option :value="1" label="delete(1)" />
                   <el-option :value="2" label="replace(2)" />
                 </el-select>
               </el-form-item>
-              <el-form-item label="属性"><el-input v-model="modForm.type" class="mono" style="width: 110px" /></el-form-item>
-              <el-form-item label="值"><el-input v-model="modForm.valuesText" class="mono" style="width: 145px" /></el-form-item>
-              <el-form-item><el-button type="warning" @click="doModify">执行 Modify</el-button></el-form-item>
+              <el-form-item :label="tr('属性', 'Attr')"><el-input v-model="modForm.type" class="mono" style="width: 110px" /></el-form-item>
+              <el-form-item :label="tr('值', 'Value')"><el-input v-model="modForm.valuesText" class="mono" style="width: 145px" /></el-form-item>
+              <el-form-item><el-button type="warning" @click="doModify">{{ tr('执行 Modify', 'Run Modify') }}</el-button></el-form-item>
             </el-form>
-            <el-form inline label-width="76px">
+            <el-form inline label-width="102px">
               <el-form-item label="Delete DN"><el-input v-model="delDN" class="mono" style="width: 300px" /></el-form-item>
-              <el-form-item><el-button type="danger" @click="doDelete">执行 Delete</el-button></el-form-item>
+              <el-form-item><el-button type="danger" @click="doDelete">{{ tr('执行 Delete', 'Run Delete') }}</el-button></el-form-item>
             </el-form>
-            <el-form inline label-width="76px">
-              <el-form-item label="原 DN"><el-input v-model="modDNForm.dn" class="mono" style="width: 230px" /></el-form-item>
-              <el-form-item label="新 RDN"><el-input v-model="modDNForm.newRDN" class="mono" style="width: 130px" /></el-form-item>
-              <el-form-item label="新上级"><el-input v-model="modDNForm.newSuperior" class="mono" placeholder="可选" style="width: 150px" /></el-form-item>
-              <el-form-item label="删旧 RDN"><el-checkbox v-model="modDNForm.deleteOldRDN" /></el-form-item>
-              <el-form-item><el-button @click="doModifyDN">执行 ModifyDN</el-button></el-form-item>
+            <el-form inline label-width="102px">
+              <el-form-item :label="tr('原 DN', 'Old DN')"><el-input v-model="modDNForm.dn" class="mono" style="width: 230px" /></el-form-item>
+              <el-form-item :label="tr('新 RDN', 'New RDN')"><el-input v-model="modDNForm.newRDN" class="mono" style="width: 130px" /></el-form-item>
+              <el-form-item :label="tr('新上级', 'New Superior')"><el-input v-model="modDNForm.newSuperior" class="mono" :placeholder="tr('可选', 'Optional')" style="width: 150px" /></el-form-item>
+              <el-form-item :label="tr('删旧 RDN', 'Del Old RDN')"><el-checkbox v-model="modDNForm.deleteOldRDN" /></el-form-item>
+              <el-form-item><el-button @click="doModifyDN">{{ tr('执行 ModifyDN', 'Run ModifyDN') }}</el-button></el-form-item>
             </el-form>
-            <el-form inline label-width="76px">
+            <el-form inline label-width="102px">
               <el-form-item label="Compare"><el-input v-model="cmpForm.dn" class="mono" style="width: 240px" /></el-form-item>
-              <el-form-item label="属性"><el-input v-model="cmpForm.attr" class="mono" style="width: 110px" /></el-form-item>
-              <el-form-item label="预期值"><el-input v-model="cmpForm.value" class="mono" style="width: 145px" /></el-form-item>
-              <el-form-item><el-button @click="doCompare">执行 Compare</el-button></el-form-item>
+              <el-form-item :label="tr('属性', 'Attr')"><el-input v-model="cmpForm.attr" class="mono" style="width: 110px" /></el-form-item>
+              <el-form-item :label="tr('预期值', 'Expected')"><el-input v-model="cmpForm.value" class="mono" style="width: 145px" /></el-form-item>
+              <el-form-item><el-button @click="doCompare">{{ tr('执行 Compare', 'Run Compare') }}</el-button></el-form-item>
             </el-form>
             <div v-if="lastOp" class="muted mono" style="font-size: 12px; padding-top: 6px; border-top: 1px dashed var(--border)">
-              最近结果：{{ lastOp.resultText }} {{ lastOp.diagnosticMessage }}
+              {{ tr('最近结果：', 'Last result: ') }}{{ lastOp.resultText }} {{ lastOp.diagnosticMessage }}
             </div>
           </div>
         </div>
       </el-tab-pane>
 
-      <el-tab-pane label="原始报文 (HEX)" name="raw">
+      <el-tab-pane :label="tr('原始报文 (HEX)', 'Raw Packet (HEX)')" name="raw">
         <div class="section-card">
-          <div class="section-title">发送原始 BER 编码 LDAPMessage</div>
+          <div class="section-title">{{ tr('发送原始 BER 编码 LDAPMessage', 'Send Raw BER-encoded LDAPMessage') }}</div>
           <div style="display: flex; gap: 8px; margin-bottom: 8px">
-            <el-input v-model="rawHex" class="mono" placeholder="例如 30 05 02 01 01 42 00 (UnbindRequest)" />
-            <el-button type="primary" :icon="Promotion" @click="sendRaw">发送</el-button>
+            <el-input v-model="rawHex" class="mono" :placeholder="tr('例如 30 05 02 01 01 42 00 (UnbindRequest)', 'e.g. 30 05 02 01 01 42 00 (UnbindRequest)')" />
+            <el-button type="primary" :icon="Promotion" @click="sendRaw">{{ tr('发送', 'Send') }}</el-button>
           </div>
           <div class="muted mono" style="font-size: 11px">
-            示例：<code>30 05 02 01 01 42 00</code> = MessageID 1 UnbindRequest；<code>30 06 02 01 02 50 01 01</code> = AbandonRequest #1
+            <template v-if="tr('zh', 'en') === 'zh'">示例：<code>30 05 02 01 01 42 00</code> = MessageID 1 UnbindRequest；<code>30 06 02 01 02 50 01 01</code> = AbandonRequest #1</template>
+            <template v-else>Example: <code>30 05 02 01 01 42 00</code> = MessageID 1 UnbindRequest; <code>30 06 02 01 02 50 01 01</code> = AbandonRequest #1</template>
           </div>
         </div>
       </el-tab-pane>

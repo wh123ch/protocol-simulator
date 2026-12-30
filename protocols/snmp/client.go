@@ -149,17 +149,17 @@ func (c *Client) Start(cfg ClientConfig) error {
 				c.mu.Lock()
 				c.engineID = nil
 				c.mu.Unlock()
-				c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISCONNECT", Summary: fmt.Sprintf("与 SNMP/TCP 服务端 %s 的连接已断开: %v", peer, err), IsError: true})
+				c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISCONNECT", Summary: fmt.Sprintf(core.Tr("与 SNMP/TCP 服务端 %s 的连接已断开: %v", "Disconnected from SNMP/TCP server %s: %v"), peer, err), IsError: true})
 				c.host.Emit("snmp:client_status", c.Status())
 			},
 			OnReconnectResult: func(peer string, err error) {
 				if err != nil {
-					c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf("重连 SNMP/TCP %s 失败: %v", addr, err), IsError: true})
+					c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf(core.Tr("重连 SNMP/TCP %s 失败: %v", "Failed to reconnect SNMP/TCP %s: %v"), addr, err), IsError: true})
 				} else {
 					c.mu.Lock()
 					c.engineID = nil
 					c.mu.Unlock()
-					c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf("重新连接 SNMP/TCP 成功: %s", addr)})
+					c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "RECONNECT", Summary: fmt.Sprintf(core.Tr("重新连接 SNMP/TCP 成功: %s", "Reconnected SNMP/TCP: %s"), addr)})
 				}
 				c.host.Emit("snmp:client_status", c.Status())
 			},
@@ -172,18 +172,18 @@ func (c *Client) Start(cfg ClientConfig) error {
 			},
 		})
 		if _, err := tcpCli.Start(); err != nil {
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 SNMP/TCP 服务端 %s 失败: %v", addr, err), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("连接 SNMP/TCP 服务端 %s 失败: %v", "Failed to connect to SNMP/TCP server %s: %v"), addr, err), IsError: true})
 			return err
 		}
 	} else {
 		ra, err := net.ResolveUDPAddr("udp", addr)
 		if err != nil {
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("解析 SNMP/UDP 地址 %s 失败: %v", addr, err), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("解析 SNMP/UDP 地址 %s 失败: %v", "Failed to resolve SNMP/UDP address %s: %v"), addr, err), IsError: true})
 			return err
 		}
 		uc, err := net.DialUDP("udp", nil, ra)
 		if err != nil {
-			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf("连接 SNMP/UDP 服务端 %s 失败: %v", addr, err), IsError: true})
+			c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("连接 SNMP/UDP 服务端 %s 失败: %v", "Failed to connect to SNMP/UDP server %s: %v"), addr, err), IsError: true})
 			return err
 		}
 		uconn = uc
@@ -213,7 +213,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.stopCh = make(chan struct{})
 	c.mu.Unlock()
 
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "CONNECT", Summary: fmt.Sprintf("SNMP 客户端已连接到 %s (%s)", addr, strings.ToUpper(cfg.Transport))})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: addr, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("SNMP 客户端已连接到 %s (%s)", "SNMP client connected to %s (%s)"), addr, strings.ToUpper(cfg.Transport))})
 	c.host.Emit("snmp:client_status", c.Status())
 	c.wg.Add(1)
 	go c.pollLoop()
@@ -229,7 +229,7 @@ func (c *Client) Reconnect() error {
 	cli := c.tcpCli
 	c.mu.RUnlock()
 	if cli == nil {
-		return errors.New("当前非运行中的 SNMP/TCP 会话")
+		return errors.New(core.Tr("当前非运行中的 SNMP/TCP 会话", "No active SNMP/TCP session running"))
 	}
 	return cli.Reconnect()
 }
@@ -257,7 +257,7 @@ func (c *Client) Stop() error {
 		_ = tr.Close()
 	}
 	c.wg.Wait()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "SNMP 客户端已断开并停止"})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("SNMP 客户端已断开并停止", "SNMP client disconnected and stopped")})
 	c.host.Emit("snmp:client_status", c.Status())
 	return nil
 }
@@ -316,7 +316,7 @@ func (c *Client) exchangeRaw(raw []byte, timeout time.Duration) ([]byte, error) 
 		return tc.RoundTrip(raw, timeout, nil)
 	}
 	if uc == nil {
-		return nil, errors.New("SNMP 客户端未启动")
+		return nil, errors.New(core.Tr("SNMP 客户端未启动", "SNMP client is not started"))
 	}
 	_ = uc.SetDeadline(time.Now().Add(timeout))
 	if _, err := uc.Write(raw); err != nil {
@@ -338,11 +338,11 @@ func (c *Client) discoverEngine(timeout time.Duration) error {
 	}
 	respRaw, err := c.exchangeRaw(raw, timeout)
 	if err != nil {
-		return fmt.Errorf("SNMPv3 Engine Discovery 超时: %w", err)
+		return fmt.Errorf(core.Tr("SNMPv3 Engine Discovery 超时: %w", "SNMPv3 Engine Discovery timed out: %w"), err)
 	}
 	rep, _, err := decodeMessage(respRaw, nil)
 	if err != nil || len(rep.USM.EngineID) == 0 {
-		return errors.New("SNMPv3 Engine Discovery 未返回有效 EngineID")
+		return errors.New(core.Tr("SNMPv3 Engine Discovery 未返回有效 EngineID", "SNMPv3 Engine Discovery did not return a valid EngineID"))
 	}
 	c.mu.Lock()
 	c.engineID = rep.USM.EngineID
@@ -505,7 +505,7 @@ func (c *Client) DoOp(op, oid, valType, val string, maxRep int) (map[string]any,
 		}
 		return formatRespMap(resp), nil
 	default:
-		return nil, fmt.Errorf("未知 SNMP 操作: %s", op)
+		return nil, fmt.Errorf(core.Tr("未知 SNMP 操作: %s", "Unknown SNMP operation: %s"), op)
 	}
 }
 

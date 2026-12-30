@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"protosim/core"
 )
 
 const (
@@ -491,7 +493,7 @@ func decodeOptionsAndPayload(raw []byte) ([]Option, []byte, error) {
 		if raw[off] == 0xFF {
 			off++
 			if off >= len(raw) {
-				return opts, nil, errors.New("CoAP 0xFF 后缺少 Payload")
+				return opts, nil, errors.New(core.Tr("CoAP 0xFF 后缺少 Payload", "CoAP missing payload after 0xFF marker"))
 			}
 			payload = append([]byte(nil), raw[off:]...)
 			break
@@ -511,7 +513,7 @@ func decodeOptionsAndPayload(raw []byte) ([]Option, []byte, error) {
 		}
 		off = nOff
 		if off+ol > len(raw) {
-			return opts, nil, errors.New("CoAP Option 越界")
+			return opts, nil, errors.New(core.Tr("CoAP Option 越界", "CoAP option out of bounds"))
 		}
 		curOpt += uint16(delta)
 		opts = append(opts, Option{Number: curOpt, Value: append([]byte(nil), raw[off:off+ol]...)})
@@ -522,7 +524,7 @@ func decodeOptionsAndPayload(raw []byte) ([]Option, []byte, error) {
 
 func EncodeMessage(m Message) ([]byte, error) {
 	if len(m.Token) > 8 {
-		return nil, errors.New("CoAP Token 长度不得超过 8 字节")
+		return nil, errors.New(core.Tr("CoAP Token 长度不得超过 8 字节", "CoAP Token length must not exceed 8 bytes"))
 	}
 	var buf bytes.Buffer
 	buf.WriteByte((1 << 6) | ((m.Type & 0x03) << 4) | byte(len(m.Token)&0x0F))
@@ -535,15 +537,15 @@ func EncodeMessage(m Message) ([]byte, error) {
 
 func DecodeMessage(raw []byte) (Message, error) {
 	if len(raw) < 4 {
-		return Message{}, errors.New("CoAP 报文长度不足 4 字节")
+		return Message{}, errors.New(core.Tr("CoAP 报文长度不足 4 字节", "CoAP packet shorter than 4 bytes"))
 	}
 	ver := raw[0] >> 6
 	if ver != 1 {
-		return Message{}, fmt.Errorf("不支持的 CoAP 版本: %d", ver)
+		return Message{}, fmt.Errorf(core.Tr("不支持的 CoAP 版本: %d", "Unsupported CoAP version: %d"), ver)
 	}
 	tkl := int(raw[0] & 0x0F)
 	if tkl > 8 || 4+tkl > len(raw) {
-		return Message{}, errors.New("CoAP Token 长度非法")
+		return Message{}, errors.New(core.Tr("CoAP Token 长度非法", "Invalid CoAP Token length"))
 	}
 	opts, payload, err := decodeOptionsAndPayload(raw[4+tkl:])
 	m := Message{
@@ -560,7 +562,7 @@ func DecodeMessage(raw []byte) (Message, error) {
 // RFC 8323 CoAP over TCP framing (§3.2).
 func EncodeTCPMessage(m Message) ([]byte, error) {
 	if len(m.Token) > 8 {
-		return nil, errors.New("CoAP Token 长度不得超过 8 字节")
+		return nil, errors.New(core.Tr("CoAP Token 长度不得超过 8 字节", "CoAP Token length must not exceed 8 bytes"))
 	}
 	body := encodeOptionsAndPayload(m.Options, m.Payload)
 	bl := len(body)
@@ -598,7 +600,7 @@ func ReadTCPMessage(r io.Reader) (Message, []byte, error) {
 	lenNib := first[0] >> 4
 	tkl := int(first[0] & 0x0F)
 	if tkl > 8 {
-		return Message{}, raw, errors.New("CoAP TCP Token 长度非法")
+		return Message{}, raw, errors.New(core.Tr("CoAP TCP Token 长度非法", "Invalid CoAP TCP Token length"))
 	}
 	var bodyLen int
 	switch lenNib {
@@ -627,7 +629,7 @@ func ReadTCPMessage(r io.Reader) (Message, []byte, error) {
 		bodyLen = int(lenNib)
 	}
 	if bodyLen > 4<<20 {
-		return Message{}, raw, fmt.Errorf("CoAP TCP 报文过大: %d", bodyLen)
+		return Message{}, raw, fmt.Errorf(core.Tr("CoAP TCP 报文过大: %d", "CoAP TCP packet too large: %d"), bodyLen)
 	}
 	rest := make([]byte, 1+tkl+bodyLen)
 	if _, err := io.ReadFull(r, rest); err != nil {
@@ -661,16 +663,16 @@ func decodeExt(nibble int, b []byte, off int) (int, int, error) {
 	switch nibble {
 	case 13:
 		if off+1 > len(b) {
-			return 0, off, errors.New("CoAP ext1 截断")
+			return 0, off, errors.New(core.Tr("CoAP ext1 截断", "CoAP ext1 truncated"))
 		}
 		return int(b[off]) + 13, off + 1, nil
 	case 14:
 		if off+2 > len(b) {
-			return 0, off, errors.New("CoAP ext2 截断")
+			return 0, off, errors.New(core.Tr("CoAP ext2 截断", "CoAP ext2 truncated"))
 		}
 		return int(binary.BigEndian.Uint16(b[off:off+2])) + 269, off + 2, nil
 	case 15:
-		return 0, off, errors.New("CoAP Option 非法值 15")
+		return 0, off, errors.New(core.Tr("CoAP Option 非法值 15", "CoAP option illegal value 15"))
 	default:
 		return nibble, off, nil
 	}

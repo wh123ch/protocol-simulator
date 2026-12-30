@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
 import SerialConfigBar from './SerialConfigBar.vue'
+import { tr } from '../i18n'
 
 defineProps({ running: Boolean })
 const config = reactive({ mode: 'tcp', host: '127.0.0.1', port: 6980, transport: 'tcp', portName: '', baudRate: 9600, dataBits: 8, parity: 'E', stopBits: '1', timeoutMs: 1500, frameGapMs: 0, sa: '000000000001', ca: 1, autoReconnect: true, reconnectIntervalMs: 3000 })
@@ -11,7 +12,7 @@ const status = reactive({ state: 'stopped', lastError: '', connected: false, mod
 const oad = ref('00100200')
 const setVal = ref(123456)
 const lastResult = ref(null)
-const statusLabel = computed(() => ({ connected: config.mode === 'serial' ? '串口已打开' : '已连接', reconnecting: '重连中', disconnected: '已断开' }[status.state] || '未连接'))
+const statusLabel = computed(() => ({ connected: config.mode === 'serial' ? tr('串口已打开', 'Serial Open') : tr('已连接', 'Connected'), reconnecting: tr('重连中', 'Reconnecting'), disconnected: tr('已断开', 'Disconnected') }[status.state] || tr('未连接', 'Disconnected')))
 function buildConfigPayload() {
   const caNum = Number(config.ca)
   return {
@@ -30,9 +31,9 @@ async function call(method, params = {}) {
   try {
     lastResult.value = await invoke(method, params)
     if (lastResult.value?.isException) {
-      ElMessage.warning(lastResult.value?.summary || `服务端返回错误 DAR=${lastResult.value?.darCode || ''}`)
+      ElMessage.warning(lastResult.value?.summary || tr(`服务端返回错误 DAR=${lastResult.value?.darCode || ''}`, `Server returned error DAR=${lastResult.value?.darCode || ''}`))
     } else {
-      ElMessage.success(lastResult.value?.summary || '成功')
+      ElMessage.success(lastResult.value?.summary || tr('成功', 'Success'))
     }
   } catch (e) { ElMessage.error(formatError(e)) }
 }
@@ -40,7 +41,7 @@ async function onReconnect() {
   try {
     const res = await invoke('reconnect')
     if (res?.ok === false) {
-      ElMessage.error(res?.error || '重连失败')
+      ElMessage.error(res?.error || tr('重连失败', 'Reconnect failed'))
     }
   } catch (e) { ElMessage.error(formatError(e)) }
 }
@@ -53,19 +54,19 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
   <div style="overflow: auto; padding: 0 4px">
     <div class="section-card">
       <div class="toolbar-group" style="margin-bottom: 8px; flex-wrap: wrap">
-        <span class="muted">通信方式</span>
+        <span class="muted">{{ tr('通信方式', 'Mode') }}</span>
         <el-radio-group v-model="config.mode" :disabled="running" size="small">
-          <el-radio-button value="tcp">TCP</el-radio-button><el-radio-button value="serial">RS-485 串口</el-radio-button>
+          <el-radio-button value="tcp">TCP</el-radio-button><el-radio-button value="serial">{{ tr('RS-485 串口', 'RS-485 Serial') }}</el-radio-button>
         </el-radio-group>
         <span class="muted">SA</span><el-input v-model="config.sa" :disabled="running" class="mono" style="width: 145px" />
         <span class="muted">CA</span><el-input-number v-model="config.ca" :min="0" :max="255" :disabled="running" controls-position="right" style="width: 82px" />
       </div>
       <div v-if="config.mode === 'tcp'" class="toolbar-group" style="flex-wrap: wrap; margin-bottom: 6px">
-        <span class="muted">服务端IP</span><el-input v-model="config.host" :disabled="running" style="width: 130px" class="mono" />
-        <span class="muted">端口</span><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" controls-position="right" style="width: 96px" />
-        <el-checkbox v-model="config.autoReconnect" :disabled="running">自动重连</el-checkbox>
-        <span class="muted">重连间隔(ms)</span><el-input-number v-model="config.reconnectIntervalMs" :min="500" :max="60000" :step="500" :disabled="running" controls-position="right" style="width: 100px" />
-        <el-button :icon="Refresh" :disabled="!running" @click="onReconnect">重连</el-button>
+        <span class="muted">{{ tr('服务端IP', 'Server IP') }}</span><el-input v-model="config.host" :disabled="running" style="width: 130px" class="mono" />
+        <span class="muted">{{ tr('端口', 'Port') }}</span><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" controls-position="right" style="width: 96px" />
+        <el-checkbox v-model="config.autoReconnect" :disabled="running">{{ tr('自动重连', 'Auto Reconnect') }}</el-checkbox>
+        <span class="muted">{{ tr('重连间隔(ms)', 'Retry(ms)') }}</span><el-input-number v-model="config.reconnectIntervalMs" :min="500" :max="60000" :step="500" :disabled="running" controls-position="right" style="width: 100px" />
+        <el-button :icon="Refresh" :disabled="!running" @click="onReconnect">{{ tr('重连', 'Reconnect') }}</el-button>
       </div>
       <SerialConfigBar v-else v-model="config" :disabled="running" show-timeout />
       <div class="toolbar-group" style="margin-top: 6px; flex-wrap: wrap">
@@ -74,7 +75,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       </div>
     </div>
     <div class="section-card">
-      <div class="section-title">DL/T 698.45 应用层服务 (CRC16/X.25 HCS+FCS)</div>
+      <div class="section-title">{{ tr('DL/T 698.45 应用层服务 (CRC16/X.25 HCS+FCS)', 'DL/T 698.45 Application Services (CRC16/X.25 HCS+FCS)') }}</div>
       <div class="toolbar-group" style="flex-wrap: wrap; margin-bottom: 8px">
         <el-button @click="call('link_heartbeat')">0x01 LINK-Request</el-button>
         <el-button type="primary" @click="call('connect')">0x02 CONNECT-Request</el-button>
@@ -82,14 +83,14 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       </div>
       <div class="toolbar-group" style="flex-wrap: wrap">
         <span class="muted">OAD</span><el-input v-model="oad" class="mono" style="width: 115px" />
-        <el-button type="primary" @click="call('get_oad', { oad })">0x05 GET 读取</el-button>
+        <el-button type="primary" @click="call('get_oad', { oad })">{{ tr('0x05 GET 读取', '0x05 GET Read') }}</el-button>
         <el-input-number v-model="setVal" :min="0" controls-position="right" style="width: 120px" />
-        <el-button type="warning" @click="call('set_oad', { oad, value: setVal })">0x06 SET 写入</el-button>
+        <el-button type="warning" @click="call('set_oad', { oad, value: setVal })">{{ tr('0x06 SET 写入', '0x06 SET Write') }}</el-button>
         <el-button @click="call('action_omd', { omd: '40000100' })">0x07 ACTION</el-button>
       </div>
     </div>
     <div v-if="lastResult" class="section-card">
-      <div class="section-title">应答：{{ lastResult.summary }} <span v-if="lastResult.value !== undefined && lastResult.value !== null" class="mono" style="color: var(--ok)">值={{ lastResult.value }}</span></div>
+      <div class="section-title">{{ tr('应答：', 'Reply: ') }}{{ lastResult.summary }} <span v-if="lastResult.value !== undefined && lastResult.value !== null" class="mono" style="color: var(--ok)">{{ tr('值=', 'Val=') }}{{ lastResult.value }}</span></div>
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
         <div><div class="muted">TX:</div><div class="hex-box" style="font-size: 11px">{{ lastResult.reqHex }}</div></div>
         <div><div class="muted">RX:</div><div class="hex-box" style="font-size: 11px">{{ lastResult.rspHex }}</div></div>

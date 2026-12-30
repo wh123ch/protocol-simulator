@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+
+	"protosim/core"
 )
 
 // PacketKind distinguishes demultiplexed UDP-4500 / TCP-4500 packets.
@@ -53,10 +55,10 @@ func WriteTCPMagic(w io.Writer) error {
 func ReadAndVerifyTCPMagic(r io.Reader) error {
 	var magic [6]byte
 	if _, err := io.ReadFull(r, magic[:]); err != nil {
-		return fmt.Errorf("读取 RFC 9329 IKETCP 流前缀失败: %w", err)
+		return fmt.Errorf(core.Tr("读取 RFC 9329 IKETCP 流前缀失败: %w", "Failed to read RFC 9329 IKETCP stream prefix: %w"), err)
 	}
 	if string(magic[:]) != TCPMagicText {
-		return fmt.Errorf("非法 RFC 9329 TCP 前缀: %X (期望 %X 'IKETCP')", magic[:], []byte(TCPMagicText))
+		return fmt.Errorf(core.Tr("非法 RFC 9329 TCP 前缀: %X (期望 %X 'IKETCP')", "Invalid RFC 9329 TCP prefix: %X (expected %X 'IKETCP')"), magic[:], []byte(TCPMagicText))
 	}
 	return nil
 }
@@ -76,7 +78,7 @@ func EncodeTCPFrame(kind PacketKind, payload []byte) ([]byte, error) {
 	}
 	totalLen := 2 + len(body)
 	if totalLen > 0xFFFF {
-		return nil, fmt.Errorf("RFC 9329 TCP 帧超过 65535B 上限: %d", totalLen)
+		return nil, fmt.Errorf(core.Tr("RFC 9329 TCP 帧超过 65535B 上限: %d", "RFC 9329 TCP frame exceeds 65535B limit: %d"), totalLen)
 	}
 	frame := make([]byte, totalLen)
 	binary.BigEndian.PutUint16(frame[0:2], uint16(totalLen))
@@ -92,7 +94,7 @@ func ReadTCPFrame(r io.Reader) (kind PacketKind, payload []byte, rawFrame []byte
 	}
 	totalLen := int(binary.BigEndian.Uint16(lenBuf[:]))
 	if totalLen < 2 {
-		return 0, nil, lenBuf[:], fmt.Errorf("RFC 9329 致命帧长度错误: Length=%d (必须 >=2)", totalLen)
+		return 0, nil, lenBuf[:], fmt.Errorf(core.Tr("RFC 9329 致命帧长度错误: Length=%d (必须 >=2)", "RFC 9329 fatal frame length error: Length=%d (must be >=2)"), totalLen)
 	}
 	bodyLen := totalLen - 2
 	body := make([]byte, bodyLen)
@@ -117,7 +119,7 @@ func IsNATKeepalive(raw []byte) bool {
 // WriteUDPWithOptionalMarker writes an IKE packet over UDP, prepending the 4-zero marker if port4500 is true.
 func WriteUDPWithOptionalMarker(conn *net.UDPConn, dst *net.UDPAddr, ike []byte, useMarker bool) error {
 	if conn == nil || dst == nil {
-		return errors.New("UDP 连接或目标地址为空")
+		return errors.New(core.Tr("UDP 连接或目标地址为空", "UDP connection or destination address is nil"))
 	}
 	out := ike
 	if useMarker {

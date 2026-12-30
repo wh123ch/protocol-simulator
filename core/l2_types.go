@@ -100,7 +100,7 @@ func EncodeEthVLANFrame(dst, src [6]byte, prio uint8, vlanID uint16, etherType u
 // DecodeEthFrame parses an Ethernet II frame (and unwraps a single 802.1Q VLAN header if present).
 func DecodeEthFrame(raw []byte) (EthFrame, error) {
 	if len(raw) < 14 {
-		return EthFrame{}, errors.New("以太网帧长度不足 14 字节")
+		return EthFrame{}, errors.New(Tr("以太网帧长度不足 14 字节", "Ethernet frame shorter than 14 bytes"))
 	}
 	var f EthFrame
 	copy(f.Dst[:], raw[0:6])
@@ -109,7 +109,7 @@ func DecodeEthFrame(raw []byte) (EthFrame, error) {
 	off := 14
 	if et == EtherTypeVLAN {
 		if len(raw) < 18 {
-			return EthFrame{}, errors.New("802.1Q VLAN 帧头不完整")
+			return EthFrame{}, errors.New(Tr("802.1Q VLAN 帧头不完整", "Incomplete 802.1Q VLAN header"))
 		}
 		tci := binary.BigEndian.Uint16(raw[14:16])
 		f.HasVLAN = true
@@ -133,11 +133,11 @@ func ParseMAC(s string) ([6]byte, error) {
 	var out [6]byte
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return out, errors.New("MAC 地址为空")
+		return out, errors.New(Tr("MAC 地址为空", "MAC address is empty"))
 	}
 	hw, err := net.ParseMAC(s)
 	if err != nil || len(hw) != 6 {
-		return out, fmt.Errorf("无效 MAC 地址: %q", s)
+		return out, fmt.Errorf(Tr("无效 MAC 地址: %q", "Invalid MAC address: %q"), s)
 	}
 	copy(out[:], hw)
 	return out, nil
@@ -149,7 +149,7 @@ func BuildEthIPv4UDPFrame(dstMAC, srcMAC [6]byte, srcIP, dstIP net.IP, srcPort, 
 	s4 := srcIP.To4()
 	d4 := dstIP.To4()
 	if s4 == nil || d4 == nil {
-		return nil, errors.New("仅支持 IPv4 地址封装")
+		return nil, errors.New(Tr("仅支持 IPv4 地址封装", "Only IPv4 address encapsulation is supported"))
 	}
 	udpLen := 8 + len(udpPayload)
 	ipLen := 20 + udpLen

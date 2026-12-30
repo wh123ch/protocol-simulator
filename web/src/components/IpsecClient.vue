@@ -3,6 +3,7 @@ import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Delete, CopyDocument, Edit, Refresh, DocumentChecked } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
+import { tr } from '../i18n'
 
 const props = defineProps({ running: Boolean })
 
@@ -49,7 +50,7 @@ const draft = reactive(newEmptyProfile())
 function newEmptyProfile() {
   return {
     id: `tun-${Date.now().toString(36)}`,
-    name: '新 IPsec 隧道',
+    name: tr('新 IPsec 隧道', 'New IPsec Tunnel'),
     enabled: true,
     ikeVersion: 'ikev2',
     remoteHost: '127.0.0.1',
@@ -138,7 +139,7 @@ async function runCmd(method, params, okMsg) {
 async function saveProfiles() {
   try {
     applySnap(await invoke('save_profiles', { profiles: profiles.value.map(cloneProfileObj) }), false)
-    ElMessage.success('隧道配置列表已更新')
+    ElMessage.success(tr('隧道配置列表已更新', 'Tunnel profile list updated'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 
@@ -157,14 +158,14 @@ function openEdit(idx) {
 function duplicate(idx) {
   const cp = cloneProfileObj(profiles.value[idx])
   cp.id = `${cp.id}-copy-${Date.now().toString(36).slice(-3)}`
-  cp.name = `${cp.name} (副本)`
+  cp.name = `${cp.name} ${tr('(副本)', '(Copy)')}`
   profiles.value.push(cp)
   saveProfiles()
 }
 
 function commitEdit() {
   if (!draft.id.trim()) {
-    ElMessage.warning('隧道 ID 不能为空')
+    ElMessage.warning(tr('隧道 ID 不能为空', 'Tunnel ID is required'))
     return
   }
   const item = cloneProfileObj(draft)
@@ -205,50 +206,51 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
     <div class="section-card" style="margin-bottom: 0; padding: 8px 12px">
       <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-          <span class="status-pill" :class="{ running }"><span class="dot"></span>{{ running ? 'IPsec 多隧道客户端运行中' : '已停止' }}</span>
+          <span class="status-pill" :class="{ running }"><span class="dot"></span>{{ running ? tr('IPsec 多隧道客户端运行中', 'IPsec Multi-Tunnel Client Running') : tr('已停止', 'Stopped') }}</span>
           <span class="muted mono" style="font-size: 12px">TX={{ status.totalTx }} RX={{ status.totalRx }} ERR={{ status.totalErr }}</span>
           <span v-if="status.lastError" style="color: var(--el-color-danger); font-size: 12px">{{ status.lastError }}</span>
         </div>
         <div class="toolbar-group">
-          <el-button size="small" type="primary" :icon="Plus" @click="openAdd">新增隧道配置</el-button>
-          <el-button size="small" :icon="DocumentChecked" @click="saveProfiles">保存列表</el-button>
-          <el-button size="small" :icon="Refresh" @click="runCmd('get_snapshot')">刷新</el-button>
+          <el-button size="small" type="primary" :icon="Plus" @click="openAdd">{{ tr('新增隧道配置', 'Add Tunnel') }}</el-button>
+          <el-button size="small" :icon="DocumentChecked" @click="saveProfiles">{{ tr('保存列表', 'Save List') }}</el-button>
+          <el-button size="small" :icon="Refresh" @click="runCmd('get_snapshot')">{{ tr('刷新', 'Refresh') }}</el-button>
         </div>
       </div>
       <div class="muted" style="font-size: 11px; margin-top: 6px">
-        说明：<strong>主模式 (Main Mode) / 快速模式 (Quick Mode)</strong> 仅用于 <strong>IKEv1</strong>；<strong>IKEv2</strong> 采用 <code>IKE_SA_INIT → IKE_AUTH → CREATE_CHILD_SA / INFORMATIONAL</code>（无主/快速模式）。本客户端支持多条独立 IPsec 配置、PSK/可选 PPK、UDP 500/4500 与 RFC 9329 TCP 4500 断线重连。
+        <template v-if="tr('zh', 'en') === 'zh'">说明：<strong>主模式 (Main Mode) / 快速模式 (Quick Mode)</strong> 仅用于 <strong>IKEv1</strong>；<strong>IKEv2</strong> 采用 <code>IKE_SA_INIT → IKE_AUTH → CREATE_CHILD_SA / INFORMATIONAL</code>（无主/快速模式）。本客户端支持多条独立 IPsec 配置、PSK/可选 PPK、UDP 500/4500 与 RFC 9329 TCP 4500 断线重连。</template>
+        <template v-else>Note: <strong>Main Mode / Quick Mode</strong> only apply to <strong>IKEv1</strong>; <strong>IKEv2</strong> uses <code>IKE_SA_INIT → IKE_AUTH → CREATE_CHILD_SA / INFORMATIONAL</code>. Supports multiple independent profiles, PSK/optional PPK, UDP 500/4500, and RFC 9329 TCP 4500 auto-reconnect.</template>
       </div>
     </div>
 
     <div class="section-card" style="margin-bottom: 0; flex: 1; min-height: 180px; display: flex; flex-direction: column">
-      <div class="section-title"><span>IPsec 多隧道配置 ({{ profiles.length }})</span></div>
+      <div class="section-title"><span>{{ tr(`IPsec 多隧道配置 (${profiles.length})`, `IPsec Tunnel Profiles (${profiles.length})`) }}</span></div>
       <div class="table-scroll" style="flex: 1">
-        <el-table :data="profiles" height="100%" border stripe size="small" empty-text="请新增 IPsec 隧道配置">
-          <el-table-column label="启用" width="52" align="center">
+        <el-table :data="profiles" height="100%" border stripe size="small" :empty-text="tr('请新增 IPsec 隧道配置', 'Add an IPsec tunnel profile')">
+          <el-table-column :label="tr('启用', 'On')" width="52" align="center">
             <template #default="{ row }"><el-switch v-model="row.enabled" size="small" @change="saveProfiles" /></template>
           </el-table-column>
-          <el-table-column prop="name" label="隧道名称" min-width="145" show-overflow-tooltip />
-          <el-table-column prop="ikeVersion" label="版本" width="70" align="center">
+          <el-table-column prop="name" :label="tr('隧道名称', 'Tunnel Name')" min-width="145" show-overflow-tooltip />
+          <el-table-column prop="ikeVersion" :label="tr('版本', 'Ver')" width="70" align="center">
             <template #default="{ row }"><el-tag size="small" :type="row.ikeVersion === 'ikev2' ? 'primary' : 'warning'">{{ row.ikeVersion === 'ikev2' ? 'IKEv2' : 'IKEv1' }}</el-tag></template>
           </el-table-column>
-          <el-table-column label="目标地址 / 传输" width="160" class-name="mono">
+          <el-table-column :label="tr('目标地址 / 传输', 'Target / Transport')" width="160" class-name="mono">
             <template #default="{ row }">{{ row.remoteHost }}:{{ row.remotePort }} ({{ row.transport.toUpperCase() }})</template>
           </el-table-column>
-          <el-table-column prop="mode" label="模式" width="80" align="center" />
-          <el-table-column label="保护网段 TS" min-width="160" class-name="mono">
+          <el-table-column prop="mode" :label="tr('模式', 'Mode')" width="80" align="center" />
+          <el-table-column :label="tr('保护网段 TS', 'Selectors TS')" min-width="160" class-name="mono">
             <template #default="{ row }">{{ row.localTs }} ↔ {{ row.remoteTs }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="104" align="center">
+          <el-table-column :label="tr('状态', 'State')" width="104" align="center">
             <template #default="{ row }">
               <el-tag v-if="saForProfile(row.id)" :type="stateTagType(saForProfile(row.id).state)" size="small">{{ saForProfile(row.id).state }}</el-tag>
-              <span v-else class="muted">未建立</span>
+              <span v-else class="muted">{{ tr('未建立', 'Down') }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="330" align="center">
+          <el-table-column :label="tr('操作', 'Actions')" width="380" align="center">
             <template #default="{ row, $index }">
-              <el-button link type="primary" size="small" :disabled="!running" @click="runCmd('connect_tunnel', { id: row.id }, '已发起建立')">连接</el-button>
-              <el-button link type="warning" size="small" :disabled="!running" @click="runCmd('disconnect_tunnel', { id: row.id })">断开</el-button>
-              <el-button link type="success" size="small" :disabled="!running" @click="runCmd('reconnect', { id: row.id })">重连</el-button>
+              <el-button link type="primary" size="small" :disabled="!running" @click="runCmd('connect_tunnel', { id: row.id }, tr('已发起建立', 'Tunnel initiation sent'))">{{ tr('连接', 'Connect') }}</el-button>
+              <el-button link type="warning" size="small" :disabled="!running" @click="runCmd('disconnect_tunnel', { id: row.id })">{{ tr('断开', 'Disconnect') }}</el-button>
+              <el-button link type="success" size="small" :disabled="!running" @click="runCmd('reconnect', { id: row.id })">{{ tr('重连', 'Reconnect') }}</el-button>
               <el-button link size="small" :disabled="!running || !saForProfile(row.id)" @click="runCmd('rekey_ike', { id: row.id })">RekeyI</el-button>
               <el-button link size="small" :disabled="!running || !saForProfile(row.id)" @click="runCmd('rekey_child', { id: row.id })">RekeyC</el-button>
               <el-button link size="small" :disabled="!running || !saForProfile(row.id)" @click="runCmd('send_dpd', { id: row.id })">DPD</el-button>
@@ -263,41 +265,41 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
     </div>
 
     <div class="section-card" style="margin-bottom: 0; max-height: 220px; display: flex; flex-direction: column">
-      <div class="section-title"><span>活跃 IKE SA 与 Child SA ({{ sas.length }})</span></div>
+      <div class="section-title"><span>{{ tr(`活跃 IKE SA 与 Child SA (${sas.length})`, `Active IKE SAs & Child SAs (${sas.length})`) }}</span></div>
       <div class="table-scroll" style="flex: 1">
-        <el-table :data="sas" height="100%" border stripe size="small" empty-text="启动连接后在此显示已协商的 SA 参数与 SPI">
+        <el-table :data="sas" height="100%" border stripe size="small" :empty-text="tr('启动连接后在此显示已协商的 SA 参数与 SPI', 'Negotiated SA parameters and SPIs appear here after connecting')">
           <el-table-column type="expand">
             <template #default="{ row }">
               <div style="padding: 4px 12px">
-                <el-table :data="row.children || []" border size="small" empty-text="暂无 Child SA">
-                  <el-table-column prop="proto" label="协议" width="58" align="center" />
-                  <el-table-column prop="mode" label="模式" width="82" align="center" />
+                <el-table :data="row.children || []" border size="small" :empty-text="tr('暂无 Child SA', 'No Child SAs')">
+                  <el-table-column prop="proto" :label="tr('协议', 'Proto')" width="60" align="center" />
+                  <el-table-column prop="mode" :label="tr('模式', 'Mode')" width="82" align="center" />
                   <el-table-column prop="inSpi" label="In SPI" width="106" class-name="mono" />
                   <el-table-column prop="outSpi" label="Out SPI" width="106" class-name="mono" />
-                  <el-table-column prop="cipher" label="加密算法" min-width="124" class-name="mono" />
-                  <el-table-column prop="integ" label="完整性" min-width="124" class-name="mono" />
-                  <el-table-column label="ESN" width="52" align="center"><template #default="{ row: c }">{{ c.esn ? '是' : '否' }}</template></el-table-column>
-                  <el-table-column prop="localTs" label="本地 TS" min-width="132" class-name="mono" />
-                  <el-table-column prop="remoteTs" label="对端 TS" min-width="132" class-name="mono" />
-                  <el-table-column prop="expiresAt" label="过期" width="76" class-name="mono" />
+                  <el-table-column prop="cipher" :label="tr('加密算法', 'Cipher')" min-width="124" class-name="mono" />
+                  <el-table-column prop="integ" :label="tr('完整性', 'Integrity')" min-width="124" class-name="mono" />
+                  <el-table-column label="ESN" width="52" align="center"><template #default="{ row: c }">{{ c.esn ? tr('是', 'Yes') : tr('否', 'No') }}</template></el-table-column>
+                  <el-table-column prop="localTs" :label="tr('本地 TS', 'Local TS')" min-width="132" class-name="mono" />
+                  <el-table-column prop="remoteTs" :label="tr('对端 TS', 'Remote TS')" min-width="132" class-name="mono" />
+                  <el-table-column prop="expiresAt" :label="tr('过期', 'Expires')" width="76" class-name="mono" />
                 </el-table>
               </div>
             </template>
           </el-table-column>
-          <el-table-column prop="profileName" label="隧道" min-width="135" show-overflow-tooltip />
-          <el-table-column prop="ikeVersion" label="版本" width="68" align="center" />
-          <el-table-column prop="state" label="状态" width="104" align="center">
+          <el-table-column prop="profileName" :label="tr('隧道', 'Tunnel')" min-width="135" show-overflow-tooltip />
+          <el-table-column prop="ikeVersion" :label="tr('版本', 'Ver')" width="68" align="center" />
+          <el-table-column prop="state" :label="tr('状态', 'State')" width="104" align="center">
             <template #default="{ row }"><el-tag :type="stateTagType(row.state)" size="small">{{ row.state }}</el-tag></template>
           </el-table-column>
           <el-table-column label="SPIi / SPIr" min-width="180" class-name="mono">
             <template #default="{ row }">{{ row.spii }} / {{ row.spir }}</template>
           </el-table-column>
-          <el-table-column label="协商算法 (ENCR/PRF/INTEG/KE)" min-width="215" class-name="mono">
+          <el-table-column :label="tr('协商算法 (ENCR/PRF/INTEG/KE)', 'Negotiated (ENCR/PRF/INTEG/KE)')" min-width="215" class-name="mono">
             <template #default="{ row }">
               <span style="white-space: normal; word-break: break-all">{{ row.encr }} / {{ row.prf }} / {{ row.integ }} / {{ row.keGroup }}<span v-if="row.addke1"> + {{ row.addke1 }}</span></span>
             </template>
           </el-table-column>
-          <el-table-column label="特性" width="160">
+          <el-table-column :label="tr('特性', 'Features')" width="160">
             <template #default="{ row }">
               <div style="display: flex; gap: 3px; flex-wrap: wrap">
                 <el-tag v-if="row.using4500" size="small" type="info">4500</el-tag>
@@ -312,114 +314,114 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       </div>
     </div>
 
-    <el-dialog v-model="editVisible" :title="editIndex >= 0 ? '编辑 IPsec 隧道配置' : '新增 IPsec 隧道配置'" width="760px" destroy-on-close>
-      <el-form :model="draft" label-width="118px" size="small">
+    <el-dialog v-model="editVisible" :title="editIndex >= 0 ? tr('编辑 IPsec 隧道配置', 'Edit IPsec Tunnel Profile') : tr('新增 IPsec 隧道配置', 'Add IPsec Tunnel Profile')" width="780px" destroy-on-close>
+      <el-form :model="draft" label-width="148px" size="small">
         <el-row :gutter="12">
-          <el-col :span="12"><el-form-item label="隧道 ID"><el-input v-model="draft.id" class="mono" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="隧道名称"><el-input v-model="draft.name" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item :label="tr('隧道 ID', 'Tunnel ID')"><el-input v-model="draft.id" class="mono" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item :label="tr('隧道名称', 'Tunnel Name')"><el-input v-model="draft.name" /></el-form-item></el-col>
           <el-col :span="12">
-            <el-form-item label="IKE 版本">
+            <el-form-item :label="tr('IKE 版本', 'IKE Version')">
               <el-select v-model="draft.ikeVersion" style="width: 100%">
-                <el-option value="ikev2" label="IKEv2 (RFC 7296，无主/快速模式)" />
-                <el-option value="ikev1" label="IKEv1 (主模式 + 快速模式)" />
+                <el-option value="ikev2" :label="tr('IKEv2 (RFC 7296，无主/快速模式)', 'IKEv2 (RFC 7296, no Main/Quick)')" />
+                <el-option value="ikev1" :label="tr('IKEv1 (主模式 + 快速模式)', 'IKEv1 (Main + Quick Mode)')" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="IPsec 模式">
+            <el-form-item :label="tr('IPsec 模式', 'IPsec Mode')">
               <el-select v-model="draft.mode" style="width: 100%">
-                <el-option value="tunnel" label="隧道模式 (Tunnel)" />
-                <el-option value="transport" label="传输模式 (Transport)" />
+                <el-option value="tunnel" :label="tr('隧道模式 (Tunnel)', 'Tunnel Mode')" />
+                <el-option value="transport" :label="tr('传输模式 (Transport)', 'Transport Mode')" />
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="10"><el-form-item label="服务端地址"><el-input v-model="draft.remoteHost" class="mono" /></el-form-item></el-col>
+          <el-col :span="10"><el-form-item :label="tr('服务端地址', 'Server Host')"><el-input v-model="draft.remoteHost" class="mono" /></el-form-item></el-col>
           <el-col :span="6">
-            <el-form-item label="传输层" label-width="64px">
+            <el-form-item :label="tr('传输层', 'Proto')" label-width="64px">
               <el-select v-model="draft.transport" style="width: 100%" @change="onDraftTransportChange">
                 <el-option value="udp" label="UDP" />
                 <el-option value="tcp" label="TCP" />
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="4"><el-form-item label="端口" label-width="44px"><el-input-number v-model="draft.remotePort" :min="1" :max="65535" :controls="false" style="width: 100%" /></el-form-item></el-col>
+          <el-col :span="4"><el-form-item :label="tr('端口', 'Port')" label-width="44px"><el-input-number v-model="draft.remotePort" :min="1" :max="65535" :controls="false" style="width: 100%" /></el-form-item></el-col>
           <el-col :span="4" v-if="draft.transport === 'udp'"><el-form-item label="4500" label-width="44px"><el-input-number v-model="draft.nattPort" :min="0" :max="65535" :controls="false" style="width: 100%" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="本地 ID (IDi)"><el-input v-model="draft.localId" class="mono" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="对端 ID (IDr)"><el-input v-model="draft.remoteId" class="mono" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="预共享密钥 PSK"><el-input v-model="draft.psk" class="mono" show-password /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="自动启动/重连">
-            <el-checkbox v-model="draft.autoStart">随引擎启动</el-checkbox>
-            <el-checkbox v-model="draft.autoReconnect">断线重连</el-checkbox>
+          <el-col :span="12"><el-form-item :label="tr('本地 ID (IDi)', 'Local ID (IDi)')"><el-input v-model="draft.localId" class="mono" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item :label="tr('对端 ID (IDr)', 'Remote ID (IDr)')"><el-input v-model="draft.remoteId" class="mono" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item :label="tr('预共享密钥 PSK', 'Pre-Shared Key')"><el-input v-model="draft.psk" class="mono" show-password /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item :label="tr('自动启动/重连', 'Auto Start/Reconn.')">
+            <el-checkbox v-model="draft.autoStart">{{ tr('随引擎启动', 'Auto Start') }}</el-checkbox>
+            <el-checkbox v-model="draft.autoReconnect">{{ tr('断线重连', 'Auto Reconnect') }}</el-checkbox>
             <el-input-number v-if="draft.autoReconnect" v-model="draft.reconnectIntervalMs" :min="500" :max="60000" :step="500" style="width: 96px" />
           </el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="本地网段 TS"><el-input v-model="draft.localTs" class="mono" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="对端网段 TS"><el-input v-model="draft.remoteTs" class="mono" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item :label="tr('本地网段 TS', 'Local TS')"><el-input v-model="draft.localTs" class="mono" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item :label="tr('对端网段 TS', 'Remote TS')"><el-input v-model="draft.remoteTs" class="mono" /></el-form-item></el-col>
           <el-col :span="24">
-            <el-form-item label="加密算法列表">
+            <el-form-item :label="tr('加密算法列表', 'Encryption Algs')">
               <el-select v-model="draft.encrAlgs" multiple filterable style="width: 100%">
                 <el-option v-for="a in algoOptions.encr" :key="a" :value="a" :label="a" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="PRF / Hash 列表">
+            <el-form-item :label="tr('PRF / Hash 列表', 'PRF / Hash Algs')">
               <el-select v-model="draft.prfAlgs" multiple filterable style="width: 100%">
                 <el-option v-for="a in algoOptions.prf" :key="a" :value="a" :label="a" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="完整性 INTEG 列表">
+            <el-form-item :label="tr('完整性 INTEG 列表', 'Integrity Algs')">
               <el-select v-model="draft.integAlgs" multiple filterable style="width: 100%">
                 <el-option v-for="a in algoOptions.integ" :key="a" :value="a" :label="a" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="KE / DH 组列表">
+            <el-form-item :label="tr('KE / DH 组列表', 'KE / DH Groups')">
               <el-select v-model="draft.keGroups" multiple filterable style="width: 100%">
                 <el-option v-for="a in algoOptions.ke" :key="a" :value="a" :label="a" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="6">
-            <el-form-item label="PFS 组">
-              <el-select v-model="draft.pfsGroup" clearable filterable placeholder="无" style="width: 100%">
+            <el-form-item :label="tr('PFS 组', 'PFS Group')" label-width="82px">
+              <el-select v-model="draft.pfsGroup" clearable filterable :placeholder="tr('无', 'None')" style="width: 100%">
                 <el-option v-for="a in algoOptions.ke" :key="a" :value="a" :label="a" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="6">
-            <el-form-item label="ADDKE1 (PQC)">
-              <el-select v-model="draft.addke1" clearable placeholder="无" style="width: 100%">
+            <el-form-item label="ADDKE1 (PQC)" label-width="102px">
+              <el-select v-model="draft.addke1" clearable :placeholder="tr('无', 'None')" style="width: 100%">
                 <el-option value="mlkem768" label="mlkem768" />
                 <el-option value="mlkem1024" label="mlkem1024" />
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="8"><el-form-item label="IKE 生存期(s)"><el-input-number v-model="draft.ikeLifetimeSec" :min="30" style="width: 100%" /></el-form-item></el-col>
-          <el-col :span="8"><el-form-item label="Child 生存期(s)"><el-input-number v-model="draft.childLifetimeSec" :min="15" style="width: 100%" /></el-form-item></el-col>
-          <el-col :span="8"><el-form-item label="DPD 间隔(s)"><el-input-number v-model="draft.dpdIntervalSec" :min="0" style="width: 100%" /></el-form-item></el-col>
+          <el-col :span="8"><el-form-item :label="tr('IKE 生存期(s)', 'IKE Lifetime (s)')"><el-input-number v-model="draft.ikeLifetimeSec" :min="30" style="width: 100%" /></el-form-item></el-col>
+          <el-col :span="8"><el-form-item :label="tr('Child 生存期(s)', 'Child Lifetime (s)')"><el-input-number v-model="draft.childLifetimeSec" :min="15" style="width: 100%" /></el-form-item></el-col>
+          <el-col :span="8"><el-form-item :label="tr('DPD 间隔(s)', 'DPD Interval (s)')"><el-input-number v-model="draft.dpdIntervalSec" :min="0" style="width: 100%" /></el-form-item></el-col>
           <el-col :span="24">
-            <el-form-item label="协议扩展">
-              <el-checkbox v-model="draft.esn">ESN 64位序号</el-checkbox>
-              <el-checkbox v-model="draft.forceEncap">强制 4500 封装</el-checkbox>
-              <el-checkbox v-model="draft.enableFrag">RFC 7383 分片</el-checkbox>
+            <el-form-item :label="tr('协议扩展', 'Extensions')">
+              <el-checkbox v-model="draft.esn">{{ tr('ESN 64位序号', 'ESN 64-bit Seq') }}</el-checkbox>
+              <el-checkbox v-model="draft.forceEncap">{{ tr('强制 4500 封装', 'Force UDP 4500 Encap') }}</el-checkbox>
+              <el-checkbox v-model="draft.enableFrag">{{ tr('RFC 7383 分片', 'RFC 7383 Frag') }}</el-checkbox>
               <el-input-number v-if="draft.enableFrag" v-model="draft.fragSize" :min="256" :max="1400" style="width: 96px; margin-right: 12px" />
               <el-checkbox v-if="draft.ikeVersion === 'ikev2'" v-model="draft.enableMobike">MOBIKE</el-checkbox>
-              <el-checkbox v-if="draft.ikeVersion === 'ikev2'" v-model="draft.strongSwanRekey">strongSwan Rekey 兼容</el-checkbox>
+              <el-checkbox v-if="draft.ikeVersion === 'ikev2'" v-model="draft.strongSwanRekey">{{ tr('strongSwan Rekey 兼容', 'strongSwan Rekey Compat') }}</el-checkbox>
             </el-form-item>
           </el-col>
           <template v-if="draft.ikeVersion === 'ikev2'">
             <el-col :span="8"><el-form-item label="RFC 8784 PPK"><el-switch v-model="draft.enablePpk" /></el-form-item></el-col>
-            <el-col :span="8" v-if="draft.enablePpk"><el-form-item label="PPK ID"><el-input v-model="draft.ppkId" class="mono" /></el-form-item></el-col>
-            <el-col :span="8" v-if="draft.enablePpk"><el-form-item label="PPK 密钥"><el-input v-model="draft.ppk" class="mono" show-password /></el-form-item></el-col>
+            <el-col :span="8" v-if="draft.enablePpk"><el-form-item label="PPK ID" label-width="76px"><el-input v-model="draft.ppkId" class="mono" /></el-form-item></el-col>
+            <el-col :span="8" v-if="draft.enablePpk"><el-form-item :label="tr('PPK 密钥', 'PPK Secret')" label-width="86px"><el-input v-model="draft.ppk" class="mono" show-password /></el-form-item></el-col>
           </template>
         </el-row>
       </el-form>
       <template #footer>
-        <el-button @click="editVisible = false">取消</el-button>
-        <el-button type="primary" @click="commitEdit">确定并保存</el-button>
+        <el-button @click="editVisible = false">{{ tr('取消', 'Cancel') }}</el-button>
+        <el-button type="primary" @click="commitEdit">{{ tr('确定并保存', 'OK & Save') }}</el-button>
       </template>
     </el-dialog>
   </div>

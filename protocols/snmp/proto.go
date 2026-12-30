@@ -19,6 +19,8 @@ import (
 	"io"
 	"net"
 	"strings"
+
+	"protosim/core"
 )
 
 const (
@@ -173,7 +175,7 @@ func readBERPacket(r io.Reader) ([]byte, error) {
 		return nil, err
 	}
 	if hdr[0] != TagSequence {
-		return nil, fmt.Errorf("SNMP TCP 起始 tag 非 0x30: 0x%02X", hdr[0])
+		return nil, fmt.Errorf(core.Tr("SNMP TCP 起始 tag 非 0x30: 0x%02X", "SNMP TCP leading tag is not 0x30: 0x%02X"), hdr[0])
 	}
 	raw := []byte{hdr[0], hdr[1]}
 	var valLen int
@@ -182,7 +184,7 @@ func readBERPacket(r io.Reader) ([]byte, error) {
 	} else {
 		nb := int(hdr[1] & 0x7F)
 		if nb == 0 || nb > 4 {
-			return nil, errors.New("SNMP TCP BER 长度字节非法")
+			return nil, errors.New(core.Tr("SNMP TCP BER 长度字节非法", "Invalid SNMP TCP BER length byte"))
 		}
 		lb := make([]byte, nb)
 		if _, err := io.ReadFull(r, lb); err != nil {
@@ -194,7 +196,7 @@ func readBERPacket(r io.Reader) ([]byte, error) {
 		}
 	}
 	if valLen > 1<<20 {
-		return nil, errors.New("SNMP TCP 报文过大")
+		return nil, errors.New(core.Tr("SNMP TCP 报文过大", "SNMP TCP packet too large"))
 	}
 	val := make([]byte, valLen)
 	if _, err := io.ReadFull(r, val); err != nil {
@@ -220,19 +222,19 @@ func encodeVarBinds(vbsList []VarBind) ([]byte, error) {
 
 func decodeVarBinds(vbList berTLV) ([]VarBind, error) {
 	if vbList.Tag != TagSequence {
-		return nil, errors.New("PDU VarBindList 非法")
+		return nil, errors.New(core.Tr("PDU VarBindList 非法", "Invalid PDU VarBindList"))
 	}
 	var out []VarBind
 	voff := 0
 	for voff < len(vbList.Value) {
 		item, nOff, err := decodeTLV(vbList.Value, voff)
 		if err != nil || item.Tag != TagSequence {
-			return nil, errors.New("VarBind 项非法")
+			return nil, errors.New(core.Tr("VarBind 项非法", "Invalid VarBind entry"))
 		}
 		voff = nOff
 		ot, ioff, err := decodeTLV(item.Value, 0)
 		if err != nil || ot.Tag != TagOID {
-			return nil, errors.New("VarBind OID 非法")
+			return nil, errors.New(core.Tr("VarBind OID 非法", "Invalid VarBind OID"))
 		}
 		oid, err := decodeOID(ot.Value)
 		if err != nil {
@@ -284,7 +286,7 @@ func decodePDU(tlv berTLV) (PDU, error) {
 	if tlv.Tag == PduTrapV1 {
 		ent, off, err := decodeTLV(tlv.Value, 0)
 		if err != nil || ent.Tag != TagOID {
-			return p, errors.New("TrapV1 enterprise 非法")
+			return p, errors.New(core.Tr("TrapV1 enterprise 非法", "Invalid TrapV1 enterprise"))
 		}
 		entOID, err := decodeOID(ent.Value)
 		if err != nil {
@@ -367,7 +369,7 @@ func encodeScopedPDU(ctxEngine []byte, ctxName string, p PDU) ([]byte, error) {
 func decodeScopedPDU(b []byte) ([]byte, string, PDU, error) {
 	seq, _, err := decodeTLV(b, 0)
 	if err != nil || seq.Tag != TagSequence {
-		return nil, "", PDU{}, errors.New("ScopedPDU 非 SEQUENCE")
+		return nil, "", PDU{}, errors.New(core.Tr("ScopedPDU 非 SEQUENCE", "ScopedPDU is not a SEQUENCE"))
 	}
 	ce, off, err := decodeTLV(seq.Value, 0)
 	if err != nil {
@@ -447,7 +449,7 @@ func computeAuthMAC(authProto, password string, engineID, packetWithZeroedMAC []
 func derivePrivKey(authProto, privPass string, engineID []byte, needLen int) ([]byte, error) {
 	kul, _, newH := localizeKey(authProto, privPass, engineID)
 	if newH == nil || len(kul) == 0 {
-		return nil, errors.New("隐私密钥派生需要认证算法")
+		return nil, errors.New(core.Tr("隐私密钥派生需要认证算法", "Privacy key derivation requires an authentication protocol"))
 	}
 	out := append([]byte(nil), kul...)
 	for len(out) < needLen {
@@ -516,13 +518,13 @@ func encryptPriv(authProto, privProto, privPass string, engineID []byte, boots, 
 
 func decryptPriv(authProto, privProto, privPass string, engineID []byte, boots, engTime uint32, privParams, ciphertext []byte) ([]byte, error) {
 	if len(privParams) != 8 {
-		return nil, errors.New("msgPrivacyParameters 必须为 8 字节")
+		return nil, errors.New(core.Tr("msgPrivacyParameters 必须为 8 字节", "msgPrivacyParameters must be 8 bytes"))
 	}
 	pp := strings.ToUpper(privProto)
 	switch pp {
 	case "DES":
 		if len(ciphertext)%des.BlockSize != 0 {
-			return nil, errors.New("DES 密文未按 8 字节对齐")
+			return nil, errors.New(core.Tr("DES 密文未按 8 字节对齐", "DES ciphertext is not 8-byte aligned"))
 		}
 		pk, err := derivePrivKey(authProto, privPass, engineID, 16)
 		if err != nil {
@@ -562,7 +564,7 @@ func decryptPriv(authProto, privProto, privPass string, engineID []byte, boots, 
 		cipher.NewCFBDecrypter(blk, iv).XORKeyStream(pt, ciphertext)
 		return pt, nil
 	default:
-		return nil, errors.New("不支持的隐私加密算法")
+		return nil, errors.New(core.Tr("不支持的隐私加密算法", "Unsupported privacy encryption algorithm"))
 	}
 }
 
@@ -637,7 +639,7 @@ func encodeMessage(m Message, user *USMUser) ([]byte, error) {
 		needle := encodeTLV(TagOctetString, authPlaceholder)
 		idx := bytes.Index(packet, needle)
 		if idx < 0 {
-			return nil, errors.New("无法定位 SNMPv3 msgAuthenticationParameters 偏移")
+			return nil, errors.New(core.Tr("无法定位 SNMPv3 msgAuthenticationParameters 偏移", "Failed to locate SNMPv3 msgAuthenticationParameters offset"))
 		}
 		copy(packet[idx+2:idx+2+macLen], mac)
 	}
@@ -648,7 +650,7 @@ func decodeMessage(raw []byte, lookupUser func(userName string) *USMUser) (Messa
 	var m Message
 	seq, _, err := decodeTLV(raw, 0)
 	if err != nil || seq.Tag != TagSequence {
-		return m, "", errors.New("SNMP 报文非 SEQUENCE")
+		return m, "", errors.New(core.Tr("SNMP 报文非 SEQUENCE", "SNMP message is not a SEQUENCE"))
 	}
 	verTLV, off, err := decodeTLV(seq.Value, 0)
 	if err != nil {
@@ -670,12 +672,12 @@ func decodeMessage(raw []byte, lookupUser func(userName string) *USMUser) (Messa
 		return m, "", err
 	}
 	if m.Version != Version3 {
-		return m, "", fmt.Errorf("不支持的 SNMP 版本: %d", m.Version)
+		return m, "", fmt.Errorf(core.Tr("不支持的 SNMP 版本: %d", "Unsupported SNMP version: %d"), m.Version)
 	}
 
 	gTLV, off, err := decodeTLV(seq.Value, off)
 	if err != nil || gTLV.Tag != TagSequence {
-		return m, "", errors.New("SNMPv3 msgGlobalData 非法")
+		return m, "", errors.New(core.Tr("SNMPv3 msgGlobalData 非法", "Invalid SNMPv3 msgGlobalData"))
 	}
 	mid, goff, err := decodeTLV(gTLV.Value, 0)
 	if err != nil {
@@ -687,7 +689,7 @@ func decodeMessage(raw []byte, lookupUser func(userName string) *USMUser) (Messa
 	}
 	mfl, _, err := decodeTLV(gTLV.Value, goff)
 	if err != nil || len(mfl.Value) == 0 {
-		return m, "", errors.New("SNMPv3 msgFlags 非法")
+		return m, "", errors.New(core.Tr("SNMPv3 msgFlags 非法", "Invalid SNMPv3 msgFlags"))
 	}
 	m.MsgID = int32(decodeSignedInt(mid.Value))
 	m.MsgMaxSize = int32(decodeSignedInt(mms.Value))
@@ -695,11 +697,11 @@ func decodeMessage(raw []byte, lookupUser func(userName string) *USMUser) (Messa
 
 	secTLV, off, err := decodeTLV(seq.Value, off)
 	if err != nil || secTLV.Tag != TagOctetString {
-		return m, "", errors.New("SNMPv3 msgSecurityParameters 非法")
+		return m, "", errors.New(core.Tr("SNMPv3 msgSecurityParameters 非法", "Invalid SNMPv3 msgSecurityParameters"))
 	}
 	uSeq, _, err := decodeTLV(secTLV.Value, 0)
 	if err != nil || uSeq.Tag != TagSequence {
-		return m, "", errors.New("USM SecurityParameters 非 SEQUENCE")
+		return m, "", errors.New(core.Tr("USM SecurityParameters 非 SEQUENCE", "USM SecurityParameters is not a SEQUENCE"))
 	}
 	eID, uoff, err := decodeTLV(uSeq.Value, 0)
 	if err != nil {
@@ -744,11 +746,11 @@ func decodeMessage(raw []byte, lookupUser func(userName string) *USMUser) (Messa
 	if len(m.USM.EngineID) > 0 && lookupUser != nil && (useAuth || usePriv) {
 		user = lookupUser(m.USM.UserName)
 		if user == nil {
-			return m, OIDStatsUnknownUserNames, errors.New("未知 USM 用户")
+			return m, OIDStatsUnknownUserNames, errors.New(core.Tr("未知 USM 用户", "Unknown USM user"))
 		}
 		if useAuth {
 			if len(m.USM.AuthParams) == 0 {
-				return m, OIDStatsWrongDigests, errors.New("缺少 USM 认证摘要")
+				return m, OIDStatsWrongDigests, errors.New(core.Tr("缺少 USM 认证摘要", "Missing USM authentication digest"))
 			}
 			zeroed := append([]byte(nil), raw...)
 			needle := encodeTLV(TagOctetString, m.USM.AuthParams)
@@ -759,7 +761,7 @@ func decodeMessage(raw []byte, lookupUser func(userName string) *USMUser) (Messa
 			}
 			exp, err := computeAuthMAC(user.AuthProto, user.AuthPass, m.USM.EngineID, zeroed)
 			if err != nil || !hmac.Equal(exp, m.USM.AuthParams) {
-				return m, OIDStatsWrongDigests, errors.New("SNMPv3 HMAC 认证失败")
+				return m, OIDStatsWrongDigests, errors.New(core.Tr("SNMPv3 HMAC 认证失败", "SNMPv3 HMAC authentication failed"))
 			}
 		}
 	}
@@ -767,10 +769,10 @@ func decodeMessage(raw []byte, lookupUser func(userName string) *USMUser) (Messa
 	scopedBytes := encodeTLV(dataTLV.Tag, dataTLV.Value)
 	if usePriv {
 		if len(m.USM.EngineID) == 0 {
-			return m, OIDStatsUnknownEngineIDs, errors.New("缺少 EngineID")
+			return m, OIDStatsUnknownEngineIDs, errors.New(core.Tr("缺少 EngineID", "Missing EngineID"))
 		}
 		if dataTLV.Tag != TagOctetString || user == nil {
-			return m, OIDStatsDecryptionErrors, errors.New("SNMPv3 密文格式非法")
+			return m, OIDStatsDecryptionErrors, errors.New(core.Tr("SNMPv3 密文格式非法", "Invalid SNMPv3 ciphertext format"))
 		}
 		pt, err := decryptPriv(user.AuthProto, user.PrivProto, user.PrivPass, m.USM.EngineID, m.USM.EngineBoots, m.USM.EngineTime, m.USM.PrivParams, dataTLV.Value)
 		if err != nil {

@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Plus, Delete } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
+import { tr } from '../i18n'
 import ServerConnStatsPane from './ServerConnStatsPane.vue'
 import ServerFaultSimPane from './ServerFaultSimPane.vue'
 import L2AdapterBar from './L2AdapterBar.vue'
@@ -38,12 +39,12 @@ const config = reactive({
 })
 
 const extraStats = computed(() => [
-  { label: '级联从站', value: slaves.value.length, tone: 'ok' },
-  { label: 'OP 状态', value: slaves.value.filter((s) => s.state === 'OP').length },
-  { label: '异常状态', value: slaves.value.filter((s) => String(s.state || '').includes('ERR')).length, tone: slaves.value.some((s) => String(s.state || '').includes('ERR')) ? 'warn' : '' },
+  { label: tr('级联从站', 'Cascaded Slaves'), value: slaves.value.length, tone: 'ok' },
+  { label: tr('OP 状态', 'OP State'), value: slaves.value.filter((s) => s.state === 'OP').length },
+  { label: tr('异常状态', 'Error State'), value: slaves.value.filter((s) => String(s.state || '').includes('ERR')).length, tone: slaves.value.some((s) => String(s.state || '').includes('ERR')) ? 'warn' : '' },
 ])
 
-const opOptions = [
+const opOptions = computed(() => [
   { value: 'APRD', label: 'APRD (0x01)' },
   { value: 'APWR', label: 'APWR (0x02)' },
   { value: 'APRW', label: 'APRW (0x03)' },
@@ -58,14 +59,14 @@ const opOptions = [
   { value: 'LRW', label: 'LRW (0x0C)' },
   { value: 'ARMW', label: 'ARMW (0x0D)' },
   { value: 'FRMW', label: 'FRMW (0x0E)' },
-]
+])
 
-const errorCodeOptions = [
-  { value: '0x0000', label: 'WKC=0 (模拟无应答/从站掉线)' },
-]
+const errorCodeOptions = computed(() => [
+  { value: '0x0000', label: tr('WKC=0 (模拟无应答/从站掉线)', 'WKC=0 (No reply / slave offline)') },
+])
 
 const simTargets = computed(() =>
-  (config.slaves || []).map((s, idx) => ({ value: String(idx), label: `从站 #${idx} (${s.name})` })),
+  (config.slaves || []).map((s, idx) => ({ value: String(idx), label: `${tr('从站', 'Slave')} #${idx} (${s.name})` })),
 )
 
 function syncGovFromServer(gov) {
@@ -137,7 +138,7 @@ async function loadSnapshot(includeConfig = false) {
 async function onUpdateSlaveInput(row) {
   try {
     slaves.value = await invoke('update_slave_input', { position: row.position, inputHex: row.inputHex })
-    ElMessage.success(`从站 #${row.position} TxPDO 输入已更新`)
+    ElMessage.success(tr(`从站 #${row.position} TxPDO 输入已更新`, `Slave #${row.position} TxPDO input updated`))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 
@@ -146,7 +147,7 @@ async function saveGovernance() {
     const s = await invoke('save_governance', buildGovernancePayload())
     if (s?.config?.governance) syncGovFromServer(s.config.governance)
     if (s?.stats) Object.assign(stats, s.stats)
-    ElMessage.success('治理与仿真规则已保存并生效')
+    ElMessage.success(tr('治理与仿真规则已保存并生效', 'Governance & simulation rules saved and active'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 
@@ -155,7 +156,7 @@ async function resetStats() {
     const s = await invoke('reset_stats')
     if (s?.stats) Object.assign(stats, s.stats)
     if (Array.isArray(s?.conns)) conns.value = s.conns
-    ElMessage.success('统计已清零')
+    ElMessage.success(tr('统计已清零', 'Stats reset'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 
@@ -163,7 +164,7 @@ async function onDisconnectConn(id) {
   try {
     await invoke('disconnect_conn', { id })
     await loadSnapshot(false)
-    ElMessage.success('已断开客户端连接')
+    ElMessage.success(tr('已断开客户端连接', 'Client disconnected'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 
@@ -171,12 +172,12 @@ async function onSave() {
   try {
     await invoke('update_config', buildConfigPayload())
     await loadSnapshot(true)
-    ElMessage.success('已保存 ethercat-server.json')
+    ElMessage.success(tr('已保存 ethercat-server.json', 'Saved ethercat-server.json'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 
 async function onReset() {
-  try { applyCfg(await invoke('reset_config')); ElMessage.success('已恢复默认配置') } catch (e) { ElMessage.error(formatError(e)) }
+  try { applyCfg(await invoke('reset_config')); ElMessage.success(tr('已恢复默认配置', 'Default config restored')) } catch (e) { ElMessage.error(formatError(e)) }
 }
 
 function addSlave() {
@@ -206,24 +207,24 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
 
 <template>
   <el-tabs v-model="tab" class="pane-tabs">
-    <el-tab-pane label="级联从站与 I/O 映像" name="slaves">
+    <el-tab-pane :label="tr('级联从站与 I/O 映像', 'Cascaded Slaves & I/O Image')" name="slaves">
       <div class="stat-grid">
-        <div class="stat-card"><div class="stat-label">级联虚拟从站</div><div class="stat-val ok">{{ slaves.length }}</div></div>
-        <div class="stat-card"><div class="stat-label">RX / TX 帧</div><div class="stat-val">{{ stats.totalRx }} / {{ stats.totalTx }}</div></div>
-        <div class="stat-card"><div class="stat-label">活跃连接 (TCP)</div><div class="stat-val">{{ stats.activeConns }}</div></div>
-        <div class="stat-card"><div class="stat-label">错误 / 丢弃</div><div class="stat-val" :class="stats.totalErrors ? 'err' : ''">{{ stats.totalErrors }} / {{ stats.droppedFrames }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('级联虚拟从站', 'Virtual Slaves') }}</div><div class="stat-val ok">{{ slaves.length }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('RX / TX 帧', 'RX / TX Frames') }}</div><div class="stat-val">{{ stats.totalRx }} / {{ stats.totalTx }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('活跃连接 (TCP)', 'Active Conns (TCP)') }}</div><div class="stat-val">{{ stats.activeConns }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('错误 / 丢弃', 'Errors / Dropped') }}</div><div class="stat-val" :class="stats.totalErrors ? 'err' : ''">{{ stats.totalErrors }} / {{ stats.droppedFrames }}</div></div>
       </div>
       <div class="toolbar">
-        <span class="muted mono">监听: {{ listenAddr || `${config.transport}://${config.host}:${config.port}` }}（支持 UDP/TCP 34980 与 Npcap 二层 EtherType 0x88A4）</span>
-        <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button>
+        <span class="muted mono">{{ tr('监听', 'Listen') }}: {{ listenAddr || `${config.transport}://${config.host}:${config.port}` }}{{ tr('（支持 UDP/TCP 34980 与 Npcap 二层 EtherType 0x88A4）', ' (UDP/TCP 34980 & Npcap L2 EtherType 0x88A4)') }}</span>
+        <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">{{ tr('刷新', 'Refresh') }}</el-button>
       </div>
-      <el-table :data="slaves" border stripe size="small" max-height="320" empty-text="未配置虚拟从站">
+      <el-table :data="slaves" border stripe size="small" max-height="320" :empty-text="tr('未配置虚拟从站', 'No virtual slaves configured')">
         <el-table-column prop="position" label="Pos" width="52" align="center" class-name="mono" />
-        <el-table-column prop="name" label="从站名称" min-width="155" />
-        <el-table-column label="站地址" width="80" align="center" class-name="mono">
+        <el-table-column prop="name" :label="tr('从站名称', 'Slave Name')" min-width="155" />
+        <el-table-column :label="tr('站地址', 'Station Addr')" width="102" align="center" class-name="mono">
           <template #default="{ row }">0x{{ Number(row.stationAddr || 0).toString(16).toUpperCase().padStart(4, '0') }}</template>
         </el-table-column>
-        <el-table-column label="ESM 状态" width="95" align="center">
+        <el-table-column :label="tr('ESM 状态', 'ESM State')" width="98" align="center">
           <template #default="{ row }">
             <el-tag size="small" :type="row.state === 'OP' ? 'success' : String(row.state).includes('ERR') ? 'danger' : 'info'">{{ row.state }}</el-tag>
           </template>
@@ -235,11 +236,11 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
           <template #default="{ row }"><el-input v-model="row.inputHex" size="small" class="mono" /></template>
         </el-table-column>
         <el-table-column prop="outputHex" label="RxPDO Out" min-width="105" class-name="mono" />
-        <el-table-column label="操作" width="66"><template #default="{ row }"><el-button size="small" type="primary" link @click="onUpdateSlaveInput(row)">写入</el-button></template></el-table-column>
+        <el-table-column :label="tr('操作', 'Actions')" width="72"><template #default="{ row }"><el-button size="small" type="primary" link @click="onUpdateSlaveInput(row)">{{ tr('写入', 'Write') }}</el-button></template></el-table-column>
       </el-table>
     </el-tab-pane>
 
-    <el-tab-pane label="连接与统计" name="conns">
+    <el-tab-pane :label="tr('连接与统计', 'Connections & Stats')" name="conns">
       <ServerConnStatsPane
         :mode="config.transport === 'tcp' ? 'tcp' : 'udp'"
         :running="running"
@@ -253,31 +254,31 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
       />
     </el-tab-pane>
 
-    <el-tab-pane label="仿真 / 异常注入" name="fault">
+    <el-tab-pane :label="tr('仿真 / 异常注入', 'Simulation / Faults')" name="fault">
       <ServerFaultSimPane
         :mode="config.transport === 'tcp' ? 'tcp' : 'udp'"
         :governance="config.governance"
         :op-options="opOptions"
         :error-code-options="errorCodeOptions"
-        target-placeholder="对端 IP:端口或空=全部"
+        :target-placeholder="tr('对端 IP:端口或空=全部', 'Peer IP:port or empty = all')"
         :sim-targets="simTargets"
-        sim-note="按周期自动更新指定级联从站 TxPDO InputHex（SM3 0x1180 及 CoE 对象 0x6000:01）。"
+        :sim-note="tr('按周期自动更新指定级联从站 TxPDO InputHex（SM3 0x1180 及 CoE 对象 0x6000:01）。', 'Periodically updates target slave TxPDO InputHex (SM3 0x1180 & CoE 0x6000:01).')"
         @save-governance="saveGovernance"
       />
     </el-tab-pane>
 
-    <el-tab-pane label="服务配置" name="config">
+    <el-tab-pane :label="tr('服务配置', 'Server Config')" name="config">
       <div class="toolbar">
-        <span class="muted">配置：<span class="mono">{{ configPath || 'ethercat-server.json' }}</span></span>
+        <span class="muted">{{ tr('配置：', 'Config: ') }}<span class="mono">{{ configPath || 'ethercat-server.json' }}</span></span>
         <div class="toolbar-group">
-          <el-button size="small" @click="onReset">恢复默认</el-button>
-          <el-button size="small" type="primary" @click="onSave">保存配置</el-button>
+          <el-button size="small" @click="onReset">{{ tr('恢复默认', 'Reset Defaults') }}</el-button>
+          <el-button size="small" type="primary" @click="onSave">{{ tr('保存配置', 'Save Config') }}</el-button>
         </div>
       </div>
       <div class="section-card">
-        <el-form size="small" :inline="true" label-width="100px">
-          <el-form-item label="监听地址"><el-input v-model="config.host" style="width: 130px" /></el-form-item>
-          <el-form-item label="传输层协议">
+        <el-form size="small" :inline="true" label-width="115px">
+          <el-form-item :label="tr('监听地址', 'Listen Host')"><el-input v-model="config.host" style="width: 130px" /></el-form-item>
+          <el-form-item :label="tr('传输层协议', 'Transport')">
             <el-select v-model="config.transport" style="width: 155px">
               <el-option value="udp" label="UDP (34980)" />
               <el-option value="tcp" label="TCP (34980)" />
@@ -285,23 +286,23 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
               <el-option value="l2" label="L2 0x88A4 (Npcap)" />
             </el-select>
           </el-form-item>
-          <el-form-item v-if="config.transport !== 'l2'" label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
-          <el-form-item label="FoE 文件目录"><el-input v-model="config.fileDir" style="width: 240px" placeholder="默认 protocolSim/ethercat-files" /></el-form-item>
+          <el-form-item v-if="config.transport !== 'l2'" :label="tr('端口', 'Port')"><el-input-number v-model="config.port" :min="1" :max="65535" /></el-form-item>
+          <el-form-item :label="tr('FoE 文件目录', 'FoE File Dir')"><el-input v-model="config.fileDir" style="width: 240px" :placeholder="tr('默认 protocolSim/ethercat-files', 'Default: protocolSim/ethercat-files')" /></el-form-item>
         </el-form>
         <L2AdapterBar v-if="config.transport === 'l2'" v-model:adapter="config.l2Adapter" v-model:mac="config.l2Mac" :disabled="running" style="margin-top: 6px" />
       </div>
       <div class="toolbar" style="margin-top: 8px">
-        <span class="section-title">级联虚拟 ESC 从站列表</span>
-        <el-button size="small" :icon="Plus" @click="addSlave">新增从站</el-button>
+        <span class="section-title">{{ tr('级联虚拟 ESC 从站列表', 'Cascaded Virtual ESC Slaves') }}</span>
+        <el-button size="small" :icon="Plus" @click="addSlave">{{ tr('新增从站', 'Add Slave') }}</el-button>
       </div>
       <el-table :data="config.slaves" border stripe size="small" max-height="220">
         <el-table-column type="index" label="#" width="42" align="center" />
-        <el-table-column label="名称" min-width="160"><template #default="{ row }"><el-input v-model="row.name" size="small" /></template></el-table-column>
+        <el-table-column :label="tr('名称', 'Name')" min-width="160"><template #default="{ row }"><el-input v-model="row.name" size="small" /></template></el-table-column>
         <el-table-column label="Alias" width="76"><template #default="{ row }"><el-input-number v-model="row.alias" :min="0" :max="65535" size="small" controls-position="right" style="width: 58px" /></template></el-table-column>
         <el-table-column label="DC" width="52" align="center"><template #default="{ row }"><el-checkbox v-model="row.hasDC" /></template></el-table-column>
         <el-table-column label="TxPDO In (Hex)" min-width="120"><template #default="{ row }"><el-input v-model="row.inputHex" size="small" class="mono" /></template></el-table-column>
         <el-table-column label="RxPDO Out (Hex)" min-width="120"><template #default="{ row }"><el-input v-model="row.outputHex" size="small" class="mono" /></template></el-table-column>
-        <el-table-column label="操作" width="55"><template #default="{ $index }"><el-button size="small" type="danger" link :icon="Delete" @click="config.slaves.splice($index, 1)" /></template></el-table-column>
+        <el-table-column :label="tr('操作', 'Actions')" width="70"><template #default="{ $index }"><el-button size="small" type="danger" link :icon="Delete" @click="config.slaves.splice($index, 1)" /></template></el-table-column>
       </el-table>
     </el-tab-pane>
   </el-tabs>

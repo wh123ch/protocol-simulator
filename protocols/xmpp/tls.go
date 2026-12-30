@@ -8,12 +8,15 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
 	"os"
 	"path/filepath"
 	"time"
+
+	"protosim/core"
 )
 
 const (
@@ -32,7 +35,7 @@ func loadOrGenerateServerTLSConfig(certsDir, domain string) (*tls.Config, string
 	var err error
 	if certsDir != "" {
 		if mkErr := os.MkdirAll(certsDir, 0o755); mkErr != nil {
-			return nil, "", fmt.Errorf("创建 XMPP 证书目录失败: %w", mkErr)
+			return nil, "", fmt.Errorf(core.Tr("创建 XMPP 证书目录失败: %w", "Failed to create XMPP certificate directory: %w"), mkErr)
 		}
 		crtPath := filepath.Join(certsDir, certFileName)
 		keyPath := filepath.Join(certsDir, keyFileName)
@@ -47,10 +50,10 @@ func loadOrGenerateServerTLSConfig(certsDir, domain string) (*tls.Config, string
 			return nil, "", gerr
 		}
 		if werr := os.WriteFile(crtPath, crtPEM, 0o644); werr != nil {
-			return nil, "", fmt.Errorf("写入 XMPP 证书失败: %w", werr)
+			return nil, "", fmt.Errorf(core.Tr("写入 XMPP 证书失败: %w", "Failed to write XMPP certificate: %w"), werr)
 		}
 		if werr := os.WriteFile(keyPath, keyPEM, 0o600); werr != nil {
-			return nil, "", fmt.Errorf("写入 XMPP 私钥失败: %w", werr)
+			return nil, "", fmt.Errorf(core.Tr("写入 XMPP 私钥失败: %w", "Failed to write XMPP private key: %w"), werr)
 		}
 		cert, err = tls.X509KeyPair(crtPEM, keyPEM)
 		if err != nil {
@@ -83,7 +86,7 @@ func loadValidCert(crtPath, keyPath string) (tls.Certificate, error) {
 		return tls.Certificate{}, err
 	}
 	if len(cert.Certificate) == 0 {
-		return tls.Certificate{}, fmt.Errorf("证书链为空")
+		return tls.Certificate{}, errors.New(core.Tr("证书链为空", "Certificate chain is empty"))
 	}
 	leaf, err := x509.ParseCertificate(cert.Certificate[0])
 	if err != nil {
@@ -91,7 +94,7 @@ func loadValidCert(crtPath, keyPath string) (tls.Certificate, error) {
 	}
 	now := time.Now()
 	if now.Before(leaf.NotBefore) || now.Add(24*time.Hour).After(leaf.NotAfter) {
-		return tls.Certificate{}, fmt.Errorf("证书已过期或即将过期")
+		return tls.Certificate{}, errors.New(core.Tr("证书已过期或即将过期", "Certificate expired or expiring soon"))
 	}
 	return cert, nil
 }
@@ -99,7 +102,7 @@ func loadValidCert(crtPath, keyPath string) (tls.Certificate, error) {
 func generateSelfSignedECDSA(domain string) (crtPEM, keyPEM []byte, err error) {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, nil, fmt.Errorf("生成 ECDSA P-256 私钥失败: %w", err)
+		return nil, nil, fmt.Errorf(core.Tr("生成 ECDSA P-256 私钥失败: %w", "Failed to generate ECDSA P-256 private key: %w"), err)
 	}
 	serialLimit := new(big.Int).Lsh(big.NewInt(1), 128)
 	serial, err := rand.Int(rand.Reader, serialLimit)
@@ -127,7 +130,7 @@ func generateSelfSignedECDSA(domain string) (crtPEM, keyPEM []byte, err error) {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
 	if err != nil {
-		return nil, nil, fmt.Errorf("签发自签名 X.509 证书失败: %w", err)
+		return nil, nil, fmt.Errorf(core.Tr("签发自签名 X.509 证书失败: %w", "Failed to sign self-signed X.509 certificate: %w"), err)
 	}
 	keyDER, err := x509.MarshalECPrivateKey(priv)
 	if err != nil {

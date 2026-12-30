@@ -179,7 +179,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("HTTP/2 服务端已在运行")
+		return errors.New(core.Tr("HTTP/2 服务端已在运行", "HTTP/2 server is already running"))
 	}
 	s.mu.Unlock()
 
@@ -193,7 +193,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		var err error
 		tlsCfg, certPath, err = EnsureServerTLSConfig(cdir)
 		if err != nil {
-			s.logSys("ERROR", "准备 TLS 证书失败: "+err.Error(), true)
+			s.logSys("ERROR", core.Tr("准备 TLS 证书失败: ", "Failed to prepare TLS certificate: ")+err.Error(), true)
 			return err
 		}
 	}
@@ -201,8 +201,8 @@ func (s *Server) Start(cfg ServerConfig) error {
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		s.logSys("ERROR", fmt.Sprintf("HTTP/2 监听 %s 失败: %v", addr, err), true)
-		return fmt.Errorf("监听 %s 失败: %w", addr, err)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("HTTP/2 监听 %s 失败: %v", "HTTP/2 listen on %s failed: %v"), addr, err), true)
+		return fmt.Errorf(core.Tr("监听 %s 失败: %w", "failed to listen on %s: %w"), addr, err)
 	}
 
 	scheme := "h2c"
@@ -225,11 +225,11 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.wg.Add(1)
 	s.mu.Unlock()
 
-	modeDesc := "h2c 先验知识明文"
+	modeDesc := core.Tr("h2c 先验知识明文", "h2c prior knowledge cleartext")
 	if cfg.UseTLS {
 		modeDesc = fmt.Sprintf("h2 TLS (ALPN=h2, cert=%s)", certPath)
 	}
-	s.logSys("START", fmt.Sprintf("HTTP/2 服务启动: %s (%s, MaxStreams=%d, InitWin=%d, MaxFrame=%d)",
+	s.logSys("START", fmt.Sprintf(core.Tr("HTTP/2 服务启动: %s (%s, MaxStreams=%d, InitWin=%d, MaxFrame=%d)", "HTTP/2 server started: %s (%s, MaxStreams=%d, InitWin=%d, MaxFrame=%d)"),
 		listenURL, modeDesc, cfg.MaxConcurrentStreams, cfg.InitialWindowSize, cfg.MaxFrameSize), false)
 	go s.acceptLoop(ln, tlsCfg, stopCh)
 	s.emitData(true)
@@ -279,7 +279,7 @@ func (s *Server) Stop() error {
 	s.wg.Wait()
 	s.gov.MarkStopped()
 	s.activeStreams.Store(0)
-	s.logSys("STOP", "HTTP/2 服务已停止", false)
+	s.logSys("STOP", core.Tr("HTTP/2 服务已停止", "HTTP/2 server stopped"), false)
 	s.emitData(true)
 	return nil
 }
@@ -406,7 +406,7 @@ func (s *Server) handleConn(conn net.Conn, rawTCP net.Conn, peer string, isTLS b
 	s.gov.RegisterConn(connID, peer, mapModeLabel(isTLS), func() {
 		sc.closeNow()
 	})
-	s.logSys("CONNECT", fmt.Sprintf("客户端已连接: %s (%s)", peer, connID), false)
+	s.logSys("CONNECT", fmt.Sprintf(core.Tr("客户端已连接: %s (%s)", "Client connected: %s (%s)"), peer, connID), false)
 	s.emitData(true)
 
 	defer func() {
@@ -429,7 +429,7 @@ func (s *Server) handleConn(conn net.Conn, rawTCP net.Conn, peer string, isTLS b
 			s.activeStreams.Add(-int64(activeRem))
 		}
 		s.gov.UnregisterConn(connID)
-		s.logSys("DISCONNECT", fmt.Sprintf("客户端已断开: %s (%s)", peer, connID), false)
+		s.logSys("DISCONNECT", fmt.Sprintf(core.Tr("客户端已断开: %s (%s)", "Client disconnected: %s (%s)"), peer, connID), false)
 		s.emitData(true)
 	}()
 
@@ -437,14 +437,14 @@ func (s *Server) handleConn(conn net.Conn, rawTCP net.Conn, peer string, isTLS b
 		tc := conn.(*tls.Conn)
 		_ = tc.SetDeadline(time.Now().Add(5 * time.Second))
 		if err := tc.Handshake(); err != nil {
-			s.logSys("ERROR", fmt.Sprintf("TLS 握手失败 (%s): %v", peer, err), true)
+			s.logSys("ERROR", fmt.Sprintf(core.Tr("TLS 握手失败 (%s): %v", "TLS handshake failed (%s): %v"), peer, err), true)
 			return
 		}
 		_ = tc.SetDeadline(time.Time{})
 		alpn := tc.ConnectionState().NegotiatedProtocol
 		s.gov.SetConnIdentity(connID, fmt.Sprintf("TLS h2 (ALPN=%s)", alpn))
 		if alpn != ALPNProtocolH2 {
-			s.logSys("ERROR", fmt.Sprintf("TLS ALPN 协商非 h2 (%s): %q", peer, alpn), true)
+			s.logSys("ERROR", fmt.Sprintf(core.Tr("TLS ALPN 协商非 h2 (%s): %q", "TLS ALPN did not negotiate h2 (%s): %q"), peer, alpn), true)
 			return
 		}
 	}
@@ -459,7 +459,7 @@ func (s *Server) handleConn(conn net.Conn, rawTCP net.Conn, peer string, isTLS b
 	}
 	if err != nil {
 		if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-			s.logSys("ERROR", fmt.Sprintf("读取客户端前言失败 (%s): %v", peer, err), true)
+			s.logSys("ERROR", fmt.Sprintf(core.Tr("读取客户端前言失败 (%s): %v", "Failed to read client preface (%s): %v"), peer, err), true)
 		}
 		return
 	}
@@ -497,7 +497,7 @@ func (s *Server) handleConn(conn net.Conn, rawTCP net.Conn, peer string, isTLS b
 		// RFC 9113 §4.3: Enforce strict CONTINUATION adjacency.
 		if sc.contSID != 0 && (fr.Header.Type != FrameContinuation || fr.Header.StreamID != sc.contSID) {
 			sc.logRx(raw, nil, true)
-			sc.sendGoAway(ErrCodeProtocolError, "字段块未结束前收到非连续帧")
+			sc.sendGoAway(ErrCodeProtocolError, core.Tr("字段块未结束前收到非连续帧", "Non-CONTINUATION frame received before header block ended"))
 			return
 		}
 
@@ -509,7 +509,7 @@ func (s *Server) handleConn(conn net.Conn, rawTCP net.Conn, peer string, isTLS b
 
 func mapModeLabel(isTLS bool) string {
 	if isTLS {
-		return "TLS h2 (握手前)"
+		return core.Tr("TLS h2 (握手前)", "TLS h2 (pre-handshake)")
 	}
 	return "h2c Prior Knowledge"
 }
@@ -767,13 +767,13 @@ func (sc *serverConn) dispatchFrame(fr Frame, raw []byte) (stop bool) {
 
 	case FramePushPromise:
 		sc.logRx(raw, nil, true)
-		sc.sendGoAway(ErrCodeProtocolError, "客户端禁止发送 PUSH_PROMISE (RFC 9113 §8.4)")
+		sc.sendGoAway(ErrCodeProtocolError, core.Tr("客户端禁止发送 PUSH_PROMISE (RFC 9113 §8.4)", "Client is forbidden from sending PUSH_PROMISE (RFC 9113 §8.4)"))
 		return true
 
 	case FrameHeaders:
 		if hdr.StreamID == 0 || hdr.StreamID%2 == 0 {
 			sc.logRx(raw, nil, true)
-			sc.sendGoAway(ErrCodeProtocolError, "非法客户端 HEADERS 流 ID")
+			sc.sendGoAway(ErrCodeProtocolError, core.Tr("非法客户端 HEADERS 流 ID", "Invalid client HEADERS stream ID"))
 			return true
 		}
 		frag, _, _, err := DecodeHeadersPayload(hdr.Flags, fr.Payload)
@@ -799,7 +799,7 @@ func (sc *serverConn) dispatchFrame(fr Frame, raw []byte) (stop bool) {
 		sc.srv.contCount.Add(1)
 		if sc.contSID == 0 || hdr.StreamID != sc.contSID {
 			sc.logRx(raw, nil, true)
-			sc.sendGoAway(ErrCodeProtocolError, "非预期的 CONTINUATION 帧")
+			sc.sendGoAway(ErrCodeProtocolError, core.Tr("非预期的 CONTINUATION 帧", "Unexpected CONTINUATION frame"))
 			return true
 		}
 		sc.contBuf = append(sc.contBuf, fr.Payload...)
@@ -894,7 +894,7 @@ func (sc *serverConn) processCompleteHeaders(streamID uint32, raw []byte, block 
 	if !exists {
 		if streamID <= sc.lastPeerSID {
 			sc.mu.Unlock()
-			sc.sendGoAway(ErrCodeProtocolError, "流 ID 未严格递增")
+			sc.sendGoAway(ErrCodeProtocolError, core.Tr("流 ID 未严格递增", "Stream ID not strictly increasing"))
 			return true
 		}
 		if sc.draining {
@@ -991,7 +991,7 @@ func (sc *serverConn) handleRequest(st *serverStream) {
 		switch fo.Action {
 		case core.FaultDrop:
 			sc.srv.gov.IncDropped()
-			sc.srv.logSys("FAULT", fmt.Sprintf("故障注入 drop: sid=%d %s %s", st.id, method, pathOnly), true)
+			sc.srv.logSys("FAULT", fmt.Sprintf(core.Tr("故障注入 drop: sid=%d %s %s", "Fault injection drop: sid=%d %s %s"), st.id, method, pathOnly), true)
 			return
 		case core.FaultDelay:
 			select {
@@ -1001,12 +1001,12 @@ func (sc *serverConn) handleRequest(st *serverStream) {
 			}
 		case core.FaultErrorCode:
 			code := parseErrorCode(fo.ErrorCode, ErrCodeRefusedStream)
-			sc.srv.logSys("FAULT", fmt.Sprintf("故障注入 RST_STREAM %s: sid=%d %s %s", ErrorCodeText(code), st.id, method, pathOnly), true)
+			sc.srv.logSys("FAULT", fmt.Sprintf(core.Tr("故障注入 RST_STREAM %s: sid=%d %s %s", "Fault injection RST_STREAM %s: sid=%d %s %s"), ErrorCodeText(code), st.id, method, pathOnly), true)
 			sc.sendRSTStream(st.id, code)
 			return
 		case core.FaultDisconnect:
 			code := parseErrorCode(fo.ErrorCode, ErrCodeInternalError)
-			sc.srv.logSys("FAULT", fmt.Sprintf("故障注入 GOAWAY %s: %s %s", ErrorCodeText(code), method, pathOnly), true)
+			sc.srv.logSys("FAULT", fmt.Sprintf(core.Tr("故障注入 GOAWAY %s: %s %s", "Fault injection GOAWAY %s: %s %s"), ErrorCodeText(code), method, pathOnly), true)
 			sc.sendGoAway(code, "fault injection disconnect")
 			sc.closeNow()
 			return

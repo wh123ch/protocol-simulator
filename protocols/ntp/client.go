@@ -56,7 +56,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("NTP 客户端已在运行")
+		return errors.New(core.Tr("NTP 客户端已在运行", "NTP client is already running"))
 	}
 	c.cfg = cfg
 	c.running = true
@@ -64,7 +64,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.pollBackoff = cfg.PollIntervalMs
 	c.mu.Unlock()
 
-	c.logSys("CONNECT", fmt.Sprintf("NTP 客户端就绪，目标 udp://%s:%d (VN=%d, Mode=%s, timeout=%dms)",
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("NTP 客户端就绪，目标 udp://%s:%d (VN=%d, Mode=%s, timeout=%dms)", "NTP client ready, target udp://%s:%d (VN=%d, Mode=%s, timeout=%dms)"),
 		cfg.Host, cfg.Port, cfg.Version, ModeShortName(cfg.Mode), cfg.TimeoutMs), false)
 
 	if cfg.PollEnabled {
@@ -90,7 +90,7 @@ func (c *Client) Stop() error {
 	if ac != nil {
 		_ = ac.Close()
 	}
-	c.logSys("STOP", "NTP 客户端已停止", false)
+	c.logSys("STOP", core.Tr("NTP 客户端已停止", "NTP client stopped"), false)
 	c.emitStatus(true)
 	return nil
 }
@@ -128,7 +128,7 @@ func (c *Client) startPollLockedCheck(intervalMs int) {
 	c.pollWg.Add(1)
 	c.mu.Unlock()
 
-	c.logSys("INFO", fmt.Sprintf("启动 NTP 周期查询: 间隔=%dms（公网服务端建议 >=15000ms，RFC 4330 §10）", intervalMs), false)
+	c.logSys("INFO", fmt.Sprintf(core.Tr("启动 NTP 周期查询: 间隔=%dms（公网服务端建议 >=15000ms，RFC 4330 §10）", "Started NTP periodic polling: interval=%dms (public servers recommend >=15000ms, RFC 4330 §10)"), intervalMs), false)
 	go c.pollLoop(ch)
 }
 
@@ -169,7 +169,7 @@ func (c *Client) pollLoop(stopCh <-chan struct{}) {
 
 		rec, _ := c.Query(nil)
 		if rec.KoDCode == "DENY" || rec.KoDCode == "RSTR" {
-			c.logSys("ERROR", fmt.Sprintf("收到 KoD %s (%s)，按 RFC 5905 §7.4 自动停止周期查询", rec.KoDCode, rec.KoDMeaning), true)
+			c.logSys("ERROR", fmt.Sprintf(core.Tr("收到 KoD %s (%s)，按 RFC 5905 §7.4 自动停止周期查询", "Received KoD %s (%s), stopping periodic poll per RFC 5905 §7.4"), rec.KoDCode, rec.KoDMeaning), true)
 			c.mu.Lock()
 			c.cfg.PollEnabled = false
 			c.pollRunning = false
@@ -189,7 +189,7 @@ func (c *Client) pollLoop(stopCh <-chan struct{}) {
 			}
 			c.pollBackoff = next
 			c.mu.Unlock()
-			c.logSys("INFO", fmt.Sprintf("收到 KoD RATE，按 RFC 5905 §7.4 退避轮询间隔至 %dms", next), true)
+			c.logSys("INFO", fmt.Sprintf(core.Tr("收到 KoD RATE，按 RFC 5905 §7.4 退避轮询间隔至 %dms", "Received KoD RATE, backing off poll interval to %dms per RFC 5905 §7.4"), next), true)
 		}
 	}
 }
@@ -205,7 +205,7 @@ func (c *Client) ClearHistory() {
 func (c *Client) Query(override *QueryParams) (QueryRecord, error) {
 	cfg := c.GetConfig()
 	if !c.isRunning() {
-		return QueryRecord{}, errors.New("NTP 客户端未启动")
+		return QueryRecord{}, errors.New(core.Tr("NTP 客户端未启动", "NTP client is not started"))
 	}
 	vn := cfg.Version
 	mode := cfg.Mode
@@ -225,7 +225,7 @@ func (c *Client) Query(override *QueryParams) (QueryRecord, error) {
 	}
 	conn, err := net.DialUDP("udp", nil, srvAddr)
 	if err != nil {
-		c.logSys("ERROR", fmt.Sprintf("连接 NTP 服务端 %s 失败: %v", srvAddr.String(), err), true)
+		c.logSys("ERROR", fmt.Sprintf(core.Tr("连接 NTP 服务端 %s 失败: %v", "Failed to connect to NTP server %s: %v"), srvAddr.String(), err), true)
 		c.setLastErr(err.Error())
 		return QueryRecord{}, err
 	}
@@ -277,7 +277,7 @@ func (c *Client) Query(override *QueryParams) (QueryRecord, error) {
 
 	if err != nil {
 		c.totalErr.Add(1)
-		rec.Error = "等待 NTP 响应超时/失败: " + err.Error()
+		rec.Error = core.Tr("等待 NTP 响应超时/失败: ", "Timed out / failed waiting for NTP reply: ") + err.Error()
 		c.record(rec)
 		c.setLastErr(rec.Error)
 		c.emitStatus(true)
@@ -324,7 +324,7 @@ func (c *Client) Query(override *QueryParams) (QueryRecord, error) {
 	// Anti-spoof / replay check (RFC 4330 §5 / RFC 5905 §8): reply OriginTS must match request TransmitTS (T1).
 	if resp.OriginTS != t1NTP {
 		rec.OriginValid = false
-		warnings = append(warnings, fmt.Sprintf("Origin 时间戳 (T1) 不匹配: 发出=%s 收到=%s（疑似伪造/串包）",
+		warnings = append(warnings, fmt.Sprintf(core.Tr("Origin 时间戳 (T1) 不匹配: 发出=%s 收到=%s（疑似伪造/串包）", "Origin Timestamp (T1) mismatch: sent=%s got=%s (possible spoof or stray packet)"),
 			FormatNTPTimeHex(t1NTP), FormatNTPTimeHex(resp.OriginTS)))
 	}
 
@@ -333,8 +333,8 @@ func (c *Client) Query(override *QueryParams) (QueryRecord, error) {
 		rec.KoDCode = refID
 		rec.KoDMeaning = KoDMeaning(refID)
 		rec.RefIDLabel = fmt.Sprintf("%s (KoD: %s)", refID, rec.KoDMeaning)
-		warnings = append(warnings, fmt.Sprintf("收到 KoD %s: %s（T2/T3 无效，不计算偏移/时延）", refID, rec.KoDMeaning))
-		rec.Warning = strings.Join(warnings, "；")
+		warnings = append(warnings, fmt.Sprintf(core.Tr("收到 KoD %s: %s（T2/T3 无效，不计算偏移/时延）", "Received KoD %s: %s (T2/T3 invalid, offset/delay skipped)"), refID, rec.KoDMeaning))
+		rec.Warning = strings.Join(warnings, core.Tr("；", "; "))
 		rec.Valid = false
 		c.setLastErr(rec.Warning)
 		c.record(rec)
@@ -350,17 +350,17 @@ func (c *Client) Query(override *QueryParams) (QueryRecord, error) {
 
 	// Mode check
 	if mode == ModeClient && resp.Mode != ModeServer {
-		warnings = append(warnings, fmt.Sprintf("响应 Mode 异常: 期望 4 (Server)，收到 %d (%s)", resp.Mode, ModeShortName(resp.Mode)))
+		warnings = append(warnings, fmt.Sprintf(core.Tr("响应 Mode 异常: 期望 4 (Server)，收到 %d (%s)", "Unexpected reply Mode: expected 4 (Server), got %d (%s)"), resp.Mode, ModeShortName(resp.Mode)))
 	} else if mode == ModeSymmetricActive && resp.Mode != ModeSymmetricPassive && resp.Mode != ModeSymmetricActive {
-		warnings = append(warnings, fmt.Sprintf("响应 Mode 异常: 对称模式期望 1/2，收到 %d (%s)", resp.Mode, ModeShortName(resp.Mode)))
+		warnings = append(warnings, fmt.Sprintf(core.Tr("响应 Mode 异常: 对称模式期望 1/2，收到 %d (%s)", "Unexpected reply Mode: symmetric mode expected 1/2, got %d (%s)"), resp.Mode, ModeShortName(resp.Mode)))
 	}
 
 	if resp.TransmitTS == 0 {
-		warnings = append(warnings, "响应 Transmit Timestamp (T3) 为 0")
+		warnings = append(warnings, core.Tr("响应 Transmit Timestamp (T3) 为 0", "Reply Transmit Timestamp (T3) is 0"))
 	}
 
 	if !rec.OriginValid && cfg.StrictOriginCheck {
-		rec.Warning = strings.Join(warnings, "；")
+		rec.Warning = strings.Join(warnings, core.Tr("；", "; "))
 		rec.Error = rec.Warning
 		rec.Valid = false
 		c.setLastErr(rec.Error)
@@ -376,7 +376,7 @@ func (c *Client) Query(override *QueryParams) (QueryRecord, error) {
 	}
 
 	if len(warnings) > 0 {
-		rec.Warning = strings.Join(warnings, "；")
+		rec.Warning = strings.Join(warnings, core.Tr("；", "; "))
 		rec.Valid = false
 		c.setLastErr(rec.Warning)
 	} else {

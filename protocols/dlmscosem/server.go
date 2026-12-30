@@ -108,7 +108,7 @@ func (s *Server) UpdateObject(obis string, val COSEMValue) error {
 	o, ok := s.objects[obis]
 	if !ok {
 		s.mu.Unlock()
-		return fmt.Errorf("OBIS 不存在: %s", obis)
+		return fmt.Errorf(core.Tr("OBIS 不存在: %s", "OBIS does not exist: %s"), obis)
 	}
 	o.Value = val
 	s.mu.Unlock()
@@ -135,7 +135,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.stopCh = make(chan struct{})
 	s.mu.Unlock()
 
-	s.logSys("START", fmt.Sprintf("DLMS/COSEM 服务端已监听 TCP %s", s.listenAddr))
+	s.logSys("START", fmt.Sprintf(core.Tr("DLMS/COSEM 服务端已监听 TCP %s", "DLMS/COSEM server listening on TCP %s"), s.listenAddr))
 	s.wg.Add(1)
 	go s.acceptLoop(ln, s.stopCh)
 	return nil
@@ -164,7 +164,7 @@ func (s *Server) Stop() error {
 		_ = c.Close()
 	}
 	s.wg.Wait()
-	s.logSys("STOP", "DLMS/COSEM 服务端已停止")
+	s.logSys("STOP", core.Tr("DLMS/COSEM 服务端已停止", "DLMS/COSEM server stopped"))
 	return nil
 }
 
@@ -195,7 +195,7 @@ func (s *Server) serveConn(conn net.Conn) {
 	s.conns[conn] = true
 	s.activeCnt++
 	s.mu.Unlock()
-	s.logFrame(core.DirSYS, peer, "CONNECT", fmt.Sprintf("DLMS/COSEM 客户端已连接: %s", peer), nil, false)
+	s.logFrame(core.DirSYS, peer, "CONNECT", fmt.Sprintf(core.Tr("DLMS/COSEM 客户端已连接: %s", "DLMS/COSEM client connected: %s"), peer), nil, false)
 	defer func() {
 		_ = conn.Close()
 		s.mu.Lock()
@@ -204,7 +204,7 @@ func (s *Server) serveConn(conn net.Conn) {
 			s.activeCnt--
 		}
 		s.mu.Unlock()
-		s.logFrame(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf("DLMS/COSEM 客户端已断开: %s", peer), nil, false)
+		s.logFrame(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf(core.Tr("DLMS/COSEM 客户端已断开: %s", "DLMS/COSEM client disconnected: %s"), peer), nil, false)
 	}()
 	associated := false
 	for {

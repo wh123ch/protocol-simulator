@@ -6,6 +6,7 @@ import {
   DocumentChecked, ArrowUp, FolderAdd, Folder, Document,
 } from '@element-plus/icons-vue'
 import { invoke, onEvent, pickOpenFile, pickSaveFile, formatError } from '../api'
+import { tr } from '../i18n'
 
 defineProps({
   running: Boolean,
@@ -120,7 +121,7 @@ async function loadSnapshot() {
   try {
     applySnapshot(await invoke('get_snapshot'))
   } catch (e) {
-    ElMessage.error(`加载 FTP 服务端状态失败: ${formatError(e)}`)
+    ElMessage.error(tr(`加载 FTP 服务端状态失败: ${formatError(e)}`, `Failed to load FTP server status: ${formatError(e)}`))
   }
 }
 
@@ -149,13 +150,13 @@ function onGoParent() {
 async function onApplyRootDir() {
   const dir = rootDirInput.value.trim()
   if (!dir) {
-    ElMessage.warning('请输入根目录路径')
+    ElMessage.warning(tr('请输入根目录路径', 'Please enter a root directory path'))
     return
   }
   try {
     applyFilePayload(await invoke('set_root_dir', { dir }))
     config.rootDir = rootDirInput.value
-    ElMessage.success('已切换 FTP 根目录并保存')
+    ElMessage.success(tr('已切换 FTP 根目录并保存', 'FTP root directory updated and saved'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -163,10 +164,10 @@ async function onApplyRootDir() {
 
 async function onImportFile() {
   try {
-    const localPath = await pickOpenFile('选择要导入到 FTP 根目录的文件', '*.*')
+    const localPath = await pickOpenFile(tr('选择要导入到 FTP 根目录的文件', 'Select file to import into FTP root'), '*.*')
     if (!localPath) return
     applyFilePayload(await invoke('import_file', { localPath, virtDir: currentVirtDir.value }))
-    ElMessage.success('文件已导入')
+    ElMessage.success(tr('文件已导入', 'File imported'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -178,7 +179,7 @@ async function onExportFile(row) {
     const localPath = await pickSaveFile(row.name, '*.*')
     if (!localPath) return
     await invoke('export_file', { virtPath: row.path, localPath })
-    ElMessage.success(`已导出至: ${localPath}`)
+    ElMessage.success(tr(`已导出至: ${localPath}`, `Exported to: ${localPath}`))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -186,12 +187,18 @@ async function onExportFile(row) {
 
 async function onMakeDir() {
   try {
-    const { value } = await ElMessageBox.prompt('请输入新目录名称', '新建目录', {
-      inputValue: 'new_folder',
-      inputValidator: (v) => (String(v || '').trim() ? true : '不能为空'),
-    })
+    const { value } = await ElMessageBox.prompt(
+      tr('请输入新目录名称', 'Enter new directory name'),
+      tr('新建目录', 'New Folder'),
+      {
+        inputValue: 'new_folder',
+        confirmButtonText: tr('确定', 'OK'),
+        cancelButtonText: tr('取消', 'Cancel'),
+        inputValidator: (v) => (String(v || '').trim() ? true : tr('不能为空', 'Cannot be empty')),
+      },
+    )
     applyFilePayload(await invoke('mkdir', { virtDir: currentVirtDir.value, name: value.trim() }))
-    ElMessage.success('目录已创建')
+    ElMessage.success(tr('目录已创建', 'Directory created'))
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') ElMessage.error(formatError(e))
   }
@@ -199,10 +206,20 @@ async function onMakeDir() {
 
 async function onDeleteEntry(row) {
   try {
-    const label = row.isDir ? `目录 "${row.name}" 及其下所有内容` : `文件 "${row.name}"`
-    await ElMessageBox.confirm(`确认删除 ${label}？`, '确认删除', { type: 'warning' })
+    const label = row.isDir
+      ? tr(`目录 "${row.name}" 及其下所有内容`, `folder "${row.name}" and all its contents`)
+      : tr(`文件 "${row.name}"`, `file "${row.name}"`)
+    await ElMessageBox.confirm(
+      tr(`确认删除 ${label}？`, `Delete ${label}?`),
+      tr('确认删除', 'Confirm Delete'),
+      {
+        type: 'warning',
+        confirmButtonText: tr('删除', 'Delete'),
+        cancelButtonText: tr('取消', 'Cancel'),
+      },
+    )
     applyFilePayload(await invoke('delete_entry', { virtPath: row.path, virtDir: currentVirtDir.value }))
-    ElMessage.success('已删除')
+    ElMessage.success(tr('已删除', 'Deleted'))
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') ElMessage.error(formatError(e))
   }
@@ -211,7 +228,10 @@ async function onDeleteEntry(row) {
 async function onSeedDemoFiles() {
   try {
     applyFilePayload(await invoke('init_demo_files'))
-    ElMessage.success('已生成示例文件 (readme.txt / config/device.json / logs/event.log / data/sample.bin)')
+    ElMessage.success(tr(
+      '已生成示例文件 (readme.txt / config/device.json / logs/event.log / data/sample.bin)',
+      'Demo files generated (readme.txt / config/device.json / logs/event.log / data/sample.bin)',
+    ))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -249,7 +269,7 @@ async function onApplyConfig() {
       whitelistText.value = (updated.ipWhitelist || []).join('\n')
       config.users = Array.isArray(updated.users) ? updated.users.map((u) => ({ ...u })) : []
     }
-    ElMessage.success('配置已应用并保存至 ftp-server.json')
+    ElMessage.success(tr('配置已应用并保存至 ftp-server.json', 'Configuration applied and saved to ftp-server.json'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -264,7 +284,7 @@ async function onSaveConfigFile() {
       config: buildConfigPayload(),
     })
     if (res?.configPath) configPath.value = res.configPath
-    ElMessage.success(`已保存配置: ${configPath.value}`)
+    ElMessage.success(tr(`已保存配置: ${configPath.value}`, `Configuration saved: ${configPath.value}`))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -274,7 +294,7 @@ async function onReloadConfigFile() {
   try {
     applySnapshot(await invoke('load_config_file', { path: configPath.value.trim() }))
     await loadDir('/')
-    ElMessage.success('已重新加载配置文件')
+    ElMessage.success(tr('已重新加载配置文件', 'Configuration file reloaded'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -282,11 +302,11 @@ async function onReloadConfigFile() {
 
 async function onBrowseConfigFile() {
   try {
-    const p = await pickOpenFile('打开 FTP 服务端配置文件', '*.json')
+    const p = await pickOpenFile(tr('打开 FTP 服务端配置文件', 'Open FTP Server Configuration File'), '*.json')
     if (!p) return
     applySnapshot(await invoke('load_config_file', { path: p }))
     await loadDir('/')
-    ElMessage.success(`已切换配置文件: ${p}`)
+    ElMessage.success(tr(`已切换配置文件: ${p}`, `Switched configuration file: ${p}`))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -298,7 +318,7 @@ async function onSaveAsConfigFile() {
     if (!p) return
     const res = await invoke('save_config_file', { path: p, config: buildConfigPayload() })
     if (res?.configPath) configPath.value = res.configPath
-    ElMessage.success(`已另存为: ${p}`)
+    ElMessage.success(tr(`已另存为: ${p}`, `Saved as: ${p}`))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -308,7 +328,7 @@ async function onResetConfigPath() {
   try {
     applySnapshot(await invoke('reset_config_path'))
     await loadDir('/')
-    ElMessage.success('已恢复默认配置文件')
+    ElMessage.success(tr('已恢复默认配置文件', 'Restored default configuration file'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -335,18 +355,18 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
 <template>
   <el-tabs v-model="tab" class="pane-tabs">
     <!-- Tab 1: File Root -->
-    <el-tab-pane :label="`文件根目录 (${serverFiles.length})`" name="files">
+    <el-tab-pane :label="`${tr('文件根目录', 'File Root')} (${serverFiles.length})`" name="files">
       <div style="overflow: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 8px; height: 100%">
         <div class="section-card" style="margin-bottom: 0; padding: 10px 12px">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px">
-            <span class="muted">根目录:</span>
+            <span class="muted">{{ tr('根目录:', 'Root Dir:') }}</span>
             <el-input v-model="rootDirInput" class="mono" style="flex: 1; min-width: 260px" />
-            <el-button @click="onApplyRootDir">切换目录并保存</el-button>
-            <el-button :icon="Refresh" @click="loadDir(currentVirtDir)">刷新</el-button>
+            <el-button @click="onApplyRootDir">{{ tr('切换目录并保存', 'Apply & Save Root') }}</el-button>
+            <el-button :icon="Refresh" @click="loadDir(currentVirtDir)">{{ tr('刷新', 'Refresh') }}</el-button>
           </div>
           <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px">
             <div class="toolbar-group">
-              <el-button :icon="ArrowUp" :disabled="currentVirtDir === '/'" @click="onGoParent">上级</el-button>
+              <el-button :icon="ArrowUp" :disabled="currentVirtDir === '/'" @click="onGoParent">{{ tr('上级', 'Up') }}</el-button>
               <div style="display: flex; align-items: center; gap: 2px; font-size: 12px" class="mono">
                 <template v-for="(seg, idx) in dirSegments" :key="seg.path">
                   <span v-if="idx > 1" class="muted">/</span>
@@ -357,9 +377,9 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
               </div>
             </div>
             <div class="toolbar-group">
-              <el-button type="primary" :icon="Upload" @click="onImportFile">导入文件</el-button>
-              <el-button :icon="FolderAdd" @click="onMakeDir">新建目录</el-button>
-              <el-button @click="onSeedDemoFiles">生成示例文件</el-button>
+              <el-button type="primary" :icon="Upload" @click="onImportFile">{{ tr('导入文件', 'Import File') }}</el-button>
+              <el-button :icon="FolderAdd" @click="onMakeDir">{{ tr('新建目录', 'New Folder') }}</el-button>
+              <el-button @click="onSeedDemoFiles">{{ tr('生成示例文件', 'Seed Demo Files') }}</el-button>
             </div>
           </div>
         </div>
@@ -371,10 +391,10 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
             border
             stripe
             size="small"
-            empty-text="当前目录为空，可点击“导入文件”、“新建目录”或“生成示例文件”"
+            :empty-text="tr('当前目录为空，可点击“导入文件”、“新建目录”或“生成示例文件”', 'Directory is empty. Click Import File, New Folder, or Seed Demo Files.')"
             @row-dblclick="onEnterRow"
           >
-            <el-table-column label="名称" min-width="240" class-name="mono">
+            <el-table-column :label="tr('名称', 'Name')" min-width="240" class-name="mono">
               <template #default="{ row }">
                 <div
                   style="display: flex; align-items: center; gap: 6px"
@@ -386,21 +406,21 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="类型" width="76" align="center">
+            <el-table-column :label="tr('类型', 'Type')" width="84" align="center">
               <template #default="{ row }">
-                <el-tag size="small" :type="row.isDir ? 'warning' : 'info'">{{ row.isDir ? '目录' : '文件' }}</el-tag>
+                <el-tag size="small" :type="row.isDir ? 'warning' : 'info'">{{ row.isDir ? tr('目录', 'Dir') : tr('文件', 'File') }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="大小" width="110" align="right" class-name="mono">
+            <el-table-column :label="tr('大小', 'Size')" width="110" align="right" class-name="mono">
               <template #default="{ row }">{{ row.isDir ? '-' : formatFileSize(row.size) }}</template>
             </el-table-column>
-            <el-table-column prop="modifiedAt" label="修改时间" width="165" class-name="mono" />
-            <el-table-column prop="perm" label="权限 (MLST)" width="105" align="center" class-name="mono" />
-            <el-table-column label="操作" width="150" align="center">
+            <el-table-column prop="modifiedAt" :label="tr('修改时间', 'Modified')" width="165" class-name="mono" />
+            <el-table-column prop="perm" :label="tr('权限 (MLST)', 'Perm (MLST)')" width="115" align="center" class-name="mono" />
+            <el-table-column :label="tr('操作', 'Actions')" width="168" align="center">
               <template #default="{ row }">
-                <el-button v-if="row.isDir" link type="primary" @click="loadDir(row.path)">进入</el-button>
-                <el-button v-else link type="primary" :icon="Download" @click="onExportFile(row)">导出</el-button>
-                <el-button link type="danger" @click="onDeleteEntry(row)">删除</el-button>
+                <el-button v-if="row.isDir" link type="primary" @click="loadDir(row.path)">{{ tr('进入', 'Open') }}</el-button>
+                <el-button v-else link type="primary" :icon="Download" @click="onExportFile(row)">{{ tr('导出', 'Export') }}</el-button>
+                <el-button link type="danger" @click="onDeleteEntry(row)">{{ tr('删除', 'Delete') }}</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -409,45 +429,45 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
     </el-tab-pane>
 
     <!-- Tab 2: Connections & Stats -->
-    <el-tab-pane label="连接与统计" name="conns">
+    <el-tab-pane :label="tr('连接与统计', 'Connections & Stats')" name="conns">
       <div class="stat-grid">
-        <div class="stat-card"><div class="stat-label">活跃连接</div><div class="stat-val ok">{{ stats.activeConns }}</div></div>
-        <div class="stat-card"><div class="stat-label">已登录会话</div><div class="stat-val ok">{{ stats.loggedInConns }}</div></div>
-        <div class="stat-card"><div class="stat-label">控制命令</div><div class="stat-val">{{ stats.totalCommands }}</div></div>
-        <div class="stat-card"><div class="stat-label">下载次数</div><div class="stat-val">{{ stats.totalDownloads }}</div></div>
-        <div class="stat-card"><div class="stat-label">上传次数</div><div class="stat-val">{{ stats.totalUploads }}</div></div>
-        <div class="stat-card"><div class="stat-label">发送流量</div><div class="stat-val">{{ formatFileSize(stats.bytesSent) }}</div></div>
-        <div class="stat-card"><div class="stat-label">接收流量</div><div class="stat-val">{{ formatFileSize(stats.bytesRecv) }}</div></div>
-        <div class="stat-card"><div class="stat-label">拒绝连接</div><div class="stat-val err">{{ stats.rejectedConns }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('活跃连接', 'Active Conns') }}</div><div class="stat-val ok">{{ stats.activeConns }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('已登录会话', 'Logged-in') }}</div><div class="stat-val ok">{{ stats.loggedInConns }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('控制命令', 'Commands') }}</div><div class="stat-val">{{ stats.totalCommands }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('下载次数', 'Downloads') }}</div><div class="stat-val">{{ stats.totalDownloads }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('上传次数', 'Uploads') }}</div><div class="stat-val">{{ stats.totalUploads }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('发送流量', 'Bytes Sent') }}</div><div class="stat-val">{{ formatFileSize(stats.bytesSent) }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('接收流量', 'Bytes Recv') }}</div><div class="stat-val">{{ formatFileSize(stats.bytesRecv) }}</div></div>
+        <div class="stat-card"><div class="stat-label">{{ tr('拒绝连接', 'Rejected') }}</div><div class="stat-val err">{{ stats.rejectedConns }}</div></div>
       </div>
       <div class="section-title">
-        <span>已连接客户端 ({{ conns.length }})</span>
-        <span v-if="listenAddr" class="muted mono">当前监听: {{ listenAddr }}</span>
+        <span>{{ tr('已连接客户端', 'Connected Clients') }} ({{ conns.length }})</span>
+        <span v-if="listenAddr" class="muted mono">{{ tr('当前监听:', 'Listening:') }} {{ listenAddr }}</span>
       </div>
       <div class="table-scroll">
-        <el-table :data="conns" height="100%" border stripe size="small" empty-text="暂无客户端连接">
+        <el-table :data="conns" height="100%" border stripe size="small" :empty-text="tr('暂无客户端连接', 'No client connections')">
           <el-table-column prop="id" label="ID" width="54" align="center" class-name="mono" />
-          <el-table-column prop="remoteAddr" label="客户端地址" min-width="150" class-name="mono" />
-          <el-table-column label="用户" width="100" class-name="mono">
+          <el-table-column prop="remoteAddr" :label="tr('客户端地址', 'Client Addr')" min-width="150" class-name="mono" />
+          <el-table-column :label="tr('用户', 'User')" width="100" class-name="mono">
             <template #default="{ row }">{{ row.username || '-' }}</template>
           </el-table-column>
-          <el-table-column label="登录" width="70" align="center">
+          <el-table-column :label="tr('登录', 'Login')" width="102" align="center">
             <template #default="{ row }">
-              <el-tag size="small" :type="row.loggedIn ? 'success' : 'info'">{{ row.loggedIn ? '已登录' : '未登录' }}</el-tag>
+              <el-tag size="small" :type="row.loggedIn ? 'success' : 'info'">{{ row.loggedIn ? tr('已登录', 'Logged In') : tr('未登录', 'Guest') }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="cwd" label="当前目录" min-width="120" class-name="mono" />
+          <el-table-column prop="cwd" :label="tr('当前目录', 'CWD')" min-width="120" class-name="mono" />
           <el-table-column prop="transferType" label="TYPE" width="60" align="center" class-name="mono" />
-          <el-table-column prop="dataMode" label="数据模式" width="84" align="center" class-name="mono" />
-          <el-table-column prop="connectedAt" label="连接时间" width="86" class-name="mono" />
-          <el-table-column prop="lastActive" label="最后活动" width="86" class-name="mono" />
-          <el-table-column prop="commands" label="命令" width="66" align="right" class-name="mono" />
-          <el-table-column label="发/收" width="130" align="right" class-name="mono">
+          <el-table-column prop="dataMode" :label="tr('数据模式', 'Data Mode')" width="96" align="center" class-name="mono" />
+          <el-table-column prop="connectedAt" :label="tr('连接时间', 'Connected')" width="102" class-name="mono" />
+          <el-table-column prop="lastActive" :label="tr('最后活动', 'Last Active')" width="102" class-name="mono" />
+          <el-table-column prop="commands" :label="tr('命令', 'Cmds')" width="68" align="right" class-name="mono" />
+          <el-table-column :label="tr('发/收', 'TX / RX')" width="136" align="right" class-name="mono">
             <template #default="{ row }">{{ formatFileSize(row.bytesSent) }} / {{ formatFileSize(row.bytesRecv) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="68" align="center">
+          <el-table-column :label="tr('操作', 'Actions')" width="96" align="center">
             <template #default="{ row }">
-              <el-button type="danger" link @click="onDisconnectConn(row.id)">断开</el-button>
+              <el-button type="danger" link @click="onDisconnectConn(row.id)">{{ tr('断开', 'Disconnect') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -455,44 +475,44 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
     </el-tab-pane>
 
     <!-- Tab 3: Accounts & Permissions -->
-    <el-tab-pane :label="`账号与权限 (${config.users.length})`" name="users">
+    <el-tab-pane :label="`${tr('账号与权限', 'Accounts & Permissions')} (${config.users.length})`" name="users">
       <div style="overflow: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 8px; height: 100%">
         <div class="section-card" style="margin-bottom: 0; padding: 10px 12px">
           <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px">
             <div class="toolbar-group">
-              <el-switch v-model="config.allowAnonymous" active-text="允许匿名登录 (anonymous / ftp)" />
-              <el-switch v-model="config.anonymousWrite" :disabled="!config.allowAnonymous" active-text="允许匿名写入/删除" />
+              <el-switch v-model="config.allowAnonymous" :active-text="tr('允许匿名登录 (anonymous / ftp)', 'Allow anonymous (anonymous / ftp)')" />
+              <el-switch v-model="config.anonymousWrite" :disabled="!config.allowAnonymous" :active-text="tr('允许匿名写入/删除', 'Allow anonymous write/delete')" />
             </div>
             <div class="toolbar-group">
-              <el-button :icon="Plus" @click="addUser">新增账号</el-button>
-              <el-button type="primary" :icon="DocumentChecked" @click="onApplyConfig">应用并保存</el-button>
+              <el-button :icon="Plus" @click="addUser">{{ tr('新增账号', 'Add Account') }}</el-button>
+              <el-button type="primary" :icon="DocumentChecked" @click="onApplyConfig">{{ tr('应用并保存', 'Apply & Save') }}</el-button>
             </div>
           </div>
         </div>
         <div class="table-scroll">
-          <el-table :data="config.users" height="100%" border stripe size="small" empty-text="暂无自定义账号">
-            <el-table-column label="启用" width="58" align="center">
+          <el-table :data="config.users" height="100%" border stripe size="small" :empty-text="tr('暂无自定义账号', 'No custom accounts')">
+            <el-table-column :label="tr('启用', 'Enabled')" width="74" align="center">
               <template #default="{ row }"><el-switch v-model="row.enabled" /></template>
             </el-table-column>
-            <el-table-column label="用户名" width="140">
+            <el-table-column :label="tr('用户名', 'Username')" width="145">
               <template #default="{ row }"><el-input v-model="row.username" class="mono" /></template>
             </el-table-column>
-            <el-table-column label="密码" width="160">
+            <el-table-column :label="tr('密码', 'Password')" width="160">
               <template #default="{ row }"><el-input v-model="row.password" show-password class="mono" /></template>
             </el-table-column>
-            <el-table-column label="虚拟主目录" min-width="150">
+            <el-table-column :label="tr('虚拟主目录', 'Home Dir')" min-width="150">
               <template #default="{ row }"><el-input v-model="row.homeDir" placeholder="/" class="mono" /></template>
             </el-table-column>
-            <el-table-column label="读取 (R)" width="82" align="center">
+            <el-table-column :label="tr('读取 (R)', 'Read (R)')" width="90" align="center">
               <template #default="{ row }"><el-checkbox v-model="row.canRead" /></template>
             </el-table-column>
-            <el-table-column label="写入 (W)" width="82" align="center">
+            <el-table-column :label="tr('写入 (W)', 'Write (W)')" width="90" align="center">
               <template #default="{ row }"><el-checkbox v-model="row.canWrite" /></template>
             </el-table-column>
-            <el-table-column label="删除 (D)" width="82" align="center">
+            <el-table-column :label="tr('删除 (D)', 'Delete (D)')" width="92" align="center">
               <template #default="{ row }"><el-checkbox v-model="row.canDelete" /></template>
             </el-table-column>
-            <el-table-column label="操作" width="60" align="center">
+            <el-table-column :label="tr('操作', 'Action')" width="72" align="center">
               <template #default="{ $index }">
                 <el-button :icon="Delete" type="danger" link @click="config.users.splice($index, 1)" />
               </template>
@@ -500,75 +520,75 @@ onBeforeUnmount(() => unsubs.forEach((fn) => fn?.()))
           </el-table>
         </div>
         <div class="muted" style="font-size: 11px">
-          提示：PASS 密码在报文日志中会自动脱敏为 <span class="mono">******</span>；虚拟主目录相对 FTP 根目录沙箱隔离，防止 <span class="mono">../</span> 越权访问。
+          {{ tr('提示：PASS 密码在报文日志中会自动脱敏为', 'Note: PASS passwords are automatically masked in packet logs as') }} <span class="mono">******</span>{{ tr('；虚拟主目录相对 FTP 根目录沙箱隔离，防止', '; home directories are sandboxed within the FTP root to prevent') }} <span class="mono">../</span> {{ tr('越权访问。', 'path traversal.') }}
         </div>
       </div>
     </el-tab-pane>
 
     <!-- Tab 4: Service Config -->
-    <el-tab-pane label="服务配置" name="config">
+    <el-tab-pane :label="tr('服务配置', 'Service Config')" name="config">
       <div style="overflow: auto; padding-right: 4px">
         <div class="section-card">
           <div class="section-title">
-            <span>配置文件</span>
-            <span class="muted" style="font-weight: 400">默认位于程序同级 protocolSim 目录 (ftp-server.json)，启动不存在自动生成</span>
+            <span>{{ tr('配置文件', 'Config File') }}</span>
+            <span class="muted" style="font-weight: 400">{{ tr('默认位于程序同级 protocolSim 目录 (ftp-server.json)，启动不存在自动生成', 'Defaults to protocolSim/ftp-server.json next to executable (auto-created on startup)') }}</span>
           </div>
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px">
             <el-input v-model="configPath" class="mono" style="flex: 1; min-width: 280px" />
-            <el-button type="primary" :icon="DocumentChecked" @click="onSaveConfigFile">保存</el-button>
-            <el-button :icon="Refresh" @click="onReloadConfigFile">重新加载</el-button>
-            <el-button :icon="FolderOpened" @click="onBrowseConfigFile">打开其他配置</el-button>
-            <el-button :icon="Download" @click="onSaveAsConfigFile">另存为</el-button>
-            <el-button @click="onResetConfigPath">恢复默认</el-button>
+            <el-button type="primary" :icon="DocumentChecked" @click="onSaveConfigFile">{{ tr('保存', 'Save') }}</el-button>
+            <el-button :icon="Refresh" @click="onReloadConfigFile">{{ tr('重新加载', 'Reload') }}</el-button>
+            <el-button :icon="FolderOpened" @click="onBrowseConfigFile">{{ tr('打开其他配置', 'Open...') }}</el-button>
+            <el-button :icon="Download" @click="onSaveAsConfigFile">{{ tr('另存为', 'Save As') }}</el-button>
+            <el-button @click="onResetConfigPath">{{ tr('恢复默认', 'Reset Default') }}</el-button>
           </div>
-          <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px">默认路径：{{ defaultConfigPath }}</div>
+          <div v-if="defaultConfigPath" class="muted mono" style="font-size: 11px">{{ tr('默认路径：', 'Default path: ') }}{{ defaultConfigPath }}</div>
         </div>
 
         <div class="section-card">
-          <div class="section-title">监听、被动端口池与连接参数</div>
-          <el-form label-width="145px" style="max-width: 820px">
+          <div class="section-title">{{ tr('监听、被动端口池与连接参数', 'Listener, Passive Port Pool & Connection Settings') }}</div>
+          <el-form label-width="185px" style="max-width: 860px">
             <el-row :gutter="16">
               <el-col :span="12">
-                <el-form-item label="监听地址"><el-input v-model="config.host" :disabled="running" class="mono" /></el-form-item>
+                <el-form-item :label="tr('监听地址', 'Listen Host')"><el-input v-model="config.host" :disabled="running" class="mono" /></el-form-item>
               </el-col>
               <el-col :span="12">
-                <el-form-item label="传输层协议"><el-select model-value="TCP" :disabled="running" style="width: 110px"><el-option value="TCP" label="TCP" /></el-select></el-form-item>
+                <el-form-item :label="tr('传输层协议', 'Transport')"><el-select model-value="TCP" :disabled="running" style="width: 110px"><el-option value="TCP" label="TCP" /></el-select></el-form-item>
               </el-col>
               <el-col :span="12">
-                <el-form-item label="控制端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" /></el-form-item>
+                <el-form-item :label="tr('控制端口', 'Control Port')"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" /></el-form-item>
               </el-col>
               <el-col :span="12">
-                <el-form-item label="PASV 通告 IP">
-                  <el-input v-model="config.passiveHost" placeholder="留空自动使用控制连接本地 IP" class="mono" />
+                <el-form-item :label="tr('PASV 通告 IP', 'PASV Advertised IP')">
+                  <el-input v-model="config.passiveHost" :placeholder="tr('留空自动使用控制连接本地 IP', 'Empty = local control socket IP')" class="mono" />
                 </el-form-item>
               </el-col>
               <el-col :span="12">
-                <el-form-item label="最大并发连接"><el-input-number v-model="config.maxConnections" :min="1" :max="256" /></el-form-item>
+                <el-form-item :label="tr('最大并发连接', 'Max Connections')"><el-input-number v-model="config.maxConnections" :min="1" :max="256" /></el-form-item>
               </el-col>
               <el-col :span="12">
-                <el-form-item label="被动端口最小值"><el-input-number v-model="config.passivePortMin" :min="0" :max="65535" /></el-form-item>
+                <el-form-item :label="tr('被动端口最小值', 'Passive Port Min')"><el-input-number v-model="config.passivePortMin" :min="0" :max="65535" /></el-form-item>
               </el-col>
               <el-col :span="12">
-                <el-form-item label="被动端口最大值"><el-input-number v-model="config.passivePortMax" :min="0" :max="65535" /></el-form-item>
+                <el-form-item :label="tr('被动端口最大值', 'Passive Port Max')"><el-input-number v-model="config.passivePortMax" :min="0" :max="65535" /></el-form-item>
               </el-col>
               <el-col :span="12">
-                <el-form-item label="空闲超时 (秒)"><el-input-number v-model="config.idleTimeoutSec" :min="10" :max="86400" /></el-form-item>
+                <el-form-item :label="tr('空闲超时 (秒)', 'Idle Timeout (s)')"><el-input-number v-model="config.idleTimeoutSec" :min="10" :max="86400" /></el-form-item>
               </el-col>
               <el-col :span="12">
-                <el-form-item label="数据通道超时 (秒)"><el-input-number v-model="config.dataTimeoutSec" :min="2" :max="600" /></el-form-item>
+                <el-form-item :label="tr('数据通道超时 (秒)', 'Data Timeout (s)')"><el-input-number v-model="config.dataTimeoutSec" :min="2" :max="600" /></el-form-item>
               </el-col>
             </el-row>
-            <el-form-item label="欢迎语 (220)">
+            <el-form-item :label="tr('欢迎语 (220)', 'Banner (220)')">
               <el-input v-model="config.welcomeMessage" class="mono" />
             </el-form-item>
-            <el-form-item label="IP 访问控制白名单">
+            <el-form-item :label="tr('IP 访问控制白名单', 'IP Whitelist')">
               <div style="display: flex; flex-direction: column; gap: 6px; width: 100%">
-                <el-switch v-model="config.ipWhitelistEnabled" active-text="启用白名单" />
-                <el-input v-if="config.ipWhitelistEnabled" v-model="whitelistText" type="textarea" :rows="3" class="mono" placeholder="每行一个 IP 或 CIDR" />
+                <el-switch v-model="config.ipWhitelistEnabled" :active-text="tr('启用白名单', 'Enable Whitelist')" />
+                <el-input v-if="config.ipWhitelistEnabled" v-model="whitelistText" type="textarea" :rows="3" class="mono" :placeholder="tr('每行一个 IP 或 CIDR', 'One IP or CIDR per line')" />
               </div>
             </el-form-item>
           </el-form>
-          <el-button type="primary" @click="onApplyConfig">应用配置并保存</el-button>
+          <el-button type="primary" @click="onApplyConfig">{{ tr('应用配置并保存', 'Apply & Save Config') }}</el-button>
         </div>
       </div>
     </el-tab-pane>

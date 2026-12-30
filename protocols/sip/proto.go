@@ -11,6 +11,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"protosim/core"
 )
 
 type Header struct {
@@ -122,19 +124,19 @@ func parseMessage(raw []byte) (Message, error) {
 		sep = strings.Index(s, "\n\n")
 		hdrLen = 2
 		if sep < 0 {
-			return Message{}, errors.New("SIP 报文缺少头体分隔符 CRLFCRLF")
+			return Message{}, errors.New(core.Tr("SIP 报文缺少头体分隔符 CRLFCRLF", "SIP message missing CRLFCRLF header/body separator"))
 		}
 	}
 	head := strings.ReplaceAll(s[:sep], "\r\n", "\n")
 	body := s[sep+hdrLen:]
 	lines := strings.Split(head, "\n")
 	if len(lines) == 0 || strings.TrimSpace(lines[0]) == "" {
-		return Message{}, errors.New("SIP 起始行为空")
+		return Message{}, errors.New(core.Tr("SIP 起始行为空", "SIP start-line is empty"))
 	}
 	var m Message
 	parts := strings.SplitN(strings.TrimSpace(lines[0]), " ", 3)
 	if len(parts) < 2 {
-		return Message{}, fmt.Errorf("SIP 起始行非法: %s", lines[0])
+		return Message{}, fmt.Errorf(core.Tr("SIP 起始行非法: %s", "Invalid SIP start-line: %s"), lines[0])
 	}
 	if strings.HasPrefix(parts[0], "SIP/") {
 		code, err := strconv.Atoi(parts[1])
@@ -148,7 +150,7 @@ func parseMessage(raw []byte) (Message, error) {
 		}
 	} else {
 		if len(parts) < 3 {
-			return Message{}, fmt.Errorf("SIP 请求行非法: %s", lines[0])
+			return Message{}, fmt.Errorf(core.Tr("SIP 请求行非法: %s", "Invalid SIP request-line: %s"), lines[0])
 		}
 		m.Method = strings.ToUpper(parts[0])
 		m.URI = parts[1]

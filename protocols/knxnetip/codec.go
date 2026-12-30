@@ -8,6 +8,8 @@ import (
 	"net"
 	"strconv"
 	"strings"
+
+	"protosim/core"
 )
 
 const (
@@ -87,7 +89,7 @@ func EncodeHPAI(h HPAI) []byte {
 
 func DecodeHPAI(b []byte) (HPAI, int, error) {
 	if len(b) < 8 || b[0] != 0x08 {
-		return HPAI{}, 0, errors.New("无效 HPAI")
+		return HPAI{}, 0, errors.New(core.Tr("无效 HPAI", "Invalid HPAI"))
 	}
 	return HPAI{
 		Proto: b[1],
@@ -109,17 +111,17 @@ func EncodeFrame(serviceType uint16, body []byte) []byte {
 
 func DecodeFrame(raw []byte) (serviceType uint16, body []byte, err error) {
 	if len(raw) < 6 {
-		return 0, nil, errors.New("KNXnet/IP 报文过短")
+		return 0, nil, errors.New(core.Tr("KNXnet/IP 报文过短", "KNXnet/IP packet too short"))
 	}
 	if raw[0] != HeaderLen {
-		return 0, nil, fmt.Errorf("无效 HeaderLength: 0x%02X", raw[0])
+		return 0, nil, fmt.Errorf(core.Tr("无效 HeaderLength: 0x%02X", "Invalid HeaderLength: 0x%02X"), raw[0])
 	}
 	if raw[1] != ProtocolVersion10 {
-		return 0, nil, fmt.Errorf("不支持的 KNXnet/IP 版本: 0x%02X", raw[1])
+		return 0, nil, fmt.Errorf(core.Tr("不支持的 KNXnet/IP 版本: 0x%02X", "Unsupported KNXnet/IP version: 0x%02X"), raw[1])
 	}
 	total := int(binary.BigEndian.Uint16(raw[4:6]))
 	if total < 6 || total > len(raw) {
-		return 0, nil, fmt.Errorf("TotalLength 异常: %d (实际 %d)", total, len(raw))
+		return 0, nil, fmt.Errorf(core.Tr("TotalLength 异常: %d (实际 %d)", "Invalid TotalLength: %d (actual %d)"), total, len(raw))
 	}
 	return binary.BigEndian.Uint16(raw[2:4]), raw[6:total], nil
 }
@@ -167,7 +169,7 @@ func ParseGroupAddr(s string) (uint16, error) {
 		b, e2 := strconv.Atoi(parts[1])
 		c, e3 := strconv.Atoi(parts[2])
 		if e1 != nil || e2 != nil || e3 != nil || a < 0 || a > 31 || b < 0 || b > 7 || c < 0 || c > 255 {
-			return 0, fmt.Errorf("无效 3 级组地址: %s", s)
+			return 0, fmt.Errorf(core.Tr("无效 3 级组地址: %s", "Invalid 3-level group address: %s"), s)
 		}
 		return uint16((a<<11)|(b<<8)|c), nil
 	}
@@ -175,11 +177,11 @@ func ParseGroupAddr(s string) (uint16, error) {
 		a, e1 := strconv.Atoi(parts[0])
 		b, e2 := strconv.Atoi(parts[1])
 		if e1 != nil || e2 != nil || a < 0 || a > 31 || b < 0 || b > 2047 {
-			return 0, fmt.Errorf("无效 2 级组地址: %s", s)
+			return 0, fmt.Errorf(core.Tr("无效 2 级组地址: %s", "Invalid 2-level group address: %s"), s)
 		}
 		return uint16((a<<11)|b), nil
 	}
-	return 0, fmt.Errorf("组地址格式应为 main/middle/sub: %s", s)
+	return 0, fmt.Errorf(core.Tr("组地址格式应为 main/middle/sub: %s", "Group address format must be main/middle/sub: %s"), s)
 }
 
 func FormatGroupAddr(addr uint16) string {
@@ -190,13 +192,13 @@ func FormatGroupAddr(addr uint16) string {
 func ParseIndividualAddr(s string) (uint16, error) {
 	parts := strings.Split(strings.TrimSpace(s), ".")
 	if len(parts) != 3 {
-		return 0, fmt.Errorf("个体地址格式应为 area.line.device: %s", s)
+		return 0, fmt.Errorf(core.Tr("个体地址格式应为 area.line.device: %s", "Individual address format must be area.line.device: %s"), s)
 	}
 	a, e1 := strconv.Atoi(parts[0])
 	b, e2 := strconv.Atoi(parts[1])
 	c, e3 := strconv.Atoi(parts[2])
 	if e1 != nil || e2 != nil || e3 != nil || a < 0 || a > 15 || b < 0 || b > 15 || c < 0 || c > 255 {
-		return 0, fmt.Errorf("个体地址越界: %s", s)
+		return 0, fmt.Errorf(core.Tr("个体地址越界: %s", "Individual address out of range: %s"), s)
 	}
 	return uint16((a<<12)|(b<<8)|c), nil
 }
@@ -256,13 +258,13 @@ func EncodeCEMI(c CEMILData) []byte {
 
 func DecodeCEMI(b []byte) (CEMILData, error) {
 	if len(b) < 10 {
-		return CEMILData{}, errors.New("cEMI 帧过短")
+		return CEMILData{}, errors.New(core.Tr("cEMI 帧过短", "cEMI frame too short"))
 	}
 	msgCode := b[0]
 	addLen := int(b[1])
 	off := 2 + addLen
 	if off+9 > len(b) {
-		return CEMILData{}, errors.New("cEMI 头部截断")
+		return CEMILData{}, errors.New(core.Tr("cEMI 头部截断", "cEMI header truncated"))
 	}
 	ctrl1 := b[off]
 	ctrl2 := b[off+1]
@@ -272,7 +274,7 @@ func DecodeCEMI(b []byte) (CEMILData, error) {
 	apduStart := off + 7
 	apduEnd := apduStart + npduLen + 1
 	if apduEnd > len(b) || npduLen < 1 {
-		return CEMILData{}, errors.New("cEMI APDU 截断")
+		return CEMILData{}, errors.New(core.Tr("cEMI APDU 截断", "cEMI APDU truncated"))
 	}
 	apdu := b[apduStart:apduEnd]
 	apci := uint16(apdu[0]&0x03)<<8 | uint16(apdu[1]&0xC0)
@@ -312,7 +314,7 @@ func EncodeDPT(dpt, value string) (compact bool, data []byte, err error) {
 	case "5.010", "20.102": // uint8
 		n, err := strconv.Atoi(val)
 		if err != nil || n < 0 || n > 255 {
-			return false, nil, fmt.Errorf("DPT %s 需要 0~255", dpt)
+			return false, nil, fmt.Errorf(core.Tr("DPT %s 需要 0~255", "DPT %s requires 0..255"), dpt)
 		}
 		return false, []byte{byte(n)}, nil
 	case "9.001": // 2-byte float: (0.01*M)*2^E

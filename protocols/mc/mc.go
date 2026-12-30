@@ -169,7 +169,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		s.mu.Lock()
 		s.listenAddr = uc.LocalAddr().String()
 		s.mu.Unlock()
-		s.log(core.DirSYS, "", "START", fmt.Sprintf("三菱 MC/SLMP 服务端已监听 UDP %s (%s)", s.listenAddr, s.cfg.FrameType))
+		s.log(core.DirSYS, "", "START", fmt.Sprintf(core.Tr("三菱 MC/SLMP 服务端已监听 UDP %s (%s)", "Mitsubishi MC/SLMP server listening on UDP %s (%s)"), s.listenAddr, s.cfg.FrameType))
 		return nil
 	}
 	ln, err := net.Listen("tcp", addr)
@@ -184,7 +184,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	ch := s.stopCh
 	s.mu.Unlock()
-	s.log(core.DirSYS, "", "START", fmt.Sprintf("三菱 MC/SLMP 服务端已监听 TCP %s (%s)", s.listenAddr, s.cfg.FrameType))
+	s.log(core.DirSYS, "", "START", fmt.Sprintf(core.Tr("三菱 MC/SLMP 服务端已监听 TCP %s (%s)", "Mitsubishi MC/SLMP server listening on TCP %s (%s)"), s.listenAddr, s.cfg.FrameType))
 	s.wg.Add(1)
 	go s.acceptLoop(ln, ch)
 	return nil
@@ -218,7 +218,7 @@ func (s *Server) Stop() error {
 		_ = uc.Close()
 	}
 	s.wg.Wait()
-	s.log(core.DirSYS, "", "STOP", "三菱 MC 服务端已停止")
+	s.log(core.DirSYS, "", "STOP", core.Tr("三菱 MC 服务端已停止", "Mitsubishi MC server stopped"))
 	return nil
 }
 
@@ -248,13 +248,13 @@ func (s *Server) serveConn(c net.Conn) {
 	}
 	s.conns[c] = true
 	s.mu.Unlock()
-	s.log(core.DirSYS, peer, "CONNECT", fmt.Sprintf("MC/SLMP 客户端已连接: %s", peer))
+	s.log(core.DirSYS, peer, "CONNECT", fmt.Sprintf(core.Tr("MC/SLMP 客户端已连接: %s", "MC/SLMP client connected: %s"), peer))
 	defer func() {
 		_ = c.Close()
 		s.mu.Lock()
 		delete(s.conns, c)
 		s.mu.Unlock()
-		s.log(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf("MC/SLMP 客户端已断开: %s", peer))
+		s.log(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf(core.Tr("MC/SLMP 客户端已断开: %s", "MC/SLMP client disconnected: %s"), peer))
 	}()
 	for {
 		var sub [2]byte
@@ -499,7 +499,7 @@ func readMCRespFrame(conn net.Conn) ([]byte, error) {
 	}
 	rl := int(binary.LittleEndian.Uint16(route[5:7]))
 	if rl < 2 || rl > 65535 {
-		return nil, fmt.Errorf("无效 MC 应答长度: %d", rl)
+		return nil, fmt.Errorf(core.Tr("无效 MC 应答长度: %d", "Invalid MC response length: %d"), rl)
 	}
 	body := make([]byte, rl)
 	if _, err := io.ReadFull(conn, body); err != nil {
@@ -531,12 +531,12 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if cfg.Transport == "udp" {
 		ua, err := net.ResolveUDPAddr("udp", addr)
 		if err != nil {
-			c.logErr("ERROR", fmt.Sprintf("解析 MC/SLMP UDP 地址 %s 失败: %v", addr, err))
+			c.logErr("ERROR", fmt.Sprintf(core.Tr("解析 MC/SLMP UDP 地址 %s 失败: %v", "Failed to resolve MC/SLMP UDP address %s: %v"), addr, err))
 			return err
 		}
 		uc, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
 		if err != nil {
-			c.logErr("ERROR", fmt.Sprintf("绑定 MC/SLMP UDP 端口失败: %v", err))
+			c.logErr("ERROR", fmt.Sprintf(core.Tr("绑定 MC/SLMP UDP 端口失败: %v", "Failed to bind MC/SLMP UDP port: %v"), err))
 			return err
 		}
 		c.mu.Lock()
@@ -546,7 +546,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		c.state = core.ConnStateConnected
 		c.lastError = ""
 		c.mu.Unlock()
-		c.log(core.DirSYS, addr, "START", fmt.Sprintf("MC/SLMP UDP 客户端已就绪 → %s (%s)", addr, cfg.FrameType))
+		c.log(core.DirSYS, addr, "START", fmt.Sprintf(core.Tr("MC/SLMP UDP 客户端已就绪 → %s (%s)", "MC/SLMP UDP client ready → %s (%s)"), addr, cfg.FrameType))
 		return nil
 	}
 
@@ -562,13 +562,13 @@ func (c *Client) Start(cfg ClientConfig) error {
 		},
 		ReadFrame: readMCRespFrame,
 		OnDisconnected: func(peer string, err error, _ bool) {
-			c.logErr("DISCONNECT", fmt.Sprintf("与 MC/SLMP 服务端 %s 的连接已断开: %v", peer, err))
+			c.logErr("DISCONNECT", fmt.Sprintf(core.Tr("与 MC/SLMP 服务端 %s 的连接已断开: %v", "Disconnected from MC/SLMP server %s: %v"), peer, err))
 		},
 		OnReconnectResult: func(peer string, err error) {
 			if err != nil {
-				c.logErr("RECONNECT", fmt.Sprintf("重连 MC/SLMP %s 失败: %v", addr, err))
+				c.logErr("RECONNECT", fmt.Sprintf(core.Tr("重连 MC/SLMP %s 失败: %v", "Failed to reconnect MC/SLMP %s: %v"), addr, err))
 			} else {
-				c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接 MC/SLMP 成功: %s (%s)", addr, cfg.FrameType))
+				c.log(core.DirSYS, addr, "RECONNECT", fmt.Sprintf(core.Tr("重新连接 MC/SLMP 成功: %s (%s)", "Reconnected MC/SLMP: %s (%s)"), addr, cfg.FrameType))
 			}
 		},
 		OnStateChange: func(state, lastErr string) {
@@ -579,13 +579,13 @@ func (c *Client) Start(cfg ClientConfig) error {
 		},
 	})
 	if _, err := cli.Start(); err != nil {
-		c.logErr("ERROR", fmt.Sprintf("连接 MC/SLMP 服务端 %s 失败: %v", addr, err))
+		c.logErr("ERROR", fmt.Sprintf(core.Tr("连接 MC/SLMP 服务端 %s 失败: %v", "Failed to connect to MC/SLMP server %s: %v"), addr, err))
 		return err
 	}
 	c.mu.Lock()
 	c.tcpCli = cli
 	c.mu.Unlock()
-	c.log(core.DirSYS, addr, "CONNECT", fmt.Sprintf("已连接到 MC/SLMP 服务端 %s (%s)", addr, cfg.FrameType))
+	c.log(core.DirSYS, addr, "CONNECT", fmt.Sprintf(core.Tr("已连接到 MC/SLMP 服务端 %s (%s)", "Connected to MC/SLMP server %s (%s)"), addr, cfg.FrameType))
 	return nil
 }
 
@@ -594,7 +594,7 @@ func (c *Client) Reconnect() error {
 	cli := c.tcpCli
 	c.mu.Unlock()
 	if cli == nil {
-		return errors.New("当前非运行中的 TCP 会话")
+		return errors.New(core.Tr("当前非运行中的 TCP 会话", "No active TCP session running"))
 	}
 	return cli.Reconnect()
 }
@@ -615,7 +615,7 @@ func (c *Client) Stop() error {
 	if uc != nil {
 		_ = uc.Close()
 	}
-	c.log(core.DirSYS, "", "STOP", "MC/SLMP 客户端已断开并停止")
+	c.log(core.DirSYS, "", "STOP", core.Tr("MC/SLMP 客户端已断开并停止", "MC/SLMP client disconnected and stopped"))
 	return nil
 }
 
@@ -627,7 +627,7 @@ func (c *Client) exchange(cmd, subcmd uint16, payload []byte) ([]byte, error) {
 	cfg := c.cfg
 	c.mu.Unlock()
 	if cli == nil && uc == nil {
-		return nil, errors.New("MC 客户端未连接")
+		return nil, errors.New(core.Tr("MC 客户端未连接", "MC client is not connected"))
 	}
 	is4E := cfg.FrameType == "4E"
 	var frame []byte
@@ -650,14 +650,14 @@ func (c *Client) exchange(cmd, subcmd uint16, payload []byte) ([]byte, error) {
 	if uc != nil {
 		_ = uc.SetDeadline(time.Now().Add(2 * time.Second))
 		if _, err := uc.WriteToUDP(frame, ua); err != nil {
-			c.logErr("ERROR", fmt.Sprintf("MC/SLMP UDP 发送失败: %v", err))
+			c.logErr("ERROR", fmt.Sprintf(core.Tr("MC/SLMP UDP 发送失败: %v", "MC/SLMP UDP send failed: %v"), err))
 			return nil, err
 		}
 		c.logFrame(core.DirTX, peer, fmt.Sprintf("%04X/%04X", cmd, subcmd), fmt.Sprintf("UDP cmd=0x%04X sub=0x%04X len=%d", cmd, subcmd, len(payload)), frame, DescribeCommandFields(reqSlice), false)
 		buf := make([]byte, 4096)
 		n, _, err := uc.ReadFromUDP(buf)
 		if err != nil {
-			c.logErr("ERROR", fmt.Sprintf("MC/SLMP UDP 接收失败: %v", err))
+			c.logErr("ERROR", fmt.Sprintf(core.Tr("MC/SLMP UDP 接收失败: %v", "MC/SLMP UDP receive failed: %v"), err))
 			return nil, err
 		}
 		rawResp = append([]byte(nil), buf[:n]...)
@@ -666,7 +666,7 @@ func (c *Client) exchange(cmd, subcmd uint16, payload []byte) ([]byte, error) {
 			off = 6
 		}
 		if len(rawResp) < off+9 {
-			return nil, errors.New("MC UDP 应答过短")
+			return nil, errors.New(core.Tr("MC UDP 应答过短", "MC UDP response too short"))
 		}
 		body = rawResp[off+7:]
 	} else {
@@ -688,11 +688,11 @@ func (c *Client) exchange(cmd, subcmd uint16, payload []byte) ([]byte, error) {
 	if ec != 0 {
 		switch ec {
 		case 0xC056:
-			return nil, fmt.Errorf("MC EndCode=0xC056（软元件类型不支持该子命令或地址越界；字软元件 D/W/R/ZR 请用读字，位软元件 M/X/Y/B 可用读位）")
+			return nil, errors.New(core.Tr("MC EndCode=0xC056（软元件类型不支持该子命令或地址越界；字软元件 D/W/R/ZR 请用读字，位软元件 M/X/Y/B 可用读位）", "MC EndCode=0xC056 (device type does not support subcommand or address out of range; use word read for D/W/R/ZR, bit read for M/X/Y/B)"))
 		case 0xC059:
-			return nil, fmt.Errorf("MC EndCode=0xC059（命令/子命令不支持或报文过短）")
+			return nil, errors.New(core.Tr("MC EndCode=0xC059（命令/子命令不支持或报文过短）", "MC EndCode=0xC059 (unsupported command/subcommand or frame too short)"))
 		case 0xC051:
-			return nil, fmt.Errorf("MC EndCode=0xC051（写入数据长度不足）")
+			return nil, errors.New(core.Tr("MC EndCode=0xC051（写入数据长度不足）", "MC EndCode=0xC051 (insufficient write data length)"))
 		default:
 			return nil, fmt.Errorf("MC EndCode=0x%04X", ec)
 		}
@@ -842,7 +842,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return si.srv.GetConfig(), nil
 	default:
-		return nil, fmt.Errorf("未知 MC 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 MC 服务端指令: %s", "Unknown MC server command: %s"), method)
 	}
 }
 
@@ -898,7 +898,7 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 		m, err := ci.cli.ReadModel()
 		return map[string]any{"model": m}, err
 	default:
-		return nil, fmt.Errorf("未知 MC 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 MC 客户端指令: %s", "Unknown MC client command: %s"), method)
 	}
 }
 

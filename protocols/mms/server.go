@@ -289,17 +289,17 @@ func (sc *mmsServerConn) sendConfirmedReq(s *Server, invokeID uint32, pdu []byte
 		sc.pendMu.Lock()
 		delete(sc.pending, invokeID)
 		sc.pendMu.Unlock()
-		return pendingMMS{}, fmt.Errorf("等待客户端文件服务响应超时 (invokeID=%d)", invokeID)
+		return pendingMMS{}, fmt.Errorf(core.Tr("等待客户端文件服务响应超时 (invokeID=%d)", "Timed out waiting for client file service response (invokeID=%d)"), invokeID)
 	case <-sc.doneCh:
 		sc.pendMu.Lock()
 		delete(sc.pending, invokeID)
 		sc.pendMu.Unlock()
-		return pendingMMS{}, errors.New("客户端连接已断开")
+		return pendingMMS{}, errors.New(core.Tr("客户端连接已断开", "Client connection closed"))
 	case <-stopCh:
 		sc.pendMu.Lock()
 		delete(sc.pending, invokeID)
 		sc.pendMu.Unlock()
-		return pendingMMS{}, errors.New("服务端已停止")
+		return pendingMMS{}, errors.New(core.Tr("服务端已停止", "Server stopped"))
 	}
 }
 
@@ -394,7 +394,7 @@ func (s *Server) ApplyConfig(cfg ServerConfig) {
 	s.mu.Unlock()
 	if strings.TrimSpace(cfg.FileStoreDir) != "" {
 		if err := s.fileStore.SetRootDir(cfg.FileStoreDir); err != nil {
-			s.logSys("设置 MMS 文件目录失败: "+err.Error(), true)
+			s.logSys(core.Tr("设置 MMS 文件目录失败: ", "Failed to set MMS file directory: ")+err.Error(), true)
 		}
 	}
 }
@@ -455,13 +455,13 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("MMS 服务端已在运行")
+		return errors.New(core.Tr("MMS 服务端已在运行", "MMS server is already running"))
 	}
 	addr := net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		s.mu.Unlock()
-		return fmt.Errorf("监听 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("监听 %s 失败: %w", "Failed to listen on %s: %w"), addr, err)
 	}
 	s.listener = ln
 	s.listenAddr = ln.Addr().String()
@@ -475,7 +475,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	stopCh := s.stopCh
 	s.mu.Unlock()
 
-	s.logSys(fmt.Sprintf("MMS 服务端启动，监听 %s", s.listenAddr), false)
+	s.logSys(fmt.Sprintf(core.Tr("MMS 服务端启动，监听 %s", "MMS server started, listening on %s"), s.listenAddr), false)
 	s.wg.Add(4)
 	go s.acceptLoop(ln, stopCh)
 	go s.simLoop(stopCh)
@@ -508,7 +508,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.fileStore.CloseAll()
-	s.logSys("MMS 服务端已停止", false)
+	s.logSys(core.Tr("MMS 服务端已停止", "MMS server stopped"), false)
 	s.emitConns()
 	return nil
 }
@@ -521,7 +521,7 @@ func (s *Server) PushDataSetReport(domain, dataset string) (int, error) {
 	spec := VariableAccessSpec{IsListName: true, ListName: dsName}
 	results, _, found := s.store.ReadSpec(spec)
 	if !found {
-		return 0, fmt.Errorf("数据集 %s 不存在", dsName.String())
+		return 0, fmt.Errorf(core.Tr("数据集 %s 不存在", "DataSet %s not found"), dsName.String())
 	}
 	pdu, err := EncodeUnconfirmedInfoReport(EncodeVarAccessSpec(spec), results)
 	if err != nil {
@@ -543,7 +543,7 @@ func (s *Server) PushDataSetReport(domain, dataset string) (int, error) {
 	sent := 0
 	for _, sc := range targets {
 		if err := sc.sendMMSData(pdu); err != nil {
-			s.logSys(fmt.Sprintf("推送报告失败 (%s): %v", sc.remoteAddr, err), true)
+			s.logSys(fmt.Sprintf(core.Tr("推送报告失败 (%s): %v", "Failed to push report (%s): %v"), sc.remoteAddr, err), true)
 			continue
 		}
 		sc.mu.Lock()
@@ -600,13 +600,13 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 			s.mu.Lock()
 			s.running = false
 			s.mu.Unlock()
-			s.host.NotifyStopped("监听异常: " + err.Error())
+			s.host.NotifyStopped(core.Tr("监听异常: ", "Listener error: ") + err.Error())
 			return
 		}
 		remote := conn.RemoteAddr().String()
 		if !s.isIPAllowed(remote) {
 			s.rejected.Add(1)
-			s.logSys(fmt.Sprintf("拒绝未授权 IP: %s", remote), true)
+			s.logSys(fmt.Sprintf(core.Tr("拒绝未授权 IP: %s", "Rejected unauthorized IP: %s"), remote), true)
 			_ = conn.Close()
 			continue
 		}
@@ -669,10 +669,10 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 		s.mu.Unlock()
 
 		if evicted != nil {
-			s.logSys(fmt.Sprintf("连接数达上限(%d)，关闭最老连接: %s", maxConns, evicted.remoteAddr), false)
+			s.logSys(fmt.Sprintf(core.Tr("连接数达上限(%d)，关闭最老连接: %s", "Max connections (%d) reached, closing oldest: %s"), maxConns, evicted.remoteAddr), false)
 			_ = evicted.conn.Close()
 		}
-		s.logSys(fmt.Sprintf("客户端 TCP 已连接: %s (ID=%d)", remote, sc.id), false)
+		s.logSys(fmt.Sprintf(core.Tr("客户端 TCP 已连接: %s (ID=%d)", "Client TCP connected: %s (ID=%d)"), remote, sc.id), false)
 		s.connsDirty.Store(true)
 
 		s.wg.Add(1)
@@ -683,7 +683,7 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 func (s *Server) serveConn(sc *mmsServerConn, stopCh chan struct{}) {
 	defer func() {
 		close(sc.doneCh)
-		sc.failAllPending(errors.New("客户端连接已断开"))
+		sc.failAllPending(errors.New(core.Tr("客户端连接已断开", "Client connection closed")))
 		for _, id := range sc.drainFRSM() {
 			_, _ = s.fileStore.Close(id)
 		}
@@ -694,7 +694,7 @@ func (s *Server) serveConn(sc *mmsServerConn, stopCh chan struct{}) {
 		}
 		s.mu.Unlock()
 		s.connsDirty.Store(true)
-		s.logSys(fmt.Sprintf("客户端已断开: %s (ID=%d)", sc.remoteAddr, sc.id), false)
+		s.logSys(fmt.Sprintf(core.Tr("客户端已断开: %s (ID=%d)", "Client disconnected: %s (ID=%d)"), sc.remoteAddr, sc.id), false)
 		s.wg.Done()
 	}()
 
@@ -708,13 +708,13 @@ func (s *Server) serveConn(sc *mmsServerConn, stopCh chan struct{}) {
 			default:
 			}
 			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-				s.logSys(fmt.Sprintf("读取错误 (%s): %v", sc.remoteAddr, err), true)
+				s.logSys(fmt.Sprintf(core.Tr("读取错误 (%s): %v", "Read error (%s): %v"), sc.remoteAddr, err), true)
 			}
 			return
 		}
 		pkt, err := ParseCOTP(cotpBytes)
 		if err != nil {
-			s.logSys(fmt.Sprintf("COTP 解析失败 (%s): %v", sc.remoteAddr, err), true)
+			s.logSys(fmt.Sprintf(core.Tr("COTP 解析失败 (%s): %v", "COTP decode failed (%s): %v"), sc.remoteAddr, err), true)
 			return
 		}
 		sc.mu.Lock()
@@ -782,7 +782,7 @@ func (s *Server) serveConn(sc *mmsServerConn, stopCh chan struct{}) {
 		case COTPCodeDT:
 			reasm = append(reasm, pkt.Payload...)
 			if len(reasm) > 1024*1024 {
-				s.logSys("COTP 重组缓冲区超出 1MB，断开连接", true)
+				s.logSys(core.Tr("COTP 重组缓冲区超出 1MB，断开连接", "COTP reassembly buffer exceeded 1MB; disconnecting"), true)
 				return
 			}
 			if !pkt.EOT {
@@ -800,7 +800,7 @@ func (s *Server) serveConn(sc *mmsServerConn, stopCh chan struct{}) {
 func (s *Server) handleSession(sc *mmsServerConn, data []byte, stopCh chan struct{}) bool {
 	spdu, err := ParseSession(data)
 	if err != nil {
-		s.logSys(fmt.Sprintf("Session 解析失败 (%s): %v", sc.remoteAddr, err), true)
+		s.logSys(fmt.Sprintf(core.Tr("Session 解析失败 (%s): %v", "Session decode failed (%s): %v"), sc.remoteAddr, err), true)
 		return false
 	}
 
@@ -808,12 +808,12 @@ func (s *Server) handleSession(sc *mmsServerConn, data []byte, stopCh chan struc
 	case SPDUConnect:
 		presInfo, err := ParsePresConnect(spdu.UserData)
 		if err != nil {
-			s.logSys(fmt.Sprintf("Presentation CP 解析失败: %v", err), true)
+			s.logSys(fmt.Sprintf(core.Tr("Presentation CP 解析失败: %v", "Presentation CP decode failed: %v"), err), true)
 			return false
 		}
 		acse, err := ParseACSE(presInfo.UserData)
 		if err != nil || acse.Tag != ACSEAARQ {
-			s.logSys(fmt.Sprintf("ACSE AARQ 解析失败: %v", err), true)
+			s.logSys(fmt.Sprintf(core.Tr("ACSE AARQ 解析失败: %v", "ACSE AARQ decode failed: %v"), err), true)
 			return false
 		}
 		s.logMMS(core.DirRX, sc.remoteAddr, acse.MMSUserData, "TPKT+COTP+Sess(CN)+Pres(CP)+ACSE(AARQ)+MMS")
@@ -825,7 +825,7 @@ func (s *Server) handleSession(sc *mmsServerConn, data []byte, stopCh chan struc
 		// Optional password auth check.
 		if cfg.AuthEnabled {
 			if !acse.HasAuth || !bytes.Equal(acse.AuthMechOID, oidAuthPassBytes) || acse.Password != cfg.AuthPassword {
-				s.logSys(fmt.Sprintf("ACSE 密码认证失败 (%s)", sc.remoteAddr), true)
+				s.logSys(fmt.Sprintf(core.Tr("ACSE 密码认证失败 (%s)", "ACSE password authentication failed (%s)"), sc.remoteAddr), true)
 				errPDU := EncodeContext(PDUInitiateError, true, EncodeContext(0, true, EncodeContext(ErrClassAppRef, false, EncodeInt(0))))
 				aare := EncodeAARE(1, 1, presInfo.MMSCtxID, errPDU)
 				cpa := EncodePresCPA(presInfo.CalledPSEL, presInfo.ACSECtxID, aare)
@@ -884,24 +884,24 @@ func (s *Server) handleSession(sc *mmsServerConn, data []byte, stopCh chan struc
 		dn := EncodeSessionSimple(SPDUDisconnect, pres)
 		frames, _ := EncodeCOTPDataFrames(dn, sc.tpduSize)
 		_ = sc.writeFrames(frames)
-		s.logSys(fmt.Sprintf("ACSE RLRQ/RLRE 正常释放关联 (%s)", sc.remoteAddr), false)
+		s.logSys(fmt.Sprintf(core.Tr("ACSE RLRQ/RLRE 正常释放关联 (%s)", "ACSE RLRQ/RLRE released association (%s)"), sc.remoteAddr), false)
 		return false
 
 	case SPDUAbort:
-		s.logSys(fmt.Sprintf("收到 Session ABORT (%s)", sc.remoteAddr), true)
+		s.logSys(fmt.Sprintf(core.Tr("收到 Session ABORT (%s)", "Received Session ABORT (%s)"), sc.remoteAddr), true)
 		return false
 
 	case SPDUData:
 		ctxID, payload, err := ParsePresData(spdu.UserData)
 		if err != nil {
-			s.logSys(fmt.Sprintf("Presentation Data 解析失败: %v", err), true)
+			s.logSys(fmt.Sprintf(core.Tr("Presentation Data 解析失败: %v", "Presentation Data decode failed: %v"), err), true)
 			return false
 		}
 		if ctxID == sc.acseCtxID {
 			acse, err := ParseACSE(payload)
 			if err == nil && acse.Tag == ACSERLRQ {
 				_ = sc.sendSessionData(EncodePresData(sc.acseCtxID, EncodeRLRE()))
-				s.logSys(fmt.Sprintf("ACSE RLRQ/RLRE 释放 (%s)", sc.remoteAddr), false)
+				s.logSys(fmt.Sprintf(core.Tr("ACSE RLRQ/RLRE 释放 (%s)", "ACSE RLRQ/RLRE released (%s)"), sc.remoteAddr), false)
 			}
 			return false
 		}
@@ -974,7 +974,7 @@ func (s *Server) handleMMSPDU(sc *mmsServerConn, mmsPDU []byte, stopCh chan stru
 	}
 
 	if tlv.Number != PDUConfirmedRequest {
-		s.logSys(fmt.Sprintf("未处理的 MMS PDU 类型 [%d]", tlv.Number), true)
+		s.logSys(fmt.Sprintf(core.Tr("未处理的 MMS PDU 类型 [%d]", "Unhandled MMS PDU type [%d]"), tlv.Number), true)
 		return true
 	}
 
@@ -1053,7 +1053,7 @@ func (s *Server) handleMMSPDU(sc *mmsServerConn, mmsPDU []byte, stopCh chan stru
 		s.totalErr.Add(1)
 	}
 	if err := sc.sendMMSData(rsp); err != nil {
-		s.logSys(fmt.Sprintf("发送 MMS 应答失败 (%s): %v", sc.remoteAddr, err), true)
+		s.logSys(fmt.Sprintf(core.Tr("发送 MMS 应答失败 (%s): %v", "Failed to send MMS response (%s): %v"), sc.remoteAddr, err), true)
 		return false
 	}
 	s.totalRsp.Add(1)
@@ -1314,7 +1314,7 @@ func (s *Server) handleFileClose(sc *mmsServerConn, dec DecodedConfirmed) ([]byt
 
 func (s *Server) handleFileRename(dec DecodedConfirmed, cfg ServerConfig) ([]byte, bool) {
 	if !cfg.AllowFileWrite {
-		return EncodeConfirmedErrorWithInfo(dec.InvokeID, ErrClassFile, FileErrFileAccessDenied, "服务端已禁止写入/修改文件", EncodeContext(9, false, EncodeInt(1))), true
+		return EncodeConfirmedErrorWithInfo(dec.InvokeID, ErrClassFile, FileErrFileAccessDenied, core.Tr("服务端已禁止写入/修改文件", "Server forbids writing/modifying files"), EncodeContext(9, false, EncodeInt(1))), true
 	}
 	oldName, newName, err := DecodeFileRenameReq(dec.ServiceTLV)
 	if err != nil {
@@ -1330,7 +1330,7 @@ func (s *Server) handleFileRename(dec DecodedConfirmed, cfg ServerConfig) ([]byt
 
 func (s *Server) handleFileDelete(dec DecodedConfirmed, cfg ServerConfig) ([]byte, bool) {
 	if !cfg.AllowFileWrite {
-		return EncodeConfirmedError(dec.InvokeID, ErrClassFile, FileErrFileAccessDenied, "服务端已禁止删除文件"), true
+		return EncodeConfirmedError(dec.InvokeID, ErrClassFile, FileErrFileAccessDenied, core.Tr("服务端已禁止删除文件", "Server forbids deleting files")), true
 	}
 	name, err := DecodeFileNameContent(dec.ServiceTLV.Value)
 	if err != nil {
@@ -1359,7 +1359,7 @@ func (s *Server) handleObtainFile(sc *mmsServerConn, dec DecodedConfirmed, cfg S
 	}
 
 	if !cfg.AllowFileWrite {
-		sendErr(FileErrFileAccessDenied, 1, "服务端已禁止上传/写入文件")
+		sendErr(FileErrFileAccessDenied, 1, core.Tr("服务端已禁止上传/写入文件", "Server forbids uploading/writing files"))
 		return
 	}
 	hasSrcServer, srcFile, dstFile, err := DecodeObtainFileReq(dec.ServiceTLV)
@@ -1368,11 +1368,11 @@ func (s *Server) handleObtainFile(sc *mmsServerConn, dec DecodedConfirmed, cfg S
 		return
 	}
 	if hasSrcServer {
-		sendErr(FileErrOther, 0, "暂不支持第三方 sourceFileServer，请留空以从当前客户端拉取")
+		sendErr(FileErrOther, 0, core.Tr("暂不支持第三方 sourceFileServer，请留空以从当前客户端拉取", "Third-party sourceFileServer not supported; leave empty to pull from current client"))
 		return
 	}
 	if strings.TrimSpace(srcFile) == "" {
-		sendErr(FileErrFilenameSyntaxError, 0, "sourceFile 不能为空")
+		sendErr(FileErrFilenameSyntaxError, 0, core.Tr("sourceFile 不能为空", "sourceFile cannot be empty"))
 		return
 	}
 	if strings.TrimSpace(dstFile) == "" {
@@ -1401,25 +1401,25 @@ func (s *Server) handleObtainFile(sc *mmsServerConn, dec DecodedConfirmed, cfg S
 	openRep, err := sc.sendConfirmedReq(s, openID, EncodeFileOpenReq(openID, srcFile, 0), openCh, 10*time.Second, stopCh)
 	if err != nil {
 		cleanupTmp()
-		sendErr(FileErrOther, 0, "向客户端发起 FileOpen 失败: "+err.Error())
+		sendErr(FileErrOther, 0, core.Tr("向客户端发起 FileOpen 失败: ", "Failed to initiate FileOpen to client: ")+err.Error())
 		return
 	}
 	if openRep.tlv.Number == PDUConfirmedError {
 		de, _ := DecodeConfirmedError(openRep.tlv)
 		cleanupTmp()
-		sendErr(FileErrFileNonExistent, 0, "客户端 FileOpen 返回错误: "+de.Desc)
+		sendErr(FileErrFileNonExistent, 0, core.Tr("客户端 FileOpen 返回错误: ", "Client FileOpen returned error: ")+de.Desc)
 		return
 	}
 	openDec, err := DecodeConfirmedPDU(openRep.tlv)
 	if err != nil || openDec.ServiceTag != SvcFileOpen {
 		cleanupTmp()
-		sendErr(FileErrOther, 0, "客户端 FileOpen 应答格式无效")
+		sendErr(FileErrOther, 0, core.Tr("客户端 FileOpen 应答格式无效", "Invalid client FileOpen response format"))
 		return
 	}
 	frsmID, _, err := DecodeFileOpenRsp(openDec.ServiceTLV)
 	if err != nil {
 		cleanupTmp()
-		sendErr(FileErrOther, 0, "解析 FileOpen 应答失败: "+err.Error())
+		sendErr(FileErrOther, 0, core.Tr("解析 FileOpen 应答失败: ", "Failed to decode FileOpen response: ")+err.Error())
 		return
 	}
 
@@ -1438,35 +1438,35 @@ func (s *Server) handleObtainFile(sc *mmsServerConn, dec DecodedConfirmed, cfg S
 		if err != nil {
 			closeRemote()
 			cleanupTmp()
-			sendErr(FileErrOther, 0, "FileRead 失败: "+err.Error())
+			sendErr(FileErrOther, 0, core.Tr("FileRead 失败: ", "FileRead failed: ")+err.Error())
 			return
 		}
 		if rRep.tlv.Number == PDUConfirmedError {
 			de, _ := DecodeConfirmedError(rRep.tlv)
 			closeRemote()
 			cleanupTmp()
-			sendErr(FileErrOther, 0, "客户端 FileRead 返回错误: "+de.Desc)
+			sendErr(FileErrOther, 0, core.Tr("客户端 FileRead 返回错误: ", "Client FileRead returned error: ")+de.Desc)
 			return
 		}
 		rDec, err := DecodeConfirmedPDU(rRep.tlv)
 		if err != nil || rDec.ServiceTag != SvcFileRead {
 			closeRemote()
 			cleanupTmp()
-			sendErr(FileErrOther, 0, "客户端 FileRead 应答格式无效")
+			sendErr(FileErrOther, 0, core.Tr("客户端 FileRead 应答格式无效", "Invalid client FileRead response format"))
 			return
 		}
 		chunk, more, err := DecodeFileReadRsp(rDec.ServiceTLV)
 		if err != nil {
 			closeRemote()
 			cleanupTmp()
-			sendErr(FileErrOther, 0, "解析 FileRead 应答失败: "+err.Error())
+			sendErr(FileErrOther, 0, core.Tr("解析 FileRead 应答失败: ", "Failed to decode FileRead response: ")+err.Error())
 			return
 		}
 		totalBytes += int64(len(chunk))
 		if totalBytes > maxMMSFileSizeBytes {
 			closeRemote()
 			cleanupTmp()
-			sendErr(FileErrInsufficientSpace, 1, "文件超过 256MB 大小限制")
+			sendErr(FileErrInsufficientSpace, 1, core.Tr("文件超过 256MB 大小限制", "File exceeds 256MB size limit"))
 			return
 		}
 		if len(chunk) > 0 {
@@ -1494,7 +1494,7 @@ func (s *Server) handleObtainFile(sc *mmsServerConn, dec DecodedConfirmed, cfg S
 		return
 	}
 
-	s.logSys(fmt.Sprintf("ObtainFile 接收成功: %s ← %s (%d 字节, %s)", normDst, srcFile, totalBytes, sc.remoteAddr), false)
+	s.logSys(fmt.Sprintf(core.Tr("ObtainFile 接收成功: %s ← %s (%d 字节, %s)", "ObtainFile received: %s ← %s (%d bytes, %s)"), normDst, srcFile, totalBytes, sc.remoteAddr), false)
 	s.filesDirty.Store(true)
 	rsp := EncodeObtainFileRsp(dec.InvokeID)
 	if err := sc.sendMMSData(rsp); err == nil {

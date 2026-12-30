@@ -117,7 +117,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return map[string]any{"ok": true}, si.srv.SendAlarm(p.ALID, p.Text, p.Set)
 	default:
-		return nil, fmt.Errorf("未知 SECS/GEM 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 SECS/GEM 服务端指令: %s", "Unknown SECS/GEM server command: %s"), method)
 	}
 }
 
@@ -154,6 +154,6 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return ci.cli.SendSF(p.Stream, p.Fn, p.Body)
 	default:
-		return nil, fmt.Errorf("未知 SECS/GEM 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 SECS/GEM 客户端指令: %s", "Unknown SECS/GEM client command: %s"), method)
 	}
 }

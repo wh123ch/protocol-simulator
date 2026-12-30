@@ -99,7 +99,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("HTTP/2 客户端已在运行")
+		return errors.New(core.Tr("HTTP/2 客户端已在运行", "HTTP/2 client is already running"))
 	}
 	c.cfg = cfg
 	c.running = true
@@ -113,7 +113,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if err != nil {
 		c.errCount.Add(1)
 		c.setState(core.ConnStateDisconnected, err.Error())
-		c.logSys("ERROR", "HTTP/2 连接失败: "+err.Error(), true)
+		c.logSys("ERROR", core.Tr("HTTP/2 连接失败: ", "HTTP/2 connect failed: ")+err.Error(), true)
 		c.mu.Lock()
 		c.running = false
 		c.stopCh = nil
@@ -127,7 +127,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.wg.Add(1)
 	go c.reconnectLoop(stopCh, rch)
 	c.mu.Unlock()
-	c.logSys("CONNECT", fmt.Sprintf("HTTP/2 已连接: %s (%s)", conn.RemoteAddr().String(), c.modeDesc(cfg, alpn)), false)
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("HTTP/2 已连接: %s (%s)", "HTTP/2 connected: %s (%s)"), conn.RemoteAddr().String(), c.modeDesc(cfg, alpn)), false)
 	c.emitStatus()
 	return nil
 }
@@ -162,9 +162,9 @@ func (c *Client) Stop() error {
 		c.writeMu.Unlock()
 		_ = conn.Close()
 	}
-	c.failAllWaiters("客户端已停止")
+	c.failAllWaiters(core.Tr("客户端已停止", "Client stopped"))
 	c.wg.Wait()
-	c.logSys("STOP", "HTTP/2 客户端已停止", false)
+	c.logSys("STOP", core.Tr("HTTP/2 客户端已停止", "HTTP/2 client stopped"), false)
 	c.emitStatus()
 	return nil
 }
@@ -173,7 +173,7 @@ func (c *Client) Reconnect() error {
 	c.mu.Lock()
 	if !c.running || c.stopCh == nil || c.reconnectCh == nil {
 		c.mu.Unlock()
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "Client is not started"))
 	}
 	conn := c.conn
 	c.conn = nil
@@ -184,7 +184,7 @@ func (c *Client) Reconnect() error {
 	if conn != nil {
 		_ = conn.Close()
 	}
-	c.failAllWaiters("正在手动重连")
+	c.failAllWaiters(core.Tr("正在手动重连", "Manual reconnect in progress"))
 	c.emitStatus()
 	select {
 	case rch <- true:
@@ -224,7 +224,7 @@ func (c *Client) dialAndPreface(cfg ClientConfig) (net.Conn, string, string, err
 		_ = tc.SetDeadline(time.Now().Add(timeout))
 		if err := tc.Handshake(); err != nil {
 			_ = rawConn.Close()
-			return nil, "", "", fmt.Errorf("TLS 握手失败: %w", err)
+			return nil, "", "", fmt.Errorf(core.Tr("TLS 握手失败: %w", "TLS handshake failed: %w"), err)
 		}
 		_ = tc.SetDeadline(time.Time{})
 		st := tc.ConnectionState()
@@ -232,7 +232,7 @@ func (c *Client) dialAndPreface(cfg ClientConfig) (net.Conn, string, string, err
 		tlsVer = tlsVersionName(st.Version)
 		if alpn != ALPNProtocolH2 {
 			_ = tc.Close()
-			return nil, "", "", fmt.Errorf("服务端 ALPN 未协商为 h2 (实际 %q)", alpn)
+			return nil, "", "", fmt.Errorf(core.Tr("服务端 ALPN 未协商为 h2 (实际 %q)", "Server ALPN did not negotiate h2 (got %q)"), alpn)
 		}
 		conn = tc
 	}
@@ -321,7 +321,7 @@ func (c *Client) readLoop(conn net.Conn, peer string, stopCh chan struct{}) {
 			return
 		}
 		if stop := c.handleFrame(conn, peer, fr, raw); stop {
-			c.markDisconnected(conn, errors.New("对端已关闭连接 (GOAWAY/协议错误)"))
+			c.markDisconnected(conn, errors.New(core.Tr("对端已关闭连接 (GOAWAY/协议错误)", "Peer closed connection (GOAWAY/protocol error)")))
 			return
 		}
 	}
@@ -425,7 +425,7 @@ func (c *Client) handleFrame(conn net.Conn, peer string, fr Frame, raw []byte) b
 			res := ResponseResult{
 				StreamID:   st.id,
 				DurationMs: time.Since(st.startAt).Milliseconds(),
-				Error:      fmt.Sprintf("服务端复位流 RST_STREAM: %s", ErrorCodeText(code)),
+				Error:      fmt.Sprintf(core.Tr("服务端复位流 RST_STREAM: %s", "Server reset stream RST_STREAM: %s"), ErrorCodeText(code)),
 			}
 			select {
 			case st.done <- res:
@@ -437,7 +437,7 @@ func (c *Client) handleFrame(conn net.Conn, peer string, fr Frame, raw []byte) b
 	case FrameGoAway:
 		lastID, code, debug, err := ParseGoAwayPayload(fr.Payload)
 		c.logRx(peer, raw, nil, err != nil || code != ErrCodeNoError)
-		msg := fmt.Sprintf("收到 GOAWAY: lastStream=%d err=%s debug=%s", lastID, ErrorCodeText(code), string(debug))
+		msg := fmt.Sprintf(core.Tr("收到 GOAWAY: lastStream=%d err=%s debug=%s", "Received GOAWAY: lastStream=%d err=%s debug=%s"), lastID, ErrorCodeText(code), string(debug))
 		c.mu.Lock()
 		c.lastError = msg
 		c.mu.Unlock()
@@ -627,7 +627,7 @@ func (c *Client) markDisconnected(conn net.Conn, err error) {
 
 	_ = old.Close()
 	c.failAllWaiters(err.Error())
-	c.logSys("DISCONNECT", fmt.Sprintf("连接已断开 (%s): %v (自动重连=%v)", peer, err, autoRec), true)
+	c.logSys("DISCONNECT", fmt.Sprintf(core.Tr("连接已断开 (%s): %v (自动重连=%v)", "Disconnected (%s): %v (autoReconnect=%v)"), peer, err, autoRec), true)
 	c.emitStatus()
 	if autoRec && rch != nil {
 		select {
@@ -698,7 +698,7 @@ func (c *Client) reconnectLoop(stopCh chan struct{}, rch chan bool) {
 					c.state = core.ConnStateDisconnected
 				}
 				c.mu.Unlock()
-				c.logSys("RECONNECT", "重连失败: "+err.Error(), true)
+				c.logSys("RECONNECT", core.Tr("重连失败: ", "Reconnect failed: ")+err.Error(), true)
 				c.emitStatus()
 				if !cfg.AutoReconnect {
 					break
@@ -707,7 +707,7 @@ func (c *Client) reconnectLoop(stopCh chan struct{}, rch chan bool) {
 			}
 
 			c.installConn(conn, alpn, tlsVer, cfg, stopCh)
-			c.logSys("RECONNECT", fmt.Sprintf("已重新连接 HTTP/2 服务端: %s (%s)", conn.RemoteAddr().String(), c.modeDesc(cfg, alpn)), false)
+			c.logSys("RECONNECT", fmt.Sprintf(core.Tr("已重新连接 HTTP/2 服务端: %s (%s)", "Reconnected to HTTP/2 server: %s (%s)"), conn.RemoteAddr().String(), c.modeDesc(cfg, alpn)), false)
 			c.emitStatus()
 			break
 		}
@@ -747,7 +747,7 @@ func (c *Client) activeConn() (net.Conn, string, ClientConfig, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if !c.running || c.conn == nil {
-		return nil, "", c.cfg, errors.New("HTTP/2 未连接")
+		return nil, "", c.cfg, errors.New(core.Tr("HTTP/2 未连接", "HTTP/2 is not connected"))
 	}
 	return c.conn, c.peer, c.cfg, nil
 }
@@ -798,7 +798,7 @@ func (c *Client) DoRequest(spec RequestSpec) (ResponseResult, error) {
 	if spec.BodyBase64 != "" {
 		body, err = base64.StdEncoding.DecodeString(spec.BodyBase64)
 		if err != nil {
-			return ResponseResult{}, fmt.Errorf("bodyBase64 解码失败: %w", err)
+			return ResponseResult{}, fmt.Errorf(core.Tr("bodyBase64 解码失败: %w", "bodyBase64 decode failed: %w"), err)
 		}
 	} else if spec.Body != "" {
 		body = []byte(spec.Body)
@@ -917,7 +917,7 @@ func (c *Client) DoRequest(spec RequestSpec) (ResponseResult, error) {
 		delete(c.streams, sid)
 		st.closed = true
 		c.connMu.Unlock()
-		return ResponseResult{StreamID: sid, Error: "等待 HTTP/2 响应超时"}, fmt.Errorf("流 #%d 等待响应超时 (%s)", sid, timeout)
+		return ResponseResult{StreamID: sid, Error: core.Tr("等待 HTTP/2 响应超时", "Timed out waiting for HTTP/2 response")}, fmt.Errorf(core.Tr("流 #%d 等待响应超时 (%s)", "stream #%d timed out waiting for response (%s)"), sid, timeout)
 	}
 }
 
@@ -960,7 +960,7 @@ func (c *Client) SendPing(opaqueHex string) (int64, string, error) {
 	if cleaned != "" {
 		b, derr := hex.DecodeString(cleaned)
 		if derr != nil {
-			return 0, "", fmt.Errorf("opaqueHex 解析失败: %w", derr)
+			return 0, "", fmt.Errorf(core.Tr("opaqueHex 解析失败: %w", "opaqueHex parse failed: %w"), derr)
 		}
 		copy(opaque[:], b)
 	} else {
@@ -985,14 +985,14 @@ func (c *Client) SendPing(opaqueHex string) (int64, string, error) {
 	select {
 	case rtt, ok := <-pw.ch:
 		if !ok {
-			return 0, "", errors.New("等待 PING ACK 时连接已断开")
+			return 0, "", errors.New(core.Tr("等待 PING ACK 时连接已断开", "Connection closed while waiting for PING ACK"))
 		}
 		return rtt.Milliseconds(), strings.ToUpper(hex.EncodeToString(opaque[:])), nil
 	case <-time.After(timeout):
 		c.connMu.Lock()
 		delete(c.pings, opaque)
 		c.connMu.Unlock()
-		return 0, "", errors.New("等待 PING ACK 超时")
+		return 0, "", errors.New(core.Tr("等待 PING ACK 超时", "Timed out waiting for PING ACK"))
 	}
 }
 
@@ -1043,11 +1043,11 @@ func (c *Client) SendRawHex(hexStr string) error {
 	}
 	cleaned := strings.NewReplacer(" ", "", "\t", "", "\r", "", "\n", "").Replace(hexStr)
 	if cleaned == "" {
-		return errors.New("原始帧 HEX 不能为空")
+		return errors.New(core.Tr("原始帧 HEX 不能为空", "Raw frame HEX cannot be empty"))
 	}
 	raw, err := hex.DecodeString(cleaned)
 	if err != nil {
-		return fmt.Errorf("HEX 格式错误: %w", err)
+		return fmt.Errorf(core.Tr("HEX 格式错误: %w", "Invalid HEX format: %w"), err)
 	}
 	return c.writeFrame(conn, peer, raw, nil)
 }

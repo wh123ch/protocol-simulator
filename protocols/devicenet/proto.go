@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"protosim/core"
 )
 
 // Explicit Message Body Formats (packet-devicenet.c:211-230, 273-392).
@@ -76,7 +78,7 @@ func MakeGroup3ID(msgBits uint16, mac byte) uint32 {
 // ParseCANID strictly decodes 11-bit DeviceNet CAN IDs per packet-devicenet.c:36-52, 413-765.
 func ParseCANID(id uint32) (ParsedID, error) {
 	if id >= 0x7F0 {
-		return ParsedID{}, fmt.Errorf("非法/保留 DeviceNet CAN ID: 0x%03X (0x7F0..0x7FF 保留)", id)
+		return ParsedID{}, fmt.Errorf(core.Tr("非法/保留 DeviceNet CAN ID: 0x%03X (0x7F0..0x7FF 保留)", "Invalid/reserved DeviceNet CAN ID: 0x%03X (0x7F0..0x7FF reserved)"), id)
 	}
 	switch {
 	case id <= 0x3FF:
@@ -89,7 +91,7 @@ func ParseCANID(id uint32) (ParsedID, error) {
 			0x3C0: "G1 Poll Resp / COS Ack (S→M)",
 		}[msg]
 		if name == "" {
-			name = fmt.Sprintf("G1 IO Msg(0x%03X) [边界未细化]", msg)
+			name = fmt.Sprintf(core.Tr("G1 IO Msg(0x%03X) [边界未细化]", "G1 IO Msg(0x%03X) [boundary unspecified]"), msg)
 		}
 		return ParsedID{Group: 1, MsgID: msg, MAC: mac, Name: name}, nil
 	case id <= 0x5FF:
@@ -211,7 +213,7 @@ func EncodeExplicitReq(mac byte, fmtCode byte, svc byte, class, instance uint16,
 
 func DecodeExplicitReq(raw []byte, fmtCode byte) (ExplicitReq, error) {
 	if len(raw) < 2 {
-		return ExplicitReq{}, errors.New("显式报文长度不足 2B")
+		return ExplicitReq{}, errors.New(core.Tr("显式报文长度不足 2B", "Explicit message shorter than 2B"))
 	}
 	r := ExplicitReq{
 		SrcOrDstMAC: raw[0] & 0x3F,
@@ -228,7 +230,7 @@ func DecodeExplicitReq(raw []byte, fmtCode byte) (ExplicitReq, error) {
 	switch fmtCode {
 	case BodyFmt8_8:
 		if len(raw) < off+2 {
-			return r, errors.New("8/8 显式报文体过短")
+			return r, errors.New(core.Tr("8/8 显式报文体过短", "8/8 explicit message body too short"))
 		}
 		r.Class = uint16(raw[off])
 		r.Instance = uint16(raw[off+1])
@@ -240,7 +242,7 @@ func DecodeExplicitReq(raw []byte, fmtCode byte) (ExplicitReq, error) {
 		}
 	case BodyFmt8_16:
 		if len(raw) < off+3 {
-			return r, errors.New("8/16 显式报文体过短")
+			return r, errors.New(core.Tr("8/16 显式报文体过短", "8/16 explicit message body too short"))
 		}
 		r.Class = uint16(raw[off])
 		r.Instance = binary.LittleEndian.Uint16(raw[off+1 : off+3])
@@ -252,7 +254,7 @@ func DecodeExplicitReq(raw []byte, fmtCode byte) (ExplicitReq, error) {
 		}
 	case BodyFmt16_16:
 		if len(raw) < off+4 {
-			return r, errors.New("16/16 显式报文体过短")
+			return r, errors.New(core.Tr("16/16 显式报文体过短", "16/16 explicit message body too short"))
 		}
 		r.Class = binary.LittleEndian.Uint16(raw[off : off+2])
 		r.Instance = binary.LittleEndian.Uint16(raw[off+2 : off+4])
@@ -264,7 +266,7 @@ func DecodeExplicitReq(raw []byte, fmtCode byte) (ExplicitReq, error) {
 		}
 	case BodyFmt16_8:
 		if len(raw) < off+3 {
-			return r, errors.New("16/8 显式报文体过短")
+			return r, errors.New(core.Tr("16/8 显式报文体过短", "16/8 explicit message body too short"))
 		}
 		r.Class = binary.LittleEndian.Uint16(raw[off : off+2])
 		r.Instance = uint16(raw[off+2])
@@ -280,38 +282,38 @@ func DecodeExplicitReq(raw []byte, fmtCode byte) (ExplicitReq, error) {
 			switch seg {
 			case 0x20:
 				if off+2 > len(raw) {
-					return r, errors.New("EPATH Class 8b 越界")
+					return r, errors.New(core.Tr("EPATH Class 8b 越界", "EPATH Class 8b out of bounds"))
 				}
 				r.Class = uint16(raw[off+1])
 				off += 2
 			case 0x21:
 				if off+4 > len(raw) {
-					return r, errors.New("EPATH Class 16b 越界")
+					return r, errors.New(core.Tr("EPATH Class 16b 越界", "EPATH Class 16b out of bounds"))
 				}
 				r.Class = binary.LittleEndian.Uint16(raw[off+2 : off+4])
 				off += 4
 			case 0x24:
 				if off+2 > len(raw) {
-					return r, errors.New("EPATH Inst 8b 越界")
+					return r, errors.New(core.Tr("EPATH Inst 8b 越界", "EPATH Inst 8b out of bounds"))
 				}
 				r.Instance = uint16(raw[off+1])
 				off += 2
 			case 0x25:
 				if off+4 > len(raw) {
-					return r, errors.New("EPATH Inst 16b 越界")
+					return r, errors.New(core.Tr("EPATH Inst 16b 越界", "EPATH Inst 16b out of bounds"))
 				}
 				r.Instance = binary.LittleEndian.Uint16(raw[off+2 : off+4])
 				off += 4
 			case 0x30:
 				if off+2 > len(raw) {
-					return r, errors.New("EPATH Attr 8b 越界")
+					return r, errors.New(core.Tr("EPATH Attr 8b 越界", "EPATH Attr 8b out of bounds"))
 				}
 				r.HasAttr = true
 				r.Attr = uint16(raw[off+1])
 				off += 2
 			case 0x31:
 				if off+4 > len(raw) {
-					return r, errors.New("EPATH Attr 16b 越界")
+					return r, errors.New(core.Tr("EPATH Attr 16b 越界", "EPATH Attr 16b out of bounds"))
 				}
 				r.HasAttr = true
 				r.Attr = binary.LittleEndian.Uint16(raw[off+2 : off+4])
@@ -357,7 +359,7 @@ func parseHex(s string) ([]byte, error) {
 		return nil, nil
 	}
 	if len(cleaned)%2 != 0 {
-		return nil, errors.New("十六进制长度必须为偶数")
+		return nil, errors.New(core.Tr("十六进制长度必须为偶数", "Hex string length must be even"))
 	}
 	return hex.DecodeString(cleaned)
 }

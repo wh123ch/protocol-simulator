@@ -237,7 +237,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("FTP 客户端已在运行")
+		return errors.New(core.Tr("FTP 客户端已在运行", "FTP client is already running"))
 	}
 	c.cfg = cfg
 	c.remoteAddr = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
@@ -275,7 +275,7 @@ func (c *Client) Reconnect() error {
 	oldConn := c.conn
 	c.mu.RUnlock()
 	if !running {
-		return errors.New("FTP 客户端未启动")
+		return errors.New(core.Tr("FTP 客户端未启动", "FTP client is not started"))
 	}
 	if oldConn != nil {
 		_ = oldConn.Close()
@@ -286,7 +286,7 @@ func (c *Client) Reconnect() error {
 	if !c.running {
 		c.mu.Unlock()
 		c.ctrlMu.Unlock()
-		return errors.New("FTP 客户端已停止")
+		return errors.New(core.Tr("FTP 客户端已停止", "FTP client has stopped"))
 	}
 	if c.conn != nil {
 		_ = c.conn.Close()
@@ -312,7 +312,7 @@ func (c *Client) Reconnect() error {
 		c.mu.Unlock()
 		c.ctrlMu.Unlock()
 		if stillRunning {
-			c.logSys(fmt.Sprintf("重连失败: %v", err), true)
+			c.logSys(fmt.Sprintf(core.Tr("重连失败: %v", "Reconnect failed: %v"), err), true)
 			c.emitStatus()
 		}
 		return err
@@ -336,7 +336,7 @@ func (c *Client) Reconnect() error {
 	peer := c.remoteAddr
 	c.mu.Unlock()
 	c.ctrlMu.Unlock()
-	c.logSys(fmt.Sprintf("重新连接成功: %s", peer), false)
+	c.logSys(fmt.Sprintf(core.Tr("重新连接成功: %s", "Reconnected successfully: %s"), peer), false)
 	c.emitStatus()
 	return nil
 }
@@ -351,7 +351,7 @@ func (c *Client) connectAndLoginLocked(cfg ClientConfig) error {
 	}
 	conn, err := d.Dial("tcp", addr)
 	if err != nil {
-		return fmt.Errorf("连接 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("连接 %s 失败: %w", "Failed to connect to %s: %w"), addr, err)
 	}
 	br := bufio.NewReaderSize(conn, 4096)
 	c.mu.Lock()
@@ -378,15 +378,15 @@ func (c *Client) connectAndLoginLocked(cfg ClientConfig) error {
 	if err != nil || (code != 220 && code != 120) {
 		clearConn()
 		if err != nil {
-			return fmt.Errorf("读取 FTP 欢迎应答失败: %w", err)
+			return fmt.Errorf(core.Tr("读取 FTP 欢迎应答失败: %w", "Failed to read FTP welcome reply: %w"), err)
 		}
-		return fmt.Errorf("服务端拒绝连接: %s", strings.Join(lines, " "))
+		return fmt.Errorf(core.Tr("服务端拒绝连接: %s", "Server refused connection: %s"), strings.Join(lines, " "))
 	}
 	if code == 120 {
 		code, lines, err = c.readReplyLocked(time.Duration(cfg.TimeoutMs) * time.Millisecond)
 		if err != nil || code != 220 {
 			clearConn()
-			return fmt.Errorf("等待 220 就绪应答失败: %v %v", code, err)
+			return fmt.Errorf(core.Tr("等待 220 就绪应答失败: %v %v", "Failed waiting for 220 ready reply: %v %v"), code, err)
 		}
 	}
 
@@ -408,7 +408,7 @@ func (c *Client) connectAndLoginLocked(cfg ClientConfig) error {
 	}
 	if code != 230 && code != 202 {
 		clearConn()
-		return fmt.Errorf("FTP 登录失败 (%d): %s", code, lastLine(lines))
+		return fmt.Errorf(core.Tr("FTP 登录失败 (%d): %s", "FTP login failed (%d): %s"), code, lastLine(lines))
 	}
 
 	c.mu.Lock()
@@ -444,7 +444,7 @@ func (c *Client) connectAndLoginLocked(cfg ClientConfig) error {
 		}
 	}
 
-	c.logSys(fmt.Sprintf("FTP 已登录 %s (用户: %s, 模式: %s, 类型: %s)", addr, cfg.Username, strings.ToUpper(cfg.DataMode), cfg.TransferType), false)
+	c.logSys(fmt.Sprintf(core.Tr("FTP 已登录 %s (用户: %s, 模式: %s, 类型: %s)", "FTP logged in to %s (user: %s, mode: %s, type: %s)"), addr, cfg.Username, strings.ToUpper(cfg.DataMode), cfg.TransferType), false)
 	return nil
 }
 
@@ -472,7 +472,7 @@ func (c *Client) Stop() error {
 	c.state = "stopped"
 	c.localAddr = ""
 	c.mu.Unlock()
-	c.logSys("FTP 客户端已断开", false)
+	c.logSys(core.Tr("FTP 客户端已断开", "FTP client disconnected"), false)
 	c.emitStatus()
 	return nil
 }
@@ -484,7 +484,7 @@ func (c *Client) readReplyLocked(timeout time.Duration) (int, []string, error) {
 	peer := c.remoteAddr
 	c.mu.RUnlock()
 	if conn == nil || br == nil {
-		return 0, nil, errors.New("当前未建立 FTP 连接")
+		return 0, nil, errors.New(core.Tr("当前未建立 FTP 连接", "No active FTP connection"))
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(timeout))
 	code, lines, raw, err := ReadReply(br)
@@ -497,7 +497,7 @@ func (c *Client) readReplyLocked(timeout time.Duration) (int, []string, error) {
 	}
 	sum := lines[0]
 	if len(lines) > 1 {
-		sum = fmt.Sprintf("%s ... (%d 行)", lines[0], len(lines))
+		sum = fmt.Sprintf(core.Tr("%s ... (%d 行)", "%s ... (%d lines)"), lines[0], len(lines))
 	}
 	isErr := code >= 400
 	if isErr {
@@ -529,7 +529,7 @@ func (c *Client) cmdLocked(cmd, arg string) (int, []string, error) {
 	cfg := c.cfg
 	c.mu.RUnlock()
 	if conn == nil {
-		return 0, nil, errors.New("当前未建立 FTP 连接，请先点击“启动连接”")
+		return 0, nil, errors.New(core.Tr("当前未建立 FTP 连接，请先点击“启动连接”", "No active FTP connection; click \"Start Connection\" first"))
 	}
 	line := cmd
 	if arg != "" {
@@ -572,7 +572,7 @@ func (c *Client) setupDataChannelLocked(cfg ClientConfig) (open func() (net.Conn
 			return nil, nil, e
 		}
 		if code != 227 {
-			return nil, nil, fmt.Errorf("PASV 失败 (%d): %s", code, lastLine(lines))
+			return nil, nil, fmt.Errorf(core.Tr("PASV 失败 (%d): %s", "PASV failed (%d): %s"), code, lastLine(lines))
 		}
 		host, port, e := ParsePASVReply(lastLine(lines))
 		if e != nil {
@@ -594,7 +594,7 @@ func (c *Client) setupDataChannelLocked(cfg ClientConfig) (open func() (net.Conn
 			return nil, nil, e
 		}
 		if code != 229 {
-			return nil, nil, fmt.Errorf("EPSV 失败 (%d): %s", code, lastLine(lines))
+			return nil, nil, fmt.Errorf(core.Tr("EPSV 失败 (%d): %s", "EPSV failed (%d): %s"), code, lastLine(lines))
 		}
 		port, e := ParseEPSVReply(lastLine(lines))
 		if e != nil {
@@ -627,7 +627,7 @@ func (c *Client) setupDataChannelLocked(cfg ClientConfig) (open func() (net.Conn
 				if ce != nil {
 					return nil, nil, ce
 				}
-				return nil, nil, fmt.Errorf("EPRT 失败 (%d): %s", code, lastLine(lines))
+				return nil, nil, fmt.Errorf(core.Tr("EPRT 失败 (%d): %s", "EPRT failed (%d): %s"), code, lastLine(lines))
 			}
 		} else {
 			arg, fe := FormatPORT(local.IP, ta.Port)
@@ -641,7 +641,7 @@ func (c *Client) setupDataChannelLocked(cfg ClientConfig) (open func() (net.Conn
 				if ce != nil {
 					return nil, nil, ce
 				}
-				return nil, nil, fmt.Errorf("PORT 失败 (%d): %s", code, lastLine(lines))
+				return nil, nil, fmt.Errorf(core.Tr("PORT 失败 (%d): %s", "PORT failed (%d): %s"), code, lastLine(lines))
 			}
 		}
 		return func() (net.Conn, error) {
@@ -707,7 +707,7 @@ func (c *Client) List(dir string, preferMLSD bool) ([]FileEntry, string, error) 
 		}
 	}
 	if code != 150 && code != 125 {
-		return nil, "", fmt.Errorf("%s 失败 (%d): %s", cmd, code, lastLine(lines))
+		return nil, "", fmt.Errorf(core.Tr("%s 失败 (%d): %s", "%s failed (%d): %s"), cmd, code, lastLine(lines))
 	}
 	dc, err := openData()
 	if err != nil {
@@ -724,7 +724,7 @@ func (c *Client) List(dir string, preferMLSD bool) ([]FileEntry, string, error) 
 		return nil, "", eerr
 	}
 	if endCode != 226 && endCode != 250 {
-		return nil, "", fmt.Errorf("%s 结束异常 (%d): %s", cmd, endCode, lastLine(endLines))
+		return nil, "", fmt.Errorf(core.Tr("%s 结束异常 (%d): %s", "%s ended abnormally (%d): %s"), cmd, endCode, lastLine(endLines))
 	}
 	raw := string(data)
 	var entries []FileEntry
@@ -753,7 +753,7 @@ func (c *Client) ChangeDir(dir string) (string, error) {
 		return "", err
 	}
 	if code != 250 && code != 200 {
-		return "", fmt.Errorf("切换目录失败 (%d): %s", code, lastLine(lines))
+		return "", fmt.Errorf(core.Tr("切换目录失败 (%d): %s", "Failed to change directory (%d): %s"), code, lastLine(lines))
 	}
 	if pc, pl, perr := c.cmdLocked("PWD", ""); perr == nil && pc == 257 && len(pl) > 0 {
 		if pwd := parseQuotedPath(pl[0]); pwd != "" {
@@ -777,7 +777,7 @@ func (c *Client) MakeDir(dir string) (string, error) {
 		return "", err
 	}
 	if code != 257 && code != 250 {
-		return "", fmt.Errorf("创建目录失败 (%d): %s", code, lastLine(lines))
+		return "", fmt.Errorf(core.Tr("创建目录失败 (%d): %s", "Failed to create directory (%d): %s"), code, lastLine(lines))
 	}
 	return lastLine(lines), nil
 }
@@ -790,7 +790,7 @@ func (c *Client) RemoveDir(dir string) error {
 		return err
 	}
 	if code != 250 {
-		return fmt.Errorf("删除目录失败 (%d): %s", code, lastLine(lines))
+		return fmt.Errorf(core.Tr("删除目录失败 (%d): %s", "Failed to remove directory (%d): %s"), code, lastLine(lines))
 	}
 	return nil
 }
@@ -803,7 +803,7 @@ func (c *Client) DeleteFile(path string) error {
 		return err
 	}
 	if code != 250 {
-		return fmt.Errorf("删除文件失败 (%d): %s", code, lastLine(lines))
+		return fmt.Errorf(core.Tr("删除文件失败 (%d): %s", "Failed to delete file (%d): %s"), code, lastLine(lines))
 	}
 	return nil
 }
@@ -816,14 +816,14 @@ func (c *Client) Rename(from, to string) error {
 		return err
 	}
 	if code != 350 {
-		return fmt.Errorf("RNFR 失败 (%d): %s", code, lastLine(lines))
+		return fmt.Errorf(core.Tr("RNFR 失败 (%d): %s", "RNFR failed (%d): %s"), code, lastLine(lines))
 	}
 	code, lines, err = c.cmdLocked("RNTO", to)
 	if err != nil {
 		return err
 	}
 	if code != 250 {
-		return fmt.Errorf("RNTO 失败 (%d): %s", code, lastLine(lines))
+		return fmt.Errorf(core.Tr("RNTO 失败 (%d): %s", "RNTO failed (%d): %s"), code, lastLine(lines))
 	}
 	return nil
 }
@@ -831,7 +831,7 @@ func (c *Client) Rename(from, to string) error {
 func (c *Client) SetTransferType(t string) error {
 	t = strings.ToUpper(strings.TrimSpace(t))
 	if t != "A" && t != "I" {
-		return errors.New("传输类型仅支持 A 或 I")
+		return errors.New(core.Tr("传输类型仅支持 A 或 I", "Transfer type only supports A or I"))
 	}
 	c.ctrlMu.Lock()
 	defer c.ctrlMu.Unlock()
@@ -840,7 +840,7 @@ func (c *Client) SetTransferType(t string) error {
 		return err
 	}
 	if code != 200 {
-		return fmt.Errorf("切换 TYPE 失败 (%d): %s", code, lastLine(lines))
+		return fmt.Errorf(core.Tr("切换 TYPE 失败 (%d): %s", "Failed to switch TYPE (%d): %s"), code, lastLine(lines))
 	}
 	c.mu.Lock()
 	c.cfg.TransferType = t
@@ -869,7 +869,7 @@ func (c *Client) StatFile(path string) (map[string]any, error) {
 
 func (c *Client) Download(remotePath, localPath string, restOffset int64) (map[string]any, error) {
 	if remotePath == "" || localPath == "" {
-		return nil, errors.New("远端路径和本地保存路径不能为空")
+		return nil, errors.New(core.Tr("远端路径和本地保存路径不能为空", "Remote path and local save path cannot be empty"))
 	}
 	c.ctrlMu.Lock()
 	defer c.ctrlMu.Unlock()
@@ -886,7 +886,7 @@ func (c *Client) Download(remotePath, localPath string, restOffset int64) (map[s
 			return nil, rerr
 		}
 		if rc != 350 {
-			return nil, fmt.Errorf("REST 失败 (%d): %s", rc, lastLine(rl))
+			return nil, fmt.Errorf(core.Tr("REST 失败 (%d): %s", "REST failed (%d): %s"), rc, lastLine(rl))
 		}
 	}
 
@@ -901,7 +901,7 @@ func (c *Client) Download(remotePath, localPath string, restOffset int64) (map[s
 		return nil, err
 	}
 	if code != 150 && code != 125 {
-		return nil, fmt.Errorf("RETR 失败 (%d): %s", code, lastLine(lines))
+		return nil, fmt.Errorf(core.Tr("RETR 失败 (%d): %s", "RETR failed (%d): %s"), code, lastLine(lines))
 	}
 	dc, err := openData()
 	if err != nil {
@@ -918,7 +918,7 @@ func (c *Client) Download(remotePath, localPath string, restOffset int64) (map[s
 		return nil, eerr
 	}
 	if endCode != 226 && endCode != 250 {
-		return nil, fmt.Errorf("RETR 完成异常 (%d): %s", endCode, lastLine(endLines))
+		return nil, fmt.Errorf(core.Tr("RETR 完成异常 (%d): %s", "RETR completed abnormally (%d): %s"), endCode, lastLine(endLines))
 	}
 
 	if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil {
@@ -960,7 +960,7 @@ func (c *Client) Download(remotePath, localPath string, restOffset int64) (map[s
 
 func (c *Client) Upload(localPath, remotePath, mode string, restOffset int64) (map[string]any, error) {
 	if localPath == "" {
-		return nil, errors.New("本地文件路径不能为空")
+		return nil, errors.New(core.Tr("本地文件路径不能为空", "Local file path cannot be empty"))
 	}
 	mode = strings.ToUpper(strings.TrimSpace(mode))
 	if mode != "APPE" && mode != "STOU" {
@@ -985,14 +985,14 @@ func (c *Client) Upload(localPath, remotePath, mode string, restOffset int64) (m
 	}
 	if restOffset > 0 {
 		if restOffset > int64(len(payload)) {
-			return nil, errors.New("REST 偏移量超出本地文件长度")
+			return nil, errors.New(core.Tr("REST 偏移量超出本地文件长度", "REST offset exceeds local file size"))
 		}
 		rc, rl, rerr := c.cmdLocked("REST", strconv.FormatInt(restOffset, 10))
 		if rerr != nil {
 			return nil, rerr
 		}
 		if rc != 350 {
-			return nil, fmt.Errorf("REST 失败 (%d): %s", rc, lastLine(rl))
+			return nil, fmt.Errorf(core.Tr("REST 失败 (%d): %s", "REST failed (%d): %s"), rc, lastLine(rl))
 		}
 		payload = payload[restOffset:]
 	}
@@ -1012,7 +1012,7 @@ func (c *Client) Upload(localPath, remotePath, mode string, restOffset int64) (m
 		return nil, err
 	}
 	if code != 150 && code != 125 {
-		return nil, fmt.Errorf("%s 失败 (%d): %s", mode, code, lastLine(lines))
+		return nil, fmt.Errorf(core.Tr("%s 失败 (%d): %s", "%s failed (%d): %s"), mode, code, lastLine(lines))
 	}
 	assignedName := remotePath
 	if mode == "STOU" && len(lines) > 0 {
@@ -1036,7 +1036,7 @@ func (c *Client) Upload(localPath, remotePath, mode string, restOffset int64) (m
 		return nil, eerr
 	}
 	if endCode != 226 && endCode != 250 {
-		return nil, fmt.Errorf("%s 结束异常 (%d): %s", mode, endCode, lastLine(endLines))
+		return nil, fmt.Errorf(core.Tr("%s 结束异常 (%d): %s", "%s ended abnormally (%d): %s"), mode, endCode, lastLine(endLines))
 	}
 
 	c.bytesSent.Add(uint64(n))
@@ -1061,7 +1061,7 @@ func (c *Client) Upload(localPath, remotePath, mode string, restOffset int64) (m
 func (c *Client) SendRaw(cmdLine string) (map[string]any, error) {
 	cmd, arg := ParseCommand(cmdLine)
 	if cmd == "" {
-		return nil, errors.New("命令不能为空")
+		return nil, errors.New(core.Tr("命令不能为空", "Command cannot be empty"))
 	}
 	c.ctrlMu.Lock()
 	defer c.ctrlMu.Unlock()
@@ -1089,7 +1089,7 @@ func (c *Client) markDisconnected(failedConn net.Conn, err error) {
 	if err != nil {
 		c.lastErr = err.Error()
 	} else {
-		c.lastErr = "服务端关闭连接"
+		c.lastErr = core.Tr("服务端关闭连接", "Server closed connection")
 	}
 	auto := c.cfg.AutoReconnect
 	if auto {
@@ -1105,9 +1105,9 @@ func (c *Client) markDisconnected(failedConn net.Conn, err error) {
 		_ = conn.Close()
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
-		c.logSys(fmt.Sprintf("与服务端 %s 的连接已断开: %s", peer, reason), true)
+		c.logSys(fmt.Sprintf(core.Tr("与服务端 %s 的连接已断开: %s", "Disconnected from server %s: %s"), peer, reason), true)
 	} else {
-		c.logSys(fmt.Sprintf("与服务端 %s 的连接已断开", peer), true)
+		c.logSys(fmt.Sprintf(core.Tr("与服务端 %s 的连接已断开", "Disconnected from server %s"), peer), true)
 	}
 	c.emitStatus()
 }
@@ -1161,7 +1161,7 @@ func (c *Client) connMonitorLoop(stopCh chan struct{}) {
 				}
 				sum := lines[0]
 				if len(lines) > 1 {
-					sum = fmt.Sprintf("%s ... (%d 行)", lines[0], len(lines))
+					sum = fmt.Sprintf(core.Tr("%s ... (%d 行)", "%s ... (%d lines)"), lines[0], len(lines))
 				}
 				c.host.Log(core.FrameLog{
 					Direction: core.DirRX,
@@ -1219,7 +1219,7 @@ func (c *Client) connMonitorLoop(stopCh chan struct{}) {
 				if !stillRunning {
 					return
 				}
-				c.logSys(fmt.Sprintf("重连失败: %v", err), true)
+				c.logSys(fmt.Sprintf(core.Tr("重连失败: %v", "Reconnect failed: %v"), err), true)
 				c.emitStatus()
 				continue
 			}
@@ -1241,7 +1241,7 @@ func (c *Client) connMonitorLoop(stopCh chan struct{}) {
 			peer := c.remoteAddr
 			c.mu.Unlock()
 			c.ctrlMu.Unlock()
-			c.logSys(fmt.Sprintf("重新连接成功: %s", peer), false)
+			c.logSys(fmt.Sprintf(core.Tr("重新连接成功: %s", "Reconnected successfully: %s"), peer), false)
 			c.emitStatus()
 		}
 	}
@@ -1313,7 +1313,7 @@ func (c *Client) pollLoop(stopCh chan struct{}) {
 					code, lines, e := c.cmdLocked("FEAT", "")
 					c.ctrlMu.Unlock()
 					err = e
-					val = fmt.Sprintf("%d (%d 行特性)", code, max(len(lines)-2, 0))
+					val = fmt.Sprintf(core.Tr("%d (%d 行特性)", "%d (%d feature lines)"), code, max(len(lines)-2, 0))
 				case "stat":
 					c.ctrlMu.Lock()
 					code, lines, e := c.cmdLocked("STAT", tk.Path)
@@ -1341,7 +1341,7 @@ func (c *Client) pollLoop(stopCh chan struct{}) {
 				case "list":
 					entries, modeUsed, e := c.List(tk.Path, true)
 					err = e
-					val = fmt.Sprintf("%s 共 %d 项", modeUsed, len(entries))
+					val = fmt.Sprintf(core.Tr("%s 共 %d 项", "%s %d items"), modeUsed, len(entries))
 				}
 				lat := float64(time.Since(start).Microseconds()) / 1000.0
 				at := time.Now().Format("15:04:05")

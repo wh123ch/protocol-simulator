@@ -163,7 +163,7 @@ func (s *Server) UpdateSlaveInput(pos int, inputHex string) error {
 	s.mu.Lock()
 	if pos < 0 || pos >= len(s.slaves) {
 		s.mu.Unlock()
-		return fmt.Errorf("从站索引 %d 越界", pos)
+		return fmt.Errorf(core.Tr("从站索引 %d 越界", "Slave index %d out of range"), pos)
 	}
 	sl := s.slaves[pos]
 	sl.cfg.InputHex = formatHex(b)
@@ -192,7 +192,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("EtherCAT 服务端已在运行")
+		return errors.New(core.Tr("EtherCAT 服务端已在运行", "EtherCAT server is already running"))
 	}
 	s.cfg = cfg
 	s.gov.SetConfig(cfg.Governance)
@@ -271,7 +271,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.host.Log(core.FrameLog{
 		Direction: core.DirSYS,
 		FC:        "START",
-		Summary:   fmt.Sprintf("EtherCAT 服务端已启动 (%s, %d 个级联虚拟从站)", s.listenAddr, len(s.slaves)),
+		Summary:   fmt.Sprintf(core.Tr("EtherCAT 服务端已启动 (%s, %d 个级联虚拟从站)", "EtherCAT server started (%s, %d cascaded virtual slaves)"), s.listenAddr, len(s.slaves)),
 	})
 	if udpConn != nil {
 		go s.serveUDP(udpConn, stopCh)
@@ -320,7 +320,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "EtherCAT 服务端已停止"})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("EtherCAT 服务端已停止", "EtherCAT server stopped")})
 	return nil
 }
 
@@ -416,7 +416,7 @@ func (s *Server) acceptTCP(ln net.Listener, stopCh <-chan struct{}) {
 		s.mu.Unlock()
 
 		s.gov.RegisterConn(cid, peer, "EtherCAT Master", func() { _ = conn.Close() })
-		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "CONNECT", Summary: fmt.Sprintf("EtherCAT TCP 客户端已连接: %s", peer)})
+		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("EtherCAT TCP 客户端已连接: %s", "EtherCAT TCP client connected: %s"), peer)})
 		go s.serveTCPConn(cid, conn, stopCh)
 	}
 }
@@ -428,7 +428,7 @@ func (s *Server) serveTCPConn(cid string, conn net.Conn, stopCh <-chan struct{})
 		s.mu.Unlock()
 		s.gov.UnregisterConn(cid)
 		_ = conn.Close()
-		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: conn.RemoteAddr().String(), FC: "DISCONNECT", Summary: fmt.Sprintf("EtherCAT TCP 客户端已断开: %s", conn.RemoteAddr().String())})
+		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: conn.RemoteAddr().String(), FC: "DISCONNECT", Summary: fmt.Sprintf(core.Tr("EtherCAT TCP 客户端已断开: %s", "EtherCAT TCP client disconnected: %s"), conn.RemoteAddr().String())})
 		s.wg.Done()
 	}()
 	peer := conn.RemoteAddr().String()
@@ -493,7 +493,7 @@ func (s *Server) handleRawFrame(peer string, raw []byte, isTCP bool, cid string)
 
 	if s.gov.IsOpDisabled(op) {
 		s.gov.IncDropped()
-		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISABLED", Summary: fmt.Sprintf("命令 %s 已禁用", op), IsError: true})
+		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "DISABLED", Summary: fmt.Sprintf(core.Tr("命令 %s 已禁用", "Command %s is disabled"), op), IsError: true})
 		return nil, false
 	}
 	if d := s.gov.ResponseDelay(); d > 0 {
@@ -502,7 +502,7 @@ func (s *Server) handleRawFrame(peer string, raw []byte, isTCP bool, cid string)
 	var fo core.FaultOutcome
 	if matched, hit := s.gov.MatchFault(op, peer); hit {
 		fo = matched
-		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "FAULT", Summary: fmt.Sprintf("命中故障规则 %s: %s", fo.RuleID, fo.Action), IsError: true})
+		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: peer, FC: "FAULT", Summary: fmt.Sprintf(core.Tr("命中故障规则 %s: %s", "Fault rule hit %s: %s"), fo.RuleID, fo.Action), IsError: true})
 		switch fo.Action {
 		case core.FaultDelay:
 			time.Sleep(fo.Delay)
@@ -548,7 +548,7 @@ func (s *Server) handleRawFrame(peer string, raw []byte, isTCP bool, cid string)
 		Direction: core.DirTX,
 		Peer:      peer,
 		FC:        op,
-		Summary:   fmt.Sprintf("EtherCAT %s 应答 WKC=%d", op, frame.Datagrams[0].WKC),
+		Summary:   fmt.Sprintf(core.Tr("EtherCAT %s 应答 WKC=%d", "EtherCAT %s reply WKC=%d"), op, frame.Datagrams[0].WKC),
 		RawHex:    formatHex(out),
 		Fields:    DescribeFrameFields(out),
 		IsError:   fo.Action == core.FaultErrorCode,

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"protosim/core"
 )
 
 const (
@@ -94,7 +96,7 @@ func DefaultOSIParams() OSIParams {
 func EncodeTPKT(cotpPayload []byte) ([]byte, error) {
 	total := TPKTHeaderSize + len(cotpPayload)
 	if total > MaxTPKTPacket {
-		return nil, fmt.Errorf("TPKT 报文超长: %d", total)
+		return nil, fmt.Errorf(core.Tr("TPKT 报文超长: %d", "TPKT packet too large: %d"), total)
 	}
 	out := make([]byte, total)
 	out[0] = TPKTVersion
@@ -112,11 +114,11 @@ func ReadTPKT(r io.Reader) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 	if hdr[0] != TPKTVersion {
-		return nil, hdr[:], fmt.Errorf("TPKT 版本错误: 0x%02X (期望 0x03)", hdr[0])
+		return nil, hdr[:], fmt.Errorf(core.Tr("TPKT 版本错误: 0x%02X (期望 0x03)", "Invalid TPKT version: 0x%02X (expected 0x03)"), hdr[0])
 	}
 	total := int(binary.BigEndian.Uint16(hdr[2:4]))
 	if total < 7 {
-		return nil, hdr[:], fmt.Errorf("TPKT 长度非法: %d", total)
+		return nil, hdr[:], fmt.Errorf(core.Tr("TPKT 长度非法: %d", "Invalid TPKT length: %d"), total)
 	}
 	raw := make([]byte, total)
 	copy(raw[:4], hdr[:])
@@ -170,7 +172,7 @@ func EncodeCOTPConnect(code byte, dstRef, srcRef uint16, tpduSize int, callingTS
 	}
 	li := 6 + len(opts)
 	if li > 254 {
-		return nil, fmt.Errorf("COTP 头超长: %d", li)
+		return nil, fmt.Errorf(core.Tr("COTP 头超长: %d", "COTP header too long: %d"), li)
 	}
 	cotp := make([]byte, 0, 1+li)
 	cotp = append(cotp, byte(li), code)
@@ -228,11 +230,11 @@ func EncodeCOTPDataFrames(payload []byte, tpduSize int) ([][]byte, error) {
 // ParseCOTP decodes a single COTP TPDU (without TPKT header).
 func ParseCOTP(cotp []byte) (COTPPacket, error) {
 	if len(cotp) < 2 {
-		return COTPPacket{}, errors.New("COTP 长度不足")
+		return COTPPacket{}, errors.New(core.Tr("COTP 长度不足", "COTP too short"))
 	}
 	li := int(cotp[0])
 	if 1+li > len(cotp) {
-		return COTPPacket{}, fmt.Errorf("COTP LI 越界: li=%d len=%d", li, len(cotp))
+		return COTPPacket{}, fmt.Errorf(core.Tr("COTP LI 越界: li=%d len=%d", "COTP LI out of bounds: li=%d len=%d"), li, len(cotp))
 	}
 	code := cotp[1] & 0xF0
 	if cotp[1] == COTPCodeDR || cotp[1] == COTPCodeDC {
@@ -243,7 +245,7 @@ func ParseCOTP(cotp []byte) (COTPPacket, error) {
 	switch code {
 	case COTPCodeDT:
 		if li < 2 || len(cotp) < 3 {
-			return pkt, errors.New("COTP DT 头长度非法")
+			return pkt, errors.New(core.Tr("COTP DT 头长度非法", "Invalid COTP DT header length"))
 		}
 		pkt.EOT = (cotp[2] & 0x80) != 0
 		pkt.Payload = cotp[3:]
@@ -251,7 +253,7 @@ func ParseCOTP(cotp []byte) (COTPPacket, error) {
 
 	case COTPCodeCR, COTPCodeCC:
 		if li < 6 {
-			return pkt, errors.New("COTP CR/CC 头长度不足")
+			return pkt, errors.New(core.Tr("COTP CR/CC 头长度不足", "COTP CR/CC header too short"))
 		}
 		pkt.DstRef = binary.BigEndian.Uint16(cotp[2:4])
 		pkt.SrcRef = binary.BigEndian.Uint16(cotp[4:6])
@@ -264,7 +266,7 @@ func ParseCOTP(cotp []byte) (COTPPacket, error) {
 			olen := int(cotp[pos+1])
 			pos += 2
 			if pos+olen > end {
-				return pkt, errors.New("COTP 选项越界")
+				return pkt, errors.New(core.Tr("COTP 选项越界", "COTP option out of bounds"))
 			}
 			val := cotp[pos : pos+olen]
 			pos += olen
@@ -290,7 +292,7 @@ func ParseCOTP(cotp []byte) (COTPPacket, error) {
 		return pkt, nil
 
 	default:
-		return pkt, fmt.Errorf("未知 COTP TPDU 类型: 0x%02X", cotp[1])
+		return pkt, fmt.Errorf(core.Tr("未知 COTP TPDU 类型: 0x%02X", "Unknown COTP TPDU type: 0x%02X"), cotp[1])
 	}
 }
 
@@ -305,13 +307,13 @@ func encodeSPDULen(n int) []byte {
 
 func decodeSPDULen(b []byte) (length int, consumed int, err error) {
 	if len(b) < 1 {
-		return 0, 0, errors.New("Session 缺少长度字节")
+		return 0, 0, errors.New(core.Tr("Session 缺少长度字节", "Session missing length byte"))
 	}
 	if b[0] != 0xFF {
 		return int(b[0]), 1, nil
 	}
 	if len(b) < 3 {
-		return 0, 0, errors.New("Session 扩展长度越界")
+		return 0, 0, errors.New(core.Tr("Session 扩展长度越界", "Session extended length out of bounds"))
 	}
 	return int(binary.BigEndian.Uint16(b[1:3])), 3, nil
 }
@@ -404,14 +406,14 @@ type SessionSPDU struct {
 
 func ParseSession(data []byte) (SessionSPDU, error) {
 	if len(data) < 2 {
-		return SessionSPDU{}, errors.New("Session SPDU 长度不足")
+		return SessionSPDU{}, errors.New(core.Tr("Session SPDU 长度不足", "Session SPDU too short"))
 	}
 	code := data[0]
 	if code == SPDUData {
 		if len(data) >= 4 && data[1] == 0x00 && data[2] == 0x01 && data[3] == 0x00 {
 			return SessionSPDU{Code: SPDUData, UserData: data[4:]}, nil
 		}
-		return SessionSPDU{}, errors.New("Session DT 前缀非法")
+		return SessionSPDU{}, errors.New(core.Tr("Session DT 前缀非法", "Invalid Session DT prefix"))
 	}
 
 	spduLen, n, err := decodeSPDULen(data[1:])
@@ -421,7 +423,7 @@ func ParseSession(data []byte) (SessionSPDU, error) {
 	pos := 1 + n
 	end := pos + spduLen
 	if end > len(data) {
-		return SessionSPDU{}, fmt.Errorf("Session SPDU 长度越界: need=%d len=%d", end, len(data))
+		return SessionSPDU{}, fmt.Errorf(core.Tr("Session SPDU 长度越界: need=%d len=%d", "Session SPDU length out of bounds: need=%d len=%d"), end, len(data))
 	}
 
 	res := SessionSPDU{Code: code}
@@ -434,7 +436,7 @@ func ParseSession(data []byte) (SessionSPDU, error) {
 		}
 		pos += pn
 		if pos+plen > end {
-			return res, errors.New("Session 参数越界")
+			return res, errors.New(core.Tr("Session 参数越界", "Session parameter out of bounds"))
 		}
 		val := data[pos : pos+plen]
 		pos += plen
@@ -527,7 +529,7 @@ func ParsePresConnect(data []byte) (PresConnectInfo, error) {
 		return info, err
 	}
 	if !root.Match(ClassUniversal, TagSet) {
-		return info, fmt.Errorf("Presentation CP/CPA 标签错误: 0x%X", root.TagBytes)
+		return info, fmt.Errorf(core.Tr("Presentation CP/CPA 标签错误: 0x%X", "Invalid Presentation CP/CPA tag: 0x%X"), root.TagBytes)
 	}
 	items, err := DecodeAllTLVs(root.Value)
 	if err != nil {
@@ -590,7 +592,7 @@ func ParsePresConnect(data []byte) (PresConnectInfo, error) {
 		}
 	}
 	if len(info.UserData) == 0 {
-		return info, errors.New("Presentation CP/CPA 缺少 User-Data")
+		return info, errors.New(core.Tr("Presentation CP/CPA 缺少 User-Data", "Presentation CP/CPA missing User-Data"))
 	}
 	return info, nil
 }
@@ -605,11 +607,11 @@ func ParsePresData(data []byte) (contextID uint8, payload []byte, err error) {
 
 func parsePresUserDataTLV(tlv TLV) (uint8, []byte, error) {
 	if !tlv.Match(ClassApplication, 1) {
-		return 0, nil, fmt.Errorf("Presentation User-Data 标签错误 (期望 0x61)")
+		return 0, nil, errors.New(core.Tr("Presentation User-Data 标签错误 (期望 0x61)", "Invalid Presentation User-Data tag (expected 0x61)"))
 	}
 	seq, _, err := DecodeTLV(tlv.Value)
 	if err != nil || !seq.Match(ClassUniversal, TagSequence) {
-		return 0, nil, errors.New("Presentation PDV-list 格式错误")
+		return 0, nil, errors.New(core.Tr("Presentation PDV-list 格式错误", "Invalid Presentation PDV-list format"))
 	}
 	fields, err := DecodeAllTLVs(seq.Value)
 	if err != nil {
@@ -625,7 +627,7 @@ func parsePresUserDataTLV(tlv TLV) (uint8, []byte, error) {
 		}
 	}
 	if payload == nil {
-		return 0, nil, errors.New("Presentation 缺少 single-ASN1-type 负载")
+		return 0, nil, errors.New(core.Tr("Presentation 缺少 single-ASN1-type 负载", "Presentation missing single-ASN1-type payload"))
 	}
 	return cid, payload, nil
 }
@@ -710,7 +712,7 @@ func ParseACSE(data []byte) (ACSEMessage, error) {
 		return ACSEMessage{}, err
 	}
 	if tlv.Class != ClassApplication {
-		return ACSEMessage{}, fmt.Errorf("ACSE 标签类别错误: 0x%X", tlv.TagBytes)
+		return ACSEMessage{}, fmt.Errorf(core.Tr("ACSE 标签类别错误: 0x%X", "Invalid ACSE tag class: 0x%X"), tlv.TagBytes)
 	}
 	msg := ACSEMessage{Tag: tlv.TagBytes[0]}
 	fields, err := DecodeAllTLVs(tlv.Value)
@@ -735,7 +737,7 @@ func ParseACSE(data []byte) (ACSEMessage, error) {
 		case f.Match(ClassContext, 30): // 0xBE user-information
 			ext, _, err := DecodeTLV(f.Value)
 			if err != nil || !ext.Match(ClassUniversal, TagExternal) {
-				return msg, errors.New("ACSE user-information EXTERNAL 格式错误")
+				return msg, errors.New(core.Tr("ACSE user-information EXTERNAL 格式错误", "Invalid ACSE user-information EXTERNAL format"))
 			}
 			extFields, err := DecodeAllTLVs(ext.Value)
 			if err != nil {

@@ -51,13 +51,13 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
-		return errors.New("TFTP 客户端已在运行")
+		return errors.New(core.Tr("TFTP 客户端已在运行", "TFTP client is already running"))
 	}
 	c.cfg = cfg
 	c.running = true
 	c.lastError = ""
 	c.mu.Unlock()
-	c.logSys("CONNECT", fmt.Sprintf("TFTP 客户端就绪，目标 udp://%s:%d (mode=%s, options=%v, blksize=%d, win=%d)",
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("TFTP 客户端就绪，目标 udp://%s:%d (mode=%s, options=%v, blksize=%d, win=%d)", "TFTP client ready, target udp://%s:%d (mode=%s, options=%v, blksize=%d, win=%d)"),
 		cfg.Host, cfg.Port, cfg.Mode, cfg.UseOptions, cfg.BlkSize, cfg.WindowSize), false)
 	c.emitStatus()
 	return nil
@@ -76,7 +76,7 @@ func (c *Client) Stop() error {
 	if ac != nil {
 		_ = ac.Close()
 	}
-	c.logSys("STOP", "TFTP 客户端已停止", false)
+	c.logSys("STOP", core.Tr("TFTP 客户端已停止", "TFTP client stopped"), false)
 	c.emitStatus()
 	return nil
 }
@@ -125,32 +125,32 @@ func (c *Client) parseOACK(opts []Option, reqSet map[string]bool, cfg ClientConf
 	seen := make(map[string]bool)
 	for _, o := range opts {
 		if !reqSet[o.Key] || seen[o.Key] {
-			return 0, 0, 0, 0, fmt.Errorf("OACK 含未请求或重复选项 %q", o.Key)
+			return 0, 0, 0, 0, fmt.Errorf(core.Tr("OACK 含未请求或重复选项 %q", "OACK contains unrequested or duplicate option %q"), o.Key)
 		}
 		seen[o.Key] = true
 		switch o.Key {
 		case "blksize":
 			v, perr := ParseOptionUint(o.Value, MinBlkSize, int64(cfg.BlkSize))
 			if perr != nil {
-				return 0, 0, 0, 0, fmt.Errorf("OACK blksize 无效: %w", perr)
+				return 0, 0, 0, 0, fmt.Errorf(core.Tr("OACK blksize 无效: %w", "Invalid OACK blksize: %w"), perr)
 			}
 			blk = int(v)
 		case "timeout":
 			v, perr := ParseOptionUint(o.Value, MinTimeoutSec, MaxTimeoutSec)
 			if perr != nil || int(v) != cfg.TimeoutSec {
-				return 0, 0, 0, 0, fmt.Errorf("OACK timeout 与请求不符: %q", o.Value)
+				return 0, 0, 0, 0, fmt.Errorf(core.Tr("OACK timeout 与请求不符: %q", "OACK timeout does not match request: %q"), o.Value)
 			}
 			timeoutSec = int(v)
 		case "tsize":
 			v, perr := ParseOptionUint(o.Value, 0, 1<<62)
 			if perr != nil {
-				return 0, 0, 0, 0, fmt.Errorf("OACK tsize 无效: %w", perr)
+				return 0, 0, 0, 0, fmt.Errorf(core.Tr("OACK tsize 无效: %w", "Invalid OACK tsize: %w"), perr)
 			}
 			tsize = v
 		case "windowsize":
 			v, perr := ParseOptionUint(o.Value, MinWindowSize, int64(cfg.WindowSize))
 			if perr != nil {
-				return 0, 0, 0, 0, fmt.Errorf("OACK windowsize 无效: %w", perr)
+				return 0, 0, 0, 0, fmt.Errorf(core.Tr("OACK windowsize 无效: %w", "Invalid OACK windowsize: %w"), perr)
 			}
 			win = int(v)
 		}
@@ -161,15 +161,15 @@ func (c *Client) parseOACK(opts []Option, reqSet map[string]bool, cfg ClientConf
 func (c *Client) GetFile(remoteName, mode string, dstPath string) ([]byte, TransferRecord, error) {
 	cfg := c.GetConfig()
 	if !c.isRunning() {
-		return nil, TransferRecord{}, errors.New("TFTP 客户端未启动")
+		return nil, TransferRecord{}, errors.New(core.Tr("TFTP 客户端未启动", "TFTP client is not started"))
 	}
 	if mode == "" {
 		mode = cfg.Mode
 	}
 	mode = strings.ToLower(strings.TrimSpace(mode))
 	data, tr, err := c.doGet(cfg, remoteName, mode, cfg.UseOptions)
-	if err != nil && cfg.UseOptions && cfg.FallbackNoOption && strings.Contains(err.Error(), "选项") {
-		c.logSys("INFO", "服务端拒绝选项扩展，自动回退 RFC 1350 标准 RRQ", false)
+	if err != nil && cfg.UseOptions && cfg.FallbackNoOption && (strings.Contains(err.Error(), "选项") || strings.Contains(strings.ToLower(err.Error()), "option")) {
+		c.logSys("INFO", core.Tr("服务端拒绝选项扩展，自动回退 RFC 1350 标准 RRQ", "Server rejected option extension, falling back to standard RFC 1350 RRQ"), false)
 		data, tr, err = c.doGet(cfg, remoteName, mode, false)
 	}
 	if err == nil && dstPath != "" {
@@ -244,7 +244,7 @@ func (c *Client) doGet(cfg ClientConfig, remoteName, mode string, useOpts bool) 
 			if ne, ok := rerr.(net.Error); ok && ne.Timeout() {
 				retries++
 				if retries >= cfg.MaxRetries {
-					err = errors.New("TFTP 下载超时")
+					err = errors.New(core.Tr("TFTP 下载超时", "TFTP download timed out"))
 					tr.Status, tr.Error = "失败", err.Error()
 					c.setLastErr(err.Error())
 					return nil, tr, err
@@ -260,7 +260,7 @@ func (c *Client) doGet(cfg ClientConfig, remoteName, mode string, useOpts bool) 
 			return nil, tr, rerr
 		}
 		if peerTID != nil && !sameUDPAddr(src, peerTID) {
-			c.txErr(conn, src, ErrUnknownTID, "未知传输 ID")
+			c.txErr(conn, src, ErrUnknownTID, core.Tr("未知传输 ID", "Unknown transfer ID"))
 			continue
 		}
 		raw := append([]byte(nil), buf[:n]...)
@@ -339,7 +339,7 @@ func (c *Client) doGet(cfg ClientConfig, remoteName, mode string, useOpts bool) 
 func (c *Client) PutFile(localPath, remoteName, mode string, dataOverride []byte) (TransferRecord, error) {
 	cfg := c.GetConfig()
 	if !c.isRunning() {
-		return TransferRecord{}, errors.New("TFTP 客户端未启动")
+		return TransferRecord{}, errors.New(core.Tr("TFTP 客户端未启动", "TFTP client is not started"))
 	}
 	if mode == "" {
 		mode = cfg.Mode
@@ -362,8 +362,8 @@ func (c *Client) PutFile(localPath, remoteName, mode string, dataOverride []byte
 		raw = EncodeNetASCII(raw)
 	}
 	tr, err := c.doPut(cfg, remoteName, mode, raw, cfg.UseOptions)
-	if err != nil && cfg.UseOptions && cfg.FallbackNoOption && strings.Contains(err.Error(), "选项") {
-		c.logSys("INFO", "服务端拒绝选项扩展，自动回退 RFC 1350 标准 WRQ", false)
+	if err != nil && cfg.UseOptions && cfg.FallbackNoOption && (strings.Contains(err.Error(), "选项") || strings.Contains(strings.ToLower(err.Error()), "option")) {
+		c.logSys("INFO", core.Tr("服务端拒绝选项扩展，自动回退 RFC 1350 标准 WRQ", "Server rejected option extension, falling back to standard RFC 1350 WRQ"), false)
 		tr, err = c.doPut(cfg, remoteName, mode, raw, false)
 	}
 	return tr, err
@@ -457,7 +457,7 @@ func (c *Client) doPut(cfg ClientConfig, remoteName, mode string, data []byte, u
 		}
 	}
 	if peerTID == nil {
-		err = errors.New("等待 WRQ 确认 (ACK 0 / OACK) 超时")
+		err = errors.New(core.Tr("等待 WRQ 确认 (ACK 0 / OACK) 超时", "Timed out waiting for WRQ acknowledgment (ACK 0 / OACK)"))
 		tr.Status, tr.Error = "失败", err.Error()
 		c.setLastErr(err.Error())
 		return tr, err
@@ -495,7 +495,7 @@ func (c *Client) doPut(cfg ClientConfig, remoteName, mode string, data []byte, u
 				return tr, rerr
 			}
 			if !sameUDPAddr(src, peerTID) {
-				c.txErr(conn, src, ErrUnknownTID, "未知传输 ID")
+				c.txErr(conn, src, ErrUnknownTID, core.Tr("未知传输 ID", "Unknown transfer ID"))
 				continue
 			}
 			raw := append([]byte(nil), buf[:n]...)
@@ -531,7 +531,7 @@ func (c *Client) doPut(cfg ClientConfig, remoteName, mode string, data []byte, u
 		if !advanced {
 			retries++
 			if retries >= cfg.MaxRetries {
-				err = errors.New("TFTP 上传重传次数超限")
+				err = errors.New(core.Tr("TFTP 上传重传次数超限", "TFTP upload exceeded max retries"))
 				tr.Status, tr.Error = "失败", err.Error()
 				c.setLastErr(err.Error())
 				return tr, err

@@ -196,7 +196,7 @@ func (s *Server) UpdateObjectValue(objType uint16, instance uint32, val Value, p
 	o, ok := s.objects[ObjectID{Type: objType, Instance: instance}]
 	if !ok {
 		s.mu.Unlock()
-		return fmt.Errorf("对象不存在: %s:%d", ObjectTypeName(objType), instance)
+		return fmt.Errorf(core.Tr("对象不存在: %s:%d", "Object does not exist: %s:%d"), ObjectTypeName(objType), instance)
 	}
 	old := o.PresentValue
 	if o.Commandable && priority >= 1 && priority <= 16 {
@@ -243,7 +243,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.commState = 0
 	s.mu.Unlock()
 
-	s.logSys("START", fmt.Sprintf("BACnet/IP 服务端已监听 UDP %s (Device:%d %s)", s.listenAddr, s.cfg.DeviceID, s.cfg.DeviceName))
+	s.logSys("START", fmt.Sprintf(core.Tr("BACnet/IP 服务端已监听 UDP %s (Device:%d %s)", "BACnet/IP server listening on UDP %s (Device:%d %s)"), s.listenAddr, s.cfg.DeviceID, s.cfg.DeviceName))
 	s.wg.Add(2)
 	go s.readLoop(conn, s.stopCh)
 	go s.simLoop(s.stopCh)
@@ -264,7 +264,7 @@ func (s *Server) Stop() error {
 		_ = conn.Close()
 	}
 	s.wg.Wait()
-	s.logSys("STOP", "BACnet/IP 服务端已停止")
+	s.logSys("STOP", core.Tr("BACnet/IP 服务端已停止", "BACnet/IP server stopped"))
 	return nil
 }
 
@@ -584,7 +584,7 @@ func (s *Server) handleUnconfirmed(remote *net.UDPAddr, isBroadcast bool, svc by
 		}
 
 	case USvcTimeSynchronization, USvcUTCTimeSynchronization:
-		s.logSys("TIMESYNC", fmt.Sprintf("收到 %s 来自 %s", ServiceName(false, svc), remote.String()))
+		s.logSys("TIMESYNC", fmt.Sprintf(core.Tr("收到 %s 来自 %s", "Received %s from %s"), ServiceName(false, svc), remote.String()))
 	}
 }
 
@@ -1528,7 +1528,7 @@ func (s *Server) handleReinit(remote *net.UDPAddr, invokeID byte, body []byte) {
 	}
 	s.commState = 0
 	s.mu.Unlock()
-	s.logSys("REINIT", fmt.Sprintf("执行 ReinitializeDevice 来自 %s", remote.String()))
+	s.logSys("REINIT", fmt.Sprintf(core.Tr("执行 ReinitializeDevice 来自 %s", "Executed ReinitializeDevice from %s"), remote.String()))
 	s.sendRaw(remote, EncodeBVLC(BVLCOriginalUnicastNPDU, EncodeNPDU(false, EncodeSimpleACK(invokeID, SvcReinitializeDevice))))
 }
 

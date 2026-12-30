@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+
+	"protosim/core"
 )
 
 // KESpec describes a Tier 1 Key Exchange method (MODP DH, ECP, X25519, ML-KEM).
@@ -114,7 +116,7 @@ func NewKEInitiator(group uint16) (*KESession, error) {
 		p, okP := new(big.Int).SetString(mp.pHex, 16)
 		g, okG := new(big.Int).SetString(mp.gHex, 16)
 		if !okP || !okG {
-			return nil, fmt.Errorf("MODP 组 %d 参数初始化失败", group)
+			return nil, fmt.Errorf(core.Tr("MODP 组 %d 参数初始化失败", "Failed to initialize MODP group %d parameters"), group)
 		}
 		var q *big.Int
 		if mp.qHex != "" {
@@ -160,7 +162,7 @@ func NewKEInitiator(group uint16) (*KESession, error) {
 		}
 		raw := priv.PublicKey().Bytes() // 0x04 || x || y
 		if len(raw) != 1+2*coordLen {
-			return nil, fmt.Errorf("ECP %d 公钥长度异常: %d", group, len(raw))
+			return nil, fmt.Errorf(core.Tr("ECP %d 公钥长度异常: %d", "Unexpected ECP %d public key length: %d"), group, len(raw))
 		}
 		s.ecdhPriv = priv
 		s.pubBytes = append([]byte(nil), raw[1:]...)
@@ -200,7 +202,7 @@ func NewKEInitiator(group uint16) (*KESession, error) {
 		s.pubBytes = dk.EncapsulationKey().Bytes()
 		return s, nil
 	default:
-		return nil, fmt.Errorf("不支持的密钥交换组: %d", group)
+		return nil, fmt.Errorf(core.Tr("不支持的密钥交换组: %d", "Unsupported key exchange group: %d"), group)
 	}
 }
 
@@ -232,7 +234,7 @@ func (s *KESession) ComputeShared(peerKE []byte) ([]byte, error) {
 			c, coordLen = ecdh.P521(), 66
 		}
 		if len(peerKE) != 2*coordLen {
-			return nil, fmt.Errorf("ECP %d 对端公钥长度错误: got %d, want %d", s.Group, len(peerKE), 2*coordLen)
+			return nil, fmt.Errorf(core.Tr("ECP %d 对端公钥长度错误: got %d, want %d", "ECP %d invalid peer public key length: got %d, want %d"), s.Group, len(peerKE), 2*coordLen)
 		}
 		uncomp := make([]byte, 1+len(peerKE))
 		uncomp[0] = 0x04
@@ -244,21 +246,21 @@ func (s *KESession) ComputeShared(peerKE []byte) ([]byte, error) {
 		return s.ecdhPriv.ECDH(pub) // returns fixed-length x coordinate per RFC 5903 §7
 	case KEECP224:
 		if len(peerKE) != 56 {
-			return nil, fmt.Errorf("ECP-224 对端公钥长度错误: got %d, want 56", len(peerKE))
+			return nil, fmt.Errorf(core.Tr("ECP-224 对端公钥长度错误: got %d, want 56", "ECP-224 invalid peer public key length: got %d, want 56"), len(peerKE))
 		}
 		x := new(big.Int).SetBytes(peerKE[:28])
 		y := new(big.Int).SetBytes(peerKE[28:])
 		if !elliptic.P224().IsOnCurve(x, y) {
-			return nil, errors.New("ECP-224 对端公钥不在曲线上")
+			return nil, errors.New(core.Tr("ECP-224 对端公钥不在曲线上", "ECP-224 peer public key is not on curve"))
 		}
 		sx, _ := elliptic.P224().ScalarMult(x, y, s.ec224Priv)
 		if sx.Sign() == 0 {
-			return nil, errors.New("ECP-224 共享密钥无效")
+			return nil, errors.New(core.Tr("ECP-224 共享密钥无效", "Invalid ECP-224 shared secret"))
 		}
 		return padLeftBig(sx, 28), nil
 	case KECurve25519:
 		if len(peerKE) != 32 {
-			return nil, fmt.Errorf("X25519 对端公钥长度错误: got %d, want 32", len(peerKE))
+			return nil, fmt.Errorf(core.Tr("X25519 对端公钥长度错误: got %d, want 32", "X25519 invalid peer public key length: got %d, want 32"), len(peerKE))
 		}
 		// RFC 8031 §3.2: mask MSB of final byte on receive.
 		masked := append([]byte(nil), peerKE...)
@@ -273,7 +275,7 @@ func (s *KESession) ComputeShared(peerKE []byte) ([]byte, error) {
 	case KEMLKEM1024:
 		return s.mlkem1024DK.Decapsulate(peerKE)
 	default:
-		return nil, fmt.Errorf("不支持的密钥交换组: %d", s.Group)
+		return nil, fmt.Errorf(core.Tr("不支持的密钥交换组: %d", "Unsupported key exchange group: %d"), s.Group)
 	}
 }
 
@@ -311,12 +313,12 @@ func validateMODPPub(y, p, q *big.Int) error {
 	one := big.NewInt(1)
 	pMinus1 := new(big.Int).Sub(p, one)
 	if y.Cmp(one) <= 0 || y.Cmp(pMinus1) >= 0 {
-		return errors.New("MODP 对端公钥超出有效范围 (1, p-1)")
+		return errors.New(core.Tr("MODP 对端公钥超出有效范围 (1, p-1)", "MODP peer public key out of range (1, p-1)"))
 	}
 	if q != nil {
 		// RFC 6989 §2.2 subgroup order check for RFC 5114 groups 22-24
 		if new(big.Int).Exp(y, q, p).Cmp(one) != 0 {
-			return errors.New("RFC 5114 MODP 子群阶校验失败")
+			return errors.New(core.Tr("RFC 5114 MODP 子群阶校验失败", "RFC 5114 MODP subgroup order check failed"))
 		}
 	}
 	return nil

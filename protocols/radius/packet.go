@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"net"
 	"strings"
+
+	"protosim/core"
 )
 
 const (
@@ -221,7 +223,7 @@ func (p *Packet) AddUint32(t uint8, v uint32) {
 func (p *Packet) AddIPv4(t uint8, ipStr string) error {
 	ip := net.ParseIP(strings.TrimSpace(ipStr)).To4()
 	if ip == nil {
-		return fmt.Errorf("无效 IPv4 地址: %q", ipStr)
+		return fmt.Errorf(core.Tr("无效 IPv4 地址: %q", "invalid IPv4 address: %q"), ipStr)
 	}
 	p.AddAttr(t, ip)
 	return nil
@@ -286,7 +288,7 @@ func (p *Packet) EncodeAttrs() ([]byte, error) {
 	var out []byte
 	for _, a := range p.Attrs {
 		if len(a.Value) > 253 {
-			return nil, fmt.Errorf("属性 %d 长度 %d 超过上限 253 字节", a.Type, len(a.Value))
+			return nil, fmt.Errorf(core.Tr("属性 %d 长度 %d 超过上限 253 字节", "attribute %d length %d exceeds 253-byte limit"), a.Type, len(a.Value))
 		}
 		out = append(out, a.Type, uint8(len(a.Value)+2))
 		out = append(out, a.Value...)
@@ -303,7 +305,7 @@ func (p *Packet) Encode() ([]byte, error) {
 	total := MinPacketLength + len(attrsBytes)
 	maxLen := maxLenForCode(p.Code)
 	if total > maxLen {
-		return nil, fmt.Errorf("RADIUS 报文长度 %d 超过上限 %d 字节", total, maxLen)
+		return nil, fmt.Errorf(core.Tr("RADIUS 报文长度 %d 超过上限 %d 字节", "RADIUS packet length %d exceeds limit %d bytes"), total, maxLen)
 	}
 	out := make([]byte, total)
 	out[0] = p.Code
@@ -318,29 +320,29 @@ func (p *Packet) Encode() ([]byte, error) {
 func DecodePacket(raw []byte) (Packet, error) {
 	var p Packet
 	if len(raw) < MinPacketLength {
-		return p, fmt.Errorf("RADIUS 报文过短 (%dB < 20B)", len(raw))
+		return p, fmt.Errorf(core.Tr("RADIUS 报文过短 (%dB < 20B)", "RADIUS packet too short (%dB < 20B)"), len(raw))
 	}
 	p.Code = raw[0]
 	p.Identifier = raw[1]
 	length := int(binary.BigEndian.Uint16(raw[2:4]))
 	maxLen := maxLenForCode(p.Code)
 	if length < MinPacketLength || length > maxLen {
-		return p, fmt.Errorf("RADIUS Length=%d 非法 (允许 %d..%d)", length, MinPacketLength, maxLen)
+		return p, fmt.Errorf(core.Tr("RADIUS Length=%d 非法 (允许 %d..%d)", "RADIUS invalid Length=%d (allowed %d..%d)"), length, MinPacketLength, maxLen)
 	}
 	if len(raw) < length {
-		return p, fmt.Errorf("RADIUS 报文截断 (收到 %dB < 声明 Length %dB)", len(raw), length)
+		return p, fmt.Errorf(core.Tr("RADIUS 报文截断 (收到 %dB < 声明 Length %dB)", "RADIUS packet truncated (got %dB < declared Length %dB)"), len(raw), length)
 	}
 	copy(p.Authenticator[:], raw[4:20])
 
 	off := MinPacketLength
 	for off < length {
 		if length-off < 2 {
-			return p, fmt.Errorf("属性头截断 (偏移 %d)", off)
+			return p, fmt.Errorf(core.Tr("属性头截断 (偏移 %d)", "attribute header truncated (offset %d)"), off)
 		}
 		t := raw[off]
 		l := int(raw[off+1])
 		if l < 2 || off+l > length {
-			return p, fmt.Errorf("属性 Type=%d 长度 %d 非法 (偏移 %d, 剩余 %d)", t, l, off, length-off)
+			return p, fmt.Errorf(core.Tr("属性 Type=%d 长度 %d 非法 (偏移 %d, 剩余 %d)", "attribute Type=%d invalid length %d (offset %d, remaining %d)"), t, l, off, length-off)
 		}
 		val := make([]byte, l-2)
 		copy(val, raw[off+2:off+l])
@@ -353,19 +355,19 @@ func DecodePacket(raw []byte) (Packet, error) {
 // EncodeVSA encodes RFC 2865 §5.26 Vendor-Specific (Attr 26) value bytes.
 func EncodeVSA(vendorID uint32, sub []VSAAttr) ([]byte, error) {
 	if vendorID > 0x00FFFFFF {
-		return nil, fmt.Errorf("Vendor-ID 0x%X 超过 24 位 SMI 企业号上限", vendorID)
+		return nil, fmt.Errorf(core.Tr("Vendor-ID 0x%X 超过 24 位 SMI 企业号上限", "Vendor-ID 0x%X exceeds 24-bit SMI enterprise number limit"), vendorID)
 	}
 	out := make([]byte, 4)
 	binary.BigEndian.PutUint32(out[0:4], vendorID&0x00FFFFFF)
 	for _, s := range sub {
 		if len(s.Value) > 247 {
-			return nil, fmt.Errorf("VSA 子属性 %d 长度 %d 过长", s.Type, len(s.Value))
+			return nil, fmt.Errorf(core.Tr("VSA 子属性 %d 长度 %d 过长", "VSA sub-attribute %d length %d too long"), s.Type, len(s.Value))
 		}
 		out = append(out, s.Type, uint8(len(s.Value)+2))
 		out = append(out, s.Value...)
 	}
 	if len(out) > 253 {
-		return nil, fmt.Errorf("VSA 总值长度 %d 超过 253 字节", len(out))
+		return nil, fmt.Errorf(core.Tr("VSA 总值长度 %d 超过 253 字节", "VSA total value length %d exceeds 253 bytes"), len(out))
 	}
 	return out, nil
 }
@@ -374,7 +376,7 @@ func EncodeVSA(vendorID uint32, sub []VSAAttr) ([]byte, error) {
 // If sub-TLV framing does not consume the whole payload, rawPayload is returned instead.
 func DecodeVSA(val []byte) (vendorID uint32, sub []VSAAttr, rawPayload []byte, err error) {
 	if len(val) < 5 {
-		return 0, nil, nil, fmt.Errorf("VSA 值过短 (%dB < 5B)", len(val))
+		return 0, nil, nil, fmt.Errorf(core.Tr("VSA 值过短 (%dB < 5B)", "VSA value too short (%dB < 5B)"), len(val))
 	}
 	vendorID = binary.BigEndian.Uint32(val[0:4])
 	payload := val[4:]
@@ -415,11 +417,11 @@ func RandomAuthenticator() ([16]byte, error) {
 // EncryptUserPassword hides a PAP User-Password per RFC 2865 §5.2 (up to 128 octets).
 func EncryptUserPassword(password, secret string, reqAuth [16]byte) ([]byte, error) {
 	if secret == "" {
-		return nil, errors.New("共享密钥不能为空")
+		return nil, errors.New(core.Tr("共享密钥不能为空", "shared secret cannot be empty"))
 	}
 	pw := []byte(password)
 	if len(pw) > 128 {
-		return nil, fmt.Errorf("PAP 密码长度 %d 超过 RFC 2865 上限 128 字节", len(pw))
+		return nil, fmt.Errorf(core.Tr("PAP 密码长度 %d 超过 RFC 2865 上限 128 字节", "PAP password length %d exceeds RFC 2865 128-byte limit"), len(pw))
 	}
 	paddedLen := len(pw)
 	if paddedLen == 0 {
@@ -448,10 +450,10 @@ func EncryptUserPassword(password, secret string, reqAuth [16]byte) ([]byte, err
 // DecryptUserPassword reverses RFC 2865 §5.2 User-Password obfuscation.
 func DecryptUserPassword(cipherText []byte, secret string, reqAuth [16]byte) (string, error) {
 	if secret == "" {
-		return "", errors.New("共享密钥不能为空")
+		return "", errors.New(core.Tr("共享密钥不能为空", "shared secret cannot be empty"))
 	}
 	if len(cipherText) < 16 || len(cipherText) > 128 || len(cipherText)%16 != 0 {
-		return "", fmt.Errorf("User-Password 密文长度 %d 非法 (需为 16..128 且为 16 的倍数)", len(cipherText))
+		return "", fmt.Errorf(core.Tr("User-Password 密文长度 %d 非法 (需为 16..128 且为 16 的倍数)", "invalid User-Password ciphertext length %d (must be 16..128 and multiple of 16)"), len(cipherText))
 	}
 	plain := make([]byte, len(cipherText))
 	prev := reqAuth[:]
@@ -553,14 +555,14 @@ func VerifyResponseAuth(p Packet, reqAuth [16]byte, secret string) bool {
 //   - For responses: uses reqAuth during HMAC calculation.
 func SignMessageAuthenticator(p *Packet, reqAuth [16]byte, secret string) error {
 	if secret == "" {
-		return errors.New("共享密钥不能为空")
+		return errors.New(core.Tr("共享密钥不能为空", "shared secret cannot be empty"))
 	}
 	var zeros [16]byte
 	found := false
 	for i := range p.Attrs {
 		if p.Attrs[i].Type == AttrMessageAuth {
 			if found {
-				return errors.New("报文中存在重复的 Message-Authenticator (80)")
+				return errors.New(core.Tr("报文中存在重复的 Message-Authenticator (80)", "duplicate Message-Authenticator (80) in packet"))
 			}
 			p.Attrs[i].Value = append([]byte(nil), zeros[:]...)
 			found = true
@@ -600,30 +602,30 @@ func SignMessageAuthenticator(p *Packet, reqAuth [16]byte, secret string) error 
 // Returns (present, valid, err). Rejects malformed length (!=16) or duplicate Attr 80.
 func VerifyMessageAuthenticator(raw []byte, reqAuth [16]byte, secret string) (present bool, valid bool, err error) {
 	if len(raw) < MinPacketLength {
-		return false, false, errors.New("报文过短")
+		return false, false, errors.New(core.Tr("报文过短", "packet too short"))
 	}
 	code := raw[0]
 	length := int(binary.BigEndian.Uint16(raw[2:4]))
 	if length < MinPacketLength || len(raw) < length {
-		return false, false, errors.New("报文长度非法")
+		return false, false, errors.New(core.Tr("报文长度非法", "invalid packet length"))
 	}
 	off := MinPacketLength
 	msgAuthValOff := -1
 	for off < length {
 		if length-off < 2 {
-			return false, false, errors.New("属性头截断")
+			return false, false, errors.New(core.Tr("属性头截断", "attribute header truncated"))
 		}
 		t := raw[off]
 		l := int(raw[off+1])
 		if l < 2 || off+l > length {
-			return false, false, errors.New("属性长度非法")
+			return false, false, errors.New(core.Tr("属性长度非法", "invalid attribute length"))
 		}
 		if t == AttrMessageAuth {
 			if present {
-				return true, false, errors.New("存在重复的 Message-Authenticator (80)")
+				return true, false, errors.New(core.Tr("存在重复的 Message-Authenticator (80)", "duplicate Message-Authenticator (80)"))
 			}
 			if l != 18 {
-				return true, false, fmt.Errorf("Message-Authenticator 长度 %d 非法 (应为 18)", l)
+				return true, false, fmt.Errorf(core.Tr("Message-Authenticator 长度 %d 非法 (应为 18)", "invalid Message-Authenticator length %d (expected 18)"), l)
 			}
 			present = true
 			msgAuthValOff = off + 2
@@ -725,39 +727,39 @@ func CodeShortName(code uint8) string {
 	}
 }
 
-// CodeName returns a descriptive name including Chinese meaning.
+// CodeName returns a descriptive name including localized meaning.
 func CodeName(code uint8) string {
 	switch code {
 	case CodeAccessRequest:
-		return "Access-Request (认证请求)"
+		return core.Tr("Access-Request (认证请求)", "Access-Request")
 	case CodeAccessAccept:
-		return "Access-Accept (认证通过)"
+		return core.Tr("Access-Accept (认证通过)", "Access-Accept")
 	case CodeAccessReject:
-		return "Access-Reject (认证拒绝)"
+		return core.Tr("Access-Reject (认证拒绝)", "Access-Reject")
 	case CodeAccountingRequest:
-		return "Accounting-Request (计费请求)"
+		return core.Tr("Accounting-Request (计费请求)", "Accounting-Request")
 	case CodeAccountingResponse:
-		return "Accounting-Response (计费确认)"
+		return core.Tr("Accounting-Response (计费确认)", "Accounting-Response")
 	case CodeAccessChallenge:
-		return "Access-Challenge (质询)"
+		return core.Tr("Access-Challenge (质询)", "Access-Challenge")
 	case CodeStatusServer:
-		return "Status-Server (实验保留)"
+		return core.Tr("Status-Server (实验保留)", "Status-Server (experimental)")
 	case CodeStatusClient:
-		return "Status-Client (实验保留)"
+		return core.Tr("Status-Client (实验保留)", "Status-Client (experimental)")
 	case CodeDisconnectRequest:
-		return "Disconnect-Request (下线请求)"
+		return core.Tr("Disconnect-Request (下线请求)", "Disconnect-Request")
 	case CodeDisconnectACK:
-		return "Disconnect-ACK (下线确认)"
+		return core.Tr("Disconnect-ACK (下线确认)", "Disconnect-ACK")
 	case CodeDisconnectNAK:
-		return "Disconnect-NAK (下线拒绝)"
+		return core.Tr("Disconnect-NAK (下线拒绝)", "Disconnect-NAK")
 	case CodeCoARequest:
-		return "CoA-Request (授权变更请求)"
+		return core.Tr("CoA-Request (授权变更请求)", "CoA-Request")
 	case CodeCoAACK:
-		return "CoA-ACK (授权变更确认)"
+		return core.Tr("CoA-ACK (授权变更确认)", "CoA-ACK")
 	case CodeCoANAK:
-		return "CoA-NAK (授权变更拒绝)"
+		return core.Tr("CoA-NAK (授权变更拒绝)", "CoA-NAK")
 	default:
-		return fmt.Sprintf("未知报文码 (%d)", code)
+		return fmt.Sprintf(core.Tr("未知报文码 (%d)", "Unknown code (%d)"), code)
 	}
 }
 
@@ -881,39 +883,39 @@ func AcctTermCauseName(v uint32) string {
 func ErrorCauseName(v uint32) string {
 	switch v {
 	case ErrorCauseResidualRemoved:
-		return "201 残留会话上下文已清理 (Residual Session Context Removed)"
+		return core.Tr("201 残留会话上下文已清理 (Residual Session Context Removed)", "201 Residual Session Context Removed")
 	case ErrorCauseInvalidEAPPacket:
-		return "202 无效 EAP 报文已忽略 (Invalid EAP Packet)"
+		return core.Tr("202 无效 EAP 报文已忽略 (Invalid EAP Packet)", "202 Invalid EAP Packet")
 	case ErrorCauseUnsupportedAttribute:
-		return "401 不支持的属性 (Unsupported Attribute)"
+		return core.Tr("401 不支持的属性 (Unsupported Attribute)", "401 Unsupported Attribute")
 	case ErrorCauseMissingAttribute:
-		return "402 缺少必要属性 (Missing Attribute)"
+		return core.Tr("402 缺少必要属性 (Missing Attribute)", "402 Missing Attribute")
 	case ErrorCauseNASIDMismatch:
-		return "403 NAS 标识不匹配 (NAS Identification Mismatch)"
+		return core.Tr("403 NAS 标识不匹配 (NAS Identification Mismatch)", "403 NAS Identification Mismatch")
 	case ErrorCauseInvalidRequest:
-		return "404 非法请求 (Invalid Request)"
+		return core.Tr("404 非法请求 (Invalid Request)", "404 Invalid Request")
 	case ErrorCauseUnsupportedService:
-		return "405 不支持的服务类型 (Unsupported Service)"
+		return core.Tr("405 不支持的服务类型 (Unsupported Service)", "405 Unsupported Service")
 	case ErrorCauseUnsupportedExtension:
-		return "406 不支持的扩展 (Unsupported Extension)"
+		return core.Tr("406 不支持的扩展 (Unsupported Extension)", "406 Unsupported Extension")
 	case ErrorCauseInvalidAttrValue:
-		return "407 属性值非法 (Invalid Attribute Value)"
+		return core.Tr("407 属性值非法 (Invalid Attribute Value)", "407 Invalid Attribute Value")
 	case ErrorCauseAdminProhibited:
-		return "501 管理策略禁止 (Administratively Prohibited)"
+		return core.Tr("501 管理策略禁止 (Administratively Prohibited)", "501 Administratively Prohibited")
 	case ErrorCauseNotRoutable:
-		return "502 请求不可路由 (Request Not Routable)"
+		return core.Tr("502 请求不可路由 (Request Not Routable)", "502 Request Not Routable")
 	case ErrorCauseSessionNotFound:
-		return "503 未找到会话上下文 (Session Context Not Found)"
+		return core.Tr("503 未找到会话上下文 (Session Context Not Found)", "503 Session Context Not Found")
 	case ErrorCauseSessionNotRemovable:
-		return "504 会话上下文不可移除 (Session Context Not Removable)"
+		return core.Tr("504 会话上下文不可移除 (Session Context Not Removable)", "504 Session Context Not Removable")
 	case ErrorCauseOtherProxyError:
-		return "505 其他代理处理错误 (Other Proxy Processing Error)"
+		return core.Tr("505 其他代理处理错误 (Other Proxy Processing Error)", "505 Other Proxy Processing Error")
 	case ErrorCauseResourcesUnavailable:
-		return "506 资源不可用 (Resources Unavailable)"
+		return core.Tr("506 资源不可用 (Resources Unavailable)", "506 Resources Unavailable")
 	case ErrorCauseRequestInitiated:
-		return "507 已发起重认证请求 (Request Initiated)"
+		return core.Tr("507 已发起重认证请求 (Request Initiated)", "507 Request Initiated")
 	case ErrorCauseMultiSessionUnsupp:
-		return "508 不支持多会话选择 (Multiple Session Selection Unsupported)"
+		return core.Tr("508 不支持多会话选择 (Multiple Session Selection Unsupported)", "508 Multiple Session Selection Unsupported")
 	default:
 		return fmt.Sprintf("Error-Cause (%d)", v)
 	}

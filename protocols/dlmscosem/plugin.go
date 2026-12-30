@@ -109,7 +109,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return si.srv.ListObjects(), nil
 	default:
-		return nil, fmt.Errorf("未知 DLMS/COSEM 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 DLMS/COSEM 服务端指令: %s", "Unknown DLMS/COSEM server command: %s"), method)
 	}
 }
 
@@ -171,6 +171,6 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return map[string]any{"ok": true}, ci.cli.Action(p.ClassID, p.OBIS, p.Method)
 	default:
-		return nil, fmt.Errorf("未知 DLMS/COSEM 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 DLMS/COSEM 客户端指令: %s", "Unknown DLMS/COSEM client command: %s"), method)
 	}
 }

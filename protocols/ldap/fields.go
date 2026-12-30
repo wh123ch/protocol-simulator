@@ -21,7 +21,7 @@ func isSensitiveAttr(name string) bool {
 
 func maskAttrValue(attr, val string) string {
 	if isSensitiveAttr(attr) && val != "" {
-		return "****** (已脱敏)"
+		return core.Tr("****** (已脱敏)", "****** (redacted)")
 	}
 	return val
 }
@@ -100,16 +100,16 @@ func maskRange(buf []byte, off, length int) {
 // passwords masked.
 func DescribeLDAPMessage(raw []byte) (summary, fc string, fields []core.FieldDetail, isErr bool) {
 	if len(raw) < 2 {
-		return fmt.Sprintf("LDAP 异常短帧 (%dB)", len(raw)), "ERR", []core.FieldDetail{
-			{Name: "LDAP.Raw", Raw: fmtHexPreview(raw), Value: fmt.Sprintf("%d 字节", len(raw))},
-			{Name: "LDAP.Error", Raw: "SHORT", Value: "报文长度不足 2 字节 BER 头"},
+		return fmt.Sprintf(core.Tr("LDAP 异常短帧 (%dB)", "LDAP abnormally short frame (%dB)"), len(raw)), "ERR", []core.FieldDetail{
+			{Name: "LDAP.Raw", Raw: fmtHexPreview(raw), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(raw))},
+			{Name: "LDAP.Error", Raw: "SHORT", Value: core.Tr("报文长度不足 2 字节 BER 头", "Frame shorter than 2-byte BER header")},
 		}, true
 	}
 
 	msg, err := DecodeMessage(raw)
 	if err != nil {
-		return "LDAP BER 解析失败: " + err.Error(), "ERR", []core.FieldDetail{
-			{Name: "LDAP.Raw", Raw: fmtHexPreview(raw), Value: fmt.Sprintf("%d 字节", len(raw))},
+		return core.Tr("LDAP BER 解析失败: ", "LDAP BER decode failed: ") + err.Error(), "ERR", []core.FieldDetail{
+			{Name: "LDAP.Raw", Raw: fmtHexPreview(raw), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(raw))},
 			{Name: "LDAP.Error", Raw: "BER_ERROR", Value: err.Error()},
 		}, true
 	}
@@ -126,28 +126,28 @@ func DescribeLDAPMessage(raw []byte) (summary, fc string, fields []core.FieldDet
 		fc = "BIND"
 		fields = append(fields,
 			core.FieldDetail{Name: "BindRequest.Version", Raw: fmt.Sprintf("%d", br.Version), Value: fmt.Sprintf("LDAPv%d", br.Version)},
-			core.FieldDetail{Name: "BindRequest.Name", Raw: br.Name, Value: emptyLabel(br.Name, "(匿名)")},
+			core.FieldDetail{Name: "BindRequest.Name", Raw: br.Name, Value: emptyLabel(br.Name, core.Tr("(匿名)", "(anonymous)"))},
 		)
 		if br.AuthKind == AuthSimple {
 			if br.Name == "" && br.SimplePassword == "" {
-				fields = append(fields, core.FieldDetail{Name: "BindRequest.Auth", Raw: "[0] simple (0B)", Value: "匿名绑定 (Anonymous)"})
-				summary = fmt.Sprintf("#%d BindRequest 匿名绑定", msg.MessageID)
+				fields = append(fields, core.FieldDetail{Name: "BindRequest.Auth", Raw: "[0] simple (0B)", Value: core.Tr("匿名绑定 (Anonymous)", "Anonymous bind")})
+				summary = fmt.Sprintf(core.Tr("#%d BindRequest 匿名绑定", "#%d BindRequest anonymous bind"), msg.MessageID)
 			} else if br.SimplePassword == "" {
-				fields = append(fields, core.FieldDetail{Name: "BindRequest.Auth", Raw: "[0] simple (0B)", Value: "未认证绑定 (Unauthenticated)"})
-				summary = fmt.Sprintf("#%d BindRequest 未认证 DN=%s", msg.MessageID, br.Name)
+				fields = append(fields, core.FieldDetail{Name: "BindRequest.Auth", Raw: "[0] simple (0B)", Value: core.Tr("未认证绑定 (Unauthenticated)", "Unauthenticated bind")})
+				summary = fmt.Sprintf(core.Tr("#%d BindRequest 未认证 DN=%s", "#%d BindRequest unauthenticated DN=%s"), msg.MessageID, br.Name)
 			} else {
-				fields = append(fields, core.FieldDetail{Name: "BindRequest.SimplePassword", Raw: "****** (已脱敏)", Value: fmt.Sprintf("Simple 密码已脱敏 (%dB)", len(br.SimplePassword))})
-				summary = fmt.Sprintf("#%d BindRequest Simple DN=%s 密码=******", msg.MessageID, br.Name)
+				fields = append(fields, core.FieldDetail{Name: "BindRequest.SimplePassword", Raw: core.Tr("****** (已脱敏)", "****** (redacted)"), Value: fmt.Sprintf(core.Tr("Simple 密码已脱敏 (%dB)", "Simple password redacted (%dB)"), len(br.SimplePassword))})
+				summary = fmt.Sprintf(core.Tr("#%d BindRequest Simple DN=%s 密码=******", "#%d BindRequest Simple DN=%s password=******"), msg.MessageID, br.Name)
 			}
 		} else if br.AuthKind == AuthSASL {
 			fields = append(fields, core.FieldDetail{Name: "BindRequest.SASLMechanism", Raw: br.SASLMechanism, Value: br.SASLMechanism})
 			if br.HasSASLCreds {
-				fields = append(fields, core.FieldDetail{Name: "BindRequest.SASLCreds", Raw: "****** (已脱敏)", Value: fmt.Sprintf("SASL 凭证 (%dB)", len(br.SASLCreds))})
+				fields = append(fields, core.FieldDetail{Name: "BindRequest.SASLCreds", Raw: core.Tr("****** (已脱敏)", "****** (redacted)"), Value: fmt.Sprintf(core.Tr("SASL 凭证 (%dB)", "SASL credentials (%dB)"), len(br.SASLCreds))})
 			}
 			summary = fmt.Sprintf("#%d BindRequest SASL(%s)", msg.MessageID, br.SASLMechanism)
 		} else {
-			fields = append(fields, core.FieldDetail{Name: "BindRequest.Auth", Raw: fmt.Sprintf("[%d]", br.AuthKind), Value: "未知认证选择"})
-			summary = fmt.Sprintf("#%d BindRequest 未知认证 [%d]", msg.MessageID, br.AuthKind)
+			fields = append(fields, core.FieldDetail{Name: "BindRequest.Auth", Raw: fmt.Sprintf("[%d]", br.AuthKind), Value: core.Tr("未知认证选择", "Unknown auth choice")})
+			summary = fmt.Sprintf(core.Tr("#%d BindRequest 未知认证 [%d]", "#%d BindRequest unknown auth [%d]"), msg.MessageID, br.AuthKind)
 		}
 
 	case OpBindResponse:
@@ -160,7 +160,7 @@ func DescribeLDAPMessage(raw []byte) (summary, fc string, fields []core.FieldDet
 
 	case OpUnbindRequest:
 		fc = "UNBIND"
-		fields = append(fields, core.FieldDetail{Name: "UnbindRequest", Raw: "NULL", Value: "优雅结束 LDAP 会话"})
+		fields = append(fields, core.FieldDetail{Name: "UnbindRequest", Raw: "NULL", Value: core.Tr("优雅结束 LDAP 会话", "Gracefully terminate LDAP session")})
 		summary = fmt.Sprintf("#%d UnbindRequest", msg.MessageID)
 
 	case OpSearchRequest:
@@ -169,7 +169,7 @@ func DescribeLDAPMessage(raw []byte) (summary, fc string, fields []core.FieldDet
 		fStr := sr.Filter.Format()
 		attrs := strings.Join(sr.Attributes, ", ")
 		if attrs == "" {
-			attrs = "(全部用户属性)"
+			attrs = core.Tr("(全部用户属性)", "(all user attributes)")
 		}
 		fields = append(fields,
 			core.FieldDetail{Name: "SearchRequest.BaseObject", Raw: sr.BaseObject, Value: emptyLabel(sr.BaseObject, "(RootDSE)")},
@@ -179,7 +179,7 @@ func DescribeLDAPMessage(raw []byte) (summary, fc string, fields []core.FieldDet
 			core.FieldDetail{Name: "SearchRequest.TimeLimit", Raw: fmt.Sprintf("%d", sr.TimeLimit), Value: limitLabel(sr.TimeLimit)},
 			core.FieldDetail{Name: "SearchRequest.TypesOnly", Raw: fmt.Sprintf("%v", sr.TypesOnly), Value: fmt.Sprintf("%v", sr.TypesOnly)},
 			core.FieldDetail{Name: "SearchRequest.Filter", Raw: fStr, Value: fStr},
-			core.FieldDetail{Name: "SearchRequest.Attributes", Raw: attrs, Value: fmt.Sprintf("%d 项", len(sr.Attributes))},
+			core.FieldDetail{Name: "SearchRequest.Attributes", Raw: attrs, Value: fmt.Sprintf(core.Tr("%d 项", "%d items"), len(sr.Attributes))},
 		)
 		baseLabel := sr.BaseObject
 		if baseLabel == "" {
@@ -192,7 +192,7 @@ func DescribeLDAPMessage(raw []byte) (summary, fc string, fields []core.FieldDet
 		fc = "ENTRY"
 		fields = append(fields,
 			core.FieldDetail{Name: "SearchResultEntry.ObjectName", Raw: se.ObjectName, Value: emptyLabel(se.ObjectName, "<RootDSE>")},
-			core.FieldDetail{Name: "SearchResultEntry.AttrCount", Raw: fmt.Sprintf("%d", len(se.Attributes)), Value: fmt.Sprintf("%d 个属性", len(se.Attributes))},
+			core.FieldDetail{Name: "SearchResultEntry.AttrCount", Raw: fmt.Sprintf("%d", len(se.Attributes)), Value: fmt.Sprintf(core.Tr("%d 个属性", "%d attributes"), len(se.Attributes))},
 		)
 		for _, pa := range se.Attributes {
 			vals := make([]string, 0, len(pa.Values))
@@ -202,7 +202,7 @@ func DescribeLDAPMessage(raw []byte) (summary, fc string, fields []core.FieldDet
 			fields = append(fields, core.FieldDetail{
 				Name:  "Attr." + pa.Type,
 				Raw:   strings.Join(vals, "; "),
-				Value: fmt.Sprintf("%d 值", len(pa.Values)),
+				Value: fmt.Sprintf(core.Tr("%d 值", "%d values"), len(pa.Values)),
 			})
 		}
 		summary = fmt.Sprintf("#%d SearchResultEntry %s (%d attrs)", msg.MessageID, emptyLabel(se.ObjectName, "<RootDSE>"), len(se.Attributes))
@@ -253,7 +253,7 @@ func DescribeLDAPMessage(raw []byte) (summary, fc string, fields []core.FieldDet
 			fields = append(fields, core.FieldDetail{
 				Name:  "Attr." + a.Type,
 				Raw:   strings.Join(vals, "; "),
-				Value: fmt.Sprintf("%d 值", len(a.Values)),
+				Value: fmt.Sprintf(core.Tr("%d 值", "%d values"), len(a.Values)),
 			})
 		}
 		summary = fmt.Sprintf("#%d AddRequest %s (%d attrs)", msg.MessageID, ar.Entry, len(ar.Attributes))
@@ -309,7 +309,7 @@ func DescribeLDAPMessage(raw []byte) (summary, fc string, fields []core.FieldDet
 
 	case OpAbandonRequest:
 		fc = "ABANDON"
-		fields = append(fields, core.FieldDetail{Name: "AbandonRequest.TargetMessageID", Raw: fmt.Sprintf("%d", msg.AbandonID), Value: fmt.Sprintf("取消消息 #%d", msg.AbandonID)})
+		fields = append(fields, core.FieldDetail{Name: "AbandonRequest.TargetMessageID", Raw: fmt.Sprintf("%d", msg.AbandonID), Value: fmt.Sprintf(core.Tr("取消消息 #%d", "Cancel message #%d"), msg.AbandonID)})
 		summary = fmt.Sprintf("#%d AbandonRequest target=#%d", msg.MessageID, msg.AbandonID)
 
 	case OpExtendedRequest:
@@ -332,7 +332,7 @@ func DescribeLDAPMessage(raw []byte) (summary, fc string, fields []core.FieldDet
 		if er.HasValue {
 			val := string(er.Value)
 			if er.Name == OIDWhoAmI {
-				fields = append(fields, core.FieldDetail{Name: "ExtendedResponse.AuthzID", Raw: val, Value: emptyLabel(val, "(匿名)")})
+				fields = append(fields, core.FieldDetail{Name: "ExtendedResponse.AuthzID", Raw: val, Value: emptyLabel(val, core.Tr("(匿名)", "(anonymous)"))})
 			} else {
 				fields = append(fields, core.FieldDetail{Name: "ExtendedResponse.Value", Raw: fmtHexPreview(er.Value), Value: fmt.Sprintf("%dB", len(er.Value))})
 			}
@@ -392,7 +392,7 @@ func appendResultFields(fields []core.FieldDetail, prefix string, r LDAPResult) 
 
 func msgIDLabel(id int) string {
 	if id == 0 {
-		return "0 (非请求通知 / Unsolicited)"
+		return core.Tr("0 (非请求通知 / Unsolicited)", "0 (Unsolicited notification)")
 	}
 	return fmt.Sprintf("%d", id)
 }
@@ -406,7 +406,7 @@ func emptyLabel(s, fallback string) string {
 
 func limitLabel(v int) string {
 	if v == 0 {
-		return "0 (无限制)"
+		return core.Tr("0 (无限制)", "0 (unlimited)")
 	}
 	return fmt.Sprintf("%d", v)
 }
@@ -420,7 +420,7 @@ func oidLabel(oid string) string {
 	case OIDNoticeOfDisconnection:
 		return "NoticeOfDisconnection (" + oid + ")"
 	case "":
-		return "(无 OID)"
+		return core.Tr("(无 OID)", "(no OID)")
 	default:
 		return oid
 	}

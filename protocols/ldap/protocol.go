@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"protosim/core"
 )
 
 // Control represents an RFC 4511 §4.1.11 LDAP Control.
@@ -283,13 +285,13 @@ type LDAPMessage struct {
 // EncodeMessage encodes an LDAPMessage to RFC 4511 BER bytes.
 func EncodeMessage(m *LDAPMessage) ([]byte, error) {
 	if m == nil {
-		return nil, errors.New("LDAPMessage 为空")
+		return nil, errors.New(core.Tr("LDAPMessage 为空", "LDAPMessage is nil"))
 	}
 	var opNode BERNode
 	switch m.OpTag {
 	case OpBindRequest:
 		if m.BindReq == nil {
-			return nil, errors.New("BindReq 为空")
+			return nil, errors.New(core.Tr("BindReq 为空", "BindReq is nil"))
 		}
 		var authNode BERNode
 		if m.BindReq.AuthKind == AuthSASL {
@@ -309,7 +311,7 @@ func EncodeMessage(m *LDAPMessage) ([]byte, error) {
 
 	case OpBindResponse:
 		if m.BindResp == nil {
-			return nil, errors.New("BindResp 为空")
+			return nil, errors.New(core.Tr("BindResp 为空", "BindResp is nil"))
 		}
 		ch := encodeResultChildren(m.BindResp.LDAPResult)
 		if m.BindResp.HasServerSASLCreds {
@@ -322,7 +324,7 @@ func EncodeMessage(m *LDAPMessage) ([]byte, error) {
 
 	case OpSearchRequest:
 		if m.SearchReq == nil {
-			return nil, errors.New("SearchReq 为空")
+			return nil, errors.New(core.Tr("SearchReq 为空", "SearchReq is nil"))
 		}
 		fl := m.SearchReq.Filter
 		if fl == nil {
@@ -349,7 +351,7 @@ func EncodeMessage(m *LDAPMessage) ([]byte, error) {
 
 	case OpSearchResultEntry:
 		if m.SearchEntry == nil {
-			return nil, errors.New("SearchEntry 为空")
+			return nil, errors.New(core.Tr("SearchEntry 为空", "SearchEntry is nil"))
 		}
 		paNodes := make([]BERNode, 0, len(m.SearchEntry.Attributes))
 		for _, pa := range m.SearchEntry.Attributes {
@@ -373,7 +375,7 @@ func EncodeMessage(m *LDAPMessage) ([]byte, error) {
 
 	case OpModifyRequest:
 		if m.ModifyReq == nil {
-			return nil, errors.New("ModifyReq 为空")
+			return nil, errors.New(core.Tr("ModifyReq 为空", "ModifyReq is nil"))
 		}
 		chNodes := make([]BERNode, 0, len(m.ModifyReq.Changes))
 		for _, c := range m.ModifyReq.Changes {
@@ -393,7 +395,7 @@ func EncodeMessage(m *LDAPMessage) ([]byte, error) {
 
 	case OpAddRequest:
 		if m.AddReq == nil {
-			return nil, errors.New("AddReq 为空")
+			return nil, errors.New(core.Tr("AddReq 为空", "AddReq is nil"))
 		}
 		attrNodes := make([]BERNode, 0, len(m.AddReq.Attributes))
 		for _, a := range m.AddReq.Attributes {
@@ -416,7 +418,7 @@ func EncodeMessage(m *LDAPMessage) ([]byte, error) {
 
 	case OpModifyDNRequest:
 		if m.ModDNReq == nil {
-			return nil, errors.New("ModDNReq 为空")
+			return nil, errors.New(core.Tr("ModDNReq 为空", "ModDNReq is nil"))
 		}
 		ch := []BERNode{
 			berString(m.ModDNReq.Entry),
@@ -433,7 +435,7 @@ func EncodeMessage(m *LDAPMessage) ([]byte, error) {
 
 	case OpCompareRequest:
 		if m.CompareReq == nil {
-			return nil, errors.New("CompareReq 为空")
+			return nil, errors.New(core.Tr("CompareReq 为空", "CompareReq is nil"))
 		}
 		opNode = berApp(OpCompareRequest, true,
 			berString(m.CompareReq.Entry),
@@ -448,7 +450,7 @@ func EncodeMessage(m *LDAPMessage) ([]byte, error) {
 
 	case OpExtendedRequest:
 		if m.ExtendedReq == nil {
-			return nil, errors.New("ExtendedReq 为空")
+			return nil, errors.New(core.Tr("ExtendedReq 为空", "ExtendedReq is nil"))
 		}
 		ch := []BERNode{berCtxPrim(0, []byte(m.ExtendedReq.Name))}
 		if m.ExtendedReq.HasValue {
@@ -458,7 +460,7 @@ func EncodeMessage(m *LDAPMessage) ([]byte, error) {
 
 	case OpExtendedResponse:
 		if m.ExtendedResp == nil {
-			return nil, errors.New("ExtendedResp 为空")
+			return nil, errors.New(core.Tr("ExtendedResp 为空", "ExtendedResp is nil"))
 		}
 		ch := encodeResultChildren(m.ExtendedResp.LDAPResult)
 		if m.ExtendedResp.Name != "" {
@@ -471,7 +473,7 @@ func EncodeMessage(m *LDAPMessage) ([]byte, error) {
 
 	case OpIntermediateResponse:
 		if m.InterResp == nil {
-			return nil, errors.New("InterResp 为空")
+			return nil, errors.New(core.Tr("InterResp 为空", "InterResp is nil"))
 		}
 		var ch []BERNode
 		if m.InterResp.Name != "" {
@@ -483,7 +485,7 @@ func EncodeMessage(m *LDAPMessage) ([]byte, error) {
 		opNode = berApp(OpIntermediateResponse, true, ch...)
 
 	default:
-		return nil, fmt.Errorf("不支持编码的 LDAP protocolOp 标签: %d", m.OpTag)
+		return nil, fmt.Errorf(core.Tr("不支持编码的 LDAP protocolOp 标签: %d", "Unsupported LDAP protocolOp tag for encoding: %d"), m.OpTag)
 	}
 
 	env := []BERNode{berInt(int64(m.MessageID)), opNode}
@@ -531,7 +533,7 @@ func encodeFilter(f *Filter) (BERNode, error) {
 	switch f.Kind {
 	case FilterAnd, FilterOr:
 		if len(f.Children) == 0 {
-			return BERNode{}, errors.New("AND/OR 过滤器至少需要 1 个子条件")
+			return BERNode{}, errors.New(core.Tr("AND/OR 过滤器至少需要 1 个子条件", "AND/OR filter requires at least 1 child"))
 		}
 		ch := make([]BERNode, 0, len(f.Children))
 		for _, c := range f.Children {
@@ -544,7 +546,7 @@ func encodeFilter(f *Filter) (BERNode, error) {
 		return berCtx(f.Kind, true, ch...), nil
 	case FilterNot:
 		if len(f.Children) != 1 {
-			return BERNode{}, errors.New("NOT 过滤器必须恰好包含 1 个子条件")
+			return BERNode{}, errors.New(core.Tr("NOT 过滤器必须恰好包含 1 个子条件", "NOT filter must contain exactly 1 child"))
 		}
 		inner, err := encodeFilter(f.Children[0])
 		if err != nil {
@@ -576,7 +578,7 @@ func encodeFilter(f *Filter) (BERNode, error) {
 		}
 		return berCtx(FilterExtensibleMatch, true, ch...), nil
 	default:
-		return BERNode{}, fmt.Errorf("未知过滤器类型: %d", f.Kind)
+		return BERNode{}, fmt.Errorf(core.Tr("未知过滤器类型: %d", "Unknown filter type: %d"), f.Kind)
 	}
 }
 
@@ -587,24 +589,24 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 		return nil, err
 	}
 	if used != len(raw) {
-		return nil, fmt.Errorf("LDAPMessage 存在多余尾字节 (%d 字节)", len(raw)-used)
+		return nil, fmt.Errorf(core.Tr("LDAPMessage 存在多余尾字节 (%d 字节)", "LDAPMessage has trailing bytes (%d bytes)"), len(raw)-used)
 	}
 	if root.Class != ClassUniversal || !root.Constructed || root.Tag != TagSequence {
-		return nil, errors.New("LDAPMessage 顶层必须是 BER SEQUENCE (0x30)")
+		return nil, errors.New(core.Tr("LDAPMessage 顶层必须是 BER SEQUENCE (0x30)", "LDAPMessage top-level must be BER SEQUENCE (0x30)"))
 	}
 	if len(root.Children) < 2 {
-		return nil, fmt.Errorf("LDAPMessage 字段不足: 需要 >=2，实际 %d", len(root.Children))
+		return nil, fmt.Errorf(core.Tr("LDAPMessage 字段不足: 需要 >=2，实际 %d", "LDAPMessage too few fields: need >=2, got %d"), len(root.Children))
 	}
 	mid, err := decodeBERInt(root.Children[0].Bytes)
 	if err != nil || root.Children[0].Class != ClassUniversal || root.Children[0].Tag != TagInteger {
-		return nil, fmt.Errorf("LDAPMessage.messageID 非法: %v", err)
+		return nil, fmt.Errorf(core.Tr("LDAPMessage.messageID 非法: %v", "Invalid LDAPMessage.messageID: %v"), err)
 	}
 	if mid < 0 || mid > 2147483647 {
-		return nil, fmt.Errorf("LDAPMessage.messageID 超出范围 (0..2147483647): %d", mid)
+		return nil, fmt.Errorf(core.Tr("LDAPMessage.messageID 超出范围 (0..2147483647): %d", "LDAPMessage.messageID out of range (0..2147483647): %d"), mid)
 	}
 	op := root.Children[1]
 	if op.Class != ClassApplication {
-		return nil, fmt.Errorf("protocolOp 必须使用 APPLICATION 类标签，实际 class=%d tag=%d", op.Class, op.Tag)
+		return nil, fmt.Errorf(core.Tr("protocolOp 必须使用 APPLICATION 类标签，实际 class=%d tag=%d", "protocolOp must use APPLICATION tag class, got class=%d tag=%d"), op.Class, op.Tag)
 	}
 
 	msg := &LDAPMessage{MessageID: int(mid), OpTag: op.Tag}
@@ -613,7 +615,7 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 	if len(root.Children) >= 3 && root.Children[2].Class == ClassContext && root.Children[2].Tag == 0 {
 		for _, cn := range root.Children[2].Children {
 			if len(cn.Children) < 1 {
-				return nil, errors.New("LDAP Control 缺少 controlType")
+				return nil, errors.New(core.Tr("LDAP Control 缺少 controlType", "LDAP Control missing controlType"))
 			}
 			ctrl := Control{Type: string(cn.Children[0].Bytes)}
 			idx := 1
@@ -635,11 +637,11 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 	switch op.Tag {
 	case OpBindRequest:
 		if !op.Constructed || len(op.Children) < 3 {
-			return nil, errors.New("BindRequest 缺少必需字段")
+			return nil, errors.New(core.Tr("BindRequest 缺少必需字段", "BindRequest missing required fields"))
 		}
 		ver, err := decodeBERInt(op.Children[0].Bytes)
 		if err != nil {
-			return nil, fmt.Errorf("BindRequest.version 非法: %w", err)
+			return nil, fmt.Errorf(core.Tr("BindRequest.version 非法: %w", "Invalid BindRequest.version: %w"), err)
 		}
 		br := &BindRequest{
 			Version: int(ver),
@@ -647,7 +649,7 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 		}
 		auth := op.Children[2]
 		if auth.Class != ClassContext {
-			return nil, errors.New("BindRequest.authentication 必须为 CONTEXT 标签")
+			return nil, errors.New(core.Tr("BindRequest.authentication 必须为 CONTEXT 标签", "BindRequest.authentication must use CONTEXT tag"))
 		}
 		switch auth.Tag {
 		case AuthSimple:
@@ -656,7 +658,7 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 		case AuthSASL:
 			br.AuthKind = AuthSASL
 			if len(auth.Children) < 1 {
-				return nil, errors.New("SaslCredentials 缺少 mechanism")
+				return nil, errors.New(core.Tr("SaslCredentials 缺少 mechanism", "SaslCredentials missing mechanism"))
 			}
 			br.SASLMechanism = string(auth.Children[0].Bytes)
 			if len(auth.Children) >= 2 {
@@ -682,12 +684,12 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 
 	case OpUnbindRequest:
 		if op.Constructed || len(op.Bytes) != 0 {
-			return nil, errors.New("UnbindRequest 必须为空 NULL")
+			return nil, errors.New(core.Tr("UnbindRequest 必须为空 NULL", "UnbindRequest must be empty NULL"))
 		}
 
 	case OpSearchRequest:
 		if !op.Constructed || len(op.Children) < 8 {
-			return nil, fmt.Errorf("SearchRequest 字段不足: 需要 8，实际 %d", len(op.Children))
+			return nil, fmt.Errorf(core.Tr("SearchRequest 字段不足: 需要 8，实际 %d", "SearchRequest too few fields: need 8, got %d"), len(op.Children))
 		}
 		scope, err := decodeBERInt(op.Children[1].Bytes)
 		if err != nil {
@@ -711,7 +713,7 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 		}
 		fl, err := decodeFilter(op.Children[6])
 		if err != nil {
-			return nil, fmt.Errorf("SearchRequest.filter 非法: %w", err)
+			return nil, fmt.Errorf(core.Tr("SearchRequest.filter 非法: %w", "Invalid SearchRequest.filter: %w"), err)
 		}
 		var attrs []string
 		for _, an := range op.Children[7].Children {
@@ -730,7 +732,7 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 
 	case OpSearchResultEntry:
 		if !op.Constructed || len(op.Children) < 2 {
-			return nil, errors.New("SearchResultEntry 缺少字段")
+			return nil, errors.New(core.Tr("SearchResultEntry 缺少字段", "SearchResultEntry missing fields"))
 		}
 		se := &SearchResultEntry{ObjectName: string(op.Children[0].Bytes)}
 		for _, pa := range op.Children[1].Children {
@@ -756,12 +758,12 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 
 	case OpModifyRequest:
 		if !op.Constructed || len(op.Children) < 2 {
-			return nil, errors.New("ModifyRequest 缺少字段")
+			return nil, errors.New(core.Tr("ModifyRequest 缺少字段", "ModifyRequest missing fields"))
 		}
 		mr := &ModifyRequest{Object: string(op.Children[0].Bytes)}
 		for _, ch := range op.Children[1].Children {
 			if len(ch.Children) < 2 {
-				return nil, errors.New("ModifyRequest.change 缺少字段")
+				return nil, errors.New(core.Tr("ModifyRequest.change 缺少字段", "ModifyRequest.change missing fields"))
 			}
 			opCode, err := decodeBERInt(ch.Children[0].Bytes)
 			if err != nil {
@@ -788,7 +790,7 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 
 	case OpAddRequest:
 		if !op.Constructed || len(op.Children) < 2 {
-			return nil, errors.New("AddRequest 缺少字段")
+			return nil, errors.New(core.Tr("AddRequest 缺少字段", "AddRequest missing fields"))
 		}
 		ar := &AddRequest{Entry: string(op.Children[0].Bytes)}
 		for _, a := range op.Children[1].Children {
@@ -809,7 +811,7 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 
 	case OpDelRequest:
 		if op.Constructed {
-			return nil, errors.New("DelRequest 必须为原始 OCTET STRING")
+			return nil, errors.New(core.Tr("DelRequest 必须为原始 OCTET STRING", "DelRequest must be primitive OCTET STRING"))
 		}
 		msg.DelDN = string(op.Bytes)
 
@@ -822,7 +824,7 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 
 	case OpModifyDNRequest:
 		if !op.Constructed || len(op.Children) < 3 {
-			return nil, errors.New("ModifyDNRequest 缺少字段")
+			return nil, errors.New(core.Tr("ModifyDNRequest 缺少字段", "ModifyDNRequest missing fields"))
 		}
 		delOld, err := decodeBERBool(op.Children[2].Bytes)
 		if err != nil {
@@ -848,7 +850,7 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 
 	case OpCompareRequest:
 		if !op.Constructed || len(op.Children) < 2 || len(op.Children[1].Children) < 2 {
-			return nil, errors.New("CompareRequest 缺少字段")
+			return nil, errors.New(core.Tr("CompareRequest 缺少字段", "CompareRequest missing fields"))
 		}
 		msg.CompareReq = &CompareRequest{
 			Entry: string(op.Children[0].Bytes),
@@ -874,7 +876,7 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 
 	case OpExtendedRequest:
 		if !op.Constructed || len(op.Children) < 1 {
-			return nil, errors.New("ExtendedRequest 缺少 requestName")
+			return nil, errors.New(core.Tr("ExtendedRequest 缺少 requestName", "ExtendedRequest missing requestName"))
 		}
 		er := &ExtendedRequest{}
 		for _, ch := range op.Children {
@@ -886,7 +888,7 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 			}
 		}
 		if er.Name == "" {
-			return nil, errors.New("ExtendedRequest.requestName 为空")
+			return nil, errors.New(core.Tr("ExtendedRequest.requestName 为空", "ExtendedRequest.requestName is empty"))
 		}
 		msg.ExtendedReq = er
 
@@ -920,18 +922,18 @@ func DecodeMessage(raw []byte) (*LDAPMessage, error) {
 		msg.InterResp = ir
 
 	default:
-		return nil, fmt.Errorf("未识别的 LDAP protocolOp 标签: [APPLICATION %d]", op.Tag)
+		return nil, fmt.Errorf(core.Tr("未识别的 LDAP protocolOp 标签: [APPLICATION %d]", "Unrecognized LDAP protocolOp tag: [APPLICATION %d]"), op.Tag)
 	}
 	return msg, nil
 }
 
 func decodeLDAPResult(ch []BERNode) (LDAPResult, int, error) {
 	if len(ch) < 3 {
-		return LDAPResult{}, 0, fmt.Errorf("LDAPResult 字段不足: 需要 >=3，实际 %d", len(ch))
+		return LDAPResult{}, 0, fmt.Errorf(core.Tr("LDAPResult 字段不足: 需要 >=3，实际 %d", "LDAPResult too few fields: need >=3, got %d"), len(ch))
 	}
 	code, err := decodeBERInt(ch[0].Bytes)
 	if err != nil {
-		return LDAPResult{}, 0, fmt.Errorf("LDAPResult.resultCode 非法: %w", err)
+		return LDAPResult{}, 0, fmt.Errorf(core.Tr("LDAPResult.resultCode 非法: %w", "Invalid LDAPResult.resultCode: %w"), err)
 	}
 	res := LDAPResult{
 		ResultCode:        int(code),
@@ -950,7 +952,7 @@ func decodeLDAPResult(ch []BERNode) (LDAPResult, int, error) {
 
 func decodePartialAttribute(n BERNode) (PartialAttribute, error) {
 	if len(n.Children) < 2 {
-		return PartialAttribute{}, errors.New("PartialAttribute 缺少 type 或 vals")
+		return PartialAttribute{}, errors.New(core.Tr("PartialAttribute 缺少 type 或 vals", "PartialAttribute missing type or vals"))
 	}
 	pa := PartialAttribute{Type: string(n.Children[0].Bytes)}
 	for _, v := range n.Children[1].Children {
@@ -961,12 +963,12 @@ func decodePartialAttribute(n BERNode) (PartialAttribute, error) {
 
 func decodeFilter(n BERNode) (*Filter, error) {
 	if n.Class != ClassContext {
-		return nil, fmt.Errorf("Filter 必须使用 CONTEXT 标签，实际 class=%d tag=%d", n.Class, n.Tag)
+		return nil, fmt.Errorf(core.Tr("Filter 必须使用 CONTEXT 标签，实际 class=%d tag=%d", "Filter must use CONTEXT tag, got class=%d tag=%d"), n.Class, n.Tag)
 	}
 	switch n.Tag {
 	case FilterAnd, FilterOr:
 		if !n.Constructed || len(n.Children) == 0 {
-			return nil, errors.New("AND/OR 过滤器为空")
+			return nil, errors.New(core.Tr("AND/OR 过滤器为空", "AND/OR filter is empty"))
 		}
 		f := &Filter{Kind: n.Tag}
 		for _, ch := range n.Children {
@@ -979,7 +981,7 @@ func decodeFilter(n BERNode) (*Filter, error) {
 		return f, nil
 	case FilterNot:
 		if !n.Constructed || len(n.Children) != 1 {
-			return nil, errors.New("NOT 过滤器必须包裹单个子过滤器")
+			return nil, errors.New(core.Tr("NOT 过滤器必须包裹单个子过滤器", "NOT filter must wrap a single child filter"))
 		}
 		sub, err := decodeFilter(n.Children[0])
 		if err != nil {
@@ -988,7 +990,7 @@ func decodeFilter(n BERNode) (*Filter, error) {
 		return &Filter{Kind: FilterNot, Children: []*Filter{sub}}, nil
 	case FilterEqualityMatch, FilterGreaterOrEqual, FilterLessOrEqual, FilterApproxMatch:
 		if !n.Constructed || len(n.Children) < 2 {
-			return nil, errors.New("AVA 过滤器缺少 attributeDesc 或 assertionValue")
+			return nil, errors.New(core.Tr("AVA 过滤器缺少 attributeDesc 或 assertionValue", "AVA filter missing attributeDesc or assertionValue"))
 		}
 		return &Filter{
 			Kind:  n.Tag,
@@ -999,17 +1001,17 @@ func decodeFilter(n BERNode) (*Filter, error) {
 		return &Filter{Kind: FilterPresent, Attr: string(n.Bytes)}, nil
 	case FilterSubstrings:
 		if !n.Constructed || len(n.Children) < 2 {
-			return nil, errors.New("SubstringFilter 缺少 type 或 substrings")
+			return nil, errors.New(core.Tr("SubstringFilter 缺少 type 或 substrings", "SubstringFilter missing type or substrings"))
 		}
 		f := &Filter{Kind: FilterSubstrings, Attr: string(n.Children[0].Bytes)}
 		for _, p := range n.Children[1].Children {
 			if p.Class != ClassContext || p.Tag < 0 || p.Tag > 2 {
-				return nil, fmt.Errorf("SubstringFilter 子项标签非法: %d", p.Tag)
+				return nil, fmt.Errorf(core.Tr("SubstringFilter 子项标签非法: %d", "Invalid SubstringFilter choice tag: %d"), p.Tag)
 			}
 			f.Substrings = append(f.Substrings, SubstringPart{Kind: p.Tag, Value: string(p.Bytes)})
 		}
 		if len(f.Substrings) == 0 {
-			return nil, errors.New("SubstringFilter 子项列表为空")
+			return nil, errors.New(core.Tr("SubstringFilter 子项列表为空", "SubstringFilter item list is empty"))
 		}
 		return f, nil
 	case FilterExtensibleMatch:
@@ -1036,14 +1038,14 @@ func decodeFilter(n BERNode) (*Filter, error) {
 			}
 		}
 		if !hasVal {
-			return nil, errors.New("MatchingRuleAssertion 缺少 matchValue")
+			return nil, errors.New(core.Tr("MatchingRuleAssertion 缺少 matchValue", "MatchingRuleAssertion missing matchValue"))
 		}
 		if f.Attr == "" && f.MatchingRule == "" {
-			return nil, errors.New("MatchingRuleAssertion 必须提供 type 或 matchingRule")
+			return nil, errors.New(core.Tr("MatchingRuleAssertion 必须提供 type 或 matchingRule", "MatchingRuleAssertion must provide type or matchingRule"))
 		}
 		return f, nil
 	default:
-		return nil, fmt.Errorf("不支持的过滤器标签: [CONTEXT %d]", n.Tag)
+		return nil, fmt.Errorf(core.Tr("不支持的过滤器标签: [CONTEXT %d]", "Unsupported filter tag: [CONTEXT %d]"), n.Tag)
 	}
 }
 
@@ -1053,7 +1055,7 @@ func decodeFilter(n BERNode) (*Filter, error) {
 func ParseFilter(s string) (*Filter, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return nil, errors.New("过滤器为空")
+		return nil, errors.New(core.Tr("过滤器为空", "Filter is empty"))
 	}
 	p := &filterParser{s: s}
 	f, err := p.parseFilter()
@@ -1061,7 +1063,7 @@ func ParseFilter(s string) (*Filter, error) {
 		return nil, err
 	}
 	if p.pos != len(p.s) {
-		return nil, fmt.Errorf("过滤器末尾存在多余字符: %q", p.s[p.pos:])
+		return nil, fmt.Errorf(core.Tr("过滤器末尾存在多余字符: %q", "Unexpected trailing characters in filter: %q"), p.s[p.pos:])
 	}
 	return f, nil
 }
@@ -1073,11 +1075,11 @@ type filterParser struct {
 
 func (p *filterParser) parseFilter() (*Filter, error) {
 	if p.pos >= len(p.s) || p.s[p.pos] != '(' {
-		return nil, fmt.Errorf("位置 %d 期望 '('", p.pos)
+		return nil, fmt.Errorf(core.Tr("位置 %d 期望 '('", "Expected '(' at position %d"), p.pos)
 	}
 	p.pos++
 	if p.pos >= len(p.s) {
-		return nil, errors.New("过滤器未闭合")
+		return nil, errors.New(core.Tr("过滤器未闭合", "Unterminated filter"))
 	}
 	var f *Filter
 	var err error
@@ -1110,7 +1112,7 @@ func (p *filterParser) parseFilter() (*Filter, error) {
 		}
 	}
 	if p.pos >= len(p.s) || p.s[p.pos] != ')' {
-		return nil, fmt.Errorf("位置 %d 期望 ')'", p.pos)
+		return nil, fmt.Errorf(core.Tr("位置 %d 期望 ')'", "Expected ')' at position %d"), p.pos)
 	}
 	p.pos++
 	return f, nil
@@ -1126,7 +1128,7 @@ func (p *filterParser) parseFilterList() ([]*Filter, error) {
 		list = append(list, ch)
 	}
 	if len(list) == 0 {
-		return nil, fmt.Errorf("位置 %d 布尔组合过滤器缺少子条件", p.pos)
+		return nil, fmt.Errorf(core.Tr("位置 %d 布尔组合过滤器缺少子条件", "Boolean filter missing child condition at position %d"), p.pos)
 	}
 	return list, nil
 }
@@ -1135,13 +1137,13 @@ func (p *filterParser) parseItem() (*Filter, error) {
 	// Scan until closing ')' at this level (respecting backslash escapes? RFC 4515 forbids raw ')' in values).
 	end := strings.IndexByte(p.s[p.pos:], ')')
 	if end < 0 {
-		return nil, errors.New("过滤器条件缺少 ')'")
+		return nil, errors.New(core.Tr("过滤器条件缺少 ')'", "Filter item missing ')'"))
 	}
 	body := p.s[p.pos : p.pos+end]
 	p.pos += end
 	eqIdx := strings.IndexByte(body, '=')
 	if eqIdx < 0 {
-		return nil, fmt.Errorf("过滤器条件 %q 缺少 '='", body)
+		return nil, fmt.Errorf(core.Tr("过滤器条件 %q 缺少 '='", "Filter item %q missing '='"), body)
 	}
 	lhs := body[:eqIdx]
 	rhs := body[eqIdx+1:]
@@ -1174,7 +1176,7 @@ func (p *filterParser) parseItem() (*Filter, error) {
 
 	attr := strings.TrimSpace(lhs)
 	if attr == "" {
-		return nil, fmt.Errorf("过滤器条件 %q 缺少属性名", body)
+		return nil, fmt.Errorf(core.Tr("过滤器条件 %q 缺少属性名", "Filter item %q missing attribute name"), body)
 	}
 
 	switch op {
@@ -1235,7 +1237,7 @@ func (p *filterParser) parseItem() (*Filter, error) {
 func parseExtensibleLHS(lhs, val string) (*Filter, error) {
 	f := &Filter{Kind: FilterExtensibleMatch, Value: val}
 	if lhs == "" {
-		return nil, errors.New("可扩展匹配过滤器缺少属性名或匹配规则")
+		return nil, errors.New(core.Tr("可扩展匹配过滤器缺少属性名或匹配规则", "Extensible match filter missing attribute name or matching rule"))
 	}
 	parts := strings.Split(lhs, ":")
 	for i, part := range parts {
@@ -1253,7 +1255,7 @@ func parseExtensibleLHS(lhs, val string) (*Filter, error) {
 		f.MatchingRule = part
 	}
 	if f.Attr == "" && f.MatchingRule == "" {
-		return nil, errors.New("可扩展匹配过滤器必须提供属性名或 matchingRule OID")
+		return nil, errors.New(core.Tr("可扩展匹配过滤器必须提供属性名或 matchingRule OID", "Extensible match filter must provide attribute name or matchingRule OID"))
 	}
 	return f, nil
 }
@@ -1261,7 +1263,7 @@ func parseExtensibleLHS(lhs, val string) (*Filter, error) {
 func unescapeFilterValue(raw string) (string, error) {
 	if !strings.ContainsRune(raw, '\\') {
 		if strings.ContainsAny(raw, "()") {
-			return "", fmt.Errorf("过滤器值包含未转义括号: %q", raw)
+			return "", fmt.Errorf(core.Tr("过滤器值包含未转义括号: %q", "Filter value contains unescaped parenthesis: %q"), raw)
 		}
 		return raw, nil
 	}
@@ -1270,18 +1272,18 @@ func unescapeFilterValue(raw string) (string, error) {
 		c := raw[i]
 		if c == '\\' {
 			if i+2 >= len(raw) {
-				return "", fmt.Errorf("过滤器转义序列不完整: %q", raw[i:])
+				return "", fmt.Errorf(core.Tr("过滤器转义序列不完整: %q", "Incomplete filter escape sequence: %q"), raw[i:])
 			}
 			b, err := hex.DecodeString(raw[i+1 : i+3])
 			if err != nil {
-				return "", fmt.Errorf("过滤器转义序列非法 '\\%s'", raw[i+1:i+3])
+				return "", fmt.Errorf(core.Tr("过滤器转义序列非法 '\\%s'", "Invalid filter escape sequence '\\%s'"), raw[i+1:i+3])
 			}
 			out = append(out, b[0])
 			i += 2
 			continue
 		}
 		if c == '(' || c == ')' {
-			return "", fmt.Errorf("过滤器值包含未转义括号: %q", raw)
+			return "", fmt.Errorf(core.Tr("过滤器值包含未转义括号: %q", "Filter value contains unescaped parenthesis: %q"), raw)
 		}
 		out = append(out, c)
 	}
@@ -1314,7 +1316,7 @@ func SplitRDNs(dn string) ([]string, error) {
 		if c == ',' {
 			seg := strings.TrimSpace(cur.String())
 			if seg == "" {
-				return nil, fmt.Errorf("DN 语法非法: 空 RDN (%q)", dn)
+				return nil, fmt.Errorf(core.Tr("DN 语法非法: 空 RDN (%q)", "Invalid DN syntax: empty RDN (%q)"), dn)
 			}
 			parts = append(parts, seg)
 			cur.Reset()
@@ -1323,11 +1325,11 @@ func SplitRDNs(dn string) ([]string, error) {
 		cur.WriteByte(c)
 	}
 	if escaped {
-		return nil, fmt.Errorf("DN 语法非法: 末尾悬挂转义符 (%q)", dn)
+		return nil, fmt.Errorf(core.Tr("DN 语法非法: 末尾悬挂转义符 (%q)", "Invalid DN syntax: dangling trailing escape (%q)"), dn)
 	}
 	seg := strings.TrimSpace(cur.String())
 	if seg == "" {
-		return nil, fmt.Errorf("DN 语法非法: 末尾空 RDN (%q)", dn)
+		return nil, fmt.Errorf(core.Tr("DN 语法非法: 末尾空 RDN (%q)", "Invalid DN syntax: trailing empty RDN (%q)"), dn)
 	}
 	parts = append(parts, seg)
 	return parts, nil
@@ -1338,12 +1340,12 @@ func ParseRDN(rdn string) (string, string, error) {
 	rdn = strings.TrimSpace(rdn)
 	eq := strings.IndexByte(rdn, '=')
 	if eq <= 0 {
-		return "", "", fmt.Errorf("RDN 语法非法: %q", rdn)
+		return "", "", fmt.Errorf(core.Tr("RDN 语法非法: %q", "Invalid RDN syntax: %q"), rdn)
 	}
 	attr := strings.TrimSpace(rdn[:eq])
 	val := strings.TrimSpace(rdn[eq+1:])
 	if attr == "" || val == "" {
-		return "", "", fmt.Errorf("RDN 属性或值为空: %q", rdn)
+		return "", "", fmt.Errorf(core.Tr("RDN 属性或值为空: %q", "RDN attribute or value is empty: %q"), rdn)
 	}
 	return attr, val, nil
 }

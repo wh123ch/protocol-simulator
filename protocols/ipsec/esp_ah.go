@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+
+	"protosim/core"
 )
 
 // ReplayWindow implements RFC 4303 Appendix A / RFC 4302 Appendix B 64-bit sliding anti-replay window.
@@ -120,10 +122,10 @@ func (w *ReplayWindow) Commit(fullSeq uint64) {
 // EncapsulateESP builds a wire RFC 4303 ESP packet (supports AEAD, GMAC, CTR, CBC, NULL, ESN).
 func EncapsulateESP(spi uint32, fullSeq uint64, esn bool, nextHdr byte, payload []byte, encr EncrSpec, encKeyMat []byte, integ IntegSpec, intKey []byte, explicitIV []byte) ([]byte, error) {
 	if spi == 0 {
-		return nil, errors.New("RFC 4303: ESP SPI 禁止为 0")
+		return nil, errors.New(core.Tr("RFC 4303: ESP SPI 禁止为 0", "RFC 4303: ESP SPI must not be 0"))
 	}
 	if encr.ID == EncrNULL && integ.ID == IntegNone {
-		return nil, errors.New("RFC 4303: ESP 加密与完整性不能同时为 NULL")
+		return nil, errors.New(core.Tr("RFC 4303: ESP 加密与完整性不能同时为 NULL", "RFC 4303: ESP encryption and integrity cannot both be NULL"))
 	}
 	iv := explicitIV
 	if len(iv) != encr.IVLen {
@@ -146,7 +148,7 @@ func EncapsulateESP(spi uint32, fullSeq uint64, esn bool, nextHdr byte, payload 
 	for (baseLen+padLen)%align != 0 || (len(iv)+baseLen+padLen)%4 != 0 {
 		padLen++
 		if padLen > 255 {
-			return nil, errors.New("ESP padding 溢出 255B")
+			return nil, errors.New(core.Tr("ESP padding 溢出 255B", "ESP padding exceeds 255B"))
 		}
 	}
 	plain := make([]byte, len(payload)+padLen+2)
@@ -234,11 +236,11 @@ func EncapsulateESP(spi uint32, fullSeq uint64, esn bool, nextHdr byte, payload 
 // Caller MUST check/commit ReplayWindow!
 func DecapsulateESP(wire []byte, fullSeq uint64, esn bool, encr EncrSpec, encKeyMat []byte, integ IntegSpec, intKey []byte) (spi uint32, nextHdr byte, payload []byte, err error) {
 	if len(wire) < 8+encr.IVLen+2 {
-		return 0, 0, nil, errors.New("ESP 报文过短")
+		return 0, 0, nil, errors.New(core.Tr("ESP 报文过短", "ESP packet too short"))
 	}
 	spi = binary.BigEndian.Uint32(wire[0:4])
 	if spi == 0 {
-		return 0, 0, nil, errors.New("ESP SPI=0 非法")
+		return 0, 0, nil, errors.New(core.Tr("ESP SPI=0 非法", "Invalid ESP SPI=0"))
 	}
 	iv := wire[8 : 8+encr.IVLen]
 	ctStart := 8 + encr.IVLen
@@ -246,7 +248,7 @@ func DecapsulateESP(wire []byte, fullSeq uint64, esn bool, encr EncrSpec, encKey
 
 	if encr.AEAD {
 		if len(wire)-ctStart < encr.TagLen+2 {
-			return spi, 0, nil, errors.New("ESP AEAD 报文短于 Tag")
+			return spi, 0, nil, errors.New(core.Tr("ESP AEAD 报文短于 Tag", "ESP AEAD packet shorter than tag"))
 		}
 		if encr.AuthOnly {
 			tagStart := len(wire) - encr.TagLen
@@ -261,7 +263,7 @@ func DecapsulateESP(wire []byte, fullSeq uint64, esn bool, encr EncrSpec, encKey
 			}
 			aad = append(aad, plain...)
 			if _, err := AEADOpen(encr, encKeyMat, iv, tag, aad); err != nil {
-				return spi, 0, nil, fmt.Errorf("ESP GMAC 验签失败: %w", err)
+				return spi, 0, nil, fmt.Errorf(core.Tr("ESP GMAC 验签失败: %w", "ESP GMAC verification failed: %w"), err)
 			}
 		} else {
 			var aad []byte
@@ -274,12 +276,12 @@ func DecapsulateESP(wire []byte, fullSeq uint64, esn bool, encr EncrSpec, encKey
 			}
 			plain, err = AEADOpen(encr, encKeyMat, iv, wire[ctStart:], aad)
 			if err != nil {
-				return spi, 0, nil, fmt.Errorf("ESP AEAD 验签/解密失败: %w", err)
+				return spi, 0, nil, fmt.Errorf(core.Tr("ESP AEAD 验签/解密失败: %w", "ESP AEAD verify/decrypt failed: %w"), err)
 			}
 		}
 	} else {
 		if len(wire)-ctStart < integ.TagLen+2 {
-			return spi, 0, nil, errors.New("ESP 报文短于 ICV")
+			return spi, 0, nil, errors.New(core.Tr("ESP 报文短于 ICV", "ESP packet shorter than ICV"))
 		}
 		icvStart := len(wire) - integ.TagLen
 		if integ.ID != IntegNone {
@@ -294,7 +296,7 @@ func DecapsulateESP(wire []byte, fullSeq uint64, esn bool, encr EncrSpec, encKey
 				return spi, 0, nil, ierr
 			}
 			if !ctEqual(want, wire[icvStart:]) {
-				return spi, 0, nil, errors.New("ESP ICV 完整性校验失败")
+				return spi, 0, nil, errors.New(core.Tr("ESP ICV 完整性校验失败", "ESP ICV integrity check failed"))
 			}
 		}
 		plain, err = DecryptRaw(encr, encKeyMat, iv, wire[ctStart:icvStart])
@@ -304,17 +306,17 @@ func DecapsulateESP(wire []byte, fullSeq uint64, esn bool, encr EncrSpec, encKey
 	}
 
 	if len(plain) < 2 {
-		return spi, 0, nil, errors.New("ESP 明文过短")
+		return spi, 0, nil, errors.New(core.Tr("ESP 明文过短", "ESP plaintext too short"))
 	}
 	padLen := int(plain[len(plain)-2])
 	nextHdr = plain[len(plain)-1]
 	if padLen+2 > len(plain) {
-		return spi, 0, nil, fmt.Errorf("ESP PadLength 非法: %d (plain=%d)", padLen, len(plain))
+		return spi, 0, nil, fmt.Errorf(core.Tr("ESP PadLength 非法: %d (plain=%d)", "Invalid ESP PadLength: %d (plain=%d)"), padLen, len(plain))
 	}
 	pEnd := len(plain) - 2 - padLen
 	for i := 0; i < padLen; i++ {
 		if plain[pEnd+i] != byte(i+1) {
-			return spi, 0, nil, fmt.Errorf("ESP 默认递增填充校验失败 (offset %d: got %d want %d)", i, plain[pEnd+i], i+1)
+			return spi, 0, nil, fmt.Errorf(core.Tr("ESP 默认递增填充校验失败 (offset %d: got %d want %d)", "ESP sequential padding check failed (offset %d: got %d want %d)"), i, plain[pEnd+i], i+1)
 		}
 	}
 	return spi, nextHdr, append([]byte(nil), plain[:pEnd]...), nil
@@ -326,14 +328,14 @@ func DecapsulateESP(wire []byte, fullSeq uint64, esn bool, encr EncrSpec, encKey
 // and returns the authenticated IPv4 packet. Aligns AH total length to 4B boundary (IPv4).
 func EncapsulateAHIPv4(ipPkt []byte, spi uint32, fullSeq uint64, esn bool, integ IntegSpec, intKey []byte, iv8 []byte) ([]byte, error) {
 	if len(ipPkt) < 20 || ipPkt[0]>>4 != 4 {
-		return nil, errors.New("无效 IPv4 报文")
+		return nil, errors.New(core.Tr("无效 IPv4 报文", "Invalid IPv4 packet"))
 	}
 	if spi == 0 {
-		return nil, errors.New("RFC 4302: AH SPI 禁止为 0")
+		return nil, errors.New(core.Tr("RFC 4302: AH SPI 禁止为 0", "RFC 4302: AH SPI must not be 0"))
 	}
 	ihl := int(ipPkt[0]&0x0F) * 4
 	if ihl < 20 || len(ipPkt) < ihl {
-		return nil, errors.New("IPv4 头部长度非法")
+		return nil, errors.New(core.Tr("IPv4 头部长度非法", "Invalid IPv4 header length"))
 	}
 	origProto := ipPkt[9]
 	payload := ipPkt[ihl:]
@@ -393,23 +395,23 @@ func EncapsulateAHIPv4(ipPkt []byte, spi uint32, fullSeq uint64, esn bool, integ
 // VerifyAHIPv4 validates an RFC 4302 AH-protected IPv4 packet and strips the AH header.
 func VerifyAHIPv4(ipPkt []byte, fullSeq uint64, esn bool, integ IntegSpec, intKey []byte) (spi uint32, stripped []byte, err error) {
 	if len(ipPkt) < 20 || ipPkt[0]>>4 != 4 || ipPkt[9] != IPProtoAH {
-		return 0, nil, errors.New("非 AH IPv4 报文")
+		return 0, nil, errors.New(core.Tr("非 AH IPv4 报文", "Not an AH IPv4 packet"))
 	}
 	ihl := int(ipPkt[0]&0x0F) * 4
 	if len(ipPkt) < ihl+12 {
-		return 0, nil, errors.New("AH 头部越界")
+		return 0, nil, errors.New(core.Tr("AH 头部越界", "AH header out of bounds"))
 	}
 	origProto := ipPkt[ihl]
 	ahLen := (int(ipPkt[ihl+1]) + 2) * 4
 	if len(ipPkt) < ihl+ahLen {
-		return 0, nil, errors.New("AH 长度越界")
+		return 0, nil, errors.New(core.Tr("AH 长度越界", "AH length out of bounds"))
 	}
 	spi = binary.BigEndian.Uint32(ipPkt[ihl+4 : ihl+8])
 	tmp := append([]byte(nil), ipPkt...)
 	var recvICV []byte
 	if integ.IsGMAC {
 		if ahLen < 12+24 {
-			return spi, nil, errors.New("AH GMAC 长度不足")
+			return spi, nil, errors.New(core.Tr("AH GMAC 长度不足", "AH GMAC length too short"))
 		}
 		iv8 := append([]byte(nil), tmp[ihl+12:ihl+20]...)
 		recvICV = append([]byte(nil), tmp[ihl+20:ihl+36]...)
@@ -423,11 +425,11 @@ func VerifyAHIPv4(ipPkt []byte, fullSeq uint64, esn bool, integ IntegSpec, intKe
 			return spi, nil, gerr
 		}
 		if !ctEqual(want, recvICV) {
-			return spi, nil, errors.New("AH GMAC ICV 校验失败")
+			return spi, nil, errors.New(core.Tr("AH GMAC ICV 校验失败", "AH GMAC ICV verification failed"))
 		}
 	} else {
 		if ahLen < 12+integ.TagLen {
-			return spi, nil, errors.New("AH ICV 长度不足")
+			return spi, nil, errors.New(core.Tr("AH ICV 长度不足", "AH ICV length too short"))
 		}
 		recvICV = append([]byte(nil), tmp[ihl+12:ihl+12+integ.TagLen]...)
 		// Zero only the ICV field (preserve explicit align padding per RFC 4302 §3.4.4).
@@ -440,7 +442,7 @@ func VerifyAHIPv4(ipPkt []byte, fullSeq uint64, esn bool, integ IntegSpec, intKe
 			return spi, nil, ierr
 		}
 		if !ctEqual(want, recvICV) {
-			return spi, nil, errors.New("AH ICV 完整性校验失败")
+			return spi, nil, errors.New(core.Tr("AH ICV 完整性校验失败", "AH ICV integrity check failed"))
 		}
 	}
 	payload := ipPkt[ihl+ahLen:]

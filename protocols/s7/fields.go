@@ -11,17 +11,17 @@ import (
 func cotpTypeName(t byte) string {
 	switch t {
 	case COTPCR:
-		return "CR (连接请求)"
+		return core.Tr("CR (连接请求)", "CR (Connect Request)")
 	case COTPCC:
-		return "CC (连接确认)"
+		return core.Tr("CC (连接确认)", "CC (Connect Confirm)")
 	case COTPDR:
-		return "DR (断开请求)"
+		return core.Tr("DR (断开请求)", "DR (Disconnect Request)")
 	case COTPDC:
-		return "DC (断开确认)"
+		return core.Tr("DC (断开确认)", "DC (Disconnect Confirm)")
 	case COTPER:
-		return "ER (TPDU 错误)"
+		return core.Tr("ER (TPDU 错误)", "ER (TPDU Error)")
 	case COTPDT:
-		return "DT (数据传输)"
+		return core.Tr("DT (数据传输)", "DT (Data Transfer)")
 	default:
 		return fmt.Sprintf("0x%02X", t)
 	}
@@ -30,13 +30,13 @@ func cotpTypeName(t byte) string {
 func rosctrName(r byte) string {
 	switch r {
 	case ROSCTRJob:
-		return "Job (请求)"
+		return core.Tr("Job (请求)", "Job (Request)")
 	case ROSCTRAck:
-		return "Ack (无数据确认)"
+		return core.Tr("Ack (无数据确认)", "Ack (No-Data Confirm)")
 	case ROSCTRAckData:
-		return "Ack_Data (应答)"
+		return core.Tr("Ack_Data (应答)", "Ack_Data (Response)")
 	case ROSCTRUserdata:
-		return "Userdata (用户数据)"
+		return core.Tr("Userdata (用户数据)", "Userdata")
 	default:
 		return fmt.Sprintf("0x%02X", r)
 	}
@@ -62,11 +62,11 @@ func s7FuncName(fn byte) string {
 // DescribeTPKTFields parses a real RFC 1006 TPKT / COTP / S7comm frame into field details.
 func DescribeTPKTFields(frame []byte) []core.FieldDetail {
 	if len(frame) == 0 {
-		return []core.FieldDetail{{Name: "Raw", Raw: "", Value: "空报文"}}
+		return []core.FieldDetail{{Name: "Raw", Raw: "", Value: core.Tr("空报文", "Empty payload")}}
 	}
 	if len(frame) < 4 {
 		return []core.FieldDetail{
-			{Name: "Raw", Raw: FormatHex(frame), Value: fmt.Sprintf("TPKT 报文过短 (%d B)", len(frame))},
+			{Name: "Raw", Raw: FormatHex(frame), Value: fmt.Sprintf(core.Tr("TPKT 报文过短 (%d B)", "TPKT frame too short (%d B)"), len(frame))},
 		}
 	}
 	tpktLen := binary.BigEndian.Uint16(frame[2:4])
@@ -83,7 +83,7 @@ func DescribeTPKTFields(frame []byte) []core.FieldDetail {
 		fields = append(fields, core.FieldDetail{
 			Name:  "COTP",
 			Raw:   FormatHex(cotpRaw[:min(len(cotpRaw), 8)]),
-			Value: fmt.Sprintf("解析失败: %v", err),
+			Value: fmt.Sprintf(core.Tr("解析失败: %v", "Parse failed: %v"), err),
 		})
 		return fields
 	}
@@ -136,7 +136,7 @@ func DescribeTPKTFields(frame []byte) []core.FieldDetail {
 		fields = append(fields, core.FieldDetail{
 			Name:  "S7.Payload",
 			Raw:   FormatHex(cotp.Data[:min(len(cotp.Data), 12)]),
-			Value: fmt.Sprintf("非完整/非法 S7 PDU: %v", err),
+			Value: fmt.Sprintf(core.Tr("非完整/非法 S7 PDU: %v", "Incomplete/invalid S7 PDU: %v"), err),
 		})
 		return fields
 	}
@@ -198,7 +198,7 @@ func DescribeS7PDUFields(pdu S7PDU) []core.FieldDetail {
 			}
 		case FuncPIService:
 			if strings.Contains(string(pdu.Params), "P_PROGRAM") {
-				fields = append(fields, core.FieldDetail{Name: "Service", Raw: "P_PROGRAM", Value: "PLC 启动/运行控制"})
+				fields = append(fields, core.FieldDetail{Name: "Service", Raw: "P_PROGRAM", Value: core.Tr("PLC 启动/运行控制", "PLC start/run control")})
 			}
 		}
 	case ROSCTRUserdata:

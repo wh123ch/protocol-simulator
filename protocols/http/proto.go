@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"protosim/core"
 )
 
 // HTTPError carries an RFC 9110 status code and diagnostic message.
@@ -141,11 +143,11 @@ func readCRLFLine(br *bufio.Reader, maxLen int) (string, []byte, error) {
 		}
 		buf = append(buf, b)
 		if len(buf) > maxLen {
-			return "", buf, &HTTPError{Code: 400, Message: "行长度超限", Close: true}
+			return "", buf, &HTTPError{Code: 400, Message: core.Tr("行长度超限", "Line length exceeds limit"), Close: true}
 		}
 		if b == '\n' {
 			if len(buf) < 2 || buf[len(buf)-2] != '\r' {
-				return "", buf, &HTTPError{Code: 400, Message: "违反 RFC 9112: 检测到裸 LF 行结束符", Close: true}
+				return "", buf, &HTTPError{Code: 400, Message: core.Tr("违反 RFC 9112: 检测到裸 LF 行结束符", "RFC 9112 violation: bare LF line ending detected"), Close: true}
 			}
 			return string(buf[:len(buf)-2]), buf, nil
 		}
@@ -185,21 +187,21 @@ func parseHeaders(br *bufio.Reader) ([]HeaderKV, []byte, error) {
 		}
 		// Reject obs-fold (leading SP/HTAB) per RFC 9112 §5.2.
 		if line[0] == ' ' || line[0] == '\t' {
-			return nil, raw, &HTTPError{Code: 400, Message: "不支持 obs-fold 折行头部", Close: true}
+			return nil, raw, &HTTPError{Code: 400, Message: core.Tr("不支持 obs-fold 折行头部", "obs-fold line folding in headers is not supported"), Close: true}
 		}
 		colon := strings.IndexByte(line, ':')
 		if colon <= 0 {
-			return nil, raw, &HTTPError{Code: 400, Message: fmt.Sprintf("非法头部字段: %q", line), Close: true}
+			return nil, raw, &HTTPError{Code: 400, Message: fmt.Sprintf(core.Tr("非法头部字段: %q", "Invalid header field: %q"), line), Close: true}
 		}
 		name := line[:colon]
 		// RFC 9112 §5.1: NO whitespace allowed between field-name and colon.
 		if !isValidToken(name) {
-			return nil, raw, &HTTPError{Code: 400, Message: fmt.Sprintf("非法头部名 (含空白或非法字符): %q", name), Close: true}
+			return nil, raw, &HTTPError{Code: 400, Message: fmt.Sprintf(core.Tr("非法头部名 (含空白或非法字符): %q", "Invalid header name (contains whitespace or illegal chars): %q"), name), Close: true}
 		}
 		val := strings.Trim(line[colon+1:], " \t")
 		headers = append(headers, HeaderKV{Key: name, Value: val})
 	}
-	return nil, raw, &HTTPError{Code: 400, Message: "头部数量超过上限", Close: true}
+	return nil, raw, &HTTPError{Code: 400, Message: core.Tr("头部数量超过上限", "Header count exceeds limit"), Close: true}
 }
 
 func validateFramingHeaders(headers []HeaderKV) (isChunked bool, contentLen int64, hasCL bool, err error) {
@@ -208,7 +210,7 @@ func validateFramingHeaders(headers []HeaderKV) (isChunked bool, contentLen int6
 
 	// RFC 9112 §6.3 #3: reject messages containing BOTH Transfer-Encoding and Content-Length.
 	if len(tes) > 0 && len(cls) > 0 {
-		return false, 0, false, &HTTPError{Code: 400, Message: "禁止同时携带 Transfer-Encoding 与 Content-Length (防走私)", Close: true}
+		return false, 0, false, &HTTPError{Code: 400, Message: core.Tr("禁止同时携带 Transfer-Encoding 与 Content-Length (防走私)", "Both Transfer-Encoding and Content-Length are forbidden (anti-smuggling)"), Close: true}
 	}
 
 	if len(tes) > 0 {
@@ -222,7 +224,7 @@ func validateFramingHeaders(headers []HeaderKV) (isChunked bool, contentLen int6
 			}
 		}
 		if len(codings) == 0 || codings[len(codings)-1] != "chunked" {
-			return false, 0, false, &HTTPError{Code: 400, Message: "不支持或非法的 Transfer-Encoding (末位必须为 chunked)", Close: true}
+			return false, 0, false, &HTTPError{Code: 400, Message: core.Tr("不支持或非法的 Transfer-Encoding (末位必须为 chunked)", "Unsupported or invalid Transfer-Encoding (must end with chunked)"), Close: true}
 		}
 		chunkedCount := 0
 		for _, c := range codings {
@@ -231,7 +233,7 @@ func validateFramingHeaders(headers []HeaderKV) (isChunked bool, contentLen int6
 			}
 		}
 		if chunkedCount > 1 {
-			return false, 0, false, &HTTPError{Code: 400, Message: "chunked 编码不得重复应用", Close: true}
+			return false, 0, false, &HTTPError{Code: 400, Message: core.Tr("chunked 编码不得重复应用", "chunked encoding must not be applied more than once"), Close: true}
 		}
 		isChunked = true
 	}
@@ -243,22 +245,22 @@ func validateFramingHeaders(headers []HeaderKV) (isChunked bool, contentLen int6
 			for _, part := range strings.Split(raw, ",") {
 				s := strings.TrimSpace(part)
 				if s == "" {
-					return false, 0, false, &HTTPError{Code: 400, Message: "空 Content-Length 值", Close: true}
+					return false, 0, false, &HTTPError{Code: 400, Message: core.Tr("空 Content-Length 值", "Empty Content-Length value"), Close: true}
 				}
 				for i := 0; i < len(s); i++ {
 					if s[i] < '0' || s[i] > '9' {
-						return false, 0, false, &HTTPError{Code: 400, Message: fmt.Sprintf("非法 Content-Length: %q", s), Close: true}
+						return false, 0, false, &HTTPError{Code: 400, Message: fmt.Sprintf(core.Tr("非法 Content-Length: %q", "Invalid Content-Length: %q"), s), Close: true}
 					}
 				}
 				n, perr := strconv.ParseInt(s, 10, 64)
 				if perr != nil || n < 0 {
-					return false, 0, false, &HTTPError{Code: 400, Message: fmt.Sprintf("Content-Length 溢出: %q", s), Close: true}
+					return false, 0, false, &HTTPError{Code: 400, Message: fmt.Sprintf(core.Tr("Content-Length 溢出: %q", "Content-Length overflow: %q"), s), Close: true}
 				}
 				if !firstSet {
 					contentLen = n
 					firstSet = true
 				} else if n != contentLen {
-					return false, 0, false, &HTTPError{Code: 400, Message: "存在多个冲突的 Content-Length 值", Close: true}
+					return false, 0, false, &HTTPError{Code: 400, Message: core.Tr("存在多个冲突的 Content-Length 值", "Conflicting Content-Length values"), Close: true}
 				}
 			}
 		}
@@ -281,11 +283,11 @@ func readChunkedBody(br *bufio.Reader, maxBytes int64) (body []byte, trailers []
 		}
 		sizeStr = strings.TrimSpace(sizeStr)
 		if sizeStr == "" {
-			return nil, nil, chunkSizes, raw, &HTTPError{Code: 400, Message: "空 chunk-size", Close: true}
+			return nil, nil, chunkSizes, raw, &HTTPError{Code: 400, Message: core.Tr("空 chunk-size", "Empty chunk-size"), Close: true}
 		}
 		sz, perr := strconv.ParseInt(sizeStr, 16, 64)
 		if perr != nil || sz < 0 {
-			return nil, nil, chunkSizes, raw, &HTTPError{Code: 400, Message: fmt.Sprintf("非法 chunk-size: %q", sizeStr), Close: true}
+			return nil, nil, chunkSizes, raw, &HTTPError{Code: 400, Message: fmt.Sprintf(core.Tr("非法 chunk-size: %q", "Invalid chunk-size: %q"), sizeStr), Close: true}
 		}
 		if sz == 0 {
 			// Parse optional trailer section until empty CRLF line.
@@ -297,7 +299,7 @@ func readChunkedBody(br *bufio.Reader, maxBytes int64) (body []byte, trailers []
 			return body, tr, chunkSizes, raw, nil
 		}
 		if maxBytes > 0 && int64(len(body))+sz > maxBytes {
-			return nil, nil, chunkSizes, raw, &HTTPError{Code: 413, Message: fmt.Sprintf("分块请求体超出上限 %d 字节", maxBytes), Close: true}
+			return nil, nil, chunkSizes, raw, &HTTPError{Code: 413, Message: fmt.Sprintf(core.Tr("分块请求体超出上限 %d 字节", "Chunked request body exceeds %d-byte limit"), maxBytes), Close: true}
 		}
 		chunk := make([]byte, sz)
 		if _, rerr := io.ReadFull(br, chunk); rerr != nil {
@@ -307,7 +309,7 @@ func readChunkedBody(br *bufio.Reader, maxBytes int64) (body []byte, trailers []
 		crlf, craw, rerr := readCRLFLine(br, 4)
 		raw = append(raw, craw...)
 		if rerr != nil || crlf != "" {
-			return nil, nil, chunkSizes, raw, &HTTPError{Code: 400, Message: "chunk-data 缺少 CRLF 结束符", Close: true}
+			return nil, nil, chunkSizes, raw, &HTTPError{Code: 400, Message: core.Tr("chunk-data 缺少 CRLF 结束符", "chunk-data missing terminating CRLF"), Close: true}
 		}
 		body = append(body, chunk...)
 		chunkSizes = append(chunkSizes, int(sz))
@@ -337,17 +339,17 @@ func ReadRequest(br *bufio.Reader, maxBodyBytes int64, strictHost bool, onExpect
 	// RFC 9112 §2.2: robust servers may ignore a single empty line before request-line? Keep strict unless pure EOF.
 	parts := strings.SplitN(line, " ", 3)
 	if len(parts) != 3 {
-		return HTTPRequest{RawWire: lraw}, &HTTPError{Code: 400, Message: fmt.Sprintf("非法请求行: %q", line), Close: true}
+		return HTTPRequest{RawWire: lraw}, &HTTPError{Code: 400, Message: fmt.Sprintf(core.Tr("非法请求行: %q", "Invalid request line: %q"), line), Close: true}
 	}
 	method, target, ver := parts[0], parts[1], parts[2]
 	if !isValidToken(method) {
-		return HTTPRequest{RawWire: lraw}, &HTTPError{Code: 400, Message: fmt.Sprintf("非法 HTTP 方法: %q", method), Close: true}
+		return HTTPRequest{RawWire: lraw}, &HTTPError{Code: 400, Message: fmt.Sprintf(core.Tr("非法 HTTP 方法: %q", "Invalid HTTP method: %q"), method), Close: true}
 	}
 	if ver != "HTTP/1.1" && ver != "HTTP/1.0" {
 		if strings.HasPrefix(ver, "HTTP/") {
-			return HTTPRequest{RawWire: lraw}, &HTTPError{Code: 505, Message: fmt.Sprintf("不支持的协议版本: %s", ver), Close: true}
+			return HTTPRequest{RawWire: lraw}, &HTTPError{Code: 505, Message: fmt.Sprintf(core.Tr("不支持的协议版本: %s", "Unsupported protocol version: %s"), ver), Close: true}
 		}
-		return HTTPRequest{RawWire: lraw}, &HTTPError{Code: 400, Message: fmt.Sprintf("非法协议版本: %q", ver), Close: true}
+		return HTTPRequest{RawWire: lraw}, &HTTPError{Code: 400, Message: fmt.Sprintf(core.Tr("非法协议版本: %q", "Invalid protocol version: %q"), ver), Close: true}
 	}
 
 	headers, hraw, err := parseHeaders(br)
@@ -361,7 +363,7 @@ func ReadRequest(br *bufio.Reader, maxBodyBytes int64, strictHost bool, onExpect
 		hosts := getHeaderAll(headers, "Host")
 		if len(hosts) != 1 {
 			return HTTPRequest{Method: method, Target: target, Version: ver, Headers: headers, RawWire: raw},
-				&HTTPError{Code: 400, Message: fmt.Sprintf("HTTP/1.1 请求必须包含且仅包含一个 Host 头 (实际 %d)", len(hosts)), Close: true}
+				&HTTPError{Code: 400, Message: fmt.Sprintf(core.Tr("HTTP/1.1 请求必须包含且仅包含一个 Host 头 (实际 %d)", "HTTP/1.1 request must contain exactly one Host header (got %d)"), len(hosts)), Close: true}
 		}
 	}
 
@@ -372,14 +374,14 @@ func ReadRequest(br *bufio.Reader, maxBodyBytes int64, strictHost bool, onExpect
 
 	if hasCL && maxBodyBytes > 0 && cl > maxBodyBytes {
 		return HTTPRequest{Method: method, Target: target, Version: ver, Headers: headers, RawWire: raw},
-			&HTTPError{Code: 413, Message: fmt.Sprintf("请求体超出上限 (%d > %d)", cl, maxBodyBytes), Close: true}
+			&HTTPError{Code: 413, Message: fmt.Sprintf(core.Tr("请求体超出上限 (%d > %d)", "Request body exceeds limit (%d > %d)"), cl, maxBodyBytes), Close: true}
 	}
 
 	// RFC 9110 §10.1.1: Expect handling.
 	if exp := getHeader(headers, "Expect"); exp != "" {
 		if !strings.EqualFold(strings.TrimSpace(exp), "100-continue") {
 			return HTTPRequest{Method: method, Target: target, Version: ver, Headers: headers, RawWire: raw},
-				&HTTPError{Code: 417, Message: fmt.Sprintf("不支持的 Expect 值: %s", exp), Close: false}
+				&HTTPError{Code: 417, Message: fmt.Sprintf(core.Tr("不支持的 Expect 值: %s", "Unsupported Expect value: %s"), exp), Close: false}
 		}
 		if onExpect100 != nil && ver == "HTTP/1.1" {
 			if cerr := onExpect100(); cerr != nil {
@@ -462,11 +464,11 @@ func ReadResponse(br *bufio.Reader, reqMethod string) (HTTPResponse, error) {
 		}
 		parts := strings.SplitN(line, " ", 3)
 		if len(parts) < 2 || !strings.HasPrefix(parts[0], "HTTP/1.") {
-			return HTTPResponse{RawWire: totalRaw, Got100: got100}, fmt.Errorf("非法状态行: %q", line)
+			return HTTPResponse{RawWire: totalRaw, Got100: got100}, fmt.Errorf(core.Tr("非法状态行: %q", "Invalid status line: %q"), line)
 		}
 		code, err := strconv.Atoi(parts[1])
 		if err != nil || code < 100 || code > 599 {
-			return HTTPResponse{RawWire: totalRaw, Got100: got100}, fmt.Errorf("非法状态码: %q", parts[1])
+			return HTTPResponse{RawWire: totalRaw, Got100: got100}, fmt.Errorf(core.Tr("非法状态码: %q", "Invalid status code: %q"), parts[1])
 		}
 		reason := ""
 		if len(parts) == 3 {

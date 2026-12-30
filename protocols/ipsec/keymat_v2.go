@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+
+	"protosim/core"
 )
 
 // IKEv2Keys holds the 7 derived IKE SA keys (RFC 7296 §2.14).
@@ -130,7 +132,7 @@ func RekeyIKEv2Keys(oldPRF, newPRF PRFSpec, newEncr EncrSpec, newInteg IntegSpec
 // ApplyPPK mixes a post-quantum Preshared Key into SK_d, SK_pi, SK_pr (RFC 8784 §3).
 func ApplyPPK(prf PRFSpec, keys *IKEv2Keys, ppk []byte) error {
 	if len(ppk) == 0 {
-		return errors.New("RFC 8784: PPK 不能为空")
+		return errors.New(core.Tr("RFC 8784: PPK 不能为空", "RFC 8784: PPK must not be empty"))
 	}
 	var err error
 	if keys.SKd, err = ComputePRFPlus(prf, ppk, keys.SKd, prf.KeyLen); err != nil {
@@ -244,7 +246,7 @@ func SolvePuzzle(prf PRFSpec, challenge []byte, zbc int) ([]byte, error) {
 		zbc = 8
 	}
 	if zbc > 22 {
-		return nil, errors.New("RFC 8019 Puzzle 难度超出模拟器上限 (22 bits)")
+		return nil, errors.New(core.Tr("RFC 8019 Puzzle 难度超出模拟器上限 (22 bits)", "RFC 8019 puzzle difficulty exceeds simulator limit (22 bits)"))
 	}
 	kLen := prf.KeyLen
 	if kLen <= 0 {
@@ -266,7 +268,7 @@ func SolvePuzzle(prf PRFSpec, challenge []byte, zbc int) ([]byte, error) {
 			out = append(out, key...)
 		}
 		if counter > 1<<26 {
-			return nil, errors.New("RFC 8019 Puzzle 求解超时")
+			return nil, errors.New(core.Tr("RFC 8019 Puzzle 求解超时", "RFC 8019 puzzle solving timed out"))
 		}
 	}
 	return out, nil

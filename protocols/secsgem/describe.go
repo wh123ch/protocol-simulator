@@ -9,7 +9,7 @@ import (
 // DescribeFields decodes an HSMS message into structured FieldDetail rows.
 func DescribeFields(m HSMSMessage) []core.FieldDetail {
 	fields := []core.FieldDetail{
-		{Name: "HSMS.Length", Raw: fmt.Sprintf("%d", 10+len(m.Body)), Value: fmt.Sprintf("%d 字节 (10B 头 + %dB 体)", 10+len(m.Body), len(m.Body))},
+		{Name: "HSMS.Length", Raw: fmt.Sprintf("%d", 10+len(m.Body)), Value: fmt.Sprintf(core.Tr("%d 字节 (10B 头 + %dB 体)", "%d bytes (10B header + %dB body)"), 10+len(m.Body), len(m.Body))},
 		{Name: "HSMS.SessionID", Raw: fmt.Sprintf("0x%04X", m.SessionID), Value: fmt.Sprintf("%d", m.SessionID)},
 		{Name: "HSMS.Byte2", Raw: fmt.Sprintf("0x%02X", m.HeaderByte2), Value: fmt.Sprintf("W=%v Stream=%d", m.WBit(), m.Stream())},
 		{Name: "HSMS.Byte3", Raw: fmt.Sprintf("0x%02X", m.HeaderByte3), Value: fmt.Sprintf("Function/Status=%d", m.HeaderByte3)},

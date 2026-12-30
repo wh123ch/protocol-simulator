@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Delete } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
+import { tr } from '../i18n'
 import { mergePollResults } from '../utils/polls'
 import L2AdapterBar from './L2AdapterBar.vue'
 
@@ -21,7 +22,7 @@ const rtRes = ref(null)
 const alarms = ref([])
 const polls = ref([])
 
-const statusLabel = computed(() => status.state === 'connected' ? `已就绪 (${status.arState || 'idle'})` : '未连接')
+const statusLabel = computed(() => status.state === 'connected' ? `${tr('已就绪', 'Ready')} (${status.arState || 'idle'})` : tr('未连接', 'Disconnected'))
 function buildConfigPayload() { return { ...config, port: Number(config.port), rtPort: Number(config.rtPort) } }
 defineExpose({ buildConfigPayload })
 
@@ -33,31 +34,31 @@ async function loadSnapshot() {
   polls.value = Array.isArray(s.polls) ? s.polls : []
 }
 async function arAction(cmd, msg) {
-  if (status.state !== 'connected') { ElMessage.warning('请先启动连接'); return }
+  if (status.state !== 'connected') { ElMessage.warning(tr('请先启动连接', 'Please connect first')); return }
   try {
     const r = await invoke(cmd)
     ElMessage.success(`${msg}: ${r.status || 'OK'}`)
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function onRead() {
-  if (status.state !== 'connected') { ElMessage.warning('请先启动连接'); return }
+  if (status.state !== 'connected') { ElMessage.warning(tr('请先启动连接', 'Please connect first')); return }
   const idx = parseInt(rw.indexHex.replace(/^0x/i, ''), 16)
-  if (Number.isNaN(idx)) { ElMessage.warning('Index 格式应为十六进制，如 AFF0'); return }
+  if (Number.isNaN(idx)) { ElMessage.warning(tr('Index 格式应为十六进制，如 AFF0', 'Index must be hex, e.g. AFF0')); return }
   try {
     rwRes.value = await invoke('read_record', { api: 0, slot: Number(rw.slot), subslot: Number(rw.subslot), index: idx, implicit: rw.implicit })
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function onWrite() {
-  if (status.state !== 'connected') { ElMessage.warning('请先启动连接'); return }
+  if (status.state !== 'connected') { ElMessage.warning(tr('请先启动连接', 'Please connect first')); return }
   const idx = parseInt(rw.indexHex.replace(/^0x/i, ''), 16)
-  if (Number.isNaN(idx)) { ElMessage.warning('Index 格式应为十六进制'); return }
+  if (Number.isNaN(idx)) { ElMessage.warning(tr('Index 格式应为十六进制', 'Index must be hex')); return }
   try {
     rwRes.value = await invoke('write_record', { api: 0, slot: Number(rw.slot), subslot: Number(rw.subslot), index: idx, text: rw.text, dataHex: rw.dataHex })
-    if (rwRes.value?.error) ElMessage.warning(rwRes.value.status); else ElMessage.success('写入成功')
+    if (rwRes.value?.error) ElMessage.warning(rwRes.value.status); else ElMessage.success(tr('写入成功', 'Write succeeded'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function onRT() {
-  if (status.state !== 'connected') { ElMessage.warning('请先启动连接'); return }
+  if (status.state !== 'connected') { ElMessage.warning(tr('请先启动连接', 'Please connect first')); return }
   try {
     rtRes.value = await invoke('rt_exchange', { api: 0, slot: Number(rt.slot), subslot: Number(rt.subslot), outputHex: rt.outputHex })
   } catch (e) { ElMessage.error(formatError(e)) }
@@ -65,22 +66,22 @@ async function onRT() {
 async function onAckAlarm(row) {
   try {
     alarms.value = await invoke('ack_alarm', { seq: row.seq, slot: row.slot, subslot: row.subslot, alarmType: row.alarmType })
-    ElMessage.success(`已确认 Alarm seq=${row.seq}`)
+    ElMessage.success(tr(`已确认 Alarm seq=${row.seq}`, `Acked Alarm seq=${row.seq}`))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 function addPoll() { polls.value.push({ id: `pn-${Date.now()}`, enabled: true, mode: 'rt', slot: 1, subslot: 1, index: 0xAFF0, intervalMs: 1000, lastValue: '', lastError: '', updatedAt: '' }) }
-async function savePolls() { polls.value = await invoke('set_polls', polls.value); ElMessage.success('已应用轮询') }
+async function savePolls() { polls.value = await invoke('set_polls', polls.value); ElMessage.success(tr('已应用轮询', 'Polls applied')) }
 async function onDCPIdentify() {
   try {
     dcpDevices.value = (await invoke('dcp_identify', { stationName: dcpForm.stationName, timeoutMs: 1000 })) || []
     if (dcpDevices.value.length && !dcpForm.dstMac) dcpForm.dstMac = dcpDevices.value[0].mac
-    ElMessage.success(`DCP 发现 ${dcpDevices.value.length} 台设备`)
+    ElMessage.success(tr(`DCP 发现 ${dcpDevices.value.length} 台设备`, `DCP found ${dcpDevices.value.length} device(s)`))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function onDCPSet(signalFlash = false) {
   try {
     l2Res.value = await invoke('dcp_set', { dstMac: dcpForm.dstMac, stationName: signalFlash ? '' : dcpForm.newName, ip: signalFlash ? '' : dcpForm.ip, mask: dcpForm.mask, gw: dcpForm.gw, signalFlash })
-    ElMessage.success(signalFlash ? '已发送 DCP Signal 闪烁指令' : '已发送 DCP SET')
+    ElMessage.success(signalFlash ? tr('已发送 DCP Signal 闪烁指令', 'Sent DCP Signal flash') : tr('已发送 DCP SET', 'Sent DCP SET'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function onL2RT() {
@@ -90,7 +91,7 @@ async function onL2RT() {
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function onPTCP() {
-  try { await invoke('l2_ptcp_announce'); ElMessage.success('已发送 PTCP Announce (0xFF00)') }
+  try { await invoke('l2_ptcp_announce'); ElMessage.success(tr('已发送 PTCP Announce (0xFF00)', 'Sent PTCP Announce (0xFF00)')) }
   catch (e) { ElMessage.error(formatError(e)) }
 }
 
@@ -117,7 +118,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       <span class="status-pill" :class="{ running: status.state === 'connected' }"><span class="dot"></span>{{ statusLabel }}</span>
     </div>
     <el-tabs v-model="tab" class="pane-tabs" style="flex: 1; min-height: 0">
-      <el-tab-pane label="AR 与非循环 I&M 读写" name="cm">
+      <el-tab-pane :label="tr('AR 与非循环 I&M 读写', 'AR & Acyclic I&M R/W')" name="cm">
         <div class="section-card">
           <div class="toolbar-group" style="margin-bottom: 8px">
             <el-button size="small" type="primary" @click="arAction('connect_ar', 'Connect AR')">1. Connect AR</el-button>
@@ -129,19 +130,19 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
             <span class="muted">Slot</span><el-input-number v-model="rw.slot" :min="0" size="small" style="width: 75px" controls-position="right" />
             <span class="muted">Sub</span><el-input-number v-model="rw.subslot" :min="1" size="small" style="width: 75px" controls-position="right" />
             <span class="muted">Index(Hex)</span><el-input v-model="rw.indexHex" size="small" style="width: 85px" class="mono" />
-            <el-checkbox v-model="rw.implicit" size="small">ReadImplicit (无需AR)</el-checkbox>
+            <el-checkbox v-model="rw.implicit" size="small">{{ tr('ReadImplicit (无需AR)', 'ReadImplicit (no AR)') }}</el-checkbox>
             <el-button size="small" type="primary" @click="onRead">Read</el-button>
           </div>
           <div class="toolbar-group" style="margin-bottom: 6px">
-            <el-button size="small" @click="rw.slot=0;rw.subslot=1;rw.indexHex='AFF0';rw.implicit=true;onRead()">读 I&M0</el-button>
-            <el-button size="small" @click="rw.slot=0;rw.subslot=1;rw.indexHex='AFF1';rw.implicit=true;onRead()">读 I&M1</el-button>
-            <el-button size="small" @click="rw.slot=0;rw.subslot=1;rw.indexHex='AFF2';rw.implicit=true;onRead()">读 I&M2</el-button>
-            <el-button size="small" @click="rw.slot=0;rw.subslot=1;rw.indexHex='AFF3';rw.implicit=true;onRead()">读 I&M3</el-button>
-            <el-button size="small" @click="rw.slot=1;rw.subslot=1;rw.indexHex='0001';rw.implicit=false;onRead()">读 Slot1/0x0001</el-button>
+            <el-button size="small" @click="rw.slot=0;rw.subslot=1;rw.indexHex='AFF0';rw.implicit=true;onRead()">{{ tr('读 I&M0', 'Read I&M0') }}</el-button>
+            <el-button size="small" @click="rw.slot=0;rw.subslot=1;rw.indexHex='AFF1';rw.implicit=true;onRead()">{{ tr('读 I&M1', 'Read I&M1') }}</el-button>
+            <el-button size="small" @click="rw.slot=0;rw.subslot=1;rw.indexHex='AFF2';rw.implicit=true;onRead()">{{ tr('读 I&M2', 'Read I&M2') }}</el-button>
+            <el-button size="small" @click="rw.slot=0;rw.subslot=1;rw.indexHex='AFF3';rw.implicit=true;onRead()">{{ tr('读 I&M3', 'Read I&M3') }}</el-button>
+            <el-button size="small" @click="rw.slot=1;rw.subslot=1;rw.indexHex='0001';rw.implicit=false;onRead()">{{ tr('读 Slot1/0x0001', 'Read Slot1/0x0001') }}</el-button>
           </div>
           <div class="toolbar-group" style="margin-bottom: 6px">
-            <el-input v-model="rw.text" size="small" style="width: 180px" placeholder="文本 (I&M1~4)" />
-            <el-input v-model="rw.dataHex" size="small" style="width: 160px" class="mono" placeholder="或 Hex 如 01 02 03" />
+            <el-input v-model="rw.text" size="small" style="width: 180px" :placeholder="tr('文本 (I&M1~4)', 'Text (I&M1–4)')" />
+            <el-input v-model="rw.dataHex" size="small" style="width: 170px" class="mono" :placeholder="tr('或 Hex 如 01 02 03', 'or Hex e.g. 01 02 03')" />
             <el-button size="small" type="success" @click="onWrite">Write</el-button>
           </div>
           <div v-if="rwRes" class="hex-box" style="margin-top: 6px; white-space: pre-wrap; max-height: 160px; overflow: auto">
@@ -149,73 +150,73 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
           </div>
         </div>
         <div class="section-card" style="margin-top: 8px">
-          <div class="section-title">标准 RT_CLASS_UDP (34962) 循环交换（FrameID 0xC000/0xC001 + C_SDU + CycleCounter + DataStatus）</div>
+          <div class="section-title">{{ tr('标准 RT_CLASS_UDP (34962) 循环交换（FrameID 0xC000/0xC001 + C_SDU + CycleCounter + DataStatus）', 'Standard RT_CLASS_UDP (34962) Cyclic Exchange (FrameID 0xC000/0xC001 + C_SDU + CycleCounter + DataStatus)') }}</div>
           <div class="toolbar-group">
             <span class="muted">Slot</span><el-input-number v-model="rt.slot" :min="0" size="small" style="width: 75px" controls-position="right" />
             <span class="muted">Sub</span><el-input-number v-model="rt.subslot" :min="1" size="small" style="width: 75px" controls-position="right" />
             <el-input v-model="rt.outputHex" size="small" style="width: 150px" class="mono" placeholder="Output C_SDU Hex" />
-            <el-button size="small" type="primary" @click="onRT">RT 交换</el-button>
+            <el-button size="small" type="primary" @click="onRT">{{ tr('RT 交换', 'RT Exchange') }}</el-button>
           </div>
           <div v-if="rtRes" class="hex-box" style="margin-top: 6px; white-space: pre-wrap">{{ JSON.stringify(rtRes) }}</div>
         </div>
       </el-tab-pane>
-      <el-tab-pane :label="`RTA 报警 (${alarms.length})`" name="alarm">
-        <el-table :data="alarms" border stripe size="small" height="100%" empty-text="暂未收到设备端推送的 RTA-PDU 报警">
-          <el-table-column prop="time" label="时间" width="95" class-name="mono" />
+      <el-tab-pane :label="`${tr('RTA 报警', 'RTA Alarms')} (${alarms.length})`" name="alarm">
+        <el-table :data="alarms" border stripe size="small" height="100%" :empty-text="tr('暂未收到设备端推送的 RTA-PDU 报警', 'No RTA-PDU alarms received from device')">
+          <el-table-column prop="time" :label="tr('时间', 'Time')" width="95" class-name="mono" />
           <el-table-column prop="seq" label="Seq" width="55" align="center" class-name="mono" />
           <el-table-column label="Slot/Sub" width="76" align="center" class-name="mono"><template #default="{ row }">{{ row.slot }}/{{ row.subslot }}</template></el-table-column>
           <el-table-column label="Type" width="80" class-name="mono"><template #default="{ row }">0x{{ Number(row.alarmType || 0).toString(16).toUpperCase().padStart(4, '0') }}</template></el-table-column>
-          <el-table-column prop="message" label="报警内容" min-width="180" />
-          <el-table-column label="操作" width="78" align="center">
+          <el-table-column prop="message" :label="tr('报警内容', 'Alarm Message')" min-width="180" />
+          <el-table-column :label="tr('操作', 'Actions')" width="84" align="center">
             <template #default="{ row }">
-              <el-tag v-if="row.acked" size="small" type="success">已确认</el-tag>
-              <el-button v-else size="small" link type="primary" @click="onAckAlarm(row)">确认</el-button>
+              <el-tag v-if="row.acked" size="small" type="success">{{ tr('已确认', 'Acked') }}</el-tag>
+              <el-button v-else size="small" link type="primary" @click="onAckAlarm(row)">{{ tr('确认', 'Ack') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
       </el-tab-pane>
-      <el-tab-pane label="二层 DCP / RT / PTCP (Npcap)" name="l2">
+      <el-tab-pane :label="tr('二层 DCP / RT / PTCP (Npcap)', 'L2 DCP / RT / PTCP (Npcap)')" name="l2">
         <div class="section-card">
-          <L2AdapterBar v-model:adapter="config.l2Adapter" v-model:mac="config.l2Mac" label="Npcap 网卡" />
+          <L2AdapterBar v-model:adapter="config.l2Adapter" v-model:mac="config.l2Mac" :label="tr('Npcap 网卡', 'Npcap NIC')" />
           <div class="toolbar-group" style="margin-top: 8px">
-            <el-input v-model="dcpForm.stationName" size="small" style="width: 170px" placeholder="站名过滤 (空=ALL)" />
-            <el-button size="small" type="primary" @click="onDCPIdentify">DCP Identify 发现 (0xFEFE)</el-button>
-            <el-button size="small" @click="onPTCP">发送 PTCP Announce</el-button>
+            <el-input v-model="dcpForm.stationName" size="small" style="width: 195px" :placeholder="tr('站名过滤 (空=ALL)', 'Station filter (empty = ALL)')" />
+            <el-button size="small" type="primary" @click="onDCPIdentify">{{ tr('DCP Identify 发现 (0xFEFE)', 'DCP Identify (0xFEFE)') }}</el-button>
+            <el-button size="small" @click="onPTCP">{{ tr('发送 PTCP Announce', 'Send PTCP Announce') }}</el-button>
           </div>
-          <el-table :data="dcpDevices" border stripe size="small" max-height="130" style="margin-top: 6px" empty-text="暂未发现设备">
+          <el-table :data="dcpDevices" border stripe size="small" max-height="130" style="margin-top: 6px" :empty-text="tr('暂未发现设备', 'No devices discovered')">
             <el-table-column prop="mac" label="MAC" width="140" class-name="mono" />
-            <el-table-column prop="stationName" label="站名" min-width="140" />
+            <el-table-column prop="stationName" :label="tr('站名', 'Station Name')" min-width="140" />
             <el-table-column prop="vendorId" label="Vendor" width="80" class-name="mono" />
             <el-table-column prop="deviceId" label="Device" width="80" class-name="mono" />
             <el-table-column prop="ip" label="IP" width="120" class-name="mono" />
-            <el-table-column label="选定" width="60"><template #default="{ row }"><el-button size="small" link type="primary" @click="dcpForm.dstMac = row.mac">使用</el-button></template></el-table-column>
+            <el-table-column :label="tr('选定', 'Select')" width="68"><template #default="{ row }"><el-button size="small" link type="primary" @click="dcpForm.dstMac = row.mac">{{ tr('使用', 'Use') }}</el-button></template></el-table-column>
           </el-table>
           <div class="toolbar-group" style="margin-top: 8px; flex-wrap: wrap">
-            <span class="muted">目标 MAC</span><el-input v-model="dcpForm.dstMac" size="small" style="width: 145px" class="mono" placeholder="AA:BB:CC:DD:EE:FF" />
-            <el-input v-model="dcpForm.newName" size="small" style="width: 130px" placeholder="新站名 (可选)" />
+            <span class="muted">{{ tr('目标 MAC', 'Target MAC') }}</span><el-input v-model="dcpForm.dstMac" size="small" style="width: 145px" class="mono" placeholder="AA:BB:CC:DD:EE:FF" />
+            <el-input v-model="dcpForm.newName" size="small" style="width: 155px" :placeholder="tr('新站名 (可选)', 'New name (optional)')" />
             <el-input v-model="dcpForm.ip" size="small" style="width: 115px" class="mono" placeholder="IP" />
             <el-button size="small" type="success" @click="onDCPSet(false)">DCP SET</el-button>
-            <el-button size="small" @click="onDCPSet(true)">Signal 闪烁</el-button>
+            <el-button size="small" @click="onDCPSet(true)">{{ tr('Signal 闪烁', 'Signal Flash') }}</el-button>
           </div>
           <div class="toolbar-group" style="margin-top: 6px">
             <span class="muted">L2 RT FrameID</span><el-input v-model="dcpForm.frameIdHex" size="small" style="width: 78px" class="mono" />
             <el-input v-model="dcpForm.outputHex" size="small" style="width: 130px" class="mono" placeholder="Output Hex" />
-            <el-button size="small" type="primary" @click="onL2RT">L2 RT 交换 (0x8892)</el-button>
+            <el-button size="small" type="primary" @click="onL2RT">{{ tr('L2 RT 交换 (0x8892)', 'L2 RT Exchange (0x8892)') }}</el-button>
           </div>
           <div v-if="l2Res" class="hex-box" style="margin-top: 6px; white-space: pre-wrap">{{ JSON.stringify(l2Res, null, 2) }}</div>
         </div>
       </el-tab-pane>
-      <el-tab-pane label="周期轮询" name="poll">
-        <div class="toolbar"><span class="muted">周期读取 RT_CLASS_UDP 或 Record（配置点应用后生效）</span><div class="toolbar-group"><el-button size="small" :icon="Plus" @click="addPoll">新增</el-button><el-button size="small" type="primary" @click="savePolls">应用</el-button></div></div>
+      <el-tab-pane :label="tr('周期轮询', 'Periodic Polling')" name="poll">
+        <div class="toolbar"><span class="muted">{{ tr('周期读取 RT_CLASS_UDP 或 Record（配置点应用后生效）', 'Periodically reads RT_CLASS_UDP or Record (click Apply to activate)') }}</span><div class="toolbar-group"><el-button size="small" :icon="Plus" @click="addPoll">{{ tr('新增', 'Add') }}</el-button><el-button size="small" type="primary" @click="savePolls">{{ tr('应用', 'Apply') }}</el-button></div></div>
         <el-table :data="polls" border stripe size="small" height="100%">
-          <el-table-column label="启用" width="55" align="center"><template #default="{ row }"><el-checkbox v-model="row.enabled" /></template></el-table-column>
-          <el-table-column label="模式" width="105"><template #default="{ row }"><el-select v-model="row.mode" size="small"><el-option value="rt" label="RT I/O" /><el-option value="implicit" label="Implicit" /><el-option value="read" label="AR Read" /></el-select></template></el-table-column>
+          <el-table-column :label="tr('启用', 'Enabled')" width="74" align="center"><template #default="{ row }"><el-checkbox v-model="row.enabled" /></template></el-table-column>
+          <el-table-column :label="tr('模式', 'Mode')" width="105"><template #default="{ row }"><el-select v-model="row.mode" size="small"><el-option value="rt" label="RT I/O" /><el-option value="implicit" label="Implicit" /><el-option value="read" label="AR Read" /></el-select></template></el-table-column>
           <el-table-column label="Slot" width="70"><template #default="{ row }"><el-input-number v-model="row.slot" :min="0" size="small" controls-position="right" style="width: 52px" /></template></el-table-column>
           <el-table-column label="Index" width="80"><template #default="{ row }"><el-input-number v-model="row.index" :min="0" size="small" controls-position="right" style="width: 64px" /></template></el-table-column>
-          <el-table-column label="周期(ms)" width="95"><template #default="{ row }"><el-input-number v-model="row.intervalMs" :min="200" :step="200" size="small" controls-position="right" style="width: 78px" /></template></el-table-column>
-          <el-table-column label="最新值 / 错误" min-width="240"><template #default="{ row }"><div style="white-space: normal; word-break: break-all" class="mono"><span v-if="row.lastError" style="color: var(--err)">{{ row.lastError }}</span><span v-else>{{ row.lastValue || '-' }}</span></div></template></el-table-column>
-          <el-table-column prop="updatedAt" label="时间" width="95" class-name="mono" />
-          <el-table-column label="操作" width="55"><template #default="{ $index }"><el-button size="small" type="danger" link :icon="Delete" @click="polls.splice($index, 1)" /></template></el-table-column>
+          <el-table-column :label="tr('周期(ms)', 'Interval (ms)')" width="110"><template #default="{ row }"><el-input-number v-model="row.intervalMs" :min="200" :step="200" size="small" controls-position="right" style="width: 84px" /></template></el-table-column>
+          <el-table-column :label="tr('最新值 / 错误', 'Latest Value / Error')" min-width="240"><template #default="{ row }"><div style="white-space: normal; word-break: break-all" class="mono"><span v-if="row.lastError" style="color: var(--err)">{{ row.lastError }}</span><span v-else>{{ row.lastValue || '-' }}</span></div></template></el-table-column>
+          <el-table-column prop="updatedAt" :label="tr('时间', 'Time')" width="95" class-name="mono" />
+          <el-table-column :label="tr('操作', 'Actions')" width="70"><template #default="{ $index }"><el-button size="small" type="danger" link :icon="Delete" @click="polls.splice($index, 1)" /></template></el-table-column>
         </el-table>
       </el-tab-pane>
     </el-tabs>

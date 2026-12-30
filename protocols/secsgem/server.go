@@ -2,6 +2,7 @@ package secsgem
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -79,7 +80,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.listenAddr = ln.Addr().String()
 	s.stopCh = make(chan struct{})
 	s.mu.Unlock()
-	s.logSys("START", fmt.Sprintf("SECS/GEM HSMS 设备端已监听 TCP %s (SessionID=%d)", s.listenAddr, s.cfg.SessionID))
+	s.logSys("START", fmt.Sprintf(core.Tr("SECS/GEM HSMS 设备端已监听 TCP %s (SessionID=%d)", "SECS/GEM HSMS equipment listening on TCP %s (SessionID=%d)"), s.listenAddr, s.cfg.SessionID))
 	s.wg.Add(1)
 	go s.acceptLoop(ln, s.stopCh)
 	return nil
@@ -110,7 +111,7 @@ func (s *Server) Stop() error {
 		_ = ln.Close()
 	}
 	s.wg.Wait()
-	s.logSys("STOP", "SECS/GEM 服务端已停止")
+	s.logSys("STOP", core.Tr("SECS/GEM 服务端已停止", "SECS/GEM server stopped"))
 	return nil
 }
 
@@ -120,7 +121,7 @@ func (s *Server) SendEvent(ceid uint32) error {
 	sid := s.cfg.SessionID
 	if conn == nil || !s.stats.Selected {
 		s.mu.Unlock()
-		return fmt.Errorf("当前无 SELECTED 主机连接")
+		return errors.New(core.Tr("当前无 SELECTED 主机连接", "No SELECTED host connection"))
 	}
 	s.stats.EventsSent++
 	s.mu.Unlock()
@@ -135,7 +136,7 @@ func (s *Server) SendAlarm(alid uint32, text string, set bool) error {
 	sid := s.cfg.SessionID
 	if conn == nil || !s.stats.Selected {
 		s.mu.Unlock()
-		return fmt.Errorf("当前无 SELECTED 主机连接")
+		return errors.New(core.Tr("当前无 SELECTED 主机连接", "No SELECTED host connection"))
 	}
 	s.stats.AlarmsSent++
 	s.mu.Unlock()
@@ -175,7 +176,7 @@ func (s *Server) serveConn(conn net.Conn) {
 	s.conns[conn] = true
 	s.activeConn = conn
 	s.mu.Unlock()
-	s.logFrame(core.DirSYS, peer, "CONNECT", fmt.Sprintf("SECS/GEM HSMS 客户端已连接: %s", peer), nil, false)
+	s.logFrame(core.DirSYS, peer, "CONNECT", fmt.Sprintf(core.Tr("SECS/GEM HSMS 客户端已连接: %s", "SECS/GEM HSMS client connected: %s"), peer), nil, false)
 	defer func() {
 		_ = conn.Close()
 		s.mu.Lock()
@@ -186,7 +187,7 @@ func (s *Server) serveConn(conn net.Conn) {
 			s.stats.Online = false
 		}
 		s.mu.Unlock()
-		s.logFrame(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf("SECS/GEM HSMS 客户端已断开: %s", peer), nil, false)
+		s.logFrame(core.DirSYS, peer, "DISCONNECT", fmt.Sprintf(core.Tr("SECS/GEM HSMS 客户端已断开: %s", "SECS/GEM HSMS client disconnected: %s"), peer), nil, false)
 	}()
 
 	selected := false

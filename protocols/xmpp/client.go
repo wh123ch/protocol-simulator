@@ -147,7 +147,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		c.state = core.ConnStateDisconnected
 		c.lastError = err.Error()
 		c.mu.Unlock()
-		c.logSys("ERROR", "连接 XMPP 服务端失败: "+err.Error(), true)
+		c.logSys("ERROR", core.Tr("连接 XMPP 服务端失败: ", "Failed to connect to XMPP server: ")+err.Error(), true)
 		c.emitSnapshot()
 		return err
 	}
@@ -172,7 +172,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	go c.reconnectLoop(stopCh, rch)
 	c.mu.Unlock()
 
-	c.logSys("CONNECT", fmt.Sprintf("XMPP 已连接并绑定: %s (TLS=%v, SASL=%s, %s)", jid, tlsOn, mech, sess.remoteAddr), false)
+	c.logSys("CONNECT", fmt.Sprintf(core.Tr("XMPP 已连接并绑定: %s (TLS=%v, SASL=%s, %s)", "XMPP connected and bound: %s (TLS=%v, SASL=%s, %s)"), jid, tlsOn, mech, sess.remoteAddr), false)
 	if cfg.SendInitialPresence {
 		_ = c.SendPresence("", "", 0, "", "")
 	}
@@ -198,13 +198,13 @@ func (c *Client) Stop() error {
 	if stopCh != nil {
 		close(stopCh)
 	}
-	c.failAllPendingIQs(errors.New("客户端已停止"))
+	c.failAllPendingIQs(errors.New(core.Tr("客户端已停止", "Client stopped")))
 	if sess != nil {
 		c.sendRawOnSession(sess, "</stream:stream>", 250*time.Millisecond)
 		sess.close()
 	}
 	c.wg.Wait()
-	c.logSys("STOP", "XMPP 客户端已停止", false)
+	c.logSys("STOP", core.Tr("XMPP 客户端已停止", "XMPP client stopped"), false)
 	c.emitSnapshot()
 	return nil
 }
@@ -213,7 +213,7 @@ func (c *Client) Reconnect() error {
 	c.mu.Lock()
 	if !c.running || c.stopCh == nil {
 		c.mu.Unlock()
-		return errors.New("客户端未启动")
+		return errors.New(core.Tr("客户端未启动", "Client not started"))
 	}
 	sess := c.sess
 	c.sess = nil
@@ -223,7 +223,7 @@ func (c *Client) Reconnect() error {
 
 	if sess != nil {
 		sess.close()
-		c.failAllPendingIQs(errors.New("正在手动重连"))
+		c.failAllPendingIQs(errors.New(core.Tr("正在手动重连", "Manual reconnect in progress")))
 	}
 	c.emitSnapshot()
 	select {
@@ -275,11 +275,11 @@ func (c *Client) dialAndNegotiate(cfg ClientConfig) (sess *clientSession, boundJ
 	wantTLS := (cfg.TLSMode == ClientTLSStartTLS) || (cfg.TLSMode == ClientTLSAuto && starttlsEl != nil)
 	if cfg.TLSMode == ClientTLSStartTLS && starttlsEl == nil {
 		cleanup()
-		return nil, "", false, "", errors.New("服务端未通告 STARTTLS 特性")
+		return nil, "", false, "", errors.New(core.Tr("服务端未通告 STARTTLS 特性", "Server did not advertise STARTTLS feature"))
 	}
 	if cfg.TLSMode == ClientTLSDisabled && starttlsEl != nil && starttlsEl.Child("required") != nil {
 		cleanup()
-		return nil, "", false, "", errors.New("服务端强制要求 STARTTLS")
+		return nil, "", false, "", errors.New(core.Tr("服务端强制要求 STARTTLS", "Server requires STARTTLS"))
 	}
 	if wantTLS && starttlsEl != nil {
 		if werr := c.sendXMLOnSession(sess, fmt.Sprintf("<starttls xmlns='%s'/>", NSTLS)); werr != nil {
@@ -289,11 +289,11 @@ func (c *Client) dialAndNegotiate(cfg ClientConfig) (sess *clientSession, boundJ
 		ev, _, rerr := c.readLoggedEvent(sess)
 		if rerr != nil {
 			cleanup()
-			return nil, "", false, "", fmt.Errorf("等待 STARTTLS 响应失败: %w", rerr)
+			return nil, "", false, "", fmt.Errorf(core.Tr("等待 STARTTLS 响应失败: %w", "Failed waiting for STARTTLS response: %w"), rerr)
 		}
 		if ev.Elem == nil || ev.Elem.Local != "proceed" {
 			cleanup()
-			return nil, "", false, "", errors.New("服务端拒绝 STARTTLS 升级")
+			return nil, "", false, "", errors.New(core.Tr("服务端拒绝 STARTTLS 升级", "Server rejected STARTTLS upgrade"))
 		}
 		tCfg := &tls.Config{
 			ServerName:         cfg.Domain,
@@ -304,7 +304,7 @@ func (c *Client) dialAndNegotiate(cfg ClientConfig) (sess *clientSession, boundJ
 		_ = tConn.SetDeadline(time.Now().Add(timeout))
 		if herr := tConn.Handshake(); herr != nil {
 			cleanup()
-			return nil, "", false, "", fmt.Errorf("TLS 握手失败: %w", herr)
+			return nil, "", false, "", fmt.Errorf(core.Tr("TLS 握手失败: %w", "TLS handshake failed: %w"), herr)
 		}
 		sess.conn = tConn
 		sess.sr = NewStreamReader(tConn)
@@ -365,7 +365,7 @@ func (c *Client) dialAndNegotiate(cfg ClientConfig) (sess *clientSession, boundJ
 	}
 	if bindResp.Attr("type") != "result" {
 		cleanup()
-		return nil, "", false, "", fmt.Errorf("资源绑定失败: %s", formatIQError(bindResp))
+		return nil, "", false, "", fmt.Errorf(core.Tr("资源绑定失败: %s", "Resource binding failed: %s"), formatIQError(bindResp))
 	}
 	if bEl := bindResp.Child("bind"); bEl != nil {
 		boundJID = strings.TrimSpace(bEl.ChildText("jid"))
@@ -408,16 +408,16 @@ func (c *Client) openStreamAndReadFeatures(sess *clientSession, from, to string)
 				if fc := ev.Elem.FirstChild(); fc != nil {
 					cond = fc.Local
 				}
-				return nil, fmt.Errorf("服务端返回流错误: %s", cond)
+				return nil, fmt.Errorf(core.Tr("服务端返回流错误: %s", "Server returned stream error: %s"), cond)
 			}
 			if ev.Elem.Local == "features" && gotOpen {
 				return ev.Elem, nil
 			}
 		case EventStreamClose:
-			return nil, errors.New("服务端在流协商阶段关闭了连接")
+			return nil, errors.New(core.Tr("服务端在流协商阶段关闭了连接", "Server closed connection during stream negotiation"))
 		}
 	}
-	return nil, errors.New("未收到服务端 stream:features")
+	return nil, errors.New(core.Tr("未收到服务端 stream:features", "Did not receive server stream:features"))
 }
 
 func (c *Client) waitHandshakeIQ(sess *clientSession, id string) (*XMLElement, error) {
@@ -427,13 +427,13 @@ func (c *Client) waitHandshakeIQ(sess *clientSession, id string) (*XMLElement, e
 			return nil, err
 		}
 		if ev.Kind == EventStreamClose {
-			return nil, errors.New("服务端关闭了 XML 流")
+			return nil, errors.New(core.Tr("服务端关闭了 XML 流", "Server closed XML stream"))
 		}
 		if ev.Kind == EventStanza && ev.Elem != nil && ev.Elem.Local == "iq" && ev.Elem.Attr("id") == id {
 			return ev.Elem, nil
 		}
 	}
-	return nil, errors.New("等待 IQ 握手应答超时")
+	return nil, errors.New(core.Tr("等待 IQ 握手应答超时", "Timed out waiting for IQ handshake response"))
 }
 
 func chooseSASLMechanism(pref string, offered []string) (string, error) {
@@ -446,19 +446,19 @@ func chooseSASLMechanism(pref string, offered []string) (string, error) {
 		return false
 	}
 	if len(offered) == 0 {
-		return "", errors.New("服务端未提供 SASL 认证机制")
+		return "", errors.New(core.Tr("服务端未提供 SASL 认证机制", "Server did not offer any SASL mechanism"))
 	}
 	switch pref {
 	case SASLScramSHA1:
 		if has(SASLScramSHA1) {
 			return SASLScramSHA1, nil
 		}
-		return "", fmt.Errorf("服务端不支持 SCRAM-SHA-1 (提供: %s)", strings.Join(offered, ","))
+		return "", fmt.Errorf(core.Tr("服务端不支持 SCRAM-SHA-1 (提供: %s)", "Server does not support SCRAM-SHA-1 (offered: %s)"), strings.Join(offered, ","))
 	case SASLPlain:
 		if has(SASLPlain) {
 			return SASLPlain, nil
 		}
-		return "", fmt.Errorf("服务端不支持 PLAIN (提供: %s)", strings.Join(offered, ","))
+		return "", fmt.Errorf(core.Tr("服务端不支持 PLAIN (提供: %s)", "Server does not support PLAIN (offered: %s)"), strings.Join(offered, ","))
 	default:
 		if has(SASLScramSHA1) {
 			return SASLScramSHA1, nil
@@ -466,7 +466,7 @@ func chooseSASLMechanism(pref string, offered []string) (string, error) {
 		if has(SASLPlain) {
 			return SASLPlain, nil
 		}
-		return "", fmt.Errorf("无兼容 SASL 机制 (提供: %s)", strings.Join(offered, ","))
+		return "", fmt.Errorf(core.Tr("无兼容 SASL 机制 (提供: %s)", "No compatible SASL mechanism (offered: %s)"), strings.Join(offered, ","))
 	}
 }
 
@@ -529,7 +529,7 @@ func (c *Client) performSASL(sess *clientSession, cfg ClientConfig, mech string)
 		return sc.verifyServerFinal(string(serverFinal))
 
 	default:
-		return fmt.Errorf("不支持的 SASL 机制: %s", mech)
+		return fmt.Errorf(core.Tr("不支持的 SASL 机制: %s", "Unsupported SASL mechanism: %s"), mech)
 	}
 }
 
@@ -548,7 +548,7 @@ func (c *Client) readLoop(sess *clientSession, stopCh <-chan struct{}) {
 		}
 		switch ev.Kind {
 		case EventStreamClose:
-			c.markDisconnected(sess, errors.New("服务端关闭 XML 流 (</stream:stream>)"))
+			c.markDisconnected(sess, errors.New(core.Tr("服务端关闭 XML 流 (</stream:stream>)", "Server closed XML stream (</stream:stream>)")))
 			return
 		case EventStanza:
 			if ev.Elem == nil {
@@ -559,7 +559,7 @@ func (c *Client) readLoop(sess *clientSession, stopCh <-chan struct{}) {
 				if fc := ev.Elem.FirstChild(); fc != nil {
 					cond = fc.Local
 				}
-				c.markDisconnected(sess, fmt.Errorf("服务端流错误 <%s/> (%s)", cond, describeStreamError(cond)))
+				c.markDisconnected(sess, fmt.Errorf(core.Tr("服务端流错误 <%s/> (%s)", "Server stream error <%s/> (%s)"), cond, describeStreamError(cond)))
 				return
 			}
 			c.handleInboundStanza(sess, ev.Elem)
@@ -595,7 +595,7 @@ func (c *Client) handleInboundStanza(sess *clientSession, el *XMLElement) {
 				reply := fmt.Sprintf("<iq id='%s' type='result' to='%s'/>", xmlEscape(id), xmlEscape(el.Attr("from")))
 				_ = c.sendXMLOnSession(sess, reply)
 			default:
-				reply := buildStanzaError("iq", "", el.Attr("from"), id, "cancel", "service-unavailable", "客户端未实现该 IQ 服务")
+				reply := buildStanzaError("iq", "", el.Attr("from"), id, "cancel", "service-unavailable", core.Tr("客户端未实现该 IQ 服务", "Client does not implement this IQ service"))
 				_ = c.sendXMLOnSession(sess, reply)
 			}
 		}
@@ -713,9 +713,9 @@ func (c *Client) markDisconnected(sess *clientSession, err error) {
 
 	sess.close()
 	c.failAllPendingIQs(err)
-	msg := fmt.Sprintf("XMPP 连接断开 (%s): %v", sess.remoteAddr, err)
+	msg := fmt.Sprintf(core.Tr("XMPP 连接断开 (%s): %v", "XMPP disconnected (%s): %v"), sess.remoteAddr, err)
 	if autoRec {
-		msg += "，准备自动重连"
+		msg += core.Tr("，准备自动重连", ", preparing auto-reconnect")
 	}
 	c.logSys("DISCONNECT", msg, true)
 	c.emitSnapshot()
@@ -791,7 +791,7 @@ func (c *Client) reconnectLoop(stopCh <-chan struct{}, rch <-chan bool) {
 					c.state = core.ConnStateDisconnected
 				}
 				c.mu.Unlock()
-				c.logSys("RECONNECT", "XMPP 自动重连失败: "+err.Error(), true)
+				c.logSys("RECONNECT", core.Tr("XMPP 自动重连失败: ", "XMPP auto-reconnect failed: ")+err.Error(), true)
 				c.emitSnapshot()
 				if !cfg.AutoReconnect {
 					break
@@ -818,7 +818,7 @@ func (c *Client) reconnectLoop(stopCh <-chan struct{}, rch <-chan bool) {
 			go c.readLoop(sess, stopCh)
 			c.mu.Unlock()
 
-			c.logSys("RECONNECT", fmt.Sprintf("XMPP 重连成功: %s (TLS=%v, SASL=%s)", jid, tlsOn, mech), false)
+			c.logSys("RECONNECT", fmt.Sprintf(core.Tr("XMPP 重连成功: %s (TLS=%v, SASL=%s)", "XMPP reconnected: %s (TLS=%v, SASL=%s)"), jid, tlsOn, mech), false)
 			if cfg.SendInitialPresence {
 				_ = c.SendPresence("", "", 0, "", "")
 			}
@@ -836,7 +836,7 @@ func (c *Client) activeSession() (*clientSession, error) {
 	st := c.state
 	c.mu.RUnlock()
 	if sess == nil || st != core.ConnStateConnected {
-		return nil, errors.New("XMPP 客户端未连接")
+		return nil, errors.New(core.Tr("XMPP 客户端未连接", "XMPP client is not connected"))
 	}
 	return sess, nil
 }
@@ -848,7 +848,7 @@ func (c *Client) SendMessage(to, msgType, subject, body, thread string) (ChatMes
 	}
 	to = strings.TrimSpace(to)
 	if to == "" {
-		return ChatMessageRecord{}, errors.New("目标 JID 不能为空")
+		return ChatMessageRecord{}, errors.New(core.Tr("目标 JID 不能为空", "Target JID cannot be empty"))
 	}
 	if msgType == "" {
 		msgType = "chat"
@@ -951,7 +951,7 @@ func (c *Client) requestIQ(id, xmlStr string) (*XMLElement, error) {
 	select {
 	case resp := <-ch:
 		if resp == nil {
-			return nil, errors.New("连接已断开")
+			return nil, errors.New(core.Tr("连接已断开", "Connection closed"))
 		}
 		if resp.Attr("type") == "error" {
 			return resp, errors.New(formatIQError(resp))
@@ -961,7 +961,7 @@ func (c *Client) requestIQ(id, xmlStr string) (*XMLElement, error) {
 		c.iqMu.Lock()
 		delete(c.pendingIQ, id)
 		c.iqMu.Unlock()
-		return nil, fmt.Errorf("等待 IQ 应答超时 (%s)", timeout)
+		return nil, fmt.Errorf(core.Tr("等待 IQ 应答超时 (%s)", "Timed out waiting for IQ response (%s)"), timeout)
 	}
 }
 
@@ -1002,7 +1002,7 @@ func (c *Client) GetRoster() ([]RosterItem, error) {
 func (c *Client) SetRosterItem(jid, name, group string, remove bool) error {
 	jid = strings.TrimSpace(jid)
 	if !isValidRosterJID(jid) {
-		return errors.New("联系人 JID 非法，应为 user@domain")
+		return errors.New(core.Tr("联系人 JID 非法，应为 user@domain", "Invalid contact JID; expected user@domain"))
 	}
 	id := c.nextIQID("rset")
 	var b strings.Builder
@@ -1211,7 +1211,7 @@ func (c *Client) logFrame(dir core.Direction, peer string, raw []byte) {
 
 func formatSASLFailure(el *XMLElement) error {
 	if el == nil {
-		return errors.New("SASL 认证失败")
+		return errors.New(core.Tr("SASL 认证失败", "SASL authentication failed"))
 	}
 	cond := "not-authorized"
 	txt := ""
@@ -1223,15 +1223,15 @@ func formatSASLFailure(el *XMLElement) error {
 		}
 	}
 	if txt != "" {
-		return fmt.Errorf("SASL 认证失败 <%s/> (%s): %s", cond, describeSASLError(cond), txt)
+		return fmt.Errorf(core.Tr("SASL 认证失败 <%s/> (%s): %s", "SASL authentication failed <%s/> (%s): %s"), cond, describeSASLError(cond), txt)
 	}
-	return fmt.Errorf("SASL 认证失败 <%s/> (%s)", cond, describeSASLError(cond))
+	return fmt.Errorf(core.Tr("SASL 认证失败 <%s/> (%s)", "SASL authentication failed <%s/> (%s)"), cond, describeSASLError(cond))
 }
 
 func formatIQError(el *XMLElement) string {
 	errEl := el.Child("error")
 	if errEl == nil {
-		return "IQ 错误"
+		return core.Tr("IQ 错误", "IQ error")
 	}
 	cond := "undefined-condition"
 	txt := ""
@@ -1243,9 +1243,9 @@ func formatIQError(el *XMLElement) string {
 		}
 	}
 	if txt != "" {
-		return fmt.Sprintf("IQ 错误 <%s/> (%s): %s", cond, describeStanzaError(cond), txt)
+		return fmt.Sprintf(core.Tr("IQ 错误 <%s/> (%s): %s", "IQ error <%s/> (%s): %s"), cond, describeStanzaError(cond), txt)
 	}
-	return fmt.Sprintf("IQ 错误 <%s/> (%s)", cond, describeStanzaError(cond))
+	return fmt.Sprintf(core.Tr("IQ 错误 <%s/> (%s)", "IQ error <%s/> (%s)"), cond, describeStanzaError(cond))
 }
 
 func encodeBase64(s string) string {

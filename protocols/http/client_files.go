@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"protosim/core"
 )
 
 type DownloadFileInput struct {
@@ -64,11 +66,11 @@ func (c *Client) ListRemoteFiles() ([]FileInfo, error) {
 		return nil, err
 	}
 	if res.StatusCode >= 400 {
-		return nil, fmt.Errorf("获取文件列表失败: HTTP %d %s %s", res.StatusCode, res.Reason, res.Body)
+		return nil, fmt.Errorf(core.Tr("获取文件列表失败: HTTP %d %s %s", "Failed to list files: HTTP %d %s %s"), res.StatusCode, res.Reason, res.Body)
 	}
 	var list []FileInfo
 	if err := json.Unmarshal([]byte(res.Body), &list); err != nil {
-		return nil, fmt.Errorf("解析文件列表 JSON 失败: %w", err)
+		return nil, fmt.Errorf(core.Tr("解析文件列表 JSON 失败: %w", "Failed to parse file list JSON: %w"), err)
 	}
 	if list == nil {
 		list = []FileInfo{}
@@ -79,7 +81,7 @@ func (c *Client) ListRemoteFiles() ([]FileInfo, error) {
 func (c *Client) DeleteRemoteFile(name string) (map[string]any, error) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
-		return nil, errors.New("文件名不能为空")
+		return nil, errors.New(core.Tr("文件名不能为空", "Filename cannot be empty"))
 	}
 	parts := strings.Split(strings.ReplaceAll(trimmed, "\\", "/"), "/")
 	for i := range parts {
@@ -90,7 +92,7 @@ func (c *Client) DeleteRemoteFile(name string) (map[string]any, error) {
 		return nil, err
 	}
 	if res.StatusCode >= 400 {
-		return nil, fmt.Errorf("删除失败: HTTP %d %s %s", res.StatusCode, res.Reason, res.Body)
+		return nil, fmt.Errorf(core.Tr("删除失败: HTTP %d %s %s", "Delete failed: HTTP %d %s %s"), res.StatusCode, res.Reason, res.Body)
 	}
 	return map[string]any{"ok": true, "statusCode": res.StatusCode}, nil
 }
@@ -98,7 +100,7 @@ func (c *Client) DeleteRemoteFile(name string) (map[string]any, error) {
 func (c *Client) DownloadFile(in DownloadFileInput) (DownloadFileResult, error) {
 	target := strings.TrimSpace(in.Target)
 	if target == "" {
-		return DownloadFileResult{}, errors.New("下载路径不能为空")
+		return DownloadFileResult{}, errors.New(core.Tr("下载路径不能为空", "Download path cannot be empty"))
 	}
 	if in.UseChunked {
 		if strings.Contains(target, "?") {
@@ -164,7 +166,7 @@ func (c *Client) DownloadFile(in DownloadFileInput) (DownloadFileResult, error) 
 		return result, nil
 	}
 	if resp.StatusCode >= 400 {
-		return result, fmt.Errorf("下载失败: HTTP %d %s (%s)", resp.StatusCode, resp.Reason, strings.TrimSpace(string(resp.Body)))
+		return result, fmt.Errorf(core.Tr("下载失败: HTTP %d %s (%s)", "Download failed: HTTP %d %s (%s)"), resp.StatusCode, resp.Reason, strings.TrimSpace(string(resp.Body)))
 	}
 
 	if strings.TrimSpace(in.SavePath) != "" {
@@ -197,11 +199,11 @@ func (c *Client) DownloadFile(in DownloadFileInput) (DownloadFileResult, error) 
 
 func (c *Client) UploadFile(in UploadFileInput) (UploadFileResult, error) {
 	if strings.TrimSpace(in.LocalPath) == "" {
-		return UploadFileResult{}, errors.New("请选择要上传的本地文件")
+		return UploadFileResult{}, errors.New(core.Tr("请选择要上传的本地文件", "Please select a local file to upload"))
 	}
 	data, err := os.ReadFile(in.LocalPath)
 	if err != nil {
-		return UploadFileResult{}, fmt.Errorf("读取本地文件失败: %w", err)
+		return UploadFileResult{}, fmt.Errorf(core.Tr("读取本地文件失败: %w", "Failed to read local file: %w"), err)
 	}
 	remoteName := strings.TrimSpace(in.RemoteName)
 	if remoteName == "" {
@@ -266,7 +268,7 @@ func (c *Client) UploadFile(in UploadFileInput) (UploadFileResult, error) {
 		body = buf.Bytes()
 
 	default:
-		return UploadFileResult{}, fmt.Errorf("不支持的上传模式: %s (支持 put / multipart / post_raw)", mode)
+		return UploadFileResult{}, fmt.Errorf(core.Tr("不支持的上传模式: %s (支持 put / multipart / post_raw)", "Unsupported upload mode: %s (supported: put / multipart / post_raw)"), mode)
 	}
 
 	start := time.Now()
@@ -287,7 +289,7 @@ func (c *Client) UploadFile(in UploadFileInput) (UploadFileResult, error) {
 		ElapsedMs:  time.Since(start).Milliseconds(),
 	}
 	if resp.StatusCode >= 400 {
-		return res, fmt.Errorf("上传失败: HTTP %d %s (%s)", resp.StatusCode, resp.Reason, strings.TrimSpace(res.Body))
+		return res, fmt.Errorf(core.Tr("上传失败: HTTP %d %s (%s)", "Upload failed: HTTP %d %s (%s)"), resp.StatusCode, resp.Reason, strings.TrimSpace(res.Body))
 	}
 	return res, nil
 }

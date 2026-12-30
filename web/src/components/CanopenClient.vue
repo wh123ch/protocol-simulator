@@ -3,6 +3,7 @@ import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Delete } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
+import { tr } from '../i18n'
 import { mergePollResults } from '../utils/polls'
 import SerialConfigBar from './SerialConfigBar.vue'
 
@@ -31,7 +32,7 @@ async function loadSnapshot() {
   polls.value = Array.isArray(s.polls) ? s.polls : []
 }
 async function nmt(cmd) {
-  try { await invoke('nmt', { cmd, nodeId: Number(nmtNodeId.value) }); ElMessage.success('NMT 已发送') }
+  try { await invoke('nmt', { cmd, nodeId: Number(nmtNodeId.value) }); ElMessage.success(tr('NMT 已发送', 'NMT sent')) }
   catch (e) { ElMessage.error(formatError(e)) }
 }
 async function sdoRead() {
@@ -55,7 +56,7 @@ async function lssFastscan() {
 function addPoll() { polls.value.push({ id: `co-${Date.now()}`, enabled: true, nodeId: 1, index: 0x6000, subIndex: 1, intervalMs: 1000, lastValue: '', lastError: '', updatedAt: '' }) }
 async function savePolls() {
   polls.value = await invoke('set_polls', polls.value.map((p) => ({ ...p, nodeId: Number(p.nodeId), index: Number(p.index), subIndex: Number(p.subIndex), intervalMs: Number(p.intervalMs) || 1000 })))
-  ElMessage.success('已应用轮询配置')
+  ElMessage.success(tr('已应用轮询配置', 'Poll config applied'))
 }
 
 const unsubs = []
@@ -72,12 +73,12 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
     <div class="section-card" style="margin-bottom: 6px">
       <SerialConfigBar v-model="config" :disabled="running" show-timeout />
       <div class="toolbar-group" style="margin-top: 6px">
-        <span class="muted">CAN 速率</span>
+        <span class="muted">{{ tr('CAN 速率', 'CAN Bitrate') }}</span>
         <el-select v-model="config.canBitrate" :disabled="running" size="small" style="width: 110px">
           <el-option v-for="b in bitrateOptions" :key="b" :value="b" :label="`${b/1000} kbps`" />
         </el-select>
-        <span class="muted">SYNC 上限(0x1019)</span><el-input-number v-model="config.syncCntOvf" :disabled="running" :min="0" :max="240" size="small" style="width: 72px" controls-position="right" />
-        <span class="status-pill" :class="{ running: status.connected }"><span class="dot"></span>{{ status.connected ? `已打开 ${status.portName}` : '未打开串口' }}</span>
+        <span class="muted">{{ tr('SYNC 上限(0x1019)', 'SYNC Limit (0x1019)') }}</span><el-input-number v-model="config.syncCntOvf" :disabled="running" :min="0" :max="240" size="small" style="width: 72px" controls-position="right" />
+        <span class="status-pill" :class="{ running: status.connected }"><span class="dot"></span>{{ status.connected ? `${tr('已打开', 'Opened')} ${status.portName}` : tr('未打开串口', 'Serial closed') }}</span>
         <span v-if="status.lastHB" class="muted mono">HB: {{ status.lastHB }}</span>
         <span v-if="status.lastEMCY" class="mono" style="color: var(--err)">EMCY: {{ status.lastEMCY }}</span>
       </div>
@@ -87,7 +88,7 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
       <el-tab-pane label="NMT / SYNC / PDO" name="nmt">
         <div class="section-card">
           <div class="toolbar-group" style="margin-bottom: 8px; flex-wrap: wrap">
-            <span class="muted">目标 Node-ID (0=全部)</span><el-input-number v-model="nmtNodeId" :min="0" :max="127" size="small" style="width: 72px" controls-position="right" />
+            <span class="muted">{{ tr('目标 Node-ID (0=全部)', 'Target Node-ID (0=All)') }}</span><el-input-number v-model="nmtNodeId" :min="0" :max="127" size="small" style="width: 72px" controls-position="right" />
             <el-button size="small" type="success" @click="nmt(0x01)">Start (0x01)</el-button>
             <el-button size="small" @click="nmt(0x80)">Pre-Op (0x80)</el-button>
             <el-button size="small" type="warning" @click="nmt(0x02)">Stop (0x02)</el-button>
@@ -95,23 +96,23 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
             <el-button size="small" @click="nmt(0x82)">Reset Comm (0x82)</el-button>
           </div>
           <div class="toolbar-group">
-            <el-button size="small" type="primary" @click="invoke('sync')">发送 SYNC (0x080)</el-button>
-            <el-button size="small" @click="invoke('time')">发送 TIME (0x100)</el-button>
+            <el-button size="small" type="primary" @click="invoke('sync')">{{ tr('发送 SYNC (0x080)', 'Send SYNC (0x080)') }}</el-button>
+            <el-button size="small" @click="invoke('time')">{{ tr('发送 TIME (0x100)', 'Send TIME (0x100)') }}</el-button>
             <span class="muted" style="margin-left: 10px">RPDO1 Hex</span><el-input v-model="rpdoHex" size="small" style="width: 110px" class="mono" />
-            <el-button size="small" @click="invoke('rpdo1', { nodeId: sdoForm.nodeId, dataHex: rpdoHex })">发送 RPDO1</el-button>
+            <el-button size="small" @click="invoke('rpdo1', { nodeId: sdoForm.nodeId, dataHex: rpdoHex })">{{ tr('发送 RPDO1', 'Send RPDO1') }}</el-button>
           </div>
         </div>
       </el-tab-pane>
-      <el-tab-pane label="SDO (加速/分段/块+CRC16)" name="sdo">
+      <el-tab-pane :label="tr('SDO (加速/分段/块+CRC16)', 'SDO (Exp/Seg/Block+CRC16)')" name="sdo">
         <div class="section-card">
           <div class="toolbar-group" style="flex-wrap: wrap">
             <span class="muted">Node</span><el-input-number v-model="sdoForm.nodeId" :min="1" :max="127" size="small" style="width: 68px" controls-position="right" />
             <span class="muted">Index(Hex)</span><el-input v-model="sdoForm.indexHex" size="small" style="width: 82px" class="mono" />
             <span class="muted">Sub</span><el-input-number v-model="sdoForm.subIndex" :min="0" :max="255" size="small" style="width: 66px" controls-position="right" />
-            <el-checkbox v-model="sdoForm.useBlock" size="small">Block 模式 (CRC-16-CCITT)</el-checkbox>
-            <el-button size="small" type="primary" @click="sdoRead">SDO Upload (读)</el-button>
-            <el-input v-model="sdoForm.dataHex" size="small" style="width: 165px" class="mono" placeholder="写数据 Hex" />
-            <el-button size="small" type="success" @click="sdoWrite">SDO Download (写)</el-button>
+            <el-checkbox v-model="sdoForm.useBlock" size="small">{{ tr('Block 模式 (CRC-16-CCITT)', 'Block Mode (CRC-16-CCITT)') }}</el-checkbox>
+            <el-button size="small" type="primary" @click="sdoRead">{{ tr('SDO Upload (读)', 'SDO Upload (Read)') }}</el-button>
+            <el-input v-model="sdoForm.dataHex" size="small" style="width: 165px" class="mono" :placeholder="tr('写数据 Hex', 'Write Hex')" />
+            <el-button size="small" type="success" @click="sdoWrite">{{ tr('SDO Download (写)', 'SDO Download (Write)') }}</el-button>
           </div>
           <div v-if="sdoRes" class="hex-box" style="margin-top: 8px; white-space: pre-wrap">{{ JSON.stringify(sdoRes, null, 2) }}</div>
         </div>
@@ -129,17 +130,17 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
           <div v-if="lssRes" class="hex-box" style="margin-top: 8px; white-space: pre-wrap">{{ JSON.stringify(lssRes, null, 2) }}</div>
         </div>
       </el-tab-pane>
-      <el-tab-pane label="周期轮询" name="poll">
-        <div class="toolbar"><span class="muted">配置点应用后生效；轮询仅刷新最新值列</span><div class="toolbar-group"><el-button size="small" :icon="Plus" @click="addPoll">新增</el-button><el-button size="small" type="primary" @click="savePolls">应用</el-button></div></div>
+      <el-tab-pane :label="tr('周期轮询', 'Periodic Polling')" name="poll">
+        <div class="toolbar"><span class="muted">{{ tr('配置点应用后生效；轮询仅刷新最新值列', 'Click Apply to activate; polling updates only the latest value column') }}</span><div class="toolbar-group"><el-button size="small" :icon="Plus" @click="addPoll">{{ tr('新增', 'Add') }}</el-button><el-button size="small" type="primary" @click="savePolls">{{ tr('应用', 'Apply') }}</el-button></div></div>
         <el-table :data="polls" border stripe size="small" height="100%">
-          <el-table-column label="启用" width="52" align="center"><template #default="{ row }"><el-checkbox v-model="row.enabled" /></template></el-table-column>
+          <el-table-column :label="tr('启用', 'Enabled')" width="74" align="center"><template #default="{ row }"><el-checkbox v-model="row.enabled" /></template></el-table-column>
           <el-table-column label="Node" width="68"><template #default="{ row }"><el-input-number v-model="row.nodeId" :min="1" :max="127" size="small" controls-position="right" style="width: 52px" /></template></el-table-column>
           <el-table-column label="Index" width="84"><template #default="{ row }"><el-input-number v-model="row.index" :min="0" size="small" controls-position="right" style="width: 68px" /></template></el-table-column>
           <el-table-column label="Sub" width="66"><template #default="{ row }"><el-input-number v-model="row.subIndex" :min="0" size="small" controls-position="right" style="width: 50px" /></template></el-table-column>
-          <el-table-column label="周期(ms)" width="90"><template #default="{ row }"><el-input-number v-model="row.intervalMs" :min="200" :step="200" size="small" controls-position="right" style="width: 74px" /></template></el-table-column>
-          <el-table-column label="最新值 / 错误" min-width="200"><template #default="{ row }"><span v-if="row.lastError" style="color: var(--err)">{{ row.lastError }}</span><span v-else class="mono">{{ row.lastValue || '-' }}</span></template></el-table-column>
-          <el-table-column prop="updatedAt" label="时间" width="95" class-name="mono" />
-          <el-table-column label="操作" width="55"><template #default="{ $index }"><el-button size="small" type="danger" link :icon="Delete" @click="polls.splice($index, 1)" /></template></el-table-column>
+          <el-table-column :label="tr('周期(ms)', 'Interval (ms)')" width="110"><template #default="{ row }"><el-input-number v-model="row.intervalMs" :min="200" :step="200" size="small" controls-position="right" style="width: 84px" /></template></el-table-column>
+          <el-table-column :label="tr('最新值 / 错误', 'Latest Value / Error')" min-width="200"><template #default="{ row }"><span v-if="row.lastError" style="color: var(--err)">{{ row.lastError }}</span><span v-else class="mono">{{ row.lastValue || '-' }}</span></template></el-table-column>
+          <el-table-column prop="updatedAt" :label="tr('时间', 'Time')" width="95" class-name="mono" />
+          <el-table-column :label="tr('操作', 'Actions')" width="70"><template #default="{ $index }"><el-button size="small" type="danger" link :icon="Delete" @click="polls.splice($index, 1)" /></template></el-table-column>
         </el-table>
       </el-tab-pane>
     </el-tabs>

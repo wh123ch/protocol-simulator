@@ -9,6 +9,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"protosim/core"
 )
 
 // ENIP Encapsulation Commands (verified in packet-enip.c).
@@ -197,7 +199,7 @@ func EncodeCIPValue(typeName, valStr string) ([]byte, uint16, error) {
 		if l == "0" || l == "false" || l == "off" {
 			return []byte{0}, CIPBool, nil
 		}
-		return nil, CIPBool, fmt.Errorf("无效 BOOL: %s", valStr)
+		return nil, CIPBool, fmt.Errorf(core.Tr("无效 BOOL: %s", "Invalid BOOL: %s"), valStr)
 	case CIPSint:
 		v, err := strconv.ParseInt(s, 0, 8)
 		return []byte{byte(int8(v))}, CIPSint, err
@@ -222,7 +224,7 @@ func EncodeCIPValue(typeName, valStr string) ([]byte, uint16, error) {
 		buf.WriteString(s)
 		return buf.Bytes(), CIPString, nil
 	default:
-		return nil, code, fmt.Errorf("不支持类型: %s", typeName)
+		return nil, code, fmt.Errorf(core.Tr("不支持类型: %s", "Unsupported type: %s"), typeName)
 	}
 }
 
@@ -290,7 +292,7 @@ func ReadEncap(r io.Reader) (EncapPacket, error) {
 	}
 	dlen := int(binary.LittleEndian.Uint16(hdr[2:4]))
 	if dlen > 65535 {
-		return EncapPacket{Raw: hdr[:]}, fmt.Errorf("ENIP 数据长度非法: %d", dlen)
+		return EncapPacket{Raw: hdr[:]}, fmt.Errorf(core.Tr("ENIP 数据长度非法: %d", "Invalid ENIP data length: %d"), dlen)
 	}
 	raw := make([]byte, 24+dlen)
 	copy(raw[:24], hdr[:])
@@ -328,20 +330,20 @@ func EncodeCPF(items []CPFItem) []byte {
 
 func DecodeCPF(b []byte) ([]CPFItem, error) {
 	if len(b) < 2 {
-		return nil, errors.New("CPF 过短")
+		return nil, errors.New(core.Tr("CPF 过短", "CPF too short"))
 	}
 	n := int(binary.LittleEndian.Uint16(b[0:2]))
 	off := 2
 	items := make([]CPFItem, 0, n)
 	for i := 0; i < n; i++ {
 		if off+4 > len(b) {
-			return nil, errors.New("CPF 项越界")
+			return nil, errors.New(core.Tr("CPF 项越界", "CPF item out of bounds"))
 		}
 		tid := binary.LittleEndian.Uint16(b[off : off+2])
 		l := int(binary.LittleEndian.Uint16(b[off+2 : off+4]))
 		off += 4
 		if off+l > len(b) {
-			return nil, errors.New("CPF 项数据截断")
+			return nil, errors.New(core.Tr("CPF 项数据截断", "CPF item data truncated"))
 		}
 		items = append(items, CPFItem{TypeID: tid, Data: append([]byte(nil), b[off:off+l]...)})
 		off += l
@@ -471,12 +473,12 @@ func BuildCIPReply(reqSvc, status byte, data []byte) []byte {
 
 func ParseCIPReply(b []byte) (svc byte, status byte, data []byte, err error) {
 	if len(b) < 4 {
-		return 0, 0, nil, errors.New("CIP 应答过短")
+		return 0, 0, nil, errors.New(core.Tr("CIP 应答过短", "CIP reply too short"))
 	}
 	addWords := int(b[3])
 	hdrEnd := 4 + addWords*2
 	if hdrEnd > len(b) {
-		return 0, 0, nil, errors.New("CIP 附加状态越界")
+		return 0, 0, nil, errors.New(core.Tr("CIP 附加状态越界", "CIP additional status out of bounds"))
 	}
 	return b[0], b[2], b[hdrEnd:], nil
 }

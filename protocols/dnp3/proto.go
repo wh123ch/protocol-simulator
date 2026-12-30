@@ -9,6 +9,8 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"protosim/core"
 )
 
 // Data Link Layer constants (IEEE 1815-2012 §9).
@@ -212,7 +214,7 @@ func (f LinkFrame) ControlByte() byte {
 // EncodeLinkFrame encodes a DNP3 Data Link FT3 frame with header and 16-byte chunk CRCs.
 func EncodeLinkFrame(f LinkFrame) ([]byte, error) {
 	if len(f.Data) > LinkMaxUserData {
-		return nil, fmt.Errorf("DNP3 链路层数据超长 (%d > %d)", len(f.Data), LinkMaxUserData)
+		return nil, fmt.Errorf(core.Tr("DNP3 链路层数据超长 (%d > %d)", "DNP3 link layer data too long (%d > %d)"), len(f.Data), LinkMaxUserData)
 	}
 	length := byte(5 + len(f.Data))
 	hdr := make([]byte, 8)
@@ -269,11 +271,11 @@ func ReadLinkFrame(r io.Reader) (LinkFrame, []byte, error) {
 	raw = append(raw, hdr...)
 	raw = append(raw, rest[6:8]...)
 	if gotCRC != wantCRC {
-		return LinkFrame{}, raw, fmt.Errorf("DNP3 帧头 CRC 校验失败: got 0x%04X, want 0x%04X", gotCRC, wantCRC)
+		return LinkFrame{}, raw, fmt.Errorf(core.Tr("DNP3 帧头 CRC 校验失败: got 0x%04X, want 0x%04X", "DNP3 header CRC check failed: got 0x%04X, want 0x%04X"), gotCRC, wantCRC)
 	}
 	length := int(hdr[2])
 	if length < 5 {
-		return LinkFrame{}, raw, fmt.Errorf("DNP3 链路层长度字段非法: %d", length)
+		return LinkFrame{}, raw, fmt.Errorf(core.Tr("DNP3 链路层长度字段非法: %d", "Invalid DNP3 link layer length field: %d"), length)
 	}
 	userLen := length - 5
 	data := make([]byte, 0, userLen)
@@ -292,7 +294,7 @@ func ReadLinkFrame(r io.Reader) (LinkFrame, []byte, error) {
 		wCRC := binary.LittleEndian.Uint16(blk[blkLen : blkLen+2])
 		gCRC := CalcCRC16(payload)
 		if gCRC != wCRC {
-			return LinkFrame{}, raw, fmt.Errorf("DNP3 数据块 CRC 校验失败: got 0x%04X, want 0x%04X", gCRC, wCRC)
+			return LinkFrame{}, raw, fmt.Errorf(core.Tr("DNP3 数据块 CRC 校验失败: got 0x%04X, want 0x%04X", "DNP3 data block CRC check failed: got 0x%04X, want 0x%04X"), gCRC, wCRC)
 		}
 		data = append(data, payload...)
 		rem -= blkLen
@@ -347,7 +349,7 @@ type TransportAssembler struct {
 
 func (a *TransportAssembler) Push(seg []byte) (apdu []byte, done bool, err error) {
 	if len(seg) < 1 {
-		return nil, false, errors.New("传输层报文为空")
+		return nil, false, errors.New(core.Tr("传输层报文为空", "Transport layer packet is empty"))
 	}
 	hdr := seg[0]
 	fir := hdr&TransFIR != 0
@@ -368,19 +370,19 @@ func (a *TransportAssembler) Push(seg []byte) (apdu []byte, done bool, err error
 		return nil, false, nil
 	}
 	if !a.active {
-		return nil, false, errors.New("收到非首片传输层帧但无进行中重组")
+		return nil, false, errors.New(core.Tr("收到非首片传输层帧但无进行中重组", "Received non-first transport frame with no active reassembly"))
 	}
 	if seq != a.nextSeq {
 		a.active = false
 		a.buf = a.buf[:0]
-		return nil, false, fmt.Errorf("传输层序号失步: got %d, want %d", seq, a.nextSeq)
+		return nil, false, fmt.Errorf(core.Tr("传输层序号失步: got %d, want %d", "Transport sequence out of sync: got %d, want %d"), seq, a.nextSeq)
 	}
 	a.buf = append(a.buf, payload...)
 	a.nextSeq = (seq + 1) & TransSEQ
 	if len(a.buf) > 65536 {
 		a.active = false
 		a.buf = a.buf[:0]
-		return nil, false, errors.New("APDU 重组长度超限")
+		return nil, false, errors.New(core.Tr("APDU 重组长度超限", "APDU reassembly length exceeded limit"))
 	}
 	if fin {
 		out := make([]byte, len(a.buf))
@@ -444,7 +446,7 @@ func EncodeAppResponse(seq byte, fc byte, con, uns bool, iin1, iin2 byte, object
 
 func ParseAppPDU(raw []byte, isResp bool) (AppPDU, error) {
 	if len(raw) < 2 {
-		return AppPDU{}, errors.New("应用层报文过短")
+		return AppPDU{}, errors.New(core.Tr("应用层报文过短", "Application layer PDU too short"))
 	}
 	ac := raw[0]
 	p := AppPDU{
@@ -459,7 +461,7 @@ func ParseAppPDU(raw []byte, isResp bool) (AppPDU, error) {
 	}
 	if isResp {
 		if len(raw) < 4 {
-			return AppPDU{}, errors.New("DNP3 应答头不足 4 字节 (缺少 IIN)")
+			return AppPDU{}, errors.New(core.Tr("DNP3 应答头不足 4 字节 (缺少 IIN)", "DNP3 response header shorter than 4 bytes (missing IIN)"))
 		}
 		p.IIN1 = raw[2]
 		p.IIN2 = raw[3]
@@ -501,7 +503,7 @@ func EncodeObjHeader(group, variation, qual byte, start, stop, count uint32) []b
 // ReadObjRange decodes a DNP3 object header prefix starting at data[off].
 func ReadObjRange(data []byte, off int) (group, variation, qual byte, start, stop, count uint32, next int, err error) {
 	if off+3 > len(data) {
-		return 0, 0, 0, 0, 0, 0, off, errors.New("对象头不足 3 字节")
+		return 0, 0, 0, 0, 0, 0, off, errors.New(core.Tr("对象头不足 3 字节", "Object header shorter than 3 bytes"))
 	}
 	group = data[off]
 	variation = data[off+1]
@@ -510,53 +512,53 @@ func ReadObjRange(data []byte, off int) (group, variation, qual byte, start, sto
 	switch qual {
 	case QualStartStop8:
 		if next+2 > len(data) {
-			return 0, 0, 0, 0, 0, 0, off, errors.New("限定码 0x00 缺少起止索引")
+			return 0, 0, 0, 0, 0, 0, off, errors.New(core.Tr("限定码 0x00 缺少起止索引", "Qualifier 0x00 missing start/stop indices"))
 		}
 		start = uint32(data[next])
 		stop = uint32(data[next+1])
 		next += 2
 		if stop < start {
-			return 0, 0, 0, 0, 0, 0, off, errors.New("起止范围 stop < start")
+			return 0, 0, 0, 0, 0, 0, off, errors.New(core.Tr("起止范围 stop < start", "Range error: stop < start"))
 		}
 		count = stop - start + 1
 	case QualStartStop16:
 		if next+4 > len(data) {
-			return 0, 0, 0, 0, 0, 0, off, errors.New("限定码 0x01 缺少起止索引")
+			return 0, 0, 0, 0, 0, 0, off, errors.New(core.Tr("限定码 0x01 缺少起止索引", "Qualifier 0x01 missing start/stop indices"))
 		}
 		start = uint32(binary.LittleEndian.Uint16(data[next : next+2]))
 		stop = uint32(binary.LittleEndian.Uint16(data[next+2 : next+4]))
 		next += 4
 		if stop < start {
-			return 0, 0, 0, 0, 0, 0, off, errors.New("起止范围 stop < start")
+			return 0, 0, 0, 0, 0, 0, off, errors.New(core.Tr("起止范围 stop < start", "Range error: stop < start"))
 		}
 		count = stop - start + 1
 	case QualStartStop32:
 		if next+8 > len(data) {
-			return 0, 0, 0, 0, 0, 0, off, errors.New("限定码 0x02 缺少起止索引")
+			return 0, 0, 0, 0, 0, 0, off, errors.New(core.Tr("限定码 0x02 缺少起止索引", "Qualifier 0x02 missing start/stop indices"))
 		}
 		start = binary.LittleEndian.Uint32(data[next : next+4])
 		stop = binary.LittleEndian.Uint32(data[next+4 : next+8])
 		next += 8
 		if stop < start {
-			return 0, 0, 0, 0, 0, 0, off, errors.New("起止范围 stop < start")
+			return 0, 0, 0, 0, 0, 0, off, errors.New(core.Tr("起止范围 stop < start", "Range error: stop < start"))
 		}
 		count = stop - start + 1
 	case QualAllObjects:
 		count = 0
 	case QualCount8, QualIdx8Cnt8, QualIdx16Cnt8:
 		if next+1 > len(data) {
-			return 0, 0, 0, 0, 0, 0, off, errors.New("限定码缺少 1 字节数量")
+			return 0, 0, 0, 0, 0, 0, off, errors.New(core.Tr("限定码缺少 1 字节数量", "Qualifier missing 1-byte count"))
 		}
 		count = uint32(data[next])
 		next++
 	case QualCount16, QualIdx8Cnt16, QualIdx16Cnt16:
 		if next+2 > len(data) {
-			return 0, 0, 0, 0, 0, 0, off, errors.New("限定码缺少 2 字节数量")
+			return 0, 0, 0, 0, 0, 0, off, errors.New(core.Tr("限定码缺少 2 字节数量", "Qualifier missing 2-byte count"))
 		}
 		count = uint32(binary.LittleEndian.Uint16(data[next : next+2]))
 		next += 2
 	default:
-		return 0, 0, 0, 0, 0, 0, off, fmt.Errorf("不支持的对象限定码 0x%02X", qual)
+		return 0, 0, 0, 0, 0, 0, off, fmt.Errorf(core.Tr("不支持的对象限定码 0x%02X", "Unsupported object qualifier 0x%02X"), qual)
 	}
 	return group, variation, qual, start, stop, count, next, nil
 }
@@ -598,7 +600,7 @@ func ReadIndex(data []byte, off int, qual byte) (uint32, int, error) {
 		return 0, off, nil
 	}
 	if off+sz > len(data) {
-		return 0, off, errors.New("对象索引前缀越界")
+		return 0, off, errors.New(core.Tr("对象索引前缀越界", "Object index prefix out of bounds"))
 	}
 	switch sz {
 	case 1:
@@ -671,7 +673,7 @@ func EncodeCROB(c CROB) []byte {
 
 func DecodeCROB(b []byte) (CROB, error) {
 	if len(b) < 11 {
-		return CROB{}, errors.New("G12V1 CROB 不足 11 字节")
+		return CROB{}, errors.New(core.Tr("G12V1 CROB 不足 11 字节", "G12V1 CROB shorter than 11 bytes"))
 	}
 	return CROB{
 		Code:    b[0],
@@ -722,29 +724,29 @@ func DecodeAOB(variation byte, b []byte) (AOCommand, int, error) {
 	switch variation {
 	case 1:
 		if len(b) < 5 {
-			return AOCommand{}, 0, errors.New("G41V1 不足 5 字节")
+			return AOCommand{}, 0, errors.New(core.Tr("G41V1 不足 5 字节", "G41V1 shorter than 5 bytes"))
 		}
 		return AOCommand{Variation: 1, IntVal: int32(binary.LittleEndian.Uint32(b[0:4])), FloatVal: float64(int32(binary.LittleEndian.Uint32(b[0:4]))), Status: b[4]}, 5, nil
 	case 2:
 		if len(b) < 3 {
-			return AOCommand{}, 0, errors.New("G41V2 不足 3 字节")
+			return AOCommand{}, 0, errors.New(core.Tr("G41V2 不足 3 字节", "G41V2 shorter than 3 bytes"))
 		}
 		v := int16(binary.LittleEndian.Uint16(b[0:2]))
 		return AOCommand{Variation: 2, IntVal: int32(v), FloatVal: float64(v), Status: b[2]}, 3, nil
 	case 3:
 		if len(b) < 5 {
-			return AOCommand{}, 0, errors.New("G41V3 不足 5 字节")
+			return AOCommand{}, 0, errors.New(core.Tr("G41V3 不足 5 字节", "G41V3 shorter than 5 bytes"))
 		}
 		fv := math.Float32frombits(binary.LittleEndian.Uint32(b[0:4]))
 		return AOCommand{Variation: 3, FloatVal: float64(fv), IntVal: int32(fv), Status: b[4]}, 5, nil
 	case 4:
 		if len(b) < 9 {
-			return AOCommand{}, 0, errors.New("G41V4 不足 9 字节")
+			return AOCommand{}, 0, errors.New(core.Tr("G41V4 不足 9 字节", "G41V4 shorter than 9 bytes"))
 		}
 		fv := math.Float64frombits(binary.LittleEndian.Uint64(b[0:8]))
 		return AOCommand{Variation: 4, FloatVal: fv, IntVal: int32(fv), Status: b[8]}, 9, nil
 	default:
-		return AOCommand{}, 0, fmt.Errorf("不支持的 G41 变体: %d", variation)
+		return AOCommand{}, 0, fmt.Errorf(core.Tr("不支持的 G41 变体: %d", "Unsupported G41 variation: %d"), variation)
 	}
 }
 
@@ -930,7 +932,7 @@ func ParseHex(s string) ([]byte, error) {
 		return nil, nil
 	}
 	if len(cleaned)%2 != 0 {
-		return nil, errors.New("十六进制字符串长度必须为偶数")
+		return nil, errors.New(core.Tr("十六进制字符串长度必须为偶数", "Hex string length must be even"))
 	}
 	return hex.DecodeString(cleaned)
 }

@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Warning } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
+import { tr, mapStatus } from '../i18n'
 import SerialConfigBar from './SerialConfigBar.vue'
 import ServerConnStatsPane from './ServerConnStatsPane.vue'
 import ServerFaultSimPane from './ServerFaultSimPane.vue'
@@ -39,9 +40,9 @@ const config = reactive({
 })
 
 const extraStats = computed(() => [
-  { label: '虚拟节点', value: nodes.value.length, tone: 'ok' },
+  { label: tr('虚拟节点', 'Virtual Nodes'), value: nodes.value.length, tone: 'ok' },
   { label: 'Operational', value: nodes.value.filter((n) => String(n.nmtState).includes('Operational') && !String(n.nmtState).includes('Pre')).length },
-  { label: '累计 EMCY', value: nodes.value.reduce((a, b) => a + (b.emcyCount || 0), 0), tone: nodes.value.some((n) => n.emcyCount > 0) ? 'warn' : '' },
+  { label: tr('累计 EMCY', 'Total EMCY'), value: nodes.value.reduce((a, b) => a + (b.emcyCount || 0), 0), tone: nodes.value.some((n) => n.emcyCount > 0) ? 'warn' : '' },
 ])
 
 function buildConfigPayload() {
@@ -79,23 +80,23 @@ async function onEmitEMCY() {
       infoCode: parseInt(String(emcyForm.infoCodeHex).replace(/^0x/i, ''), 16) || 0,
     })
     await loadSnapshot(false)
-    ElMessage.success('已发送 EMCY 紧急报文并写入 0x1003 FIFO')
+    ElMessage.success(tr('已发送 EMCY 紧急报文并写入 0x1003 FIFO', 'EMCY sent and recorded in 0x1003 FIFO'))
   } catch (e) { ElMessage.error(formatError(e)) }
 }
 async function onSave() {
-  try { await invoke('update_config', buildConfigPayload()); await loadSnapshot(true); ElMessage.success('已保存 canopen-server.json') }
+  try { await invoke('update_config', buildConfigPayload()); await loadSnapshot(true); ElMessage.success(tr('已保存 canopen-server.json', 'Saved canopen-server.json')) }
   catch (e) { ElMessage.error(formatError(e)) }
 }
 async function onReset() {
-  try { await invoke('reset_config'); await loadSnapshot(true); ElMessage.success('已恢复默认配置') }
+  try { await invoke('reset_config'); await loadSnapshot(true); ElMessage.success(tr('已恢复默认配置', 'Default config restored')) }
   catch (e) { ElMessage.error(formatError(e)) }
 }
 async function saveGovernance() {
-  try { await invoke('save_governance', config.governance); await loadSnapshot(false); ElMessage.success('治理规则已保存') }
+  try { await invoke('save_governance', config.governance); await loadSnapshot(false); ElMessage.success(tr('治理规则已保存', 'Governance rules saved')) }
   catch (e) { ElMessage.error(formatError(e)) }
 }
 async function resetStats() {
-  try { await invoke('reset_stats'); await loadSnapshot(false); ElMessage.success('统计已清零') }
+  try { await invoke('reset_stats'); await loadSnapshot(false); ElMessage.success(tr('统计已清零', 'Stats reset')) }
   catch (e) { ElMessage.error(formatError(e)) }
 }
 
@@ -110,50 +111,50 @@ onBeforeUnmount(() => { unsubs.forEach((u) => u?.()); if (timer) clearInterval(t
 
 <template>
   <el-tabs v-model="tab" class="pane-tabs">
-    <el-tab-pane label="虚拟从站节点与 EMCY" name="nodes">
+    <el-tab-pane :label="tr('虚拟从站节点与 EMCY', 'Virtual Slaves & EMCY')" name="nodes">
       <div class="toolbar">
-        <span class="muted mono">SLCAN 串口: {{ listenAddr || config.portName || '未打开' }}</span>
-        <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">刷新</el-button>
+        <span class="muted mono">{{ tr('SLCAN 串口', 'SLCAN Serial') }}: {{ listenAddr || config.portName || tr('未打开', 'Closed') }}</span>
+        <el-button size="small" :icon="Refresh" @click="loadSnapshot(false)">{{ tr('刷新', 'Refresh') }}</el-button>
       </div>
       <el-table :data="nodes" border stripe size="small" max-height="230">
         <el-table-column prop="nodeId" label="Node-ID" width="76" align="center" class-name="mono" />
-        <el-table-column prop="name" label="节点名称" min-width="155" />
-        <el-table-column prop="nmtState" label="NMT 状态" min-width="155" />
+        <el-table-column prop="name" :label="tr('节点名称', 'Node Name')" min-width="155" />
+        <el-table-column :label="tr('NMT 状态', 'NMT State')" min-width="155"><template #default="{ row }">{{ mapStatus(row.nmtState) }}</template></el-table-column>
         <el-table-column prop="inputHex" label="0x6000:01 (In)" width="110" class-name="mono" />
         <el-table-column prop="outputHex" label="0x6200:01 (Out)" width="110" class-name="mono" />
         <el-table-column prop="errorReg" label="0x1001" width="72" class-name="mono" />
         <el-table-column prop="emcyCount" label="EMCY" width="60" align="center" />
-        <el-table-column label="LSS" width="60" align="center"><template #default="{ row }">{{ row.lssSelected ? '选中' : '-' }}</template></el-table-column>
+        <el-table-column label="LSS" width="80" align="center"><template #default="{ row }">{{ row.lssSelected ? tr('选中', 'Selected') : '-' }}</template></el-table-column>
       </el-table>
       <div class="section-card" style="margin-top: 8px">
-        <div class="section-title">触发 EMCY 紧急报文 (COB-ID 0x080+NodeID，同步写入 OD 0x1001 / 0x1003)</div>
+        <div class="section-title">{{ tr('触发 EMCY 紧急报文 (COB-ID 0x080+NodeID，同步写入 OD 0x1001 / 0x1003)', 'Emit EMCY Emergency (COB-ID 0x080+NodeID, updates OD 0x1001 / 0x1003)') }}</div>
         <div class="toolbar-group">
           <span class="muted">Node-ID</span><el-input-number v-model="emcyForm.nodeId" :min="1" :max="127" size="small" style="width: 72px" controls-position="right" />
           <span class="muted">ErrorCode(Hex)</span><el-input v-model="emcyForm.errCodeHex" size="small" style="width: 85px" class="mono" />
           <span class="muted">ErrReg</span><el-input-number v-model="emcyForm.errReg" :min="0" :max="255" size="small" style="width: 72px" controls-position="right" />
           <span class="muted">Info(Hex)</span><el-input v-model="emcyForm.infoCodeHex" size="small" style="width: 110px" class="mono" />
-          <el-button size="small" type="warning" :icon="Warning" @click="onEmitEMCY">发送 EMCY</el-button>
+          <el-button size="small" type="warning" :icon="Warning" @click="onEmitEMCY">{{ tr('发送 EMCY', 'Send EMCY') }}</el-button>
         </div>
       </div>
     </el-tab-pane>
 
-    <el-tab-pane label="连接与统计" name="stats">
+    <el-tab-pane :label="tr('连接与统计', 'Connections & Stats')" name="stats">
       <ServerConnStatsPane mode="serial" :show-access-control="false" :can-disconnect="false" :running="running" :listen-addr="listenAddr" :stats="stats" :extra-stats="extraStats" @reset-stats="resetStats" />
     </el-tab-pane>
 
-    <el-tab-pane label="仿真 / 异常注入" name="fault">
-      <ServerFaultSimPane mode="serial" :governance="config.governance" :op-options="opOptions" :error-code-options="errorCodeOptions" target-placeholder="可留空=全部" sim-note="按周期自动更新所有节点 OD 0x6000:01 (小端 UINT16)，收到 SYNC 后自动推送 TPDO1。" @save-governance="saveGovernance" />
+    <el-tab-pane :label="tr('仿真 / 异常注入', 'Simulation / Faults')" name="fault">
+      <ServerFaultSimPane mode="serial" :governance="config.governance" :op-options="opOptions" :error-code-options="errorCodeOptions" :target-placeholder="tr('可留空=全部', 'Optional = all')" :sim-note="tr('按周期自动更新所有节点 OD 0x6000:01 (小端 UINT16)，收到 SYNC 后自动推送 TPDO1。', 'Periodically updates OD 0x6000:01 (LE UINT16) on all nodes; sends TPDO1 on SYNC.')" @save-governance="saveGovernance" />
     </el-tab-pane>
 
-    <el-tab-pane label="服务配置" name="config">
+    <el-tab-pane :label="tr('服务配置', 'Server Config')" name="config">
       <div class="toolbar">
-        <span class="muted">配置：<span class="mono">{{ configPath || 'canopen-server.json' }}</span>（复用 SLCAN 串口，无传输层协议）</span>
-        <div class="toolbar-group"><el-button size="small" @click="onReset">恢复默认</el-button><el-button size="small" type="primary" @click="onSave">保存配置</el-button></div>
+        <span class="muted">{{ tr('配置：', 'Config: ') }}<span class="mono">{{ configPath || 'canopen-server.json' }}</span>{{ tr('（复用 SLCAN 串口，无传输层协议）', ' (Uses SLCAN serial, no transport layer)') }}</span>
+        <div class="toolbar-group"><el-button size="small" @click="onReset">{{ tr('恢复默认', 'Reset Defaults') }}</el-button><el-button size="small" type="primary" @click="onSave">{{ tr('保存配置', 'Save Config') }}</el-button></div>
       </div>
       <div class="section-card">
         <SerialConfigBar v-model="config" :disabled="running" show-timeout />
         <div class="toolbar-group" style="margin-top: 8px">
-          <span class="muted">CAN 总线速率</span>
+          <span class="muted">{{ tr('CAN 总线速率', 'CAN Bitrate') }}</span>
           <el-select v-model="config.canBitrate" :disabled="running" size="small" style="width: 120px">
             <el-option v-for="b in bitrateOptions" :key="b" :value="b" :label="`${b/1000} kbps`" />
           </el-select>

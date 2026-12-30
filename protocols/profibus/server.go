@@ -208,7 +208,7 @@ func (s *Server) StartWithIO(cfg ServerConfig, rwc io.ReadWriteCloser) error {
 	if s.running {
 		s.mu.Unlock()
 		_ = rwc.Close()
-		return errors.New("PROFIBUS 从站已在运行")
+		return errors.New(core.Tr("PROFIBUS 从站已在运行", "PROFIBUS slave is already running"))
 	}
 	s.cfg = cfg
 	s.gov.SetConfig(cfg.Governance)
@@ -217,7 +217,7 @@ func (s *Server) StartWithIO(cfg ServerConfig, rwc io.ReadWriteCloser) error {
 	s.b0 = 0
 	s.b1 = DiagB1PrmReq | DiagB1Always1
 	s.rwc = rwc
-	s.listenAddr = fmt.Sprintf("%s (%s, 站址 %d)", cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig), cfg.SlaveAddr)
+	s.listenAddr = fmt.Sprintf(core.Tr("%s (%s, 站址 %d)", "%s (%s, Addr %d)"), cfg.PortName, core.FormatSerialSummary(cfg.SerialConfig), cfg.SlaveAddr)
 	s.stopCh = make(chan struct{})
 	stopCh := s.stopCh
 	s.running = true
@@ -225,7 +225,7 @@ func (s *Server) StartWithIO(cfg ServerConfig, rwc io.ReadWriteCloser) error {
 	s.wg.Add(2)
 	s.mu.Unlock()
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("PROFIBUS DP-V0 从站已启动: %s", s.listenAddr)})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf(core.Tr("PROFIBUS DP-V0 从站已启动: %s", "PROFIBUS DP-V0 slave started: %s"), s.listenAddr)})
 	go s.readLoop(rwc, stopCh)
 	go s.simLoop(stopCh)
 	return nil
@@ -251,7 +251,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "PROFIBUS DP-V0 从站已停止"})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("PROFIBUS DP-V0 从站已停止", "PROFIBUS DP-V0 slave stopped")})
 	return nil
 }
 
@@ -346,7 +346,7 @@ func (s *Server) handleFrame(f FDLFrame, raw []byte) []byte {
 	var fo core.FaultOutcome
 	if matched, hit := s.gov.MatchFault(op, ""); hit {
 		fo = matched
-		s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "FAULT", Summary: fmt.Sprintf("命中故障规则 %s: %s", fo.RuleID, fo.Action), IsError: true})
+		s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "FAULT", Summary: fmt.Sprintf(core.Tr("命中故障规则 %s: %s", "Fault rule hit %s: %s"), fo.RuleID, fo.Action), IsError: true})
 		if fo.Action == core.FaultDrop {
 			s.gov.IncDropped()
 			return nil
@@ -502,7 +502,7 @@ func (s *Server) handleFrame(f FDLFrame, raw []byte) []byte {
 		s.gov.IncTx(len(resp))
 		s.host.Log(core.FrameLog{
 			Direction: core.DirTX, Peer: fmt.Sprintf("Master#%d", f.SA), FC: respOp,
-			Summary: fmt.Sprintf("PROFIBUS 应答 %s (%dB)", respOp, len(resp)),
+			Summary: fmt.Sprintf(core.Tr("PROFIBUS 应答 %s (%dB)", "PROFIBUS reply %s (%dB)"), respOp, len(resp)),
 			RawHex:  formatHex(resp), Fields: DescribeFDLFields(resp),
 		})
 	}

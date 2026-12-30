@@ -3,7 +3,8 @@ package ipsec
 import (
 	"encoding/binary"
 	"errors"
-	"fmt"
+
+	"protosim/core"
 )
 
 type chosenV2IKE struct {
@@ -208,7 +209,7 @@ func selectV2IKEProposal(reqs []V2Proposal, prof TunnelProfile, respSPI []byte) 
 		res.Proposal = V2Proposal{Num: pr.Num, ProtoID: ProtoIKE, SPI: append([]byte(nil), respSPI...), Transforms: trs}
 		return res, nil
 	}
-	return chosenV2IKE{}, errors.New("NO_PROPOSAL_CHOSEN: 无匹配的 IKEv2 SA 算法组合")
+	return chosenV2IKE{}, errors.New(core.Tr("NO_PROPOSAL_CHOSEN: 无匹配的 IKEv2 SA 算法组合", "NO_PROPOSAL_CHOSEN: no matching IKEv2 SA proposal"))
 }
 
 func buildV2ChildProposals(prof TunnelProfile, spi uint32, pfsGroup uint16) []V2Proposal {
@@ -365,7 +366,7 @@ func selectV2ChildProposal(reqs []V2Proposal, prof TunnelProfile, respSPI uint32
 		res.Proposal = V2Proposal{Num: pr.Num, ProtoID: ProtoESP, SPI: spiB[:], Transforms: trs}
 		return res, nil
 	}
-	return chosenV2Child{}, errors.New("NO_PROPOSAL_CHOSEN: 无匹配的 Child SA ESP 算法组合")
+	return chosenV2Child{}, errors.New(core.Tr("NO_PROPOSAL_CHOSEN: 无匹配的 Child SA ESP 算法组合", "NO_PROPOSAL_CHOSEN: no matching Child SA ESP proposal"))
 }
 
 // --- IKEv1 Phase 1 & Phase 2 Proposals ---
@@ -449,7 +450,7 @@ func buildV1P1SA(prof TunnelProfile) V1SA {
 
 func selectV1P1SA(sa V1SA, prof TunnelProfile) (chosenV1P1, error) {
 	if sa.DOI != V1DOIIPsec || len(sa.Proposals) == 0 {
-		return chosenV1P1{}, errors.New("NO-PROPOSAL-CHOSEN: 非 IPsec DOI=1 Phase 1 SA")
+		return chosenV1P1{}, errors.New(core.Tr("NO-PROPOSAL-CHOSEN: 非 IPsec DOI=1 Phase 1 SA", "NO-PROPOSAL-CHOSEN: not an IPsec DOI=1 Phase 1 SA"))
 	}
 	encAllow := make(map[string]bool)
 	for _, n := range prof.EncrAlgs {
@@ -505,7 +506,7 @@ func selectV1P1SA(sa V1SA, prof TunnelProfile) (chosenV1P1, error) {
 			Life:  life,
 		}, nil
 	}
-	return chosenV1P1{}, fmt.Errorf("NO-PROPOSAL-CHOSEN: 无匹配的 IKEv1 Phase 1 算法 (仅支持 PSK)")
+	return chosenV1P1{}, errors.New(core.Tr("NO-PROPOSAL-CHOSEN: 无匹配的 IKEv1 Phase 1 算法 (仅支持 PSK)", "NO-PROPOSAL-CHOSEN: no matching IKEv1 Phase 1 proposal (PSK only)"))
 }
 
 func buildV1P2SA(prof TunnelProfile, spi uint32, encapUDP bool, pfsGroup uint16) V1SA {
@@ -581,7 +582,7 @@ func buildV1P2SA(prof TunnelProfile, spi uint32, encapUDP bool, pfsGroup uint16)
 
 func selectV1P2SA(sa V1SA, prof TunnelProfile, respSPI uint32) (chosenV1P2, error) {
 	if sa.DOI != V1DOIIPsec || len(sa.Proposals) == 0 {
-		return chosenV1P2{}, errors.New("NO-PROPOSAL-CHOSEN: 非 IPsec DOI=1 Phase 2 SA")
+		return chosenV1P2{}, errors.New(core.Tr("NO-PROPOSAL-CHOSEN: 非 IPsec DOI=1 Phase 2 SA", "NO-PROPOSAL-CHOSEN: not an IPsec DOI=1 Phase 2 SA"))
 	}
 	encAllow := make(map[string]bool)
 	for _, n := range prof.EncrAlgs {
@@ -652,5 +653,5 @@ func selectV1P2SA(sa V1SA, prof TunnelProfile, respSPI uint32) (chosenV1P2, erro
 			}, nil
 		}
 	}
-	return chosenV1P2{}, errors.New("NO-PROPOSAL-CHOSEN: 无匹配的 IKEv1 Phase 2 ESP 算法")
+	return chosenV1P2{}, errors.New(core.Tr("NO-PROPOSAL-CHOSEN: 无匹配的 IKEv1 Phase 2 ESP 算法", "NO-PROPOSAL-CHOSEN: no matching IKEv1 Phase 2 ESP proposal"))
 }

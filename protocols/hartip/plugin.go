@@ -97,7 +97,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return si.srv.GetConfig(), nil
 	default:
-		return nil, fmt.Errorf("未知 HART-IP 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 HART-IP 服务端指令: %s", "Unknown HART-IP server command: %s"), method)
 	}
 }
 
@@ -137,6 +137,6 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return ci.cli.SendCommand(p.Command, data)
 	default:
-		return nil, fmt.Errorf("未知 HART-IP 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 HART-IP 客户端指令: %s", "Unknown HART-IP client command: %s"), method)
 	}
 }

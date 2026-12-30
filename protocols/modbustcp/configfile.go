@@ -2,11 +2,14 @@ package modbustcp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
+
+	"protosim/core"
 )
 
 const (
@@ -105,7 +108,7 @@ func loadServerFileConfig(path string) (ServerFileConfig, error) {
 	// Reset collections that should reflect the file if provided.
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(data, &probe); err != nil {
-		return ServerFileConfig{}, fmt.Errorf("解析配置文件失败: %w", err)
+		return ServerFileConfig{}, fmt.Errorf(core.Tr("解析配置文件失败: %w", "Failed to parse config file: %w"), err)
 	}
 	if _, ok := probe["slaves"]; ok {
 		fc.Slaves = nil
@@ -117,7 +120,7 @@ func loadServerFileConfig(path string) (ServerFileConfig, error) {
 		fc.DeviceIDs = make(map[string]DeviceIDConfig)
 	}
 	if err := json.Unmarshal(data, &fc); err != nil {
-		return ServerFileConfig{}, fmt.Errorf("解析配置文件失败: %w", err)
+		return ServerFileConfig{}, fmt.Errorf(core.Tr("解析配置文件失败: %w", "Failed to parse config file: %w"), err)
 	}
 	fc.normalize()
 	return fc, nil
@@ -125,7 +128,7 @@ func loadServerFileConfig(path string) (ServerFileConfig, error) {
 
 func saveServerFileConfig(path string, fc ServerFileConfig) error {
 	if path == "" {
-		return fmt.Errorf("配置文件路径不能为空")
+		return errors.New(core.Tr("配置文件路径不能为空", "Config file path cannot be empty"))
 	}
 	data, err := marshalServerFileConfig(fc)
 	if err != nil {
@@ -133,16 +136,16 @@ func saveServerFileConfig(path string, fc ServerFileConfig) error {
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("创建配置目录失败: %w", err)
+		return fmt.Errorf(core.Tr("创建配置目录失败: %w", "Failed to create config directory: %w"), err)
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return fmt.Errorf("写入配置文件失败: %w", err)
+		return fmt.Errorf(core.Tr("写入配置文件失败: %w", "Failed to write config file: %w"), err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		if werr := os.WriteFile(path, data, 0o644); werr != nil {
-			return fmt.Errorf("保存配置文件失败: %w", werr)
+			return fmt.Errorf(core.Tr("保存配置文件失败: %w", "Failed to save config file: %w"), werr)
 		}
 	}
 	return nil

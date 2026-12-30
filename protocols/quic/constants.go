@@ -3,6 +3,8 @@ package quic
 import (
 	"crypto/tls"
 	"fmt"
+
+	"protosim/core"
 )
 
 const (
@@ -149,46 +151,46 @@ const (
 func ErrorCodeText(code uint64) string {
 	switch code {
 	case ErrNoError:
-		return "0x00 NO_ERROR（正常关闭）"
+		return core.Tr("0x00 NO_ERROR（正常关闭）", "0x00 NO_ERROR")
 	case ErrInternalError:
-		return "0x01 INTERNAL_ERROR（内部错误）"
+		return core.Tr("0x01 INTERNAL_ERROR（内部错误）", "0x01 INTERNAL_ERROR")
 	case ErrConnectionRefused:
-		return "0x02 CONNECTION_REFUSED（服务端拒绝连接）"
+		return core.Tr("0x02 CONNECTION_REFUSED（服务端拒绝连接）", "0x02 CONNECTION_REFUSED")
 	case ErrFlowControlError:
-		return "0x03 FLOW_CONTROL_ERROR（流控超限）"
+		return core.Tr("0x03 FLOW_CONTROL_ERROR（流控超限）", "0x03 FLOW_CONTROL_ERROR")
 	case ErrStreamLimitError:
-		return "0x04 STREAM_LIMIT_ERROR（流数量超限）"
+		return core.Tr("0x04 STREAM_LIMIT_ERROR（流数量超限）", "0x04 STREAM_LIMIT_ERROR")
 	case ErrStreamStateError:
-		return "0x05 STREAM_STATE_ERROR（流状态错误）"
+		return core.Tr("0x05 STREAM_STATE_ERROR（流状态错误）", "0x05 STREAM_STATE_ERROR")
 	case ErrFinalSizeError:
-		return "0x06 FINAL_SIZE_ERROR（流最终长度不一致）"
+		return core.Tr("0x06 FINAL_SIZE_ERROR（流最终长度不一致）", "0x06 FINAL_SIZE_ERROR")
 	case ErrFrameEncodingError:
-		return "0x07 FRAME_ENCODING_ERROR（帧编码错误）"
+		return core.Tr("0x07 FRAME_ENCODING_ERROR（帧编码错误）", "0x07 FRAME_ENCODING_ERROR")
 	case ErrTransportParamError:
-		return "0x08 TRANSPORT_PARAMETER_ERROR（传输参数错误）"
+		return core.Tr("0x08 TRANSPORT_PARAMETER_ERROR（传输参数错误）", "0x08 TRANSPORT_PARAMETER_ERROR")
 	case ErrConnIDLimitError:
-		return "0x09 CONNECTION_ID_LIMIT_ERROR（连接 ID 数量超限）"
+		return core.Tr("0x09 CONNECTION_ID_LIMIT_ERROR（连接 ID 数量超限）", "0x09 CONNECTION_ID_LIMIT_ERROR")
 	case ErrProtocolViolation:
-		return "0x0A PROTOCOL_VIOLATION（违反协议规范）"
+		return core.Tr("0x0A PROTOCOL_VIOLATION（违反协议规范）", "0x0A PROTOCOL_VIOLATION")
 	case ErrInvalidToken:
-		return "0x0B INVALID_TOKEN（无效令牌）"
+		return core.Tr("0x0B INVALID_TOKEN（无效令牌）", "0x0B INVALID_TOKEN")
 	case ErrApplicationError:
-		return "0x0C APPLICATION_ERROR（应用层错误）"
+		return core.Tr("0x0C APPLICATION_ERROR（应用层错误）", "0x0C APPLICATION_ERROR")
 	case ErrCryptoBufferExceeded:
-		return "0x0D CRYPTO_BUFFER_EXCEEDED（CRYPTO 缓冲超限）"
+		return core.Tr("0x0D CRYPTO_BUFFER_EXCEEDED（CRYPTO 缓冲超限）", "0x0D CRYPTO_BUFFER_EXCEEDED")
 	case ErrKeyUpdateError:
-		return "0x0E KEY_UPDATE_ERROR（密钥更新错误）"
+		return core.Tr("0x0E KEY_UPDATE_ERROR（密钥更新错误）", "0x0E KEY_UPDATE_ERROR")
 	case ErrAEADLimitReached:
-		return "0x0F AEAD_LIMIT_REACHED（AEAD 使用次数超限）"
+		return core.Tr("0x0F AEAD_LIMIT_REACHED（AEAD 使用次数超限）", "0x0F AEAD_LIMIT_REACHED")
 	case ErrNoViablePath:
-		return "0x10 NO_VIABLE_PATH（无可用网络路径）"
+		return core.Tr("0x10 NO_VIABLE_PATH（无可用网络路径）", "0x10 NO_VIABLE_PATH")
 	case ErrNoApplicationProtocol:
-		return "0x0178 CRYPTO_ERROR(no_application_protocol)（ALPN 协商失败）"
+		return core.Tr("0x0178 CRYPTO_ERROR(no_application_protocol)（ALPN 协商失败）", "0x0178 CRYPTO_ERROR(no_application_protocol)")
 	default:
 		if code >= 0x0100 && code <= 0x01ff {
 			return fmt.Sprintf("0x%04X CRYPTO_ERROR(TLS Alert %d)", code, code-0x0100)
 		}
-		return fmt.Sprintf("0x%X UNKNOWN_ERROR（未知错误码）", code)
+		return fmt.Sprintf(core.Tr("0x%X UNKNOWN_ERROR（未知错误码）", "0x%X UNKNOWN_ERROR"), code)
 	}
 }
 

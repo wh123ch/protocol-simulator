@@ -37,10 +37,10 @@ func CRC16Modbus(data []byte) uint16 {
 // EncodeRTUFrame builds [SlaveAddr][PDU...][CRC_Lo][CRC_Hi] per Serial Line V1.02 §2.5.1.
 func EncodeRTUFrame(slaveAddr uint8, pdu []byte) ([]byte, error) {
 	if len(pdu) == 0 {
-		return nil, errors.New("Modbus-RTU PDU 不能为空")
+		return nil, errors.New(core.Tr("Modbus-RTU PDU 不能为空", "Modbus-RTU PDU cannot be empty"))
 	}
 	if 1+len(pdu)+2 > MaxRTUFrameLen {
-		return nil, fmt.Errorf("Modbus-RTU ADU 超过最大长度 256 字节 (实际 %d)", 1+len(pdu)+2)
+		return nil, fmt.Errorf(core.Tr("Modbus-RTU ADU 超过最大长度 256 字节 (实际 %d)", "Modbus-RTU ADU exceeds 256-byte limit (%d bytes)"), 1+len(pdu)+2)
 	}
 	out := make([]byte, 1+len(pdu)+2)
 	out[0] = slaveAddr
@@ -64,10 +64,10 @@ type RTUFrame struct {
 func DecodeRTUFrame(raw []byte) (RTUFrame, error) {
 	f := RTUFrame{Raw: append([]byte(nil), raw...)}
 	if len(raw) < MinRTUFrameLen {
-		return f, fmt.Errorf("RTU 帧过短 (%d B < 4 B)", len(raw))
+		return f, fmt.Errorf(core.Tr("RTU 帧过短 (%d B < 4 B)", "RTU frame too short (%d B < 4 B)"), len(raw))
 	}
 	if len(raw) > MaxRTUFrameLen {
-		return f, fmt.Errorf("RTU 帧超长 (%d B > 256 B)", len(raw))
+		return f, fmt.Errorf(core.Tr("RTU 帧超长 (%d B > 256 B)", "RTU frame too long (%d B > 256 B)"), len(raw))
 	}
 	f.SlaveAddr = raw[0]
 	f.PDU = append([]byte(nil), raw[1:len(raw)-2]...)
@@ -75,7 +75,7 @@ func DecodeRTUFrame(raw []byte) (RTUFrame, error) {
 	f.CalcCRC = CRC16Modbus(raw[:len(raw)-2])
 	f.CRCValid = f.CRC == f.CalcCRC
 	if !f.CRCValid {
-		return f, fmt.Errorf("CRC16 校验失败: 帧值=0x%04X 计算值=0x%04X", f.CRC, f.CalcCRC)
+		return f, fmt.Errorf(core.Tr("CRC16 校验失败: 帧值=0x%04X 计算值=0x%04X", "CRC16 check failed: frame=0x%04X calc=0x%04X"), f.CRC, f.CalcCRC)
 	}
 	return f, nil
 }
@@ -260,7 +260,7 @@ func DecodeErrFC(raw []byte) string {
 // and Diagnostics Clear Counters & Diagnostic Register (0x08 / 0x000A).
 func isBroadcastAllowed(pdu []byte) (bool, string) {
 	if len(pdu) == 0 {
-		return false, "广播帧 PDU 不能为空"
+		return false, core.Tr("广播帧 PDU 不能为空", "Broadcast PDU cannot be empty")
 	}
 	fc := pdu[0]
 	switch fc {
@@ -270,9 +270,9 @@ func isBroadcastAllowed(pdu []byte) (bool, string) {
 		if len(pdu) == 5 && binary.BigEndian.Uint16(pdu[1:3]) == DiagClearCounters {
 			return true, ""
 		}
-		return false, "广播地址 0 下功能码 0x08 仅允许子功能 0x000A (清除计数器，5B PDU)"
+		return false, core.Tr("广播地址 0 下功能码 0x08 仅允许子功能 0x000A (清除计数器，5B PDU)", "Broadcast address 0 with FC 0x08 only permits sub-function 0x000A (Clear Counters, 5B PDU)")
 	default:
-		return false, fmt.Sprintf("规范禁止对功能码 0x%02X 使用广播地址 0（仅允许写功能码 0x05/0x06/0x0F/0x10/0x16 与 0x08/0x000A）", fc)
+		return false, fmt.Sprintf(core.Tr("规范禁止对功能码 0x%02X 使用广播地址 0（仅允许写功能码 0x05/0x06/0x0F/0x10/0x16 与 0x08/0x000A）", "Broadcast address 0 is prohibited for FC 0x%02X (only write FCs 0x05/0x06/0x0F/0x10/0x16 and 0x08/0x000A allowed)"), fc)
 	}
 }
 

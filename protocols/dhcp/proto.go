@@ -11,6 +11,8 @@ import (
 	"net"
 	"strconv"
 	"strings"
+
+	"protosim/core"
 )
 
 const (
@@ -266,10 +268,10 @@ func putIP4(dst []byte, ip net.IP) {
 // Decode parses raw DHCPv4 bytes, validating header length, magic cookie, and Option 52 Overload.
 func Decode(raw []byte) (*Packet, error) {
 	if len(raw) < MinPacketLen {
-		return nil, fmt.Errorf("DHCP 报文过短: %d 字节 (最小 %d)", len(raw), MinPacketLen)
+		return nil, fmt.Errorf(core.Tr("DHCP 报文过短: %d 字节 (最小 %d)", "DHCP packet too short: %d bytes (min %d)"), len(raw), MinPacketLen)
 	}
 	if !bytes.Equal(raw[236:240], MagicCookie[:]) {
-		return nil, fmt.Errorf("DHCP Magic Cookie 非法: %02X %02X %02X %02X (期望 63 82 53 63)", raw[236], raw[237], raw[238], raw[239])
+		return nil, fmt.Errorf(core.Tr("DHCP Magic Cookie 非法: %02X %02X %02X %02X (期望 63 82 53 63)", "Invalid DHCP Magic Cookie: %02X %02X %02X %02X (expected 63 82 53 63)"), raw[236], raw[237], raw[238], raw[239])
 	}
 	p := &Packet{
 		Op:     raw[0],
@@ -322,12 +324,12 @@ func parseOptions(src []byte) ([]Option, byte, error) {
 			return out, overload, nil
 		}
 		if i >= len(src) {
-			return out, overload, fmt.Errorf("Option %d 缺少长度字节", code)
+			return out, overload, fmt.Errorf(core.Tr("Option %d 缺少长度字节", "Option %d missing length byte"), code)
 		}
 		l := int(src[i])
 		i++
 		if i+l > len(src) {
-			return out, overload, fmt.Errorf("Option %d 长度越界 (声明 %d, 剩余 %d)", code, l, len(src)-i)
+			return out, overload, fmt.Errorf(core.Tr("Option %d 长度越界 (声明 %d, 剩余 %d)", "Option %d length out of bounds (declared %d, remaining %d)"), code, l, len(src)-i)
 		}
 		val := append([]byte(nil), src[i:i+l]...)
 		if code == OptOptionOverload && l >= 1 {
@@ -410,7 +412,7 @@ func makeMAC(prefix string, index int) (net.HardwareAddr, error) {
 		}
 		v, err := strconv.ParseUint(sg, 16, 8)
 		if err != nil {
-			return nil, fmt.Errorf("无效 MAC 前缀 %q", prefix)
+			return nil, fmt.Errorf(core.Tr("无效 MAC 前缀 %q", "invalid MAC prefix %q"), prefix)
 		}
 		bytesOut = append(bytesOut, byte(v))
 	}
@@ -478,15 +480,15 @@ func MsgTypeShort(t byte) string {
 func OptionName(code byte) string {
 	switch code {
 	case OptSubnetMask:
-		return "Subnet Mask (子网掩码)"
+		return core.Tr("Subnet Mask (子网掩码)", "Subnet Mask")
 	case OptRouter:
-		return "Router (默认网关)"
+		return core.Tr("Router (默认网关)", "Router (Default Gateway)")
 	case OptDNS:
 		return "DNS Servers"
 	case OptHostName:
-		return "Host Name (主机名)"
+		return core.Tr("Host Name (主机名)", "Host Name")
 	case OptDomainName:
-		return "Domain Name (域名)"
+		return core.Tr("Domain Name (域名)", "Domain Name")
 	case OptBroadcastAddr:
 		return "Broadcast Address"
 	case OptNTPServers:
@@ -506,7 +508,7 @@ func OptionName(code byte) string {
 	case OptParamRequestList:
 		return "Parameter Request List"
 	case OptMessage:
-		return "Message (提示/原因)"
+		return core.Tr("Message (提示/原因)", "Message (Hint/Reason)")
 	case OptMaxMsgSize:
 		return "Max DHCP Message Size"
 	case OptRenewalTimeT1:
@@ -534,11 +536,11 @@ func validatePool(startStr, endStr string) (uint32, uint32, error) {
 	s := net.ParseIP(strings.TrimSpace(startStr)).To4()
 	e := net.ParseIP(strings.TrimSpace(endStr)).To4()
 	if s == nil || e == nil {
-		return 0, 0, errors.New("地址池起止 IP 格式非法")
+		return 0, 0, errors.New(core.Tr("地址池起止 IP 格式非法", "Invalid IP pool start/end address format"))
 	}
 	su, eu := ipToU32(s), ipToU32(e)
 	if eu < su {
-		return 0, 0, errors.New("地址池结束 IP 不能小于起始 IP")
+		return 0, 0, errors.New(core.Tr("地址池结束 IP 不能小于起始 IP", "IP pool end address cannot be less than start address"))
 	}
 	return su, eu, nil
 }

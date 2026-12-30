@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"protosim/core"
 )
 
 // ASN.1 BER tag classes.
@@ -151,7 +153,7 @@ func EncodeSet(parts ...[]byte) []byte {
 // DecodeTLV decodes one BER TLV from the start of data, returning the TLV and bytes consumed.
 func DecodeTLV(data []byte) (TLV, int, error) {
 	if len(data) == 0 {
-		return TLV{}, 0, errors.New("BER 数据为空")
+		return TLV{}, 0, errors.New(core.Tr("BER 数据为空", "BER data is empty"))
 	}
 	pos := 0
 	b0 := data[pos]
@@ -163,12 +165,12 @@ func DecodeTLV(data []byte) (TLV, int, error) {
 		num = 0
 		for {
 			if pos >= len(data) {
-				return TLV{}, 0, errors.New("BER 长标签越界")
+				return TLV{}, 0, errors.New(core.Tr("BER 长标签越界", "BER long tag out of bounds"))
 			}
 			b := data[pos]
 			pos++
 			if num > (math.MaxUint32 >> 7) {
-				return TLV{}, 0, errors.New("BER 标签号溢出")
+				return TLV{}, 0, errors.New(core.Tr("BER 标签号溢出", "BER tag number overflow"))
 			}
 			num = (num << 7) | uint32(b&0x7F)
 			if b&0x80 == 0 {
@@ -179,7 +181,7 @@ func DecodeTLV(data []byte) (TLV, int, error) {
 	tagBytes := data[:pos]
 
 	if pos >= len(data) {
-		return TLV{}, 0, errors.New("BER 缺少长度字节")
+		return TLV{}, 0, errors.New(core.Tr("BER 缺少长度字节", "BER missing length byte"))
 	}
 	lb := data[pos]
 	pos++
@@ -187,13 +189,13 @@ func DecodeTLV(data []byte) (TLV, int, error) {
 	if lb == 0x80 {
 		// Indefinite length (allowed in BER constructed encodings).
 		if !constructed {
-			return TLV{}, 0, errors.New("BER 原始类型不支持不定长编码")
+			return TLV{}, 0, errors.New(core.Tr("BER 原始类型不支持不定长编码", "BER primitive type does not support indefinite length"))
 		}
 		valStart := pos
 		cur := pos
 		for {
 			if cur+2 > len(data) {
-				return TLV{}, 0, errors.New("BER 不定长缺少结束符 00 00")
+				return TLV{}, 0, errors.New(core.Tr("BER 不定长缺少结束符 00 00", "BER indefinite length missing EOC 00 00"))
 			}
 			if data[cur] == 0x00 && data[cur+1] == 0x00 {
 				return TLV{
@@ -219,10 +221,10 @@ func DecodeTLV(data []byte) (TLV, int, error) {
 	} else {
 		nBytes := int(lb & 0x7F)
 		if nBytes == 0 || nBytes > 4 {
-			return TLV{}, 0, fmt.Errorf("BER 长度字节数非法: %d", nBytes)
+			return TLV{}, 0, fmt.Errorf(core.Tr("BER 长度字节数非法: %d", "Invalid BER length byte count: %d"), nBytes)
 		}
 		if pos+nBytes > len(data) {
-			return TLV{}, 0, errors.New("BER 长度字段越界")
+			return TLV{}, 0, errors.New(core.Tr("BER 长度字段越界", "BER length field out of bounds"))
 		}
 		var u uint32
 		for i := 0; i < nBytes; i++ {
@@ -230,13 +232,13 @@ func DecodeTLV(data []byte) (TLV, int, error) {
 		}
 		pos += nBytes
 		if u > uint32(len(data)-pos) {
-			return TLV{}, 0, fmt.Errorf("BER 值长度越界: need=%d avail=%d", u, len(data)-pos)
+			return TLV{}, 0, fmt.Errorf(core.Tr("BER 值长度越界: need=%d avail=%d", "BER value length out of bounds: need=%d avail=%d"), u, len(data)-pos)
 		}
 		length = int(u)
 	}
 
 	if pos+length > len(data) {
-		return TLV{}, 0, fmt.Errorf("BER 值越界: need=%d avail=%d", length, len(data)-pos)
+		return TLV{}, 0, fmt.Errorf(core.Tr("BER 值越界: need=%d avail=%d", "BER value out of bounds: need=%d avail=%d"), length, len(data)-pos)
 	}
 	end := pos + length
 	return TLV{
@@ -344,7 +346,7 @@ func EncodeBitString(bits string) ([]byte, error) {
 			out[1+i/8] |= 1 << uint(7-(i%8))
 		case '0':
 		default:
-			return nil, fmt.Errorf("位串包含非法字符: %q", ch)
+			return nil, fmt.Errorf(core.Tr("位串包含非法字符: %q", "Bit string contains invalid char: %q"), ch)
 		}
 	}
 	return out, nil
@@ -361,11 +363,11 @@ func EncodeBitStringBytes(unusedBits uint8, payload []byte) []byte {
 // DecodeBitString decodes BER bit-string content into a '0'/'1' string and unused bit count.
 func DecodeBitString(b []byte) (string, uint8, error) {
 	if len(b) == 0 {
-		return "", 0, errors.New("BIT STRING 内容为空")
+		return "", 0, errors.New(core.Tr("BIT STRING 内容为空", "BIT STRING content is empty"))
 	}
 	pad := b[0]
 	if pad > 7 {
-		return "", 0, fmt.Errorf("BIT STRING padding 非法: %d", pad)
+		return "", 0, fmt.Errorf(core.Tr("BIT STRING padding 非法: %d", "Invalid BIT STRING padding: %d"), pad)
 	}
 	if len(b) == 1 {
 		return "", 0, nil
@@ -407,25 +409,25 @@ func DecodeMMSFloat(b []byte) (float64, int, error) {
 	if len(b) == 9 && b[0] == 0x0B {
 		return math.Float64frombits(binary.BigEndian.Uint64(b[1:9])), 64, nil
 	}
-	return 0, 0, fmt.Errorf("不支持的 MMS FloatingPoint 编码 (len=%d)", len(b))
+	return 0, 0, fmt.Errorf(core.Tr("不支持的 MMS FloatingPoint 编码 (len=%d)", "Unsupported MMS FloatingPoint encoding (len=%d)"), len(b))
 }
 
 // EncodeOID encodes dotted OID string (e.g. "1.0.9506.2.1") into BER content bytes.
 func EncodeOID(oid string) ([]byte, error) {
 	parts := strings.Split(strings.TrimSpace(oid), ".")
 	if len(parts) < 2 {
-		return nil, fmt.Errorf("OID 至少需要 2 段: %q", oid)
+		return nil, fmt.Errorf(core.Tr("OID 至少需要 2 段: %q", "OID requires at least 2 arcs: %q"), oid)
 	}
 	nums := make([]uint64, len(parts))
 	for i, p := range parts {
 		n, err := strconv.ParseUint(strings.TrimSpace(p), 10, 64)
 		if err != nil {
-			return nil, fmt.Errorf("OID 段非法 %q: %w", p, err)
+			return nil, fmt.Errorf(core.Tr("OID 段非法 %q: %w", "Invalid OID arc %q: %w"), p, err)
 		}
 		nums[i] = n
 	}
 	if nums[0] > 2 || (nums[0] < 2 && nums[1] >= 40) {
-		return nil, fmt.Errorf("OID 前两段非法: %q", oid)
+		return nil, fmt.Errorf(core.Tr("OID 前两段非法: %q", "Invalid first two OID arcs: %q"), oid)
 	}
 	var buf bytes.Buffer
 	writeBase128(&buf, nums[0]*40+nums[1])
@@ -459,7 +461,7 @@ func writeBase128(buf *bytes.Buffer, v uint64) {
 // DecodeOID decodes BER OID content bytes into a dotted string.
 func DecodeOID(b []byte) (string, error) {
 	if len(b) == 0 {
-		return "", errors.New("OID 内容为空")
+		return "", errors.New(core.Tr("OID 内容为空", "OID content is empty"))
 	}
 	var arcs []uint64
 	var cur uint64
@@ -505,7 +507,7 @@ func EncodeUtcTime(t time.Time) []byte {
 // DecodeUtcTime decodes 8-byte IEC 61850 UtcTime into RFC3339Milli string.
 func DecodeUtcTime(b []byte) (string, error) {
 	if len(b) != 8 {
-		return "", fmt.Errorf("UtcTime 长度应为 8 字节，实际 %d", len(b))
+		return "", fmt.Errorf(core.Tr("UtcTime 长度应为 8 字节，实际 %d", "UtcTime must be 8 bytes, got %d"), len(b))
 	}
 	sec := int64(binary.BigEndian.Uint32(b[0:4]))
 	frac := (uint32(b[4]) << 16) | (uint32(b[5]) << 8) | uint32(b[6])
@@ -536,10 +538,10 @@ func ParseHexString(input string) ([]byte, error) {
 	replacer := strings.NewReplacer(" ", "", "\t", "", "\r", "", "\n", "", "-", "", ":", "", ",", "", "0x", "", "0X", "")
 	cleaned := replacer.Replace(strings.TrimSpace(input))
 	if len(cleaned) == 0 {
-		return nil, errors.New("十六进制报文不能为空")
+		return nil, errors.New(core.Tr("十六进制报文不能为空", "Hex payload cannot be empty"))
 	}
 	if len(cleaned)%2 != 0 {
-		return nil, errors.New("十六进制字符串长度必须为偶数")
+		return nil, errors.New(core.Tr("十六进制字符串长度必须为偶数", "Hex string length must be even"))
 	}
 	return hex.DecodeString(cleaned)
 }

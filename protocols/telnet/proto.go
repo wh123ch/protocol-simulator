@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"protosim/core"
 )
 
 // RFC 854 Telnet command codes.
@@ -241,7 +243,7 @@ func EncodeNAWS(cols, rows uint16) []byte {
 
 func DecodeNAWS(payload []byte) (cols, rows uint16, err error) {
 	if len(payload) < 4 {
-		return 0, 0, errors.New("NAWS 子协商载荷不足 4 字节")
+		return 0, 0, errors.New(core.Tr("NAWS 子协商载荷不足 4 字节", "NAWS subnegotiation payload shorter than 4 bytes"))
 	}
 	return binary.BigEndian.Uint16(payload[0:2]), binary.BigEndian.Uint16(payload[2:4]), nil
 }
@@ -263,7 +265,7 @@ func EncodeTTYPEIs(termType string) []byte {
 
 func DecodeTTYPE(payload []byte) (qualifier byte, name string, err error) {
 	if len(payload) < 1 {
-		return 0, "", errors.New("TTYPE 子协商载荷为空")
+		return 0, "", errors.New(core.Tr("TTYPE 子协商载荷为空", "TTYPE subnegotiation payload is empty"))
 	}
 	return payload[0], string(payload[1:]), nil
 }
@@ -319,7 +321,7 @@ func ParseHex(s string) ([]byte, error) {
 		return nil, nil
 	}
 	if len(cleaned)%2 != 0 {
-		return nil, errors.New("十六进制字符串长度必须为偶数")
+		return nil, errors.New(core.Tr("十六进制字符串长度必须为偶数", "Hex string length must be even"))
 	}
 	return hex.DecodeString(cleaned)
 }

@@ -65,9 +65,9 @@ func DescribeRADIUSPacket(raw []byte, kind string) (summary, fc string, fields [
 		prefix = strings.ToUpper(strings.TrimSpace(kind)) + " "
 	}
 	if len(raw) < MinPacketLength {
-		return fmt.Sprintf("%sRADIUS 异常短包 (%dB < 20B)", prefix, len(raw)), "ERR", []core.FieldDetail{
-			{Name: "RADIUS.Raw", Raw: fmtHexPrefix(raw, 32), Value: fmt.Sprintf("%d 字节", len(raw))},
-			{Name: "RADIUS.Error", Raw: "SHORT", Value: "报文长度不足 20 字节固定包头"},
+		return fmt.Sprintf(core.Tr("%sRADIUS 异常短包 (%dB < 20B)", "%sRADIUS short packet (%dB < 20B)"), prefix, len(raw)), "ERR", []core.FieldDetail{
+			{Name: "RADIUS.Raw", Raw: fmtHexPrefix(raw, 32), Value: fmt.Sprintf(core.Tr("%d 字节", "%d bytes"), len(raw))},
+			{Name: "RADIUS.Error", Raw: "SHORT", Value: core.Tr("报文长度不足 20 字节固定包头", "Packet shorter than 20-byte fixed header")},
 		}, true
 	}
 
@@ -79,8 +79,8 @@ func DescribeRADIUSPacket(raw []byte, kind string) (summary, fc string, fields [
 
 	baseFields := []core.FieldDetail{
 		{Name: "RADIUS.Code", Raw: fmt.Sprintf("%d (0x%02X)", code, code), Value: CodeName(code)},
-		{Name: "RADIUS.Identifier", Raw: fmt.Sprintf("%d (0x%02X)", id, id), Value: fmt.Sprintf("请求/应答配对 ID=%d", id)},
-		{Name: "RADIUS.Length", Raw: fmt.Sprintf("%d", declLen), Value: fmt.Sprintf("声明 %dB / 实收 %dB", declLen, len(raw))},
+		{Name: "RADIUS.Identifier", Raw: fmt.Sprintf("%d (0x%02X)", id, id), Value: fmt.Sprintf(core.Tr("请求/应答配对 ID=%d", "Request/reply pairing ID=%d"), id)},
+		{Name: "RADIUS.Length", Raw: fmt.Sprintf("%d", declLen), Value: fmt.Sprintf(core.Tr("声明 %dB / 实收 %dB", "Declared %dB / Received %dB"), declLen, len(raw))},
 		{Name: "RADIUS.Authenticator", Raw: authHex, Value: authRoleLabel(code)},
 	}
 
@@ -91,7 +91,7 @@ func DescribeRADIUSPacket(raw []byte, kind string) (summary, fc string, fields [
 			Raw:   "INVALID",
 			Value: err.Error(),
 		})
-		return fmt.Sprintf("%s%s 解析失败: %s", prefix, fc, err.Error()), "ERR", baseFields, true
+		return fmt.Sprintf(core.Tr("%s%s 解析失败: %s", "%s%s parse failed: %s"), prefix, fc, err.Error()), "ERR", baseFields, true
 	}
 
 	isErr = code == CodeAccessReject || code == CodeDisconnectNAK || code == CodeCoANAK
@@ -137,7 +137,7 @@ func DescribeRADIUSPacket(raw []byte, kind string) (summary, fc string, fields [
 		fields = append(fields, core.FieldDetail{
 			Name:  "RADIUS.Padding",
 			Raw:   fmt.Sprintf("%dB", len(raw)-declLen),
-			Value: "超出 Length 的填充字节（按 RFC 2865 §3 忽略）",
+			Value: core.Tr("超出 Length 的填充字节（按 RFC 2865 §3 忽略）", "Padding bytes past Length (ignored per RFC 2865 §3)"),
 		})
 	}
 
@@ -169,9 +169,9 @@ func DescribeRADIUSPacket(raw []byte, kind string) (summary, fc string, fields [
 func authRoleLabel(code uint8) string {
 	switch {
 	case code == CodeAccessRequest:
-		return "16B 随机 Request Authenticator (RFC 2865 §3)"
+		return core.Tr("16B 随机 Request Authenticator (RFC 2865 §3)", "16B random Request Authenticator (RFC 2865 §3)")
 	case isZeroAuthRequest(code):
-		return "16B MD5 请求校验 (16×0x00 占位计算)"
+		return core.Tr("16B MD5 请求校验 (16×0x00 占位计算)", "16B MD5 request auth (computed over 16×0x00)")
 	case isResponseCode(code):
 		return "16B MD5 Response Authenticator"
 	default:
@@ -183,22 +183,22 @@ func describeAttrValue(t uint8, val []byte) (rawStr, valStr string) {
 	switch t {
 	case AttrUserPassword:
 		blocks := len(val) / 16
-		return "*** (已脱敏)", fmt.Sprintf("*** (%dB / %d块, PAP 密文已脱敏)", len(val), blocks)
+		return core.Tr("*** (已脱敏)", "*** (redacted)"), fmt.Sprintf(core.Tr("*** (%dB / %d块, PAP 密文已脱敏)", "*** (%dB / %d blocks, PAP ciphertext redacted)"), len(val), blocks)
 	case AttrCHAPPassword:
 		if len(val) == 17 {
-			return fmt.Sprintf("ID=0x%02X, MD5=***", val[0]), fmt.Sprintf("CHAP Ident=%d (0x%02X), Response=*** (16B 已脱敏)", val[0], val[0])
+			return fmt.Sprintf("ID=0x%02X, MD5=***", val[0]), fmt.Sprintf(core.Tr("CHAP Ident=%d (0x%02X), Response=*** (16B 已脱敏)", "CHAP Ident=%d (0x%02X), Response=*** (16B redacted)"), val[0], val[0])
 		}
-		return "*** (异常长度)", fmt.Sprintf("*** (长度 %dB, 应为 17B)", len(val))
+		return core.Tr("*** (异常长度)", "*** (invalid length)"), fmt.Sprintf(core.Tr("*** (长度 %dB, 应为 17B)", "*** (length %dB, expected 17B)"), len(val))
 	case AttrMessageAuth:
 		if len(val) == 16 {
 			h := strings.ToUpper(hex.EncodeToString(val))
 			return h, fmt.Sprintf("HMAC-MD5 (16B): %s", h)
 		}
-		return fmtHexPrefix(val, 24), fmt.Sprintf("长度异常 %dB (应为 16B)", len(val))
+		return fmtHexPrefix(val, 24), fmt.Sprintf(core.Tr("长度异常 %dB (应为 16B)", "Invalid length %dB (expected 16B)"), len(val))
 	case AttrVendorSpecific:
 		vid, subs, rawPayload, err := DecodeVSA(val)
 		if err != nil {
-			return fmtHexPrefix(val, 32), "VSA 解析失败: " + err.Error()
+			return fmtHexPrefix(val, 32), core.Tr("VSA 解析失败: ", "VSA decode failed: ") + err.Error()
 		}
 		if len(subs) > 0 {
 			var parts []string
@@ -210,10 +210,10 @@ func describeAttrValue(t uint8, val []byte) (rawStr, valStr string) {
 				}
 			}
 			return fmt.Sprintf("Vendor=%d (%s)", vid, strings.Join(parts, ", ")),
-				fmt.Sprintf("Vendor-ID=%d, 子属性 %s", vid, strings.Join(parts, "; "))
+				fmt.Sprintf(core.Tr("Vendor-ID=%d, 子属性 %s", "Vendor-ID=%d, sub-attrs %s"), vid, strings.Join(parts, "; "))
 		}
 		return fmt.Sprintf("Vendor=%d 0x%s", vid, fmtHexPrefix(rawPayload, 24)),
-			fmt.Sprintf("Vendor-ID=%d, 原始载荷 %dB", vid, len(rawPayload))
+			fmt.Sprintf(core.Tr("Vendor-ID=%d, 原始载荷 %dB", "Vendor-ID=%d, raw payload %dB"), vid, len(rawPayload))
 	case AttrNASIPAddress, AttrFramedIPAddress, AttrFramedIPNetmask, AttrLoginIPHost:
 		if len(val) == 4 {
 			ip := net.IPv4(val[0], val[1], val[2], val[3]).String()
@@ -265,7 +265,7 @@ func describeAttrValue(t uint8, val []byte) (rawStr, valStr string) {
 	if len(val) > 0 && utf8.Valid(val) && isPrintableASCIIOrUTF8(val) {
 		return fmtHexPrefix(val, 24), string(val)
 	}
-	return fmtHexPrefix(val, 32), fmt.Sprintf("%d 字节二进制", len(val))
+	return fmtHexPrefix(val, 32), fmt.Sprintf(core.Tr("%d 字节二进制", "%d bytes binary"), len(val))
 }
 
 func isPrintableASCIIOrUTF8(b []byte) bool {

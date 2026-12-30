@@ -7,6 +7,8 @@ import (
 	"io"
 	"math"
 	"strings"
+
+	"protosim/core"
 )
 
 const (
@@ -71,11 +73,11 @@ func EncodeFrame(f Frame) []byte {
 
 func DecodeFrameBytes(raw []byte) (Frame, error) {
 	if len(raw) < HeaderLen {
-		return Frame{}, errors.New("HART-IP 报文过短")
+		return Frame{}, errors.New(core.Tr("HART-IP 报文过短", "HART-IP packet too short"))
 	}
 	total := int(binary.BigEndian.Uint16(raw[6:8]))
 	if total < HeaderLen || total > len(raw) {
-		return Frame{}, fmt.Errorf("HART-IP 长度异常: %d (实际 %d)", total, len(raw))
+		return Frame{}, fmt.Errorf(core.Tr("HART-IP 长度异常: %d (实际 %d)", "Invalid HART-IP length: %d (actual %d)"), total, len(raw))
 	}
 	return Frame{
 		Version: raw[0],
@@ -94,7 +96,7 @@ func ReadFrame(r io.Reader) (Frame, error) {
 	}
 	total := int(binary.BigEndian.Uint16(hdr[6:8]))
 	if total < HeaderLen || total > 65535 {
-		return Frame{}, fmt.Errorf("HART-IP 长度异常: %d", total)
+		return Frame{}, fmt.Errorf(core.Tr("HART-IP 长度异常: %d", "Invalid HART-IP length: %d"), total)
 	}
 	payload := make([]byte, total-HeaderLen)
 	if len(payload) > 0 {
@@ -157,7 +159,7 @@ func EncodeHARTPDU(p HARTPDU) []byte {
 
 func DecodeHARTPDU(raw []byte) (HARTPDU, error) {
 	if len(raw) < 4 {
-		return HARTPDU{}, errors.New("HART PDU 过短")
+		return HARTPDU{}, errors.New(core.Tr("HART PDU 过短", "HART PDU too short"))
 	}
 	delim := raw[0]
 	addrLen := 1
@@ -165,16 +167,16 @@ func DecodeHARTPDU(raw []byte) (HARTPDU, error) {
 		addrLen = 5
 	}
 	if len(raw) < 1+addrLen+3 {
-		return HARTPDU{}, errors.New("HART PDU 头部截断")
+		return HARTPDU{}, errors.New(core.Tr("HART PDU 头部截断", "HART PDU header truncated"))
 	}
 	cmd := raw[1+addrLen]
 	bc := int(raw[2+addrLen])
 	total := 3 + addrLen + bc + 1
 	if len(raw) < total {
-		return HARTPDU{}, fmt.Errorf("HART PDU 长度不足: 需要 %d 实际 %d", total, len(raw))
+		return HARTPDU{}, fmt.Errorf(core.Tr("HART PDU 长度不足: 需要 %d 实际 %d", "HART PDU too short: need %d got %d"), total, len(raw))
 	}
 	if calcLRC(raw[:total-1]) != raw[total-1] {
-		return HARTPDU{}, errors.New("HART PDU LRC 校验失败")
+		return HARTPDU{}, errors.New(core.Tr("HART PDU LRC 校验失败", "HART PDU LRC checksum failed"))
 	}
 	return HARTPDU{
 		Delimiter: delim,

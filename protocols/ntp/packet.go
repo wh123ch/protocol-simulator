@@ -10,6 +10,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"protosim/core"
 )
 
 const (
@@ -117,10 +119,10 @@ func NTPToTime(ts uint64) time.Time {
 	return time.Unix(unixSec, int64(nsec)).UTC()
 }
 
-// FormatNTPTime formats a 64-bit NTP timestamp as UTC RFC3339Nano, or "0 (未设置)" if zero.
+// FormatNTPTime formats a 64-bit NTP timestamp as UTC RFC3339Nano, or localized unset label if zero.
 func FormatNTPTime(ts uint64) string {
 	if ts == 0 {
-		return "0 (未设置)"
+		return core.Tr("0 (未设置)", "0 (unset)")
 	}
 	return NTPToTime(ts).Format(time.RFC3339Nano)
 }
@@ -188,13 +190,13 @@ func ShortUnsignedToMs(v uint32) float64 {
 // Encode serializes the NTP header, optional 4-byte-aligned extension fields, and optional MAC.
 func (p *Packet) Encode() ([]byte, error) {
 	if p.Leap > 3 {
-		return nil, fmt.Errorf("无效 LI 值: %d (范围 0..3)", p.Leap)
+		return nil, fmt.Errorf(core.Tr("无效 LI 值: %d (范围 0..3)", "invalid LI value: %d (range 0..3)"), p.Leap)
 	}
 	if p.Version > 7 {
-		return nil, fmt.Errorf("无效 VN 值: %d (范围 0..7)", p.Version)
+		return nil, fmt.Errorf(core.Tr("无效 VN 值: %d (范围 0..7)", "invalid VN value: %d (range 0..7)"), p.Version)
 	}
 	if p.Mode > 7 {
-		return nil, fmt.Errorf("无效 Mode 值: %d (范围 0..7)", p.Mode)
+		return nil, fmt.Errorf(core.Tr("无效 Mode 值: %d (范围 0..7)", "invalid Mode value: %d (range 0..7)"), p.Mode)
 	}
 
 	var buf bytes.Buffer
@@ -218,7 +220,7 @@ func (p *Packet) Encode() ([]byte, error) {
 		rawLen := 4 + len(ext.Value)
 		if ext.Length > 0 {
 			if int(ext.Length) < rawLen {
-				return nil, fmt.Errorf("扩展字段[%d] Length=%d 小于实际数据长度 %d", i, ext.Length, rawLen)
+				return nil, fmt.Errorf(core.Tr("扩展字段[%d] Length=%d 小于实际数据长度 %d", "extension field[%d] Length=%d smaller than actual data length %d"), i, ext.Length, rawLen)
 			}
 			rawLen = int(ext.Length)
 		}
@@ -226,7 +228,7 @@ func (p *Packet) Encode() ([]byte, error) {
 			rawLen += pad
 		}
 		if rawLen > math.MaxUint16 {
-			return nil, fmt.Errorf("扩展字段[%d] 长度 %d 超过 65535", i, rawLen)
+			return nil, fmt.Errorf(core.Tr("扩展字段[%d] 长度 %d 超过 65535", "extension field[%d] length %d exceeds 65535"), i, rawLen)
 		}
 		var eh [4]byte
 		binary.BigEndian.PutUint16(eh[0:2], ext.Type)
@@ -249,7 +251,7 @@ func (p *Packet) Encode() ([]byte, error) {
 // DecodePacket parses a raw UDP payload into an NTP Packet (48B header + optional extensions/MAC).
 func DecodePacket(raw []byte) (Packet, error) {
 	if len(raw) < HeaderSize {
-		return Packet{}, fmt.Errorf("NTP 报文过短: %d 字节 (标准头部需至少 %d 字节)", len(raw), HeaderSize)
+		return Packet{}, fmt.Errorf(core.Tr("NTP 报文过短: %d 字节 (标准头部需至少 %d 字节)", "NTP packet too short: %d bytes (standard header requires at least %d bytes)"), len(raw), HeaderSize)
 	}
 	p := Packet{
 		Leap:           (raw[0] >> 6) & 0x03,
@@ -274,13 +276,13 @@ func DecodePacket(raw []byte) (Packet, error) {
 				p.HasCryptoNAK = true
 			} else {
 				p.Trailing = append([]byte(nil), rest...)
-				p.ExtError = "尾部存在 4 字节非零数据（非 crypto-NAK 且不足以构成扩展字段）"
+				p.ExtError = core.Tr("尾部存在 4 字节非零数据（非 crypto-NAK 且不足以构成扩展字段）", "4 trailing non-zero bytes (not crypto-NAK and too short for extension field)")
 			}
 			break
 		}
 		if len(rest) < 4 {
 			p.Trailing = append([]byte(nil), rest...)
-			p.ExtError = fmt.Sprintf("尾部剩余 %d 字节，不足扩展字段头或 MAC 长度", len(rest))
+			p.ExtError = fmt.Sprintf(core.Tr("尾部剩余 %d 字节，不足扩展字段头或 MAC 长度", "trailing %d bytes too short for extension header or MAC"), len(rest))
 			break
 		}
 		extType := binary.BigEndian.Uint16(rest[0:2])
@@ -303,7 +305,7 @@ func DecodePacket(raw []byte) (Packet, error) {
 				p.MAC = append([]byte(nil), rest...)
 			} else {
 				p.Trailing = append([]byte(nil), rest...)
-				p.ExtError = fmt.Sprintf("扩展字段长度非法: Length=%d, 剩余字节=%d", extLen, len(rest))
+				p.ExtError = fmt.Sprintf(core.Tr("扩展字段长度非法: Length=%d, 剩余字节=%d", "invalid extension field length: Length=%d, remaining=%d"), extLen, len(rest))
 			}
 			break
 		}
@@ -318,9 +320,9 @@ func DecodePacket(raw []byte) (Packet, error) {
 			MinLenOK: minOK,
 		})
 		if !aligned {
-			p.ExtError = fmt.Sprintf("扩展字段 Type=0x%04X Length=%d 未按 4 字节对齐 (RFC 5905 §7.5)", extType, extLen)
+			p.ExtError = fmt.Sprintf(core.Tr("扩展字段 Type=0x%04X Length=%d 未按 4 字节对齐 (RFC 5905 §7.5)", "extension field Type=0x%04X Length=%d not 4-byte aligned (RFC 5905 §7.5)"), extType, extLen)
 		} else if !minOK {
-			p.ExtError = fmt.Sprintf("扩展字段 Type=0x%04X Length=%d 小于 RFC 5905 §7.5 最小长度 16B", extType, extLen)
+			p.ExtError = fmt.Sprintf(core.Tr("扩展字段 Type=0x%04X Length=%d 小于 RFC 5905 §7.5 最小长度 16B", "extension field Type=0x%04X Length=%d shorter than RFC 5905 §7.5 minimum 16B"), extType, extLen)
 		}
 		rest = rest[extLen:]
 	}
@@ -379,27 +381,27 @@ func isPrintableASCII(b []byte) bool {
 	return true
 }
 
-// ModeName returns the Chinese + English description of an NTP Mode value.
+// ModeName returns the localized description of an NTP Mode value.
 func ModeName(mode uint8) string {
 	switch mode {
 	case ModeReserved:
-		return "保留 (0)"
+		return core.Tr("保留 (0)", "Reserved (0)")
 	case ModeSymmetricActive:
-		return "对称主动 Symmetric Active (1)"
+		return core.Tr("对称主动 Symmetric Active (1)", "Symmetric Active (1)")
 	case ModeSymmetricPassive:
-		return "对称被动 Symmetric Passive (2)"
+		return core.Tr("对称被动 Symmetric Passive (2)", "Symmetric Passive (2)")
 	case ModeClient:
-		return "客户端 Client (3)"
+		return core.Tr("客户端 Client (3)", "Client (3)")
 	case ModeServer:
-		return "服务端 Server (4)"
+		return core.Tr("服务端 Server (4)", "Server (4)")
 	case ModeBroadcast:
-		return "广播 Broadcast (5)"
+		return core.Tr("广播 Broadcast (5)", "Broadcast (5)")
 	case ModeControl:
-		return "控制报文 Control (6)"
+		return core.Tr("控制报文 Control (6)", "Control (6)")
 	case ModePrivate:
-		return "私有保留 Private (7)"
+		return core.Tr("私有保留 Private (7)", "Private (7)")
 	default:
-		return fmt.Sprintf("未知 (%d)", mode)
+		return fmt.Sprintf(core.Tr("未知 (%d)", "Unknown (%d)"), mode)
 	}
 }
 
@@ -425,125 +427,125 @@ func ModeShortName(mode uint8) string {
 	}
 }
 
-// LeapName returns the Chinese description for Leap Indicator (LI).
+// LeapName returns the localized description for Leap Indicator (LI).
 func LeapName(li uint8) string {
 	switch li {
 	case LINoWarning:
-		return "无闰秒警告 (0)"
+		return core.Tr("无闰秒警告 (0)", "No warning (0)")
 	case LIAddSecond:
-		return "最后一分钟 61 秒 (+1s)"
+		return core.Tr("最后一分钟 61 秒 (+1s)", "Last minute has 61 seconds (+1s)")
 	case LIDelSecond:
-		return "最后一分钟 59 秒 (-1s)"
+		return core.Tr("最后一分钟 59 秒 (-1s)", "Last minute has 59 seconds (-1s)")
 	case LIAlarm:
-		return "告警 / 时钟未同步 (3)"
+		return core.Tr("告警 / 时钟未同步 (3)", "Alarm / clock unsynchronized (3)")
 	default:
-		return fmt.Sprintf("未知 (%d)", li)
+		return fmt.Sprintf(core.Tr("未知 (%d)", "Unknown (%d)"), li)
 	}
 }
 
-// StratumName returns the Chinese description for Stratum.
+// StratumName returns the localized description for Stratum.
 func StratumName(s uint8) string {
 	switch {
 	case s == 0:
-		return "0 (KoD 吻死 / 未指定)"
+		return core.Tr("0 (KoD 吻死 / 未指定)", "0 (KoD / unspecified)")
 	case s == 1:
-		return "1 (一级参考时钟 Primary)"
+		return core.Tr("1 (一级参考时钟 Primary)", "1 (Primary reference clock)")
 	case s >= 2 && s <= 15:
-		return fmt.Sprintf("%d (二级时钟 Secondary)", s)
+		return fmt.Sprintf(core.Tr("%d (二级时钟 Secondary)", "%d (Secondary server)"), s)
 	case s == 16:
-		return "16 (未同步 Unsynchronized)"
+		return core.Tr("16 (未同步 Unsynchronized)", "16 (Unsynchronized)")
 	default:
-		return fmt.Sprintf("%d (保留)", s)
+		return fmt.Sprintf(core.Tr("%d (保留)", "%d (Reserved)"), s)
 	}
 }
 
-// KoDMeaning returns the Chinese explanation for RFC 5905 §7.4 Kiss-o'-Death codes.
+// KoDMeaning returns the localized explanation for RFC 5905 §7.4 Kiss-o'-Death codes.
 func KoDMeaning(code string) string {
 	c := strings.ToUpper(strings.TrimRight(strings.TrimSpace(code), "\x00"))
 	switch c {
 	case "ACST":
-		return "属于单播/任播关联服务端"
+		return core.Tr("属于单播/任播关联服务端", "Association belongs to a unicast/anycast server")
 	case "AUTH":
-		return "服务端认证失败"
+		return core.Tr("服务端认证失败", "Server authentication failed")
 	case "AUTO":
-		return "Autokey 序列失败"
+		return core.Tr("Autokey 序列失败", "Autokey sequence failed")
 	case "BCST":
-		return "属于广播服务端关联"
+		return core.Tr("属于广播服务端关联", "Association belongs to a broadcast server")
 	case "CRYP":
-		return "密码学认证或标识失败"
+		return core.Tr("密码学认证或标识失败", "Cryptographic authentication or identification failed")
 	case "DENY":
-		return "服务端拒绝访问（应停止向该服务端发送请求）"
+		return core.Tr("服务端拒绝访问（应停止向该服务端发送请求）", "Access denied by server (stop querying this server)")
 	case "DROP":
-		return "对称模式对端丢失"
+		return core.Tr("对称模式对端丢失", "Lost peer in symmetric mode")
 	case "RSTR":
-		return "本地策略拒绝访问（应停止向该服务端发送请求）"
+		return core.Tr("本地策略拒绝访问（应停止向该服务端发送请求）", "Access denied due to local policy (stop querying this server)")
 	case "INIT":
-		return "关联尚未完成首次同步"
+		return core.Tr("关联尚未完成首次同步", "Association has not yet synchronized for the first time")
 	case "MCST":
-		return "属于动态发现的多播服务端"
+		return core.Tr("属于动态发现的多播服务端", "Association belongs to a dynamically discovered multicast server")
 	case "NKEY":
-		return "未找到密钥或密钥不受信任"
+		return core.Tr("未找到密钥或密钥不受信任", "No key found or key untrusted")
 	case "RATE":
-		return "请求速率超限（应立即增大轮询间隔退避）"
+		return core.Tr("请求速率超限（应立即增大轮询间隔退避）", "Rate exceeded (increase poll interval immediately)")
 	case "RMOT":
-		return "远端 ntpdc 修改了关联"
+		return core.Tr("远端 ntpdc 修改了关联", "Association modified by remote ntpdc")
 	case "STEP":
-		return "系统时钟发生阶跃跳变，尚未重新同步"
+		return core.Tr("系统时钟发生阶跃跳变，尚未重新同步", "Step change in system time, not yet resynchronized")
 	default:
 		if strings.HasPrefix(c, "X") {
-			return "实验保留吻死码 (未知时按 RFC 5905 忽略)"
+			return core.Tr("实验保留吻死码 (未知时按 RFC 5905 忽略)", "Experimental kiss code (ignore if unknown per RFC 5905)")
 		}
-		return "未知/自定义 KoD 代码"
+		return core.Tr("未知/自定义 KoD 代码", "Unknown/custom KoD code")
 	}
 }
 
-// RefClockMeaning returns the Chinese description for common Stratum 1 ASCII Reference IDs.
+// RefClockMeaning returns the localized description for common Stratum 1 ASCII Reference IDs.
 func RefClockMeaning(code string) string {
 	c := strings.ToUpper(strings.TrimRight(strings.TrimSpace(code), "\x00"))
 	switch c {
 	case "GPS":
-		return "GPS 卫星授时"
+		return core.Tr("GPS 卫星授时", "GPS satellite time")
 	case "GAL":
-		return "Galileo 卫星授时"
+		return core.Tr("Galileo 卫星授时", "Galileo satellite time")
 	case "GOES":
-		return "GOES 地球同步卫星"
+		return core.Tr("GOES 地球同步卫星", "GOES geostationary satellite")
 	case "LOCL":
-		return "本地未校准参考时钟"
+		return core.Tr("本地未校准参考时钟", "Undisciplined local clock")
 	case "ATOM":
-		return "原子钟参考源"
+		return core.Tr("原子钟参考源", "Atomic clock source")
 	case "PPS":
-		return "秒脉冲 (PPS) 参考源"
+		return core.Tr("秒脉冲 (PPS) 参考源", "Pulse-per-second (PPS) source")
 	case "IRIG":
-		return "IRIG 时间码"
+		return core.Tr("IRIG 时间码", "IRIG time code")
 	case "WWVB":
-		return "WWVB 长波电台 (60 kHz)"
+		return core.Tr("WWVB 长波电台 (60 kHz)", "WWVB LF radio (60 kHz)")
 	case "DCF":
-		return "DCF77 长波电台 (77.5 kHz)"
+		return core.Tr("DCF77 长波电台 (77.5 kHz)", "DCF77 LF radio (77.5 kHz)")
 	case "MSF":
-		return "MSF 长波电台 (60 kHz)"
+		return core.Tr("MSF 长波电台 (60 kHz)", "MSF LF radio (60 kHz)")
 	case "JJY":
-		return "JJY 长波电台 (40/60 kHz)"
+		return core.Tr("JJY 长波电台 (40/60 kHz)", "JJY LF radio (40/60 kHz)")
 	case "CHU":
-		return "CHU 短波授时台"
+		return core.Tr("CHU 短波授时台", "CHU HF time signal")
 	case "WWV":
-		return "WWV 短波授时台"
+		return core.Tr("WWV 短波授时台", "WWV HF time signal")
 	case "WWVH":
-		return "WWVH 短波授时台"
+		return core.Tr("WWVH 短波授时台", "WWVH HF time signal")
 	case "CESM":
-		return "铯原子钟"
+		return core.Tr("铯原子钟", "Cesium atomic clock")
 	case "RBDM":
-		return "铷原子钟"
+		return core.Tr("铷原子钟", "Rubidium atomic clock")
 	case "NIST", "ACTS":
-		return "NIST 电话拨号授时"
+		return core.Tr("NIST 电话拨号授时", "NIST dial-up time service")
 	case "USNO":
-		return "USNO 电话拨号授时"
+		return core.Tr("USNO 电话拨号授时", "USNO dial-up time service")
 	case "PTB":
-		return "PTB 欧洲授时"
+		return core.Tr("PTB 欧洲授时", "PTB time service")
 	default:
 		if strings.HasPrefix(c, "X") {
-			return "实验自定义时钟源"
+			return core.Tr("实验自定义时钟源", "Experimental custom clock source")
 		}
-		return "参考时钟标识"
+		return core.Tr("参考时钟标识", "Reference clock identifier")
 	}
 }
 

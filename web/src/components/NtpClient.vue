@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Delete } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
+import { tr } from '../i18n'
 
 const props = defineProps({ running: Boolean })
 
@@ -37,8 +38,8 @@ const busy = ref(false)
 const offsetHint = computed(() => {
   if (!latest.value || !latest.value.valid) return ''
   const v = Number(latest.value.offsetMs || 0)
-  if (Math.abs(v) < 0.01) return '几乎同步'
-  return v > 0 ? '服务端领先本机' : '服务端滞后本机'
+  if (Math.abs(v) < 0.01) return tr('几乎同步', 'Nearly synchronized')
+  return v > 0 ? tr('服务端领先本机', 'Server ahead of local') : tr('服务端滞后本机', 'Server behind local')
 })
 
 function fmtMs(v) {
@@ -79,9 +80,9 @@ async function doQuery() {
     applySnap(r, false)
     const rec = r?.result
     if (rec?.kodCode) {
-      ElMessage.warning(`收到 KoD ${rec.kodCode}: ${rec.kodMeaning}`)
+      ElMessage.warning(tr(`收到 KoD ${rec.kodCode}: ${rec.kodMeaning}`, `Received KoD ${rec.kodCode}: ${rec.kodMeaning}`))
     } else if (rec?.valid) {
-      ElMessage.success(`查询成功: 偏移=${fmtMs(rec.offsetMs)}，RTT=${Number(rec.delayMs).toFixed(3)} ms`)
+      ElMessage.success(tr(`查询成功: 偏移=${fmtMs(rec.offsetMs)}，RTT=${Number(rec.delayMs).toFixed(3)} ms`, `Query OK: offset=${fmtMs(rec.offsetMs)}, RTT=${Number(rec.delayMs).toFixed(3)} ms`))
     } else if (rec?.warning) {
       ElMessage.warning(rec.warning)
     }
@@ -100,7 +101,7 @@ async function togglePoll(enabled) {
       intervalMs: Number(config.pollIntervalMs) || 2000,
     })
     applySnap(r, false)
-    ElMessage.success(enabled ? '已开启周期查询' : '已停止周期查询')
+    ElMessage.success(enabled ? tr('已开启周期查询', 'Periodic polling started') : tr('已停止周期查询', 'Periodic polling stopped'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -113,7 +114,7 @@ async function clearHistory() {
 async function sendRaw() {
   try {
     applySnap(await invoke('send_raw', { hex: rawHex.value }), false)
-    ElMessage.success('原始报文已发送')
+    ElMessage.success(tr('原始报文已发送', 'Raw packet sent'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -127,9 +128,9 @@ function rowTagType(row) {
 
 function rowTagLabel(row) {
   if (row.kodCode) return `KoD:${row.kodCode}`
-  if (row.valid) return '有效'
-  if (!row.originValid) return 'T1不匹配'
-  return '异常'
+  if (row.valid) return tr('有效', 'Valid')
+  if (!row.originValid) return tr('T1不匹配', 'T1 Mismatch')
+  return tr('异常', 'Error')
 }
 
 const unsubs = []
@@ -144,58 +145,58 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
   <div style="display: flex; flex-direction: column; height: 100%; gap: 8px">
     <div class="section-card" style="margin-bottom: 0; padding: 8px 12px">
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
-        <span class="status-pill" :class="{ running }"><span class="dot"></span>{{ running ? 'NTP 客户端就绪' : '已停止' }}</span>
+        <span class="status-pill" :class="{ running }"><span class="dot"></span>{{ running ? tr('NTP 客户端就绪', 'NTP Client Ready') : tr('已停止', 'Stopped') }}</span>
         <span class="muted mono" style="font-size: 12px">TX={{ status.totalTx }} RX={{ status.totalRx }} ERR={{ status.totalErr }}</span>
-        <span v-if="status.pollRunning" class="muted mono" style="font-size: 12px">周期查询运行中 (当前间隔={{ status.pollBackoff }}ms)</span>
+        <span v-if="status.pollRunning" class="muted mono" style="font-size: 12px">{{ tr(`周期查询运行中 (当前间隔=${status.pollBackoff}ms)`, `Polling active (interval=${status.pollBackoff}ms)`) }}</span>
         <span v-if="status.lastError" style="color: var(--el-color-danger); font-size: 12px">{{ status.lastError }}</span>
       </div>
-      <el-form inline label-width="76px" style="margin-top: 8px">
-        <el-form-item label="目标地址"><el-input v-model="config.host" :disabled="running" class="mono" style="width: 138px" /></el-form-item>
-        <el-form-item label="传输层">
+      <el-form inline label-width="96px" style="margin-top: 8px">
+        <el-form-item :label="tr('目标地址', 'Target Host')"><el-input v-model="config.host" :disabled="running" class="mono" style="width: 138px" /></el-form-item>
+        <el-form-item :label="tr('传输层', 'Transport')">
           <el-select v-model="config.transport" :disabled="running" style="width: 78px"><el-option value="udp" label="UDP" /></el-select>
         </el-form-item>
-        <el-form-item label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 92px" /></el-form-item>
-        <el-form-item label="版本">
+        <el-form-item :label="tr('端口', 'Port')"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 92px" /></el-form-item>
+        <el-form-item :label="tr('版本', 'Version')">
           <el-select v-model="config.version" style="width: 88px">
             <el-option :value="4" label="NTPv4" />
             <el-option :value="3" label="NTPv3" />
           </el-select>
         </el-form-item>
-        <el-form-item label="请求模式">
+        <el-form-item :label="tr('请求模式', 'Request Mode')">
           <el-select v-model="config.mode" style="width: 148px">
             <el-option :value="3" label="Client (Mode 3)" />
             <el-option :value="1" label="Sym Active (Mode 1)" />
           </el-select>
         </el-form-item>
-        <el-form-item label="超时(ms)"><el-input-number v-model="config.timeoutMs" :min="100" :max="30000" :step="200" :controls="false" style="width: 72px" /></el-form-item>
-        <el-form-item label="T1 校验"><el-checkbox v-model="config.strictOriginCheck" title="RFC 4330/5905 校验响应 Origin TS == 请求 T1" /></el-form-item>
+        <el-form-item :label="tr('超时(ms)', 'Timeout (ms)')"><el-input-number v-model="config.timeoutMs" :min="100" :max="30000" :step="200" :controls="false" style="width: 72px" /></el-form-item>
+        <el-form-item :label="tr('T1 校验', 'Check T1')"><el-checkbox v-model="config.strictOriginCheck" :title="tr('RFC 4330/5905 校验响应 Origin TS == 请求 T1', 'RFC 4330/5905 verify Origin TS == request T1')" /></el-form-item>
       </el-form>
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
-        <el-button type="primary" :icon="Refresh" :loading="busy" :disabled="!running" @click="doQuery">立即查询</el-button>
-        <span class="muted" style="font-size: 12px">周期(ms)</span>
+        <el-button type="primary" :icon="Refresh" :loading="busy" :disabled="!running" @click="doQuery">{{ tr('立即查询', 'Query Now') }}</el-button>
+        <span class="muted" style="font-size: 12px">{{ tr('周期(ms)', 'Interval (ms)') }}</span>
         <el-input-number v-model="config.pollIntervalMs" :min="200" :max="3600000" :step="500" style="width: 112px" />
         <el-switch
           :model-value="status.pollRunning"
           :disabled="!running"
-          active-text="周期查询"
-          inactive-text="手动"
+          :active-text="tr('周期查询', 'Auto Poll')"
+          :inactive-text="tr('手动', 'Manual')"
           @change="togglePoll"
         />
-        <span class="muted" style="font-size: 11px">（公网服务端建议 ≥15000ms，RFC 4330 §10；KoD RATE 自动退避，DENY/RSTR 自动停止）</span>
+        <span class="muted" style="font-size: 11px">{{ tr('（公网服务端建议 ≥15000ms，RFC 4330 §10；KoD RATE 自动退避，DENY/RSTR 自动停止）', '(Public servers recommend >=15000ms, RFC 4330 §10; KoD RATE backs off, DENY/RSTR stops)') }}</span>
       </div>
     </div>
 
     <div v-if="latest" class="section-card" style="margin-bottom: 0; padding: 10px 12px">
       <div class="stat-grid" style="margin-bottom: 8px">
         <div class="stat-card">
-          <div class="stat-label">时钟偏移 (θ)</div>
+          <div class="stat-label">{{ tr('时钟偏移 (θ)', 'Clock Offset (θ)') }}</div>
           <div class="stat-val mono" :class="latest.valid ? 'ok' : 'warn'">
             {{ latest.valid || latest.offsetMs ? fmtMs(latest.offsetMs) : '—' }}
           </div>
           <div v-if="offsetHint" class="muted" style="font-size: 11px">{{ offsetHint }}</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">往返时延 (δ)</div>
+          <div class="stat-label">{{ tr('往返时延 (δ)', 'Round-Trip Delay (δ)') }}</div>
           <div class="stat-val mono">{{ latest.valid || latest.delayMs ? `${Number(latest.delayMs).toFixed(3)} ms` : '—' }}</div>
         </div>
         <div class="stat-card">
@@ -236,13 +237,13 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
 
     <div class="section-card" style="flex: 1; min-height: 0; margin-bottom: 0; display: flex; flex-direction: column">
       <div class="section-title">
-        <span>查询历史（{{ history.length }}）</span>
-        <el-button size="small" :icon="Delete" @click="clearHistory">清空</el-button>
+        <span>{{ tr(`查询历史（${history.length}）`, `Query History (${history.length})`) }}</span>
+        <el-button size="small" :icon="Delete" @click="clearHistory">{{ tr('清空', 'Clear') }}</el-button>
       </div>
       <div class="table-scroll" style="flex: 1">
-        <el-table :data="history" height="100%" border stripe size="small" empty-text="点击「立即查询」或开启周期查询后显示记录">
-          <el-table-column prop="time" label="时间" width="94" class-name="mono" />
-          <el-table-column label="状态" width="88" align="center">
+        <el-table :data="history" height="100%" border stripe size="small" :empty-text="tr('点击「立即查询」或开启周期查询后显示记录', 'Click Query Now or enable Auto Poll to view records')">
+          <el-table-column prop="time" :label="tr('时间', 'Time')" width="94" class-name="mono" />
+          <el-table-column :label="tr('状态', 'Status')" width="102" align="center">
             <template #default="{ row }"><el-tag :type="rowTagType(row)" size="small">{{ rowTagLabel(row) }}</el-tag></template>
           </el-table-column>
           <el-table-column label="VN/Mode" width="82" align="center" class-name="mono">
@@ -251,13 +252,13 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
           <el-table-column label="S / RefID" width="110" class-name="mono">
             <template #default="{ row }">S{{ row.stratum }} · {{ row.refId }}</template>
           </el-table-column>
-          <el-table-column label="偏移 θ (ms)" width="116" align="right" class-name="mono">
+          <el-table-column :label="tr('偏移 θ (ms)', 'Offset θ (ms)')" width="116" align="right" class-name="mono">
             <template #default="{ row }">{{ row.kodCode ? '—' : fmtMs(row.offsetMs) }}</template>
           </el-table-column>
           <el-table-column label="RTT δ (ms)" width="96" align="right" class-name="mono">
             <template #default="{ row }">{{ row.kodCode ? '—' : Number(row.delayMs || 0).toFixed(3) }}</template>
           </el-table-column>
-          <el-table-column label="告警 / 说明" min-width="180">
+          <el-table-column :label="tr('告警 / 说明', 'Warning / Note')" min-width="180">
             <template #default="{ row }">
               <span style="white-space: normal; word-break: break-all" :style="{ color: row.valid ? '' : 'var(--el-color-danger)' }">
                 {{ row.error || row.warning || row.refIdLabel }}
@@ -267,8 +268,8 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         </el-table>
       </div>
       <div style="display: flex; gap: 8px; margin-top: 8px">
-        <el-input v-model="rawHex" class="mono" placeholder="自定义原始 NTP UDP 报文 HEX（如短包 230106 或 48B 请求帧）" />
-        <el-button :disabled="!running" @click="sendRaw">发送原始帧</el-button>
+        <el-input v-model="rawHex" class="mono" :placeholder="tr('自定义原始 NTP UDP 报文 HEX（如短包 230106 或 48B 请求帧）', 'Custom raw NTP UDP packet HEX (e.g. short 230106 or 48B frame)')" />
+        <el-button :disabled="!running" @click="sendRaw">{{ tr('发送原始帧', 'Send Raw') }}</el-button>
       </div>
     </div>
   </div>

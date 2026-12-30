@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"protosim/core"
 )
 
 // --- APDU Segmentation & Reassembly (ASHRAE 135 Clause 5.4 / 20.1.2) ---
@@ -53,18 +55,18 @@ func SplitComplexACKSegments(invokeID, svc byte, payload []byte, maxSegPayload i
 // ReassembleComplexACKSegments merges segmented ComplexACK APDUs back into payload.
 func ReassembleComplexACKSegments(segs [][]byte) (invokeID, svc byte, payload []byte, err error) {
 	if len(segs) == 0 {
-		return 0, 0, nil, errors.New("空分片集合")
+		return 0, 0, nil, errors.New(core.Tr("空分片集合", "Empty segment list"))
 	}
 	for i, s := range segs {
 		if len(s) < 5 || (s[0]&0xF0) != PDUComplexACK || (s[0]&0x08) == 0 {
-			return 0, 0, nil, fmt.Errorf("无效 ComplexACK 分片 #%d", i)
+			return 0, 0, nil, fmt.Errorf(core.Tr("无效 ComplexACK 分片 #%d", "Invalid ComplexACK segment #%d"), i)
 		}
 		if i == 0 {
 			invokeID = s[1]
 			svc = s[4]
 		}
 		if s[2] != byte(i) {
-			return 0, 0, nil, fmt.Errorf("分片序号不连续: 期望 %d 实际 %d", i, s[2])
+			return 0, 0, nil, fmt.Errorf(core.Tr("分片序号不连续: 期望 %d 实际 %d", "Non-contiguous segment sequence: expected %d got %d"), i, s[2])
 		}
 		payload = append(payload, s[5:]...)
 	}
@@ -173,21 +175,21 @@ func EncodeSCMessage(m SCMessage) []byte {
 
 func DecodeSCMessage(raw []byte) (SCMessage, error) {
 	if len(raw) < 4 {
-		return SCMessage{}, errors.New("BVLC-SC 帧过短")
+		return SCMessage{}, errors.New(core.Tr("BVLC-SC 帧过短", "BVLC-SC frame too short"))
 	}
 	m := SCMessage{Function: raw[0], MsgID: binary.BigEndian.Uint16(raw[2:4])}
 	ctrl := raw[1]
 	pos := 4
 	if ctrl&0x08 != 0 {
 		if pos+6 > len(raw) {
-			return SCMessage{}, errors.New("OrigVAddr 截断")
+			return SCMessage{}, errors.New(core.Tr("OrigVAddr 截断", "OrigVAddr truncated"))
 		}
 		m.OrigVAddr = append([]byte(nil), raw[pos:pos+6]...)
 		pos += 6
 	}
 	if ctrl&0x04 != 0 {
 		if pos+6 > len(raw) {
-			return SCMessage{}, errors.New("DestVAddr 截断")
+			return SCMessage{}, errors.New(core.Tr("DestVAddr 截断", "DestVAddr truncated"))
 		}
 		m.DestVAddr = append([]byte(nil), raw[pos:pos+6]...)
 		pos += 6

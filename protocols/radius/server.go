@@ -129,18 +129,18 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("RADIUS 服务端已在运行")
+		return errors.New(core.Tr("RADIUS 服务端已在运行", "RADIUS server is already running"))
 	}
 	s.mu.Unlock()
 
 	bindUDP := func(port int, label string) (*net.UDPConn, error) {
 		addr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.Host, strconv.Itoa(port)))
 		if err != nil {
-			return nil, fmt.Errorf("解析 RADIUS %s 地址失败: %w", label, err)
+			return nil, fmt.Errorf(core.Tr("解析 RADIUS %s 地址失败: %w", "failed to resolve RADIUS %s address: %w"), label, err)
 		}
 		c, err := net.ListenUDP("udp", addr)
 		if err != nil {
-			return nil, fmt.Errorf("监听 RADIUS %s udp://%s 失败: %w", label, addr.String(), err)
+			return nil, fmt.Errorf(core.Tr("监听 RADIUS %s udp://%s 失败: %w", "failed to listen RADIUS %s udp://%s: %w"), label, addr.String(), err)
 		}
 		return c, nil
 	}
@@ -190,7 +190,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	s.mu.Unlock()
 
-	s.logSys("START", fmt.Sprintf("RADIUS 服务启动: %s (用户=%d, NAS规则=%d, 发送MsgAuth=%v, 强制MsgAuth=%v)",
+	s.logSys("START", fmt.Sprintf(core.Tr("RADIUS 服务启动: %s (用户=%d, NAS规则=%d, 发送MsgAuth=%v, 强制MsgAuth=%v)", "RADIUS server started: %s (users=%d, NAS rules=%d, sendMsgAuth=%v, requireMsgAuth=%v)"),
 		s.ListenAddr(), len(cfg.Users), len(cfg.Clients), cfg.SendMessageAuth, cfg.RequireMessageAuth), false)
 
 	go s.serveLoop(authConn, "AUTH", s.handleAuth, stopCh)
@@ -230,7 +230,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.logSys("STOP", "RADIUS 服务已停止", false)
+	s.logSys("STOP", core.Tr("RADIUS 服务已停止", "RADIUS server stopped"), false)
 	s.emitData(true)
 	return nil
 }
@@ -254,10 +254,10 @@ func (s *Server) ResetStats() {
 func (s *Server) UpsertUser(u UserEntry) error {
 	u.Username = strings.TrimSpace(u.Username)
 	if u.Username == "" {
-		return errors.New("用户名不能为空")
+		return errors.New(core.Tr("用户名不能为空", "username cannot be empty"))
 	}
 	if u.FramedIP != "" && net.ParseIP(strings.TrimSpace(u.FramedIP)).To4() == nil {
-		return fmt.Errorf("无效 Framed-IP-Address: %q", u.FramedIP)
+		return fmt.Errorf(core.Tr("无效 Framed-IP-Address: %q", "invalid Framed-IP-Address: %q"), u.FramedIP)
 	}
 	if u.ChallengeMode && strings.TrimSpace(u.ChallengeCode) == "" {
 		u.ChallengeCode = "654321"
@@ -297,17 +297,17 @@ func (s *Server) UpsertClient(cl NASClient) error {
 	cl.IP = strings.TrimSpace(cl.IP)
 	cl.Name = strings.TrimSpace(cl.Name)
 	if cl.IP == "" {
-		return errors.New("客户端 IP 或 CIDR 不能为空")
+		return errors.New(core.Tr("客户端 IP 或 CIDR 不能为空", "client IP or CIDR cannot be empty"))
 	}
 	if strings.Contains(cl.IP, "/") {
 		if _, _, err := net.ParseCIDR(cl.IP); err != nil {
-			return fmt.Errorf("无效 CIDR %q: %w", cl.IP, err)
+			return fmt.Errorf(core.Tr("无效 CIDR %q: %w", "invalid CIDR %q: %w"), cl.IP, err)
 		}
 	} else if net.ParseIP(cl.IP) == nil {
-		return fmt.Errorf("无效 IP 地址 %q", cl.IP)
+		return fmt.Errorf(core.Tr("无效 IP 地址 %q", "invalid IP address %q"), cl.IP)
 	}
 	if cl.Secret == "" {
-		return errors.New("共享密钥不能为空 (RFC 2865 §3)")
+		return errors.New(core.Tr("共享密钥不能为空 (RFC 2865 §3)", "shared secret cannot be empty (RFC 2865 §3)"))
 	}
 	if cl.ID == "" {
 		cl.ID = fmt.Sprintf("nas-%d", s.nextSeq.Add(1))
@@ -393,7 +393,7 @@ func (s *Server) findUser(name string) (UserEntry, bool) {
 func (s *Server) checkGov(conn *net.UDPConn, raddr *net.UDPAddr, opName, target, kind string, onErrorCode func(string)) bool {
 	if s.gov.IsOpDisabled(opName) {
 		s.gov.IncDropped()
-		s.logSys("DROP", fmt.Sprintf("命令 %s 已被禁用 (peer=%s)", opName, raddr.String()), true)
+		s.logSys("DROP", fmt.Sprintf(core.Tr("命令 %s 已被禁用 (peer=%s)", "Command %s is disabled (peer=%s)"), opName, raddr.String()), true)
 		return false
 	}
 	if d := s.gov.ResponseDelay(); d > 0 {
@@ -413,7 +413,7 @@ func (s *Server) checkGov(conn *net.UDPConn, raddr *net.UDPAddr, opName, target,
 		case core.FaultCorruptChecksum, core.FaultTruncate:
 			// Handled on outbound response bytes if desired; for request-scoped drop note clearly
 			s.gov.IncDropped()
-			s.logSys("FAULT", fmt.Sprintf("故障注入 %s 命中 %s/%s (peer=%s)", fo.Action, opName, target, raddr.String()), true)
+			s.logSys("FAULT", fmt.Sprintf(core.Tr("故障注入 %s 命中 %s/%s (peer=%s)", "Fault injection %s matched %s/%s (peer=%s)"), fo.Action, opName, target, raddr.String()), true)
 			return false
 		}
 	}
@@ -441,7 +441,7 @@ func (s *Server) handleAuth(conn *net.UDPConn, raddr *net.UDPAddr, raw []byte) {
 	if !ok {
 		s.gov.IncDropped()
 		s.unknownNas.Add(1)
-		s.logSys("DROP", fmt.Sprintf("未知 NAS 来源 %s（未配置共享密钥），按 RFC 2865 §3 静默丢弃", raddr.IP.String()), true)
+		s.logSys("DROP", fmt.Sprintf(core.Tr("未知 NAS 来源 %s（未配置共享密钥），按 RFC 2865 §3 静默丢弃", "Unknown NAS source %s (no shared secret), silently dropped per RFC 2865 §3"), raddr.IP.String()), true)
 		return
 	}
 	s.gov.SetPeerIdentity(raddr.String(), nas.Name)
@@ -452,14 +452,14 @@ func (s *Server) handleAuth(conn *net.UDPConn, raddr *net.UDPAddr, raw []byte) {
 		s.gov.IncError()
 		s.gov.IncDropped()
 		s.badMsgAuth.Add(1)
-		s.logSys("DROP", fmt.Sprintf("Message-Authenticator (80) 校验失败 (peer=%s)，静默丢弃", raddr.String()), true)
+		s.logSys("DROP", fmt.Sprintf(core.Tr("Message-Authenticator (80) 校验失败 (peer=%s)，静默丢弃", "Message-Authenticator (80) verification failed (peer=%s), silently dropped"), raddr.String()), true)
 		return
 	}
 	if cfg.RequireMessageAuth && !hasMsgAuth {
 		s.gov.IncError()
 		s.gov.IncDropped()
 		s.badMsgAuth.Add(1)
-		s.logSys("DROP", fmt.Sprintf("严格模式要求携带 Message-Authenticator (80) (peer=%s)，静默丢弃", raddr.String()), true)
+		s.logSys("DROP", fmt.Sprintf(core.Tr("严格模式要求携带 Message-Authenticator (80) (peer=%s)，静默丢弃", "Strict mode requires Message-Authenticator (80) (peer=%s), silently dropped"), raddr.String()), true)
 		return
 	}
 
@@ -480,7 +480,7 @@ func (s *Server) handleAuth(conn *net.UDPConn, raddr *net.UDPAddr, raw []byte) {
 	}
 
 	if !s.checkGov(conn, raddr, "Access-Request", userName, "AUTH", func(code string) {
-		replyReject(fmt.Sprintf("故障注入拒绝 (code=%s)", code))
+		replyReject(fmt.Sprintf(core.Tr("故障注入拒绝 (code=%s)", "Fault injected reject (code=%s)"), code))
 	}) {
 		return
 	}
@@ -642,7 +642,7 @@ func (s *Server) handleAcct(conn *net.UDPConn, raddr *net.UDPAddr, raw []byte) {
 	if !ok {
 		s.gov.IncDropped()
 		s.unknownNas.Add(1)
-		s.logSys("DROP", fmt.Sprintf("未知计费客户端 %s，静默丢弃", raddr.IP.String()), true)
+		s.logSys("DROP", fmt.Sprintf(core.Tr("未知计费客户端 %s，静默丢弃", "Unknown accounting client %s, silently dropped"), raddr.IP.String()), true)
 		return
 	}
 	s.gov.SetPeerIdentity(raddr.String(), nas.Name)
@@ -652,14 +652,14 @@ func (s *Server) handleAcct(conn *net.UDPConn, raddr *net.UDPAddr, raw []byte) {
 		s.gov.IncError()
 		s.gov.IncDropped()
 		s.badMsgAuth.Add(1)
-		s.logSys("DROP", fmt.Sprintf("Accounting Message-Authenticator 校验失败 (peer=%s)", raddr.String()), true)
+		s.logSys("DROP", fmt.Sprintf(core.Tr("Accounting Message-Authenticator 校验失败 (peer=%s)", "Accounting Message-Authenticator verification failed (peer=%s)"), raddr.String()), true)
 		return
 	}
 	if !VerifyAccountingRequestAuth(pkt, nas.Secret) {
 		s.gov.IncError()
 		s.gov.IncDropped()
 		s.badAuthCnt.Add(1)
-		s.logSys("DROP", fmt.Sprintf("Accounting-Request Authenticator 校验失败 (peer=%s)，静默丢弃", raddr.String()), true)
+		s.logSys("DROP", fmt.Sprintf(core.Tr("Accounting-Request Authenticator 校验失败 (peer=%s)，静默丢弃", "Accounting-Request Authenticator verification failed (peer=%s), silently dropped"), raddr.String()), true)
 		return
 	}
 
@@ -774,7 +774,7 @@ func (s *Server) handleCoA(conn *net.UDPConn, raddr *net.UDPAddr, raw []byte) {
 	if !ok {
 		s.gov.IncDropped()
 		s.unknownNas.Add(1)
-		s.logSys("DROP", fmt.Sprintf("未知 DAC 来源 %s，静默丢弃", raddr.IP.String()), true)
+		s.logSys("DROP", fmt.Sprintf(core.Tr("未知 DAC 来源 %s，静默丢弃", "Unknown DAC source %s, silently dropped"), raddr.IP.String()), true)
 		return
 	}
 	s.gov.SetPeerIdentity(raddr.String(), nas.Name)
@@ -785,21 +785,21 @@ func (s *Server) handleCoA(conn *net.UDPConn, raddr *net.UDPAddr, raw []byte) {
 		s.gov.IncError()
 		s.gov.IncDropped()
 		s.badMsgAuth.Add(1)
-		s.logSys("DROP", fmt.Sprintf("CoA/DM Message-Authenticator 校验失败 (peer=%s)", raddr.String()), true)
+		s.logSys("DROP", fmt.Sprintf(core.Tr("CoA/DM Message-Authenticator 校验失败 (peer=%s)", "CoA/DM Message-Authenticator verification failed (peer=%s)"), raddr.String()), true)
 		return
 	}
 	if cfg.RequireMessageAuth && !hasMsgAuth {
 		s.gov.IncError()
 		s.gov.IncDropped()
 		s.badMsgAuth.Add(1)
-		s.logSys("DROP", fmt.Sprintf("严格模式要求 CoA/DM 携带 Message-Authenticator (peer=%s)", raddr.String()), true)
+		s.logSys("DROP", fmt.Sprintf(core.Tr("严格模式要求 CoA/DM 携带 Message-Authenticator (peer=%s)", "Strict mode requires Message-Authenticator for CoA/DM (peer=%s)"), raddr.String()), true)
 		return
 	}
 	if !VerifyAccountingRequestAuth(pkt, nas.Secret) {
 		s.gov.IncError()
 		s.gov.IncDropped()
 		s.badAuthCnt.Add(1)
-		s.logSys("DROP", fmt.Sprintf("CoA/DM Request Authenticator 校验失败 (peer=%s)，静默丢弃", raddr.String()), true)
+		s.logSys("DROP", fmt.Sprintf(core.Tr("CoA/DM Request Authenticator 校验失败 (peer=%s)，静默丢弃", "CoA/DM Request Authenticator verification failed (peer=%s), silently dropped"), raddr.String()), true)
 		return
 	}
 
@@ -914,7 +914,7 @@ func (s *Server) sendResp(conn *net.UDPConn, raddr *net.UDPAddr, resp *Packet, r
 	wire, err := FinalizeResponsePacket(resp, reqAuth, secret, addMsgAuth)
 	if err != nil {
 		s.gov.IncError()
-		s.logSys("ERROR", "构造 RADIUS 应答失败: "+err.Error(), true)
+		s.logSys("ERROR", core.Tr("构造 RADIUS 应答失败: ", "Failed to build RADIUS reply: ")+err.Error(), true)
 		return
 	}
 	if _, werr := conn.WriteToUDP(wire, raddr); werr != nil {

@@ -37,7 +37,7 @@ func ParseHexString(s string) ([]byte, error) {
 		return nil, nil
 	}
 	if len(cleaned)%2 != 0 {
-		return nil, errors.New("HEX 字符串长度必须为偶数")
+		return nil, errors.New(Tr("HEX 字符串长度必须为偶数", "HEX string length must be even"))
 	}
 	return hex.DecodeString(cleaned)
 }
@@ -185,7 +185,7 @@ func CRC16YKC(data []byte) uint16 {
 // WriteJSONFileAtomic saves v as pretty-printed JSON with atomic rename fallback.
 func WriteJSONFileAtomic(path string, v any) error {
 	if strings.TrimSpace(path) == "" {
-		return errors.New("配置文件路径不能为空")
+		return errors.New(Tr("配置文件路径不能为空", "Config file path cannot be empty"))
 	}
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
@@ -310,9 +310,9 @@ func (sr *SerialFrameReader) ReadFrame(
 		}
 		select {
 		case <-stopCh:
-			return nil, errors.New("已停止")
+			return nil, errors.New(Tr("已停止", "Stopped"))
 		case <-timerC:
-			return nil, errors.New("等待应答超时")
+			return nil, errors.New(Tr("等待应答超时", "Timed out waiting for response"))
 		case chunk, ok := <-sr.chunks:
 			if !ok {
 				if len(sr.buf) > 0 {

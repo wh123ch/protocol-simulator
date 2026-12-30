@@ -142,7 +142,7 @@ func (s *Server) StartWithIO(cfg ServerConfig, rwc io.ReadWriteCloser, runDupChe
 	if s.running {
 		s.mu.Unlock()
 		_ = rwc.Close()
-		return errors.New("DeviceNet 服务端已在运行")
+		return errors.New(core.Tr("DeviceNet 服务端已在运行", "DeviceNet server is already running"))
 	}
 	s.cfg = cfg
 	s.gov.SetConfig(cfg.Governance)
@@ -157,7 +157,7 @@ func (s *Server) StartWithIO(cfg ServerConfig, rwc io.ReadWriteCloser, runDupChe
 	s.wg.Add(1)
 	s.mu.Unlock()
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: "DeviceNet 服务端已启动: " + s.listenAddr})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: core.Tr("DeviceNet 服务端已启动: ", "DeviceNet server started: ") + s.listenAddr})
 	if runDupCheck {
 		go s.sendDupMACCheck(stopCh)
 	}
@@ -204,7 +204,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "DeviceNet 服务端已停止"})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("DeviceNet 服务端已停止", "DeviceNet server stopped")})
 	return nil
 }
 
@@ -248,7 +248,7 @@ func (s *Server) onFrame(rawLine string, f can.Frame) {
 		s.gov.IncError()
 		s.host.Log(core.FrameLog{
 			Direction: core.DirRX, FC: "REJECT",
-			Summary: "DeviceNet 拒绝非 11-bit 标准数据帧 (EFF/RTR/ERR)",
+			Summary: core.Tr("DeviceNet 拒绝非 11-bit 标准数据帧 (EFF/RTR/ERR)", "DeviceNet rejected non-11-bit standard data frame (EFF/RTR/ERR)"),
 			RawHex:  strings.TrimRight(rawLine, "\r"),
 			Fields:  DescribeFrameFields(f, strings.TrimRight(rawLine, "\r"), bfmt),
 			IsError: true,

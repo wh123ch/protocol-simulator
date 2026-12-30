@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"protosim/core"
 )
 
 const defaultSCRAMIterations = 4096
@@ -130,18 +132,18 @@ func (c *scramClient) processServerFirst(serverFirst string) (string, error) {
 	saltB64 := attrs["s"]
 	iterStr := attrs["i"]
 	if combinedNonce == "" || saltB64 == "" || iterStr == "" {
-		return "", errors.New("SCRAM-SHA-1 挑战缺少必要字段 (r/s/i)")
+		return "", errors.New(core.Tr("SCRAM-SHA-1 挑战缺少必要字段 (r/s/i)", "SCRAM-SHA-1 challenge missing required fields (r/s/i)"))
 	}
 	if !strings.HasPrefix(combinedNonce, c.clientNonce) {
-		return "", errors.New("SCRAM-SHA-1 服务端 nonce 前缀不匹配")
+		return "", errors.New(core.Tr("SCRAM-SHA-1 服务端 nonce 前缀不匹配", "SCRAM-SHA-1 server nonce prefix mismatch"))
 	}
 	salt, err := base64.StdEncoding.DecodeString(saltB64)
 	if err != nil {
-		return "", fmt.Errorf("SCRAM-SHA-1 salt Base64 错误: %w", err)
+		return "", fmt.Errorf(core.Tr("SCRAM-SHA-1 salt Base64 错误: %w", "SCRAM-SHA-1 salt Base64 error: %w"), err)
 	}
 	iter, err := strconv.Atoi(iterStr)
 	if err != nil || iter < 1 || iter > 1000000 {
-		return "", fmt.Errorf("SCRAM-SHA-1 迭代次数非法: %s", iterStr)
+		return "", fmt.Errorf(core.Tr("SCRAM-SHA-1 迭代次数非法: %s", "Invalid SCRAM-SHA-1 iteration count: %s"), iterStr)
 	}
 	saltedPassword := pbkdf2SHA1([]byte(c.password), salt, iter, sha1.Size)
 	clientKey := hmacSHA1(saltedPassword, []byte("Client Key"))
@@ -160,18 +162,18 @@ func (c *scramClient) processServerFirst(serverFirst string) (string, error) {
 func (c *scramClient) verifyServerFinal(serverFinal string) error {
 	attrs := parseSCRAMAttrs(serverFinal)
 	if e := attrs["e"]; e != "" {
-		return fmt.Errorf("SCRAM-SHA-1 服务端返回错误: %s", e)
+		return fmt.Errorf(core.Tr("SCRAM-SHA-1 服务端返回错误: %s", "SCRAM-SHA-1 server returned error: %s"), e)
 	}
 	sigB64 := attrs["v"]
 	if sigB64 == "" {
-		return errors.New("SCRAM-SHA-1 服务端成功报文缺少签名 (v)")
+		return errors.New(core.Tr("SCRAM-SHA-1 服务端成功报文缺少签名 (v)", "SCRAM-SHA-1 server final missing signature (v)"))
 	}
 	sig, err := base64.StdEncoding.DecodeString(sigB64)
 	if err != nil {
-		return fmt.Errorf("SCRAM-SHA-1 服务端签名 Base64 错误: %w", err)
+		return fmt.Errorf(core.Tr("SCRAM-SHA-1 服务端签名 Base64 错误: %w", "SCRAM-SHA-1 server signature Base64 error: %w"), err)
 	}
 	if !hmac.Equal(sig, c.serverSig) {
-		return errors.New("SCRAM-SHA-1 服务端签名校验失败")
+		return errors.New(core.Tr("SCRAM-SHA-1 服务端签名校验失败", "SCRAM-SHA-1 server signature verification failed"))
 	}
 	return nil
 }
@@ -194,7 +196,7 @@ func newSCRAMServer(clientFirst string, lookup func(username string) (password s
 	// GS2 header: "n,," | "y,," | "p=...," | optionally authzid "a=...,"
 	parts := strings.SplitN(clientFirst, ",", 3)
 	if len(parts) < 3 {
-		return nil, "", "malformed-request", errors.New("SCRAM client-first 缺少 GS2 头")
+		return nil, "", "malformed-request", errors.New(core.Tr("SCRAM client-first 缺少 GS2 头", "SCRAM client-first missing GS2 header"))
 	}
 	var authzid string
 	if strings.HasPrefix(parts[1], "a=") {
@@ -205,7 +207,7 @@ func newSCRAMServer(clientFirst string, lookup func(username string) (password s
 	rawUser, hasUser := attrs["n"]
 	cNonce, hasNonce := attrs["r"]
 	if !hasUser || !hasNonce || cNonce == "" {
-		return nil, "", "malformed-request", errors.New("SCRAM client-first 缺少 n 或 r")
+		return nil, "", "malformed-request", errors.New(core.Tr("SCRAM client-first 缺少 n 或 r", "SCRAM client-first missing n or r"))
 	}
 	user := unescapeSCRAMUser(rawUser)
 	sNonce, err := randomBase64(18)
@@ -244,21 +246,21 @@ func (s *scramServer) verifyClientFinal(clientFinal string) (serverFinal string,
 	nonce := attrs["r"]
 	proofB64 := attrs["p"]
 	if cb == "" || nonce == "" || proofB64 == "" {
-		return "", "malformed-request", errors.New("SCRAM client-final 缺少 c/r/p")
+		return "", "malformed-request", errors.New(core.Tr("SCRAM client-final 缺少 c/r/p", "SCRAM client-final missing c/r/p"))
 	}
 	if nonce != s.combinedNonce {
-		return "", "not-authorized", errors.New("SCRAM nonce 不匹配")
+		return "", "not-authorized", errors.New(core.Tr("SCRAM nonce 不匹配", "SCRAM nonce mismatch"))
 	}
 	proof, perr := base64.StdEncoding.DecodeString(proofB64)
 	if perr != nil {
-		return "", "incorrect-encoding", fmt.Errorf("SCRAM proof Base64 错误: %w", perr)
+		return "", "incorrect-encoding", fmt.Errorf(core.Tr("SCRAM proof Base64 错误: %w", "SCRAM proof Base64 error: %w"), perr)
 	}
 	if !s.userExists || len(s.saltedPassword) == 0 {
-		return "", "not-authorized", errors.New("用户名或密码错误")
+		return "", "not-authorized", errors.New(core.Tr("用户名或密码错误", "Invalid username or password"))
 	}
 	pIdx := strings.Index(clientFinal, ",p=")
 	if pIdx < 0 {
-		return "", "malformed-request", errors.New("SCRAM client-final 格式错误")
+		return "", "malformed-request", errors.New(core.Tr("SCRAM client-final 格式错误", "Malformed SCRAM client-final"))
 	}
 	clientFinalNoProof := clientFinal[:pIdx]
 	authMessage := s.clientFirstBare + "," + s.serverFirst + "," + clientFinalNoProof
@@ -267,11 +269,11 @@ func (s *scramServer) verifyClientFinal(clientFinal string) (serverFinal string,
 	storedKey := sha1Sum(clientKey)
 	clientSig := hmacSHA1(storedKey, []byte(authMessage))
 	if len(proof) != len(clientSig) {
-		return "", "not-authorized", errors.New("SCRAM proof 长度错误")
+		return "", "not-authorized", errors.New(core.Tr("SCRAM proof 长度错误", "Invalid SCRAM proof length"))
 	}
 	recoveredKey := xorBytes(proof, clientSig)
 	if !hmac.Equal(sha1Sum(recoveredKey), storedKey) {
-		return "", "not-authorized", errors.New("用户名或密码错误")
+		return "", "not-authorized", errors.New(core.Tr("用户名或密码错误", "Invalid username or password"))
 	}
 	serverKey := hmacSHA1(s.saltedPassword, []byte("Server Key"))
 	serverSig := hmacSHA1(serverKey, []byte(authMessage))
@@ -283,11 +285,11 @@ func decodeSASLPlain(b64 string) (authzid, authcid, passwd string, err error) {
 	cleaned := strings.Join(strings.Fields(b64), "")
 	raw, err := base64.StdEncoding.DecodeString(cleaned)
 	if err != nil {
-		return "", "", "", fmt.Errorf("PLAIN Base64 解码失败: %w", err)
+		return "", "", "", fmt.Errorf(core.Tr("PLAIN Base64 解码失败: %w", "PLAIN Base64 decode failed: %w"), err)
 	}
 	parts := strings.Split(string(raw), "\x00")
 	if len(parts) != 3 {
-		return "", "", "", errors.New("PLAIN 载荷格式非法，应为 authzid\\0authcid\\0password")
+		return "", "", "", errors.New(core.Tr("PLAIN 载荷格式非法，应为 authzid\\0authcid\\0password", "Invalid PLAIN payload; expected authzid\\0authcid\\0password"))
 	}
 	return parts[0], parts[1], parts[2], nil
 }

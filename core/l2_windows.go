@@ -105,7 +105,7 @@ func loadNpcap() error {
 			lastErr = e
 		}
 		if handle == 0 {
-			pcapErr = fmt.Errorf("未找到或无法加载 Npcap wpcap.dll: %w", lastErr)
+			pcapErr = fmt.Errorf(Tr("未找到或无法加载 Npcap wpcap.dll: %w", "Npcap wpcap.dll not found or failed to load: %w"), lastErr)
 			return
 		}
 		pcapPath = loadedPath
@@ -273,7 +273,7 @@ func ListNetworkAdapters() ([]NetworkAdapter, error) {
 	errBuf := make([]byte, pcapErrBufSize)
 	ret, _, _ := procFindAllDevs.Call(uintptr(unsafe.Pointer(&allDevs)), uintptr(unsafe.Pointer(&errBuf[0])))
 	if int32(ret) != 0 {
-		return nil, fmt.Errorf("pcap_findalldevs 失败: %s", string(bytes.TrimRight(errBuf, "\x00")))
+		return nil, fmt.Errorf(Tr("pcap_findalldevs 失败: %s", "pcap_findalldevs failed: %s"), string(bytes.TrimRight(errBuf, "\x00")))
 	}
 	defer procFreeAllDevs.Call(uintptr(unsafe.Pointer(allDevs)))
 
@@ -328,7 +328,7 @@ func OpenL2(adapterName string, snaplen int, promisc bool, timeoutMs int, bpfFil
 	}
 	adapterName = strings.TrimSpace(adapterName)
 	if adapterName == "" {
-		return nil, errors.New("请先选择 Npcap 网卡接口")
+		return nil, errors.New(Tr("请先选择 Npcap 网卡接口", "Please select an Npcap network adapter first"))
 	}
 	if snaplen <= 0 {
 		snaplen = 1600
@@ -350,7 +350,7 @@ func OpenL2(adapterName string, snaplen int, promisc bool, timeoutMs int, bpfFil
 		uintptr(unsafe.Pointer(&errBuf[0])),
 	)
 	if h == 0 {
-		return nil, fmt.Errorf("打开网卡 %s 失败: %s", adapterName, string(bytes.TrimRight(errBuf, "\x00")))
+		return nil, fmt.Errorf(Tr("打开网卡 %s 失败: %s", "Failed to open adapter %s: %s"), adapterName, string(bytes.TrimRight(errBuf, "\x00")))
 	}
 	if procSetMinToCopy != nil {
 		_, _, _ = procSetMinToCopy.Call(h, 0)
@@ -380,13 +380,13 @@ func (w *wpcapHandle) SetFilter(bpf string) error {
 	ret, _, _ := procCompile.Call(h, uintptr(unsafe.Pointer(&prog)), uintptr(unsafe.Pointer(&fC[0])), 1, 0xFFFFFFFF)
 	if int32(ret) != 0 {
 		eptr, _, _ := procGetErr.Call(h)
-		return fmt.Errorf("BPF 过滤编译失败 (%s): %s", bpf, cStringAddr(eptr))
+		return fmt.Errorf(Tr("BPF 过滤编译失败 (%s): %s", "Failed to compile BPF filter (%s): %s"), bpf, cStringAddr(eptr))
 	}
 	defer procFreeCode.Call(uintptr(unsafe.Pointer(&prog)))
 	ret, _, _ = procSetFilter.Call(h, uintptr(unsafe.Pointer(&prog)))
 	if int32(ret) != 0 {
 		eptr, _, _ := procGetErr.Call(h)
-		return fmt.Errorf("BPF 过滤应用失败 (%s): %s", bpf, cStringAddr(eptr))
+		return fmt.Errorf(Tr("BPF 过滤应用失败 (%s): %s", "Failed to apply BPF filter (%s): %s"), bpf, cStringAddr(eptr))
 	}
 	return nil
 }
@@ -424,13 +424,13 @@ func (w *wpcapHandle) ReadPacket() ([]byte, error) {
 			return nil, io.EOF
 		}
 		eptr, _, _ := procGetErr.Call(h)
-		return nil, fmt.Errorf("pcap_next_ex 错误: %s", cStringAddr(eptr))
+		return nil, fmt.Errorf(Tr("pcap_next_ex 错误: %s", "pcap_next_ex error: %s"), cStringAddr(eptr))
 	}
 }
 
 func (w *wpcapHandle) SendPacket(frame []byte) error {
 	if len(frame) == 0 {
-		return errors.New("空以太网帧")
+		return errors.New(Tr("空以太网帧", "Empty Ethernet frame"))
 	}
 	w.mu.Lock()
 	h := w.handle
@@ -442,7 +442,7 @@ func (w *wpcapHandle) SendPacket(frame []byte) error {
 	ret, _, _ := procSendPacket.Call(h, uintptr(unsafe.Pointer(&frame[0])), uintptr(len(frame)))
 	if int32(ret) != 0 {
 		eptr, _, _ := procGetErr.Call(h)
-		return fmt.Errorf("pcap_sendpacket 发送失败: %s", cStringAddr(eptr))
+		return fmt.Errorf(Tr("pcap_sendpacket 发送失败: %s", "pcap_sendpacket failed: %s"), cStringAddr(eptr))
 	}
 	return nil
 }

@@ -66,6 +66,18 @@ export async function clearLogs() {
   return be.ClearLogs()
 }
 
+export function setWindowTitle(title) {
+  const be = getBackend()
+  if (!be?.SetWindowTitle || !title) return
+  return be.SetWindowTitle(title)
+}
+
+export function setBackendLanguage(lang) {
+  const be = getBackend()
+  if (!be?.SetLanguage || !lang) return
+  return be.SetLanguage(lang)
+}
+
 export async function listSerialPorts() {
   const be = getBackend()
   if (!be?.ListSerialPorts) return []

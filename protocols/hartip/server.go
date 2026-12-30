@@ -85,7 +85,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		s.udpConn = uc
 		s.listenAddr = uc.LocalAddr().String()
 		s.mu.Unlock()
-		s.logSys("START", fmt.Sprintf("HART-IP 服务端已监听 UDP %s", s.listenAddr))
+		s.logSys("START", fmt.Sprintf(core.Tr("HART-IP 服务端已监听 UDP %s", "HART-IP server listening on UDP %s"), s.listenAddr))
 		s.wg.Add(1)
 		go s.udpLoop(uc, s.stopCh)
 		return nil
@@ -98,7 +98,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.tcpLn = ln
 	s.listenAddr = ln.Addr().String()
 	s.mu.Unlock()
-	s.logSys("START", fmt.Sprintf("HART-IP 服务端已监听 TCP %s", s.listenAddr))
+	s.logSys("START", fmt.Sprintf(core.Tr("HART-IP 服务端已监听 TCP %s", "HART-IP server listening on TCP %s"), s.listenAddr))
 	s.wg.Add(1)
 	go s.acceptLoop(ln, s.stopCh)
 	return nil
@@ -137,7 +137,7 @@ func (s *Server) Stop() error {
 		_ = uc.Close()
 	}
 	s.wg.Wait()
-	s.logSys("STOP", "HART-IP 服务端已停止")
+	s.logSys("STOP", core.Tr("HART-IP 服务端已停止", "HART-IP server stopped"))
 	return nil
 }
 
@@ -167,13 +167,13 @@ func (s *Server) serveTCP(conn net.Conn) {
 	}
 	s.conns[conn] = true
 	s.mu.Unlock()
-	s.logSys("CONNECT", fmt.Sprintf("HART-IP TCP 客户端已连接: %s", peer))
+	s.logSys("CONNECT", fmt.Sprintf(core.Tr("HART-IP TCP 客户端已连接: %s", "HART-IP TCP client connected: %s"), peer))
 	defer func() {
 		s.mu.Lock()
 		delete(s.conns, conn)
 		s.mu.Unlock()
 		_ = conn.Close()
-		s.logSys("DISCONNECT", fmt.Sprintf("HART-IP TCP 客户端已断开: %s", peer))
+		s.logSys("DISCONNECT", fmt.Sprintf(core.Tr("HART-IP TCP 客户端已断开: %s", "HART-IP TCP client disconnected: %s"), peer))
 	}()
 	hasSess := false
 	for {

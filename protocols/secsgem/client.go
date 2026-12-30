@@ -86,7 +86,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		c.state = "disconnected"
 		c.lastError = err.Error()
 		c.mu.Unlock()
-		c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf("连接 SECS/GEM 服务端 %s 失败: %v", addr, err), nil, true)
+		c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf(core.Tr("连接 SECS/GEM 服务端 %s 失败: %v", "Failed to connect to SECS/GEM server %s: %v"), addr, err), nil, true)
 		return err
 	}
 	c.mu.Lock()
@@ -101,7 +101,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	stopCh := c.stopCh
 	c.pending = make(map[uint32]chan HSMSMessage)
 	c.mu.Unlock()
-	c.logFrame(core.DirSYS, addr, "CONNECT", fmt.Sprintf("TCP 已连接到 SECS/GEM 服务端 %s", addr), nil, false)
+	c.logFrame(core.DirSYS, addr, "CONNECT", fmt.Sprintf(core.Tr("TCP 已连接到 SECS/GEM 服务端 %s", "TCP connected to SECS/GEM server %s"), addr), nil, false)
 
 	c.wg.Add(1)
 	go c.connLoop(conn, stopCh)
@@ -110,10 +110,10 @@ func (c *Client) Start(cfg ClientConfig) error {
 	if err != nil || rsp.SType != STypeSelectRsp || rsp.HeaderByte3 != 0 {
 		_ = c.Stop()
 		if err != nil {
-			c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf("HSMS Select 握手失败: %v", err), nil, true)
+			c.logFrame(core.DirSYS, addr, "ERROR", fmt.Sprintf(core.Tr("HSMS Select 握手失败: %v", "HSMS Select handshake failed: %v"), err), nil, true)
 			return err
 		}
-		errMsg := fmt.Errorf("Select.rsp 拒绝: status=%d", rsp.HeaderByte3)
+		errMsg := fmt.Errorf(core.Tr("Select.rsp 拒绝: status=%d", "Select.rsp rejected: status=%d"), rsp.HeaderByte3)
 		c.logFrame(core.DirSYS, addr, "ERROR", errMsg.Error(), nil, true)
 		return errMsg
 	}
@@ -122,7 +122,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.state = "connected"
 	c.lastError = ""
 	c.mu.Unlock()
-	c.logSys("SELECTED", fmt.Sprintf("HSMS 会话已建立 (SessionID=%d)", cfg.SessionID))
+	c.logSys("SELECTED", fmt.Sprintf(core.Tr("HSMS 会话已建立 (SessionID=%d)", "HSMS session established (SessionID=%d)"), cfg.SessionID))
 	return nil
 }
 
@@ -130,7 +130,7 @@ func (c *Client) Reconnect() error {
 	c.mu.Lock()
 	if !c.running || c.stopCh == nil {
 		c.mu.Unlock()
-		return errors.New("SECS/GEM 客户端未启动")
+		return errors.New(core.Tr("SECS/GEM 客户端未启动", "SECS/GEM client is not started"))
 	}
 	conn := c.conn
 	rch := c.reconnectCh
@@ -174,13 +174,13 @@ func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
 		} else {
 			c.state = "disconnected"
 		}
-		c.lastError = "连接已断开"
+		c.lastError = core.Tr("连接已断开", "Connection disconnected")
 		c.mu.Unlock()
 		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 		if cfg.AutoReconnect {
-			c.logFrame(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf("与 SECS/GEM 服务端 %s 连接已断开，准备重连", addr), nil, true)
+			c.logFrame(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf(core.Tr("与 SECS/GEM 服务端 %s 连接已断开，准备重连", "Disconnected from SECS/GEM server %s, preparing to reconnect"), addr), nil, true)
 		} else {
-			c.logFrame(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf("与 SECS/GEM 服务端 %s 连接已断开", addr), nil, true)
+			c.logFrame(core.DirSYS, addr, "DISCONNECT", fmt.Sprintf(core.Tr("与 SECS/GEM 服务端 %s 连接已断开", "Disconnected from SECS/GEM server %s"), addr), nil, true)
 		}
 		interval := time.Duration(cfg.ReconnectIntervalMs) * time.Millisecond
 		if interval < 500*time.Millisecond {
@@ -215,7 +215,7 @@ func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
 					c.state = "disconnected"
 				}
 				c.mu.Unlock()
-				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重连 SECS/GEM %s 失败: %v", addr, err), nil, true)
+				c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf(core.Tr("重连 SECS/GEM %s 失败: %v", "Failed to reconnect SECS/GEM %s: %v"), addr, err), nil, true)
 				continue
 			}
 			conn = next
@@ -230,7 +230,7 @@ func (c *Client) connLoop(initial net.Conn, stopCh chan struct{}) {
 					c.state = "connected"
 					c.lastError = ""
 					c.mu.Unlock()
-					c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf("重新连接并 Select 成功: %s", addr), nil, false)
+					c.logFrame(core.DirSYS, addr, "RECONNECT", fmt.Sprintf(core.Tr("重新连接并 Select 成功: %s", "Reconnected and selected successfully: %s"), addr), nil, false)
 				}
 			}()
 			break
@@ -268,7 +268,7 @@ func (c *Client) Stop() error {
 		_ = conn.Close()
 	}
 	c.wg.Wait()
-	c.logSys("STOP", "SECS/GEM 客户端已断开")
+	c.logSys("STOP", core.Tr("SECS/GEM 客户端已断开", "SECS/GEM client disconnected"))
 	return nil
 }
 
@@ -333,7 +333,7 @@ func (c *Client) sendAndWait(m HSMSMessage) (HSMSMessage, error) {
 	timeout := time.Duration(c.cfg.TimeoutMs) * time.Millisecond
 	if conn == nil {
 		c.mu.Unlock()
-		return HSMSMessage{}, errors.New("SECS/GEM 客户端未连接")
+		return HSMSMessage{}, errors.New(core.Tr("SECS/GEM 客户端未连接", "SECS/GEM client is not connected"))
 	}
 	sys := c.sysSeq.Add(1)
 	m.SystemBytes = sys
@@ -354,14 +354,14 @@ func (c *Client) sendAndWait(m HSMSMessage) (HSMSMessage, error) {
 	select {
 	case rsp, ok := <-ch:
 		if !ok {
-			return HSMSMessage{}, errors.New("连接已断开")
+			return HSMSMessage{}, errors.New(core.Tr("连接已断开", "Connection disconnected"))
 		}
 		return rsp, nil
 	case <-time.After(timeout):
 		c.mu.Lock()
 		delete(c.pending, sys)
 		c.mu.Unlock()
-		return HSMSMessage{}, errors.New("T3/T6 超时")
+		return HSMSMessage{}, errors.New(core.Tr("T3/T6 超时", "T3/T6 timeout"))
 	}
 }
 
@@ -375,7 +375,7 @@ func (c *Client) Linktest() error {
 		return err
 	}
 	if rsp.SType != STypeLinktestRsp {
-		return fmt.Errorf("异常 Linktest 应答: %d", rsp.SType)
+		return fmt.Errorf(core.Tr("异常 Linktest 应答: %d", "Unexpected Linktest response: %d"), rsp.SType)
 	}
 	return nil
 }

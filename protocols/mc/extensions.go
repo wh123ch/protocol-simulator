@@ -379,7 +379,7 @@ func (c *Client) ReadRandom(words, dwords []RandomDevice) ([]uint16, []uint32, e
 		return nil, nil, err
 	}
 	if len(data) < len(words)*2+len(dwords)*4 {
-		return nil, nil, errors.New("MC 0403 应答长度不足")
+		return nil, nil, errors.New(core.Tr("MC 0403 应答长度不足", "MC 0403 response too short"))
 	}
 	wOut := make([]uint16, len(words))
 	pos := 0

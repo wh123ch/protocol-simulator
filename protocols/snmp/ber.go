@@ -8,6 +8,8 @@ import (
 	"net"
 	"strconv"
 	"strings"
+
+	"protosim/core"
 )
 
 // ASN.1 BER tags for SNMP (RFC 1157 / RFC 3416).
@@ -74,7 +76,7 @@ func encodeTLV(tag byte, val []byte) []byte {
 
 func decodeTLV(b []byte, off int) (berTLV, int, error) {
 	if off+2 > len(b) {
-		return berTLV{}, off, errors.New("BER TLV 截断")
+		return berTLV{}, off, errors.New(core.Tr("BER TLV 截断", "BER TLV truncated"))
 	}
 	tag := b[off]
 	off++
@@ -86,7 +88,7 @@ func decodeTLV(b []byte, off int) (berTLV, int, error) {
 	} else {
 		nb := int(first & 0x7F)
 		if nb == 0 || nb > 4 || off+nb > len(b) {
-			return berTLV{}, off, errors.New("BER 长度字段非法")
+			return berTLV{}, off, errors.New(core.Tr("BER 长度字段非法", "Invalid BER length field"))
 		}
 		for i := 0; i < nb; i++ {
 			l = (l << 8) | int(b[off+i])
@@ -94,7 +96,7 @@ func decodeTLV(b []byte, off int) (berTLV, int, error) {
 		off += nb
 	}
 	if off+l > len(b) {
-		return berTLV{}, off, fmt.Errorf("BER 值越界 (tag=0x%02X len=%d)", tag, l)
+		return berTLV{}, off, fmt.Errorf(core.Tr("BER 值越界 (tag=0x%02X len=%d)", "BER value out of bounds (tag=0x%02X len=%d)"), tag, l)
 	}
 	return berTLV{Tag: tag, Value: b[off : off+l]}, off + l, nil
 }
@@ -151,19 +153,19 @@ func decodeUnsignedInt(v []byte) uint64 {
 func parseOIDInts(s string) ([]uint32, error) {
 	s = strings.TrimPrefix(strings.TrimSpace(s), ".")
 	if s == "" {
-		return nil, errors.New("OID 不能为空")
+		return nil, errors.New(core.Tr("OID 不能为空", "OID cannot be empty"))
 	}
 	parts := strings.Split(s, ".")
 	out := make([]uint32, 0, len(parts))
 	for _, p := range parts {
 		n, err := strconv.ParseUint(p, 10, 32)
 		if err != nil {
-			return nil, fmt.Errorf("非法 OID 分段: %s", p)
+			return nil, fmt.Errorf(core.Tr("非法 OID 分段: %s", "Invalid OID arc: %s"), p)
 		}
 		out = append(out, uint32(n))
 	}
 	if len(out) < 2 {
-		return nil, errors.New("OID 至少需要两段")
+		return nil, errors.New(core.Tr("OID 至少需要两段", "OID requires at least two arcs"))
 	}
 	return out, nil
 }
@@ -196,7 +198,7 @@ func writeBase128(buf *bytes.Buffer, v uint32) {
 
 func decodeOID(v []byte) (string, error) {
 	if len(v) == 0 {
-		return "", errors.New("OID 为空")
+		return "", errors.New(core.Tr("OID 为空", "OID is empty"))
 	}
 	var nums []uint32
 	var acc uint32
@@ -289,7 +291,7 @@ func encodeTypedValue(typ, val string) (byte, []byte, error) {
 	case "IP", "IPADDRESS":
 		ip := net.ParseIP(strings.TrimSpace(val)).To4()
 		if ip == nil {
-			return 0, nil, fmt.Errorf("非法 IPv4: %s", val)
+			return 0, nil, fmt.Errorf(core.Tr("非法 IPv4: %s", "Invalid IPv4: %s"), val)
 		}
 		return TagIPAddress, encodeTLV(TagIPAddress, ip), nil
 	case "OID":

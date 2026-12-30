@@ -9,6 +9,8 @@ import (
 	"net"
 	"strconv"
 	"strings"
+
+	"protosim/core"
 )
 
 // RFC 1928 & RFC 1929 constants.
@@ -98,7 +100,7 @@ func AddrFromHost(host string, pref string) (Address, error) {
 	}
 	if p == "domain" {
 		if len(h) > MaxFieldLen {
-			return Address{}, fmt.Errorf("域名长度 %d 超过 255 字节", len(h))
+			return Address{}, fmt.Errorf(core.Tr("域名长度 %d 超过 255 字节", "Domain length %d exceeds 255 bytes"), len(h))
 		}
 		return Address{ATYP: ATYPDomain, Domain: h}, nil
 	}
@@ -109,7 +111,7 @@ func AddrFromHost(host string, pref string) (Address, error) {
 		if p == "ipv4" {
 			v4 := ip.To4()
 			if v4 == nil {
-				return Address{}, fmt.Errorf("%s 不是合法 IPv4 地址", h)
+				return Address{}, fmt.Errorf(core.Tr("%s 不是合法 IPv4 地址", "%s is not a valid IPv4 address"), h)
 			}
 			return Address{ATYP: ATYPIPv4, IP: v4}, nil
 		}
@@ -119,10 +121,10 @@ func AddrFromHost(host string, pref string) (Address, error) {
 		return Address{ATYP: ATYPIPv6, IP: ip.To16()}, nil
 	}
 	if p == "ipv4" || p == "ipv6" {
-		return Address{}, fmt.Errorf("%s 不是合法 %s 地址", h, strings.ToUpper(p))
+		return Address{}, fmt.Errorf(core.Tr("%s 不是合法 %s 地址", "%s is not a valid %s address"), h, strings.ToUpper(p))
 	}
 	if len(h) > MaxFieldLen {
-		return Address{}, fmt.Errorf("域名长度 %d 超过 255 字节", len(h))
+		return Address{}, fmt.Errorf(core.Tr("域名长度 %d 超过 255 字节", "Domain length %d exceeds 255 bytes"), len(h))
 	}
 	return Address{ATYP: ATYPDomain, Domain: h}, nil
 }
@@ -174,7 +176,7 @@ func EncodeAddr(a Address) ([]byte, error) {
 		return out, nil
 	case ATYPDomain:
 		if len(a.Domain) == 0 || len(a.Domain) > MaxFieldLen {
-			return nil, fmt.Errorf("域名长度非法: %d (RFC 1928 要求 1..255)", len(a.Domain))
+			return nil, fmt.Errorf(core.Tr("域名长度非法: %d (RFC 1928 要求 1..255)", "Invalid domain length: %d (RFC 1928 requires 1..255)"), len(a.Domain))
 		}
 		out := make([]byte, 2+len(a.Domain))
 		out[0] = ATYPDomain
@@ -191,45 +193,45 @@ func EncodeAddr(a Address) ([]byte, error) {
 		copy(out[1:], v6)
 		return out, nil
 	default:
-		return nil, fmt.Errorf("不支持的地址类型 ATYP=0x%02X", a.ATYP)
+		return nil, fmt.Errorf(core.Tr("不支持的地址类型 ATYP=0x%02X", "Unsupported address type ATYP=0x%02X"), a.ATYP)
 	}
 }
 
 // DecodeAddr parses ATYP + ADDR starting at b[0] and returns remaining offset.
 func DecodeAddr(b []byte) (Address, int, error) {
 	if len(b) < 1 {
-		return Address{}, 0, errors.New("缺少 ATYP 字段")
+		return Address{}, 0, errors.New(core.Tr("缺少 ATYP 字段", "Missing ATYP field"))
 	}
 	atyp := b[0]
 	switch atyp {
 	case ATYPIPv4:
 		if len(b) < 1+4 {
-			return Address{}, 0, fmt.Errorf("IPv4 地址截断: 实际 %dB, 需要 5B", len(b))
+			return Address{}, 0, fmt.Errorf(core.Tr("IPv4 地址截断: 实际 %dB, 需要 5B", "Truncated IPv4 address: got %dB, need 5B"), len(b))
 		}
 		ip := make(net.IP, 4)
 		copy(ip, b[1:5])
 		return Address{ATYP: ATYPIPv4, IP: ip}, 5, nil
 	case ATYPDomain:
 		if len(b) < 2 {
-			return Address{}, 0, errors.New("DOMAINNAME 缺少长度字节")
+			return Address{}, 0, errors.New(core.Tr("DOMAINNAME 缺少长度字节", "DOMAINNAME missing length byte"))
 		}
 		n := int(b[1])
 		if n == 0 {
-			return Address{}, 0, errors.New("DOMAINNAME 长度为 0")
+			return Address{}, 0, errors.New(core.Tr("DOMAINNAME 长度为 0", "DOMAINNAME length is 0"))
 		}
 		if len(b) < 2+n {
-			return Address{}, 0, fmt.Errorf("DOMAINNAME 截断: 实际 %dB, 需要 %dB", len(b), 2+n)
+			return Address{}, 0, fmt.Errorf(core.Tr("DOMAINNAME 截断: 实际 %dB, 需要 %dB", "DOMAINNAME truncated: got %dB, need %dB"), len(b), 2+n)
 		}
 		return Address{ATYP: ATYPDomain, Domain: string(b[2 : 2+n])}, 2 + n, nil
 	case ATYPIPv6:
 		if len(b) < 1+16 {
-			return Address{}, 0, fmt.Errorf("IPv6 地址截断: 实际 %dB, 需要 17B", len(b))
+			return Address{}, 0, fmt.Errorf(core.Tr("IPv6 地址截断: 实际 %dB, 需要 17B", "Truncated IPv6 address: got %dB, need 17B"), len(b))
 		}
 		ip := make(net.IP, 16)
 		copy(ip, b[1:17])
 		return Address{ATYP: ATYPIPv6, IP: ip}, 17, nil
 	default:
-		return Address{ATYP: atyp}, 0, fmt.Errorf("不支持的地址类型 ATYP=0x%02X", atyp)
+		return Address{ATYP: atyp}, 0, fmt.Errorf(core.Tr("不支持的地址类型 ATYP=0x%02X", "Unsupported address type ATYP=0x%02X"), atyp)
 	}
 }
 
@@ -256,7 +258,7 @@ func readAddrFromReader(r io.Reader) (Address, []byte, error) {
 		}
 		n := int(lenBuf[0])
 		if n == 0 {
-			return Address{ATYP: ATYPDomain}, []byte{atyp, 0}, errors.New("DOMAINNAME 长度为 0")
+			return Address{ATYP: ATYPDomain}, []byte{atyp, 0}, errors.New(core.Tr("DOMAINNAME 长度为 0", "DOMAINNAME length is 0"))
 		}
 		raw := make([]byte, 2+n)
 		raw[0] = atyp
@@ -283,7 +285,7 @@ func readAddrFromReader(r io.Reader) (Address, []byte, error) {
 type ATYPError struct{ ATYP byte }
 
 func (e *ATYPError) Error() string {
-	return fmt.Sprintf("不支持的地址类型 ATYP=0x%02X (%s)", e.ATYP, ATYPName(e.ATYP))
+	return fmt.Sprintf(core.Tr("不支持的地址类型 ATYP=0x%02X (%s)", "Unsupported address type ATYP=0x%02X (%s)"), e.ATYP, ATYPName(e.ATYP))
 }
 
 // Greeting is a client method negotiation message (RFC 1928 §3).
@@ -294,7 +296,7 @@ type Greeting struct {
 
 func EncodeGreeting(methods []byte) ([]byte, error) {
 	if len(methods) == 0 || len(methods) > MaxFieldLen {
-		return nil, fmt.Errorf("NMETHODS 非法: %d (要求 1..255)", len(methods))
+		return nil, fmt.Errorf(core.Tr("NMETHODS 非法: %d (要求 1..255)", "Invalid NMETHODS: %d (requires 1..255)"), len(methods))
 	}
 	out := make([]byte, 2+len(methods))
 	out[0] = Version5
@@ -311,11 +313,11 @@ func ReadGreeting(r io.Reader) (Greeting, []byte, error) {
 	}
 	g := Greeting{Version: hdr[0]}
 	if hdr[0] != Version5 {
-		return g, hdr[:], fmt.Errorf("不支持的 SOCKS 版本 VER=0x%02X (期望 0x05)", hdr[0])
+		return g, hdr[:], fmt.Errorf(core.Tr("不支持的 SOCKS 版本 VER=0x%02X (期望 0x05)", "Unsupported SOCKS version VER=0x%02X (expected 0x05)"), hdr[0])
 	}
 	nm := int(hdr[1])
 	if nm == 0 {
-		return g, hdr[:], errors.New("NMETHODS 不能为 0 (RFC 1928 §3)")
+		return g, hdr[:], errors.New(core.Tr("NMETHODS 不能为 0 (RFC 1928 §3)", "NMETHODS must not be 0 (RFC 1928 §3)"))
 	}
 	raw := make([]byte, 2+nm)
 	copy(raw, hdr[:])
@@ -339,7 +341,7 @@ func ReadMethodChoice(r io.Reader) (byte, []byte, error) {
 		return 0, raw[:n], err
 	}
 	if raw[0] != Version5 {
-		return raw[1], raw[:], fmt.Errorf("服务端返回非 SOCKS5 版本 VER=0x%02X", raw[0])
+		return raw[1], raw[:], fmt.Errorf(core.Tr("服务端返回非 SOCKS5 版本 VER=0x%02X", "Server returned non-SOCKS5 version VER=0x%02X"), raw[0])
 	}
 	return raw[1], raw[:], nil
 }
@@ -355,10 +357,10 @@ func EncodeAuthRequest(username, password string) ([]byte, error) {
 	ub := []byte(username)
 	pb := []byte(password)
 	if len(ub) == 0 || len(ub) > MaxFieldLen {
-		return nil, fmt.Errorf("用户名长度非法: %d (RFC 1929 要求 1..255)", len(ub))
+		return nil, fmt.Errorf(core.Tr("用户名长度非法: %d (RFC 1929 要求 1..255)", "Invalid username length: %d (RFC 1929 requires 1..255)"), len(ub))
 	}
 	if len(pb) == 0 || len(pb) > MaxFieldLen {
-		return nil, fmt.Errorf("密码长度非法: %d (RFC 1929 要求 1..255)", len(pb))
+		return nil, fmt.Errorf(core.Tr("密码长度非法: %d (RFC 1929 要求 1..255)", "Invalid password length: %d (RFC 1929 requires 1..255)"), len(pb))
 	}
 	out := make([]byte, 3+len(ub)+len(pb))
 	out[0] = AuthVersion
@@ -378,11 +380,11 @@ func ReadAuthRequest(r io.Reader) (AuthRequest, []byte, error) {
 	req := AuthRequest{Version: hdr[0]}
 	raw := append([]byte(nil), hdr[:]...)
 	if hdr[0] != AuthVersion {
-		return req, raw, fmt.Errorf("RFC 1929 子协商版本非法 VER=0x%02X (期望 0x01)", hdr[0])
+		return req, raw, fmt.Errorf(core.Tr("RFC 1929 子协商版本非法 VER=0x%02X (期望 0x01)", "Invalid RFC 1929 subnegotiation version VER=0x%02X (expected 0x01)"), hdr[0])
 	}
 	ulen := int(hdr[1])
 	if ulen == 0 {
-		return req, raw, errors.New("RFC 1929 用户名长度 ULEN=0 非法")
+		return req, raw, errors.New(core.Tr("RFC 1929 用户名长度 ULEN=0 非法", "Invalid RFC 1929 username length ULEN=0"))
 	}
 	ub := make([]byte, ulen)
 	un, err := io.ReadFull(r, ub)
@@ -400,7 +402,7 @@ func ReadAuthRequest(r io.Reader) (AuthRequest, []byte, error) {
 	}
 	plen := int(plenBuf[0])
 	if plen == 0 {
-		return req, raw, errors.New("RFC 1929 密码长度 PLEN=0 非法")
+		return req, raw, errors.New(core.Tr("RFC 1929 密码长度 PLEN=0 非法", "Invalid RFC 1929 password length PLEN=0"))
 	}
 	pb := make([]byte, plen)
 	pm, err := io.ReadFull(r, pb)
@@ -423,7 +425,7 @@ func ReadAuthReply(r io.Reader) (byte, []byte, error) {
 		return 0, raw[:n], err
 	}
 	if raw[0] != AuthVersion {
-		return raw[1], raw[:], fmt.Errorf("RFC 1929 认证应答版本非法 VER=0x%02X (期望 0x01)", raw[0])
+		return raw[1], raw[:], fmt.Errorf(core.Tr("RFC 1929 认证应答版本非法 VER=0x%02X (期望 0x01)", "Invalid RFC 1929 auth reply version VER=0x%02X (expected 0x01)"), raw[0])
 	}
 	return raw[1], raw[:], nil
 }
@@ -460,7 +462,7 @@ func ReadRequest(r io.Reader) (Request, []byte, error) {
 	req := Request{Version: hdr[0], Cmd: hdr[1], RSV: hdr[2]}
 	raw := append([]byte(nil), hdr[:]...)
 	if hdr[0] != Version5 {
-		return req, raw, fmt.Errorf("请求版本非法 VER=0x%02X (期望 0x05)", hdr[0])
+		return req, raw, fmt.Errorf(core.Tr("请求版本非法 VER=0x%02X (期望 0x05)", "Invalid request version VER=0x%02X (expected 0x05)"), hdr[0])
 	}
 	addr, addrRaw, err := readAddrFromReader(r)
 	raw = append(raw, addrRaw...)
@@ -476,7 +478,7 @@ func ReadRequest(r io.Reader) (Request, []byte, error) {
 	}
 	req.Port = binary.BigEndian.Uint16(portBuf[:])
 	if hdr[2] != 0x00 {
-		return req, raw, fmt.Errorf("保留字段 RSV=0x%02X 非零 (RFC 1928 要求 0x00)", hdr[2])
+		return req, raw, fmt.Errorf(core.Tr("保留字段 RSV=0x%02X 非零 (RFC 1928 要求 0x00)", "Reserved field RSV=0x%02X is non-zero (RFC 1928 requires 0x00)"), hdr[2])
 	}
 	return req, raw, nil
 }
@@ -513,7 +515,7 @@ func ReadReply(r io.Reader) (Reply, []byte, error) {
 	rep := Reply{Version: hdr[0], Rep: hdr[1], RSV: hdr[2]}
 	raw := append([]byte(nil), hdr[:]...)
 	if hdr[0] != Version5 {
-		return rep, raw, fmt.Errorf("应答版本非法 VER=0x%02X (期望 0x05)", hdr[0])
+		return rep, raw, fmt.Errorf(core.Tr("应答版本非法 VER=0x%02X (期望 0x05)", "Invalid reply version VER=0x%02X (expected 0x05)"), hdr[0])
 	}
 	addr, addrRaw, err := readAddrFromReader(r)
 	raw = append(raw, addrRaw...)
@@ -556,7 +558,7 @@ func EncodeUDPDatagram(frag byte, addr Address, port uint16, data []byte) ([]byt
 
 func DecodeUDPDatagram(raw []byte) (UDPDatagram, error) {
 	if len(raw) < 4 {
-		return UDPDatagram{}, fmt.Errorf("UDP 封装报文过短: %dB (至少 4B)", len(raw))
+		return UDPDatagram{}, fmt.Errorf(core.Tr("UDP 封装报文过短: %dB (至少 4B)", "UDP encapsulated datagram too short: %dB (minimum 4B)"), len(raw))
 	}
 	d := UDPDatagram{
 		RSV:  binary.BigEndian.Uint16(raw[0:2]),
@@ -569,7 +571,7 @@ func DecodeUDPDatagram(raw []byte) (UDPDatagram, error) {
 	d.Addr = addr
 	pos := 3 + off
 	if len(raw) < pos+2 {
-		return d, fmt.Errorf("UDP 封装缺少端口字段: 实际 %dB, 需要 %dB", len(raw), pos+2)
+		return d, fmt.Errorf(core.Tr("UDP 封装缺少端口字段: 实际 %dB, 需要 %dB", "UDP datagram missing port field: got %dB, need %dB"), len(raw), pos+2)
 	}
 	d.Port = binary.BigEndian.Uint16(raw[pos : pos+2])
 	d.Data = append([]byte(nil), raw[pos+2:]...)
@@ -580,13 +582,13 @@ func DecodeUDPDatagram(raw []byte) (UDPDatagram, error) {
 func MethodName(m byte) string {
 	switch m {
 	case MethodNoAuth:
-		return "NO AUTHENTICATION REQUIRED (无需认证)"
+		return core.Tr("NO AUTHENTICATION REQUIRED (无需认证)", "NO AUTHENTICATION REQUIRED")
 	case MethodGSSAPI:
-		return "GSSAPI (RFC 1961，已知边界不支持协商)"
+		return core.Tr("GSSAPI (RFC 1961，已知边界不支持协商)", "GSSAPI (RFC 1961, negotiation not supported)")
 	case MethodUserPass:
-		return "USERNAME/PASSWORD (RFC 1929 用户名/密码)"
+		return core.Tr("USERNAME/PASSWORD (RFC 1929 用户名/密码)", "USERNAME/PASSWORD (RFC 1929)")
 	case MethodNoAccept:
-		return "NO ACCEPTABLE METHODS (无可接受认证方法)"
+		return core.Tr("NO ACCEPTABLE METHODS (无可接受认证方法)", "NO ACCEPTABLE METHODS")
 	default:
 		if m >= 0x03 && m <= 0x7F {
 			return fmt.Sprintf("IANA ASSIGNED (0x%02X)", m)
@@ -599,13 +601,13 @@ func MethodName(m byte) string {
 func CmdName(cmd byte) string {
 	switch cmd {
 	case CmdConnect:
-		return "CONNECT (TCP 代理连接)"
+		return core.Tr("CONNECT (TCP 代理连接)", "CONNECT (TCP proxy)")
 	case CmdBind:
-		return "BIND (入站二次 TCP 监听)"
+		return core.Tr("BIND (入站二次 TCP 监听)", "BIND (inbound TCP listener)")
 	case CmdUDPAssociate:
-		return "UDP ASSOCIATE (UDP 中继关联)"
+		return core.Tr("UDP ASSOCIATE (UDP 中继关联)", "UDP ASSOCIATE (UDP relay)")
 	default:
-		return fmt.Sprintf("未知命令 (0x%02X)", cmd)
+		return fmt.Sprintf(core.Tr("未知命令 (0x%02X)", "Unknown command (0x%02X)"), cmd)
 	}
 }
 
@@ -615,11 +617,11 @@ func ATYPName(atyp byte) string {
 	case ATYPIPv4:
 		return "IPv4 (4B)"
 	case ATYPDomain:
-		return "DOMAINNAME (变长域名)"
+		return core.Tr("DOMAINNAME (变长域名)", "DOMAINNAME (variable-length domain)")
 	case ATYPIPv6:
 		return "IPv6 (16B)"
 	default:
-		return fmt.Sprintf("不支持的 ATYP (0x%02X)", atyp)
+		return fmt.Sprintf(core.Tr("不支持的 ATYP (0x%02X)", "Unsupported ATYP (0x%02X)"), atyp)
 	}
 }
 
@@ -627,25 +629,25 @@ func ATYPName(atyp byte) string {
 func RepCodeText(rep byte) string {
 	switch rep {
 	case RepSucceeded:
-		return "0x00 成功 (succeeded)"
+		return core.Tr("0x00 成功 (succeeded)", "0x00 Succeeded")
 	case RepGeneralFailure:
-		return "0x01 通用 SOCKS 服务器故障 (general failure)"
+		return core.Tr("0x01 通用 SOCKS 服务器故障 (general failure)", "0x01 General SOCKS server failure")
 	case RepNotAllowedByRuleset:
-		return "0x02 规则集不允许连接 (not allowed by ruleset)"
+		return core.Tr("0x02 规则集不允许连接 (not allowed by ruleset)", "0x02 Connection not allowed by ruleset")
 	case RepNetworkUnreachable:
-		return "0x03 网络不可达 (network unreachable)"
+		return core.Tr("0x03 网络不可达 (network unreachable)", "0x03 Network unreachable")
 	case RepHostUnreachable:
-		return "0x04 主机不可达 (host unreachable)"
+		return core.Tr("0x04 主机不可达 (host unreachable)", "0x04 Host unreachable")
 	case RepConnectionRefused:
-		return "0x05 连接被拒绝 (connection refused)"
+		return core.Tr("0x05 连接被拒绝 (connection refused)", "0x05 Connection refused")
 	case RepTTLExpired:
-		return "0x06 TTL 超时 (TTL expired)"
+		return core.Tr("0x06 TTL 超时 (TTL expired)", "0x06 TTL expired")
 	case RepCmdNotSupported:
-		return "0x07 不支持的命令 (command not supported)"
+		return core.Tr("0x07 不支持的命令 (command not supported)", "0x07 Command not supported")
 	case RepATYPNotSupported:
-		return "0x08 不支持的地址类型 (address type not supported)"
+		return core.Tr("0x08 不支持的地址类型 (address type not supported)", "0x08 Address type not supported")
 	default:
-		return fmt.Sprintf("0x%02X 未分配应答码 (unassigned)", rep)
+		return fmt.Sprintf(core.Tr("0x%02X 未分配应答码 (unassigned)", "0x%02X Unassigned reply code"), rep)
 	}
 }
 
@@ -653,10 +655,10 @@ func RepCodeText(rep byte) string {
 func ParseHexString(s string) ([]byte, error) {
 	cleaned := strings.NewReplacer(" ", "", "\t", "", "\r", "", "\n", "", ":", "", "-", "", "0x", "", "0X", "").Replace(strings.TrimSpace(s))
 	if cleaned == "" {
-		return nil, errors.New("Hex 字符串为空")
+		return nil, errors.New(core.Tr("Hex 字符串为空", "Hex string is empty"))
 	}
 	if len(cleaned)%2 != 0 {
-		return nil, errors.New("Hex 字符串长度必须为偶数")
+		return nil, errors.New(core.Tr("Hex 字符串长度必须为偶数", "Hex string length must be even"))
 	}
 	return hex.DecodeString(cleaned)
 }

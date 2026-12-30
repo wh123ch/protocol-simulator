@@ -3,6 +3,8 @@ package mms
 import (
 	"errors"
 	"fmt"
+
+	"protosim/core"
 )
 
 // Default MMS capability bitstrings (aligned with IEC 61850-8-1 / libiec61850).
@@ -220,7 +222,7 @@ func DecodeVarAccessSpec(tlv TLV) (VariableAccessSpec, error) {
 		}
 		return VariableAccessSpec{Variables: vars}, nil
 	}
-	return VariableAccessSpec{}, fmt.Errorf("未知 VariableAccessSpecification tag: 0x%X", tlv.TagBytes)
+	return VariableAccessSpec{}, fmt.Errorf(core.Tr("未知 VariableAccessSpecification tag: 0x%X", "Unknown VariableAccessSpecification tag: 0x%X"), tlv.TagBytes)
 }
 
 // --- Request Encoders ---
@@ -414,10 +416,10 @@ type DecodedConfirmed struct {
 func DecodeConfirmedPDU(pduTLV TLV) (DecodedConfirmed, error) {
 	fields, err := DecodeAllTLVs(pduTLV.Value)
 	if err != nil || len(fields) < 2 {
-		return DecodedConfirmed{}, errors.New("Confirmed PDU 缺少 invokeID 或服务体")
+		return DecodedConfirmed{}, errors.New(core.Tr("Confirmed PDU 缺少 invokeID 或服务体", "Confirmed PDU missing invokeID or service body"))
 	}
 	if !fields[0].Match(ClassUniversal, TagInteger) {
-		return DecodedConfirmed{}, errors.New("Confirmed PDU invokeID 标签错误")
+		return DecodedConfirmed{}, errors.New(core.Tr("Confirmed PDU invokeID 标签错误", "Invalid Confirmed PDU invokeID tag"))
 	}
 	invID := uint32(DecodeUint(fields[0].Value))
 	return DecodedConfirmed{
@@ -498,14 +500,14 @@ type DecodedInfoReport struct {
 func DecodeInformationReport(unconfTLV TLV) (DecodedInfoReport, error) {
 	fields, err := DecodeAllTLVs(unconfTLV.Value)
 	if err != nil || len(fields) == 0 {
-		return DecodedInfoReport{}, errors.New("Unconfirmed PDU 为空")
+		return DecodedInfoReport{}, errors.New(core.Tr("Unconfirmed PDU 为空", "Unconfirmed PDU is empty"))
 	}
 	if !fields[0].Match(ClassContext, UnconfInformationReport) {
-		return DecodedInfoReport{}, fmt.Errorf("非 InformationReport 服务: [%d]", fields[0].Number)
+		return DecodedInfoReport{}, fmt.Errorf(core.Tr("非 InformationReport 服务: [%d]", "Not an InformationReport service: [%d]"), fields[0].Number)
 	}
 	irFields, err := DecodeAllTLVs(fields[0].Value)
 	if err != nil || len(irFields) < 2 {
-		return DecodedInfoReport{}, errors.New("InformationReport 字段不足")
+		return DecodedInfoReport{}, errors.New(core.Tr("InformationReport 字段不足", "InformationReport missing fields"))
 	}
 	spec, err := DecodeVarAccessSpec(irFields[0])
 	if err != nil {

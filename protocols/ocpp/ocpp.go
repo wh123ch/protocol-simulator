@@ -133,7 +133,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.ln = ln
 	s.listenAddr = ln.Addr().String()
 	s.mu.Unlock()
-	s.log(core.DirSYS, "", "START", fmt.Sprintf("OCPP 1.6J CSMS 已监听 ws://%s/ocpp/<ChargeBoxID>", s.listenAddr))
+	s.log(core.DirSYS, "", "START", fmt.Sprintf(core.Tr("OCPP 1.6J CSMS 已监听 ws://%s/ocpp/<ChargeBoxID>", "OCPP 1.6J CSMS listening on ws://%s/ocpp/<ChargeBoxID>"), s.listenAddr))
 	go func() { _ = srv.Serve(ln) }()
 	return nil
 }
@@ -160,7 +160,7 @@ func (s *Server) Stop() error {
 	if ln != nil {
 		_ = ln.Close()
 	}
-	s.log(core.DirSYS, "", "STOP", "OCPP CSMS 已停止")
+	s.log(core.DirSYS, "", "STOP", core.Tr("OCPP CSMS 已停止", "OCPP CSMS stopped"))
 	return nil
 }
 
@@ -169,7 +169,7 @@ func (s *Server) SendCSMSAction(cpID, action string, payload map[string]any) err
 	conn := s.conns[cpID]
 	s.mu.RUnlock()
 	if conn == nil {
-		return fmt.Errorf("充电桩 %s 未连接", cpID)
+		return fmt.Errorf(core.Tr("充电桩 %s 未连接", "Charge point %s is not connected"), cpID)
 	}
 	uid := fmt.Sprintf("csms-%d", s.callSeq.Add(1))
 	frame := []any{2, uid, action, payload}
@@ -199,7 +199,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	s.conns[cpID] = conn
 	s.chargers[cpID] = &ChargerState{ID: cpID, Status: "Connected", LastSeen: time.Now().Format("15:04:05")}
 	s.mu.Unlock()
-	s.log(core.DirSYS, cpID, "CONNECT", fmt.Sprintf("OCPP 充电桩已连接: %s (%s)", cpID, conn.RemoteAddr().String()))
+	s.log(core.DirSYS, cpID, "CONNECT", fmt.Sprintf(core.Tr("OCPP 充电桩已连接: %s (%s)", "OCPP charge point connected: %s (%s)"), cpID, conn.RemoteAddr().String()))
 	s.emitChargers()
 	defer func() {
 		s.mu.Lock()
@@ -211,7 +211,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			st.Status = "Disconnected"
 		}
 		s.mu.Unlock()
-		s.log(core.DirSYS, cpID, "DISCONNECT", fmt.Sprintf("OCPP 充电桩已断开: %s", cpID))
+		s.log(core.DirSYS, cpID, "DISCONNECT", fmt.Sprintf(core.Tr("OCPP 充电桩已断开: %s", "OCPP charge point disconnected: %s"), cpID))
 		s.emitChargers()
 	}()
 
@@ -376,7 +376,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 		c.lastError = err.Error()
 		c.mu.Unlock()
 		if c.host != nil {
-			c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, Peer: url, FC: "ERROR", Summary: fmt.Sprintf("连接 OCPP CSMS %s 失败: %v", url, err), IsError: true})
+			c.host.Log(core.FrameLog{Time: time.Now().Format("15:04:05.000"), Direction: core.DirSYS, Peer: url, FC: "ERROR", Summary: fmt.Sprintf(core.Tr("连接 OCPP CSMS %s 失败: %v", "Failed to connect to OCPP CSMS %s: %v"), url, err), IsError: true})
 		}
 		return err
 	}
@@ -394,7 +394,7 @@ func (c *Client) Start(cfg ClientConfig) error {
 	c.mu.Unlock()
 	c.wg.Add(1)
 	go c.connLoop(conn, url, stopCh)
-	c.log(core.DirSYS, url, "CONNECT", "OCPP 1.6J WebSocket 已连接")
+	c.log(core.DirSYS, url, "CONNECT", core.Tr("OCPP 1.6J WebSocket 已连接", "OCPP 1.6J WebSocket connected"))
 	return nil
 }
 
@@ -402,7 +402,7 @@ func (c *Client) Reconnect() error {
 	c.mu.Lock()
 	if !c.running || c.stopCh == nil {
 		c.mu.Unlock()
-		return errors.New("OCPP 客户端未启动")
+		return errors.New(core.Tr("OCPP 客户端未启动", "OCPP client is not started"))
 	}
 	conn := c.conn
 	rch := c.reconnectCh
@@ -440,12 +440,12 @@ func (c *Client) connLoop(initial *websocket.Conn, url string, stopCh chan struc
 		} else {
 			c.state = "disconnected"
 		}
-		c.lastError = "连接已断开"
+		c.lastError = core.Tr("连接已断开", "Connection disconnected")
 		c.mu.Unlock()
 		if cfg.AutoReconnect {
-			c.log(core.DirSYS, url, "DISCONNECT", "OCPP CSMS 连接已断开，准备重连")
+			c.log(core.DirSYS, url, "DISCONNECT", core.Tr("OCPP CSMS 连接已断开，准备重连", "Disconnected from OCPP CSMS, preparing to reconnect"))
 		} else {
-			c.log(core.DirSYS, url, "DISCONNECT", "OCPP CSMS 连接已断开")
+			c.log(core.DirSYS, url, "DISCONNECT", core.Tr("OCPP CSMS 连接已断开", "Disconnected from OCPP CSMS"))
 		}
 		interval := time.Duration(cfg.ReconnectIntervalMs) * time.Millisecond
 		if interval < 500*time.Millisecond {
@@ -481,7 +481,7 @@ func (c *Client) connLoop(initial *websocket.Conn, url string, stopCh chan struc
 					c.state = "disconnected"
 				}
 				c.mu.Unlock()
-				c.log(core.DirSYS, url, "RECONNECT", fmt.Sprintf("重连 OCPP CSMS %s 失败: %v", url, err))
+				c.log(core.DirSYS, url, "RECONNECT", fmt.Sprintf(core.Tr("重连 OCPP CSMS %s 失败: %v", "Failed to reconnect OCPP CSMS %s: %v"), url, err))
 				continue
 			}
 			conn = next
@@ -491,7 +491,7 @@ func (c *Client) connLoop(initial *websocket.Conn, url string, stopCh chan struc
 			c.state = "connected"
 			c.lastError = ""
 			c.mu.Unlock()
-			c.log(core.DirSYS, url, "RECONNECT", "重新连接 OCPP CSMS 成功: "+url)
+			c.log(core.DirSYS, url, "RECONNECT", core.Tr("重新连接 OCPP CSMS 成功: ", "Reconnected to OCPP CSMS: ")+url)
 			break
 		}
 	}
@@ -519,7 +519,7 @@ func (c *Client) Stop() error {
 		_ = conn.Close()
 	}
 	c.wg.Wait()
-	c.log(core.DirSYS, "", "STOP", "OCPP 客户端已断开")
+	c.log(core.DirSYS, "", "STOP", core.Tr("OCPP 客户端已断开", "OCPP client disconnected"))
 	return nil
 }
 
@@ -587,7 +587,7 @@ func (c *Client) Call(action string, payload map[string]any) (string, error) {
 	conn := c.conn
 	if conn == nil {
 		c.mu.Unlock()
-		return "", errors.New("OCPP 客户端未连接")
+		return "", errors.New(core.Tr("OCPP 客户端未连接", "OCPP client is not connected"))
 	}
 	uid := fmt.Sprintf("cp-%d", c.uidSeq.Add(1))
 	ch := make(chan string, 1)
@@ -607,7 +607,7 @@ func (c *Client) Call(action string, payload map[string]any) (string, error) {
 	select {
 	case resp, ok := <-ch:
 		if !ok {
-			return "", errors.New("连接已断开")
+			return "", errors.New(core.Tr("连接已断开", "Connection disconnected"))
 		}
 		if action == "StartTransaction" {
 			var parsed map[string]any
@@ -624,7 +624,7 @@ func (c *Client) Call(action string, payload map[string]any) (string, error) {
 		c.mu.Lock()
 		delete(c.pending, uid)
 		c.mu.Unlock()
-		return "", errors.New("OCPP CALL 超时")
+		return "", errors.New(core.Tr("OCPP CALL 超时", "OCPP CALL timeout"))
 	}
 }
 
@@ -721,7 +721,7 @@ func (si *serverInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return map[string]any{"ok": true}, si.srv.SendCSMSAction(p.CPID, p.Action, p.Payload)
 	default:
-		return nil, fmt.Errorf("未知 OCPP 服务端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 OCPP 服务端指令: %s", "Unknown OCPP server command: %s"), method)
 	}
 }
 
@@ -755,7 +755,7 @@ func (ci *clientInst) Invoke(method string, params json.RawMessage) (any, error)
 		}
 		return map[string]any{"response": resp}, nil
 	default:
-		return nil, fmt.Errorf("未知 OCPP 客户端指令: %s", method)
+		return nil, fmt.Errorf(core.Tr("未知 OCPP 客户端指令: %s", "Unknown OCPP client command: %s"), method)
 	}
 }
 

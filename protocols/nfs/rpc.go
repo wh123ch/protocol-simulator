@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"protosim/core"
 )
 
 // OpaqueAuth encodes RFC 5531 §8.2 opaque_auth.
@@ -57,7 +59,7 @@ func WriteRecord(w io.Writer, msg []byte) error {
 // If maxFrag <= 0, msg is written as a single fragment.
 func WriteRecordFragments(w io.Writer, msg []byte, maxFrag int) error {
 	if len(msg) > MaxRPCRecordSize {
-		return fmt.Errorf("RPC 记录长度 %d 超出上限 %d", len(msg), MaxRPCRecordSize)
+		return fmt.Errorf(core.Tr("RPC 记录长度 %d 超出上限 %d", "RPC record length %d exceeds limit %d"), len(msg), MaxRPCRecordSize)
 	}
 	if maxFrag <= 0 || len(msg) <= maxFrag {
 		var hdr [4]byte
@@ -107,7 +109,7 @@ func ReadRecord(r io.Reader) (payload []byte, rawWithFirstHdr []byte, err error)
 		lastFrag := (rm & 0x80000000) != 0
 		fragLen := int(rm & 0x7FFFFFFF)
 		if fragLen > MaxRPCRecordSize || len(payload)+fragLen > MaxRPCRecordSize {
-			return nil, nil, fmt.Errorf("RPC TCP 分片长度 %d 超出上限", fragLen)
+			return nil, nil, fmt.Errorf(core.Tr("RPC TCP 分片长度 %d 超出上限", "RPC TCP fragment length %d exceeds limit"), fragLen)
 		}
 		chunk := make([]byte, fragLen)
 		if fragLen > 0 {
@@ -165,7 +167,7 @@ func DecodeAuthSys(body []byte) (AuthSysParms, error) {
 		return p, err
 	}
 	if ng > 16 {
-		return p, fmt.Errorf("AUTH_SYS 附加组数量 %d 超过上限 16", ng)
+		return p, fmt.Errorf(core.Tr("AUTH_SYS 附加组数量 %d 超过上限 16", "AUTH_SYS auxiliary group count %d exceeds limit 16"), ng)
 	}
 	p.GIDs = make([]uint32, 0, ng)
 	for i := uint32(0); i < ng; i++ {
@@ -225,7 +227,7 @@ func DecodeCall(msg []byte) (RPCCall, error) {
 		return c, err
 	}
 	if mt != MsgCall {
-		return c, fmt.Errorf("非 RPC CALL 消息类型: %d", mt)
+		return c, fmt.Errorf(core.Tr("非 RPC CALL 消息类型: %d", "not an RPC CALL message type: %d"), mt)
 	}
 	if c.RPCVers, err = d.ReadUint32(); err != nil {
 		return c, err
@@ -312,7 +314,7 @@ func DecodeReply(msg []byte) (RPCReply, error) {
 		return r, err
 	}
 	if mt != MsgReply {
-		return r, fmt.Errorf("非 RPC REPLY 消息类型: %d", mt)
+		return r, fmt.Errorf(core.Tr("非 RPC REPLY 消息类型: %d", "not an RPC REPLY message type: %d"), mt)
 	}
 	if r.ReplyStat, err = d.ReadUint32(); err != nil {
 		return r, err
@@ -352,10 +354,10 @@ func DecodeReply(msg []byte) (RPCReply, error) {
 				return r, err
 			}
 		default:
-			return r, fmt.Errorf("未知 reject_stat: %d", r.RejectStat)
+			return r, fmt.Errorf(core.Tr("未知 reject_stat: %d", "unknown reject_stat: %d"), r.RejectStat)
 		}
 	default:
-		return r, fmt.Errorf("未知 reply_stat: %d", r.ReplyStat)
+		return r, fmt.Errorf(core.Tr("未知 reply_stat: %d", "unknown reply_stat: %d"), r.ReplyStat)
 	}
 	return r, nil
 }
@@ -363,7 +365,7 @@ func DecodeReply(msg []byte) (RPCReply, error) {
 // PeekMsgType extracts (xid, msgType) from raw RPC payload (no TCP record mark).
 func PeekMsgType(msg []byte) (uint32, uint32, error) {
 	if len(msg) < 8 {
-		return 0, 0, errors.New("RPC 报文不足 8B")
+		return 0, 0, errors.New(core.Tr("RPC 报文不足 8B", "RPC packet shorter than 8B"))
 	}
 	return binary.BigEndian.Uint32(msg[:4]), binary.BigEndian.Uint32(msg[4:8]), nil
 }

@@ -29,7 +29,7 @@ func DescribeFields(topic string, payload []byte) []core.FieldDetail {
 			fields = append(fields,
 				core.FieldDetail{Name: "Payload.Timestamp", Raw: fmt.Sprintf("%d", pl.Timestamp), Value: fmt.Sprintf("%d ms", pl.Timestamp)},
 				core.FieldDetail{Name: "Payload.Seq", Raw: fmt.Sprintf("%d", pl.Seq), Value: fmt.Sprintf("%d (0~255)", pl.Seq)},
-				core.FieldDetail{Name: "Payload.Metrics", Raw: fmt.Sprintf("%d 项", len(pl.Metrics)), Value: fmt.Sprintf("%d 个指标", len(pl.Metrics))},
+				core.FieldDetail{Name: "Payload.Metrics", Raw: fmt.Sprintf(core.Tr("%d 项", "%d items"), len(pl.Metrics)), Value: fmt.Sprintf(core.Tr("%d 个指标", "%d metrics"), len(pl.Metrics))},
 			)
 		}
 	}

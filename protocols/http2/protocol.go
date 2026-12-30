@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"protosim/core"
 )
 
 const (
@@ -141,19 +143,19 @@ func (ps *PeerSettings) Apply(s Setting) error {
 		ps.HeaderTableSize = s.Value
 	case SettingEnablePush:
 		if s.Value > 1 {
-			return fmt.Errorf("SETTINGS_ENABLE_PUSH 非法值 %d (仅允许 0 或 1)", s.Value)
+			return fmt.Errorf(core.Tr("SETTINGS_ENABLE_PUSH 非法值 %d (仅允许 0 或 1)", "SETTINGS_ENABLE_PUSH invalid value %d (must be 0 or 1)"), s.Value)
 		}
 		ps.EnablePush = s.Value
 	case SettingMaxConcurrentStreams:
 		ps.MaxConcurrentStreams = s.Value
 	case SettingInitialWindowSize:
 		if s.Value > MaxWindowSize {
-			return fmt.Errorf("SETTINGS_INITIAL_WINDOW_SIZE 越界 %d (> %d)", s.Value, MaxWindowSize)
+			return fmt.Errorf(core.Tr("SETTINGS_INITIAL_WINDOW_SIZE 越界 %d (> %d)", "SETTINGS_INITIAL_WINDOW_SIZE out of range %d (> %d)"), s.Value, MaxWindowSize)
 		}
 		ps.InitialWindowSize = s.Value
 	case SettingMaxFrameSize:
 		if s.Value < DefaultMaxFrameSize || s.Value > MaxAllowedFrameSize {
-			return fmt.Errorf("SETTINGS_MAX_FRAME_SIZE 越界 %d (合法范围 %d..%d)", s.Value, DefaultMaxFrameSize, MaxAllowedFrameSize)
+			return fmt.Errorf(core.Tr("SETTINGS_MAX_FRAME_SIZE 越界 %d (合法范围 %d..%d)", "SETTINGS_MAX_FRAME_SIZE out of range %d (valid %d..%d)"), s.Value, DefaultMaxFrameSize, MaxAllowedFrameSize)
 		}
 		ps.MaxFrameSize = s.Value
 	case SettingMaxHeaderListSize:
@@ -246,35 +248,35 @@ func ErrorCodeName(code uint32) string {
 func ErrorCodeText(code uint32) string {
 	switch code {
 	case ErrCodeNoError:
-		return "0x00 NO_ERROR (正常关闭/无错误)"
+		return core.Tr("0x00 NO_ERROR (正常关闭/无错误)", "0x00 NO_ERROR (graceful close/no error)")
 	case ErrCodeProtocolError:
-		return "0x01 PROTOCOL_ERROR (协议错误)"
+		return core.Tr("0x01 PROTOCOL_ERROR (协议错误)", "0x01 PROTOCOL_ERROR (protocol error)")
 	case ErrCodeInternalError:
-		return "0x02 INTERNAL_ERROR (内部错误)"
+		return core.Tr("0x02 INTERNAL_ERROR (内部错误)", "0x02 INTERNAL_ERROR (internal error)")
 	case ErrCodeFlowControlError:
-		return "0x03 FLOW_CONTROL_ERROR (流量控制错误)"
+		return core.Tr("0x03 FLOW_CONTROL_ERROR (流量控制错误)", "0x03 FLOW_CONTROL_ERROR (flow control error)")
 	case ErrCodeSettingsTimeout:
-		return "0x04 SETTINGS_TIMEOUT (SETTINGS 确认超时)"
+		return core.Tr("0x04 SETTINGS_TIMEOUT (SETTINGS 确认超时)", "0x04 SETTINGS_TIMEOUT (SETTINGS ACK timeout)")
 	case ErrCodeStreamClosed:
-		return "0x05 STREAM_CLOSED (流已关闭)"
+		return core.Tr("0x05 STREAM_CLOSED (流已关闭)", "0x05 STREAM_CLOSED (stream closed)")
 	case ErrCodeFrameSizeError:
-		return "0x06 FRAME_SIZE_ERROR (帧长度错误)"
+		return core.Tr("0x06 FRAME_SIZE_ERROR (帧长度错误)", "0x06 FRAME_SIZE_ERROR (frame size error)")
 	case ErrCodeRefusedStream:
-		return "0x07 REFUSED_STREAM (流被拒绝)"
+		return core.Tr("0x07 REFUSED_STREAM (流被拒绝)", "0x07 REFUSED_STREAM (stream refused)")
 	case ErrCodeCancel:
-		return "0x08 CANCEL (流已取消)"
+		return core.Tr("0x08 CANCEL (流已取消)", "0x08 CANCEL (stream cancelled)")
 	case ErrCodeCompressionError:
-		return "0x09 COMPRESSION_ERROR (HPACK 压缩/解压错误)"
+		return core.Tr("0x09 COMPRESSION_ERROR (HPACK 压缩/解压错误)", "0x09 COMPRESSION_ERROR (HPACK compression error)")
 	case ErrCodeConnectError:
-		return "0x0A CONNECT_ERROR (CONNECT 隧道错误)"
+		return core.Tr("0x0A CONNECT_ERROR (CONNECT 隧道错误)", "0x0A CONNECT_ERROR (CONNECT tunnel error)")
 	case ErrCodeEnhanceYourCalm:
-		return "0x0B ENHANCE_YOUR_CALM (过载/限流)"
+		return core.Tr("0x0B ENHANCE_YOUR_CALM (过载/限流)", "0x0B ENHANCE_YOUR_CALM (overload/rate limit)")
 	case ErrCodeInadequateSecurity:
-		return "0x0C INADEQUATE_SECURITY (安全性不足)"
+		return core.Tr("0x0C INADEQUATE_SECURITY (安全性不足)", "0x0C INADEQUATE_SECURITY (inadequate security)")
 	case ErrCodeHTTP11Required:
-		return "0x0D HTTP_1_1_REQUIRED (需要 HTTP/1.1)"
+		return core.Tr("0x0D HTTP_1_1_REQUIRED (需要 HTTP/1.1)", "0x0D HTTP_1_1_REQUIRED (HTTP/1.1 required)")
 	default:
-		return fmt.Sprintf("0x%02X UNKNOWN_ERROR (未知错误码)", code)
+		return fmt.Sprintf(core.Tr("0x%02X UNKNOWN_ERROR (未知错误码)", "0x%02X UNKNOWN_ERROR (unknown error code)"), code)
 	}
 }
 
@@ -310,7 +312,7 @@ func FormatFlags(frameType, flags uint8) string {
 // ParseFrameHeader decodes the 9-byte HTTP/2 frame header.
 func ParseFrameHeader(b []byte) (FrameHeader, error) {
 	if len(b) < FrameHeaderLen {
-		return FrameHeader{}, fmt.Errorf("帧头长度不足 %d 字节 (实际 %dB)", FrameHeaderLen, len(b))
+		return FrameHeader{}, fmt.Errorf(core.Tr("帧头长度不足 %d 字节 (实际 %dB)", "frame header shorter than %d bytes (got %dB)"), FrameHeaderLen, len(b))
 	}
 	length := uint32(b[0])<<16 | uint32(b[1])<<8 | uint32(b[2])
 	rawSID := binary.BigEndian.Uint32(b[5:9])
@@ -353,10 +355,10 @@ func ReadFrame(r io.Reader, maxFrameSize uint32) (Frame, []byte, error) {
 	}
 	if hdr.Length > maxFrameSize && hdr.Length <= MaxAllowedFrameSize {
 		// Return header bytes so caller can log the offending frame header before sending FRAME_SIZE_ERROR.
-		return Frame{Header: hdr}, append([]byte(nil), hdrBuf[:]...), fmt.Errorf("FRAME_SIZE_ERROR: 帧长 %d 超过上限 %d", hdr.Length, maxFrameSize)
+		return Frame{Header: hdr}, append([]byte(nil), hdrBuf[:]...), fmt.Errorf(core.Tr("FRAME_SIZE_ERROR: 帧长 %d 超过上限 %d", "FRAME_SIZE_ERROR: frame length %d exceeds limit %d"), hdr.Length, maxFrameSize)
 	}
 	if hdr.Length > MaxAllowedFrameSize {
-		return Frame{Header: hdr}, append([]byte(nil), hdrBuf[:]...), fmt.Errorf("FRAME_SIZE_ERROR: 帧长 %d 超过规范上限 %d", hdr.Length, MaxAllowedFrameSize)
+		return Frame{Header: hdr}, append([]byte(nil), hdrBuf[:]...), fmt.Errorf(core.Tr("FRAME_SIZE_ERROR: 帧长 %d 超过规范上限 %d", "FRAME_SIZE_ERROR: frame length %d exceeds max allowed %d"), hdr.Length, MaxAllowedFrameSize)
 	}
 	raw := make([]byte, FrameHeaderLen+int(hdr.Length))
 	copy(raw[:FrameHeaderLen], hdrBuf[:])
@@ -383,12 +385,12 @@ func EncodeSettingsPayload(settings []Setting) []byte {
 func ParseSettingsPayload(flags uint8, payload []byte) ([]Setting, error) {
 	if flags&FlagAck != 0 {
 		if len(payload) != 0 {
-			return nil, fmt.Errorf("FRAME_SIZE_ERROR: SETTINGS ACK 帧载荷必须为空 (实际 %dB)", len(payload))
+			return nil, fmt.Errorf(core.Tr("FRAME_SIZE_ERROR: SETTINGS ACK 帧载荷必须为空 (实际 %dB)", "FRAME_SIZE_ERROR: SETTINGS ACK payload must be empty (got %dB)"), len(payload))
 		}
 		return nil, nil
 	}
 	if len(payload)%6 != 0 {
-		return nil, fmt.Errorf("FRAME_SIZE_ERROR: SETTINGS 帧载荷长度必须为 6 的倍数 (实际 %dB)", len(payload))
+		return nil, fmt.Errorf(core.Tr("FRAME_SIZE_ERROR: SETTINGS 帧载荷长度必须为 6 的倍数 (实际 %dB)", "FRAME_SIZE_ERROR: SETTINGS payload length must be multiple of 6 (got %dB)"), len(payload))
 	}
 	out := make([]Setting, 0, len(payload)/6)
 	for i := 0; i < len(payload); i += 6 {
@@ -414,7 +416,7 @@ func EncodeRSTStreamPayload(errCode uint32) []byte {
 
 func ParseRSTStreamPayload(payload []byte) (uint32, error) {
 	if len(payload) != 4 {
-		return 0, fmt.Errorf("FRAME_SIZE_ERROR: RST_STREAM 帧载荷必须为 4B (实际 %dB)", len(payload))
+		return 0, fmt.Errorf(core.Tr("FRAME_SIZE_ERROR: RST_STREAM 帧载荷必须为 4B (实际 %dB)", "FRAME_SIZE_ERROR: RST_STREAM payload must be 4B (got %dB)"), len(payload))
 	}
 	return binary.BigEndian.Uint32(payload[:4]), nil
 }
@@ -429,7 +431,7 @@ func EncodeGoAwayPayload(lastStreamID, errCode uint32, debugData []byte) []byte 
 
 func ParseGoAwayPayload(payload []byte) (lastStreamID, errCode uint32, debugData []byte, err error) {
 	if len(payload) < 8 {
-		return 0, 0, nil, fmt.Errorf("FRAME_SIZE_ERROR: GOAWAY 帧载荷至少 8B (实际 %dB)", len(payload))
+		return 0, 0, nil, fmt.Errorf(core.Tr("FRAME_SIZE_ERROR: GOAWAY 帧载荷至少 8B (实际 %dB)", "FRAME_SIZE_ERROR: GOAWAY payload must be at least 8B (got %dB)"), len(payload))
 	}
 	lastStreamID = binary.BigEndian.Uint32(payload[0:4]) & 0x7FFFFFFF
 	errCode = binary.BigEndian.Uint32(payload[4:8])
@@ -447,14 +449,14 @@ func EncodeWindowUpdatePayload(increment uint32) []byte {
 
 func ParseWindowUpdatePayload(payload []byte) (uint32, error) {
 	if len(payload) != 4 {
-		return 0, fmt.Errorf("FRAME_SIZE_ERROR: WINDOW_UPDATE 帧载荷必须为 4B (实际 %dB)", len(payload))
+		return 0, fmt.Errorf(core.Tr("FRAME_SIZE_ERROR: WINDOW_UPDATE 帧载荷必须为 4B (实际 %dB)", "FRAME_SIZE_ERROR: WINDOW_UPDATE payload must be 4B (got %dB)"), len(payload))
 	}
 	return binary.BigEndian.Uint32(payload[:4]) & 0x7FFFFFFF, nil
 }
 
 func ParsePriorityPayload(payload []byte) (PriorityParam, error) {
 	if len(payload) != 5 {
-		return PriorityParam{}, fmt.Errorf("FRAME_SIZE_ERROR: PRIORITY 帧载荷必须为 5B (实际 %dB)", len(payload))
+		return PriorityParam{}, fmt.Errorf(core.Tr("FRAME_SIZE_ERROR: PRIORITY 帧载荷必须为 5B (实际 %dB)", "FRAME_SIZE_ERROR: PRIORITY payload must be 5B (got %dB)"), len(payload))
 	}
 	raw := binary.BigEndian.Uint32(payload[0:4])
 	return PriorityParam{
@@ -481,11 +483,11 @@ func DecodeDataPayload(flags uint8, payload []byte) ([]byte, uint8, error) {
 		return payload, 0, nil
 	}
 	if len(payload) < 1 {
-		return nil, 0, errors.New("PROTOCOL_ERROR: PADDED DATA 缺少 Pad Length 字段")
+		return nil, 0, errors.New(core.Tr("PROTOCOL_ERROR: PADDED DATA 缺少 Pad Length 字段", "PROTOCOL_ERROR: PADDED DATA missing Pad Length field"))
 	}
 	padLen := int(payload[0])
 	if padLen >= len(payload) {
-		return nil, uint8(padLen), fmt.Errorf("PROTOCOL_ERROR: DATA Pad Length %d >= 载荷长 %d", padLen, len(payload))
+		return nil, uint8(padLen), fmt.Errorf(core.Tr("PROTOCOL_ERROR: DATA Pad Length %d >= 载荷长 %d", "PROTOCOL_ERROR: DATA Pad Length %d >= payload length %d"), padLen, len(payload))
 	}
 	return payload[1 : len(payload)-padLen], uint8(padLen), nil
 }
@@ -495,17 +497,17 @@ func DecodeHeadersPayload(flags uint8, payload []byte) (fragment []byte, padLen 
 	data := payload
 	if flags&FlagPadded != 0 {
 		if len(data) < 1 {
-			return nil, 0, nil, errors.New("PROTOCOL_ERROR: PADDED HEADERS 缺少 Pad Length 字段")
+			return nil, 0, nil, errors.New(core.Tr("PROTOCOL_ERROR: PADDED HEADERS 缺少 Pad Length 字段", "PROTOCOL_ERROR: PADDED HEADERS missing Pad Length field"))
 		}
 		padLen = data[0]
 		if int(padLen) >= len(data) {
-			return nil, padLen, nil, fmt.Errorf("PROTOCOL_ERROR: HEADERS Pad Length %d >= 载荷长 %d", padLen, len(data))
+			return nil, padLen, nil, fmt.Errorf(core.Tr("PROTOCOL_ERROR: HEADERS Pad Length %d >= 载荷长 %d", "PROTOCOL_ERROR: HEADERS Pad Length %d >= payload length %d"), padLen, len(data))
 		}
 		data = data[1 : len(data)-int(padLen)]
 	}
 	if flags&FlagPriority != 0 {
 		if len(data) < 5 {
-			return nil, padLen, nil, errors.New("PROTOCOL_ERROR: PRIORITY HEADERS 缺少 5B 优先级字段")
+			return nil, padLen, nil, errors.New(core.Tr("PROTOCOL_ERROR: PRIORITY HEADERS 缺少 5B 优先级字段", "PROTOCOL_ERROR: PRIORITY HEADERS missing 5B priority field"))
 		}
 		p, perr := ParsePriorityPayload(data[:5])
 		if perr != nil {
@@ -522,16 +524,16 @@ func DecodePushPromisePayload(flags uint8, payload []byte) (promisedID uint32, f
 	data := payload
 	if flags&FlagPadded != 0 {
 		if len(data) < 1 {
-			return 0, nil, 0, errors.New("PROTOCOL_ERROR: PADDED PUSH_PROMISE 缺少 Pad Length 字段")
+			return 0, nil, 0, errors.New(core.Tr("PROTOCOL_ERROR: PADDED PUSH_PROMISE 缺少 Pad Length 字段", "PROTOCOL_ERROR: PADDED PUSH_PROMISE missing Pad Length field"))
 		}
 		padLen = data[0]
 		if int(padLen) >= len(data) {
-			return 0, nil, padLen, fmt.Errorf("PROTOCOL_ERROR: PUSH_PROMISE Pad Length %d >= 载荷长 %d", padLen, len(data))
+			return 0, nil, padLen, fmt.Errorf(core.Tr("PROTOCOL_ERROR: PUSH_PROMISE Pad Length %d >= 载荷长 %d", "PROTOCOL_ERROR: PUSH_PROMISE Pad Length %d >= payload length %d"), padLen, len(data))
 		}
 		data = data[1 : len(data)-int(padLen)]
 	}
 	if len(data) < 4 {
-		return 0, nil, padLen, errors.New("PROTOCOL_ERROR: PUSH_PROMISE 缺少 4B Promised Stream ID")
+		return 0, nil, padLen, errors.New(core.Tr("PROTOCOL_ERROR: PUSH_PROMISE 缺少 4B Promised Stream ID", "PROTOCOL_ERROR: PUSH_PROMISE missing 4B Promised Stream ID"))
 	}
 	promisedID = binary.BigEndian.Uint32(data[:4]) & 0x7FFFFFFF
 	return promisedID, data[4:], padLen, nil
@@ -545,7 +547,7 @@ func ReadClientPreface(r io.Reader) ([]byte, error) {
 		return buf[:n], err
 	}
 	if !bytes.Equal(buf, []byte(ClientPreface)) {
-		return buf, fmt.Errorf("PROTOCOL_ERROR: 非法客户端连接前言 %q", string(buf))
+		return buf, fmt.Errorf(core.Tr("PROTOCOL_ERROR: 非法客户端连接前言 %q", "PROTOCOL_ERROR: invalid client connection preface %q"), string(buf))
 	}
 	return buf, nil
 }
@@ -553,31 +555,31 @@ func ReadClientPreface(r io.Reader) ([]byte, error) {
 // ValidateHeaderFields checks RFC 9113 §8.2.1–§8.3 rules for a request or response header block.
 func ValidateHeaderFields(headers []HeaderField, isRequest bool) error {
 	if len(headers) == 0 {
-		return errors.New("PROTOCOL_ERROR: 空首部列表")
+		return errors.New(core.Tr("PROTOCOL_ERROR: 空首部列表", "PROTOCOL_ERROR: empty header list"))
 	}
 	seenRegular := false
 	seenPseudo := make(map[string]bool)
 	for _, h := range headers {
 		if h.Name == "" {
-			return errors.New("PROTOCOL_ERROR: 首部名称为空")
+			return errors.New(core.Tr("PROTOCOL_ERROR: 首部名称为空", "PROTOCOL_ERROR: empty header name"))
 		}
 		if strings.HasPrefix(h.Name, ":") {
 			if seenRegular {
-				return fmt.Errorf("PROTOCOL_ERROR: 伪首部 %s 出现在普通首部之后", h.Name)
+				return fmt.Errorf(core.Tr("PROTOCOL_ERROR: 伪首部 %s 出现在普通首部之后", "PROTOCOL_ERROR: pseudo-header %s after regular header"), h.Name)
 			}
 			if seenPseudo[h.Name] {
-				return fmt.Errorf("PROTOCOL_ERROR: 伪首部 %s 重复", h.Name)
+				return fmt.Errorf(core.Tr("PROTOCOL_ERROR: 伪首部 %s 重复", "PROTOCOL_ERROR: duplicate pseudo-header %s"), h.Name)
 			}
 			seenPseudo[h.Name] = true
 			if isRequest {
 				switch h.Name {
 				case ":method", ":scheme", ":authority", ":path":
 				default:
-					return fmt.Errorf("PROTOCOL_ERROR: 非法请求伪首部 %s", h.Name)
+					return fmt.Errorf(core.Tr("PROTOCOL_ERROR: 非法请求伪首部 %s", "PROTOCOL_ERROR: invalid request pseudo-header %s"), h.Name)
 				}
 			} else {
 				if h.Name != ":status" {
-					return fmt.Errorf("PROTOCOL_ERROR: 非法响应伪首部 %s", h.Name)
+					return fmt.Errorf(core.Tr("PROTOCOL_ERROR: 非法响应伪首部 %s", "PROTOCOL_ERROR: invalid response pseudo-header %s"), h.Name)
 				}
 			}
 		} else {
@@ -585,47 +587,47 @@ func ValidateHeaderFields(headers []HeaderField, isRequest bool) error {
 			for i := 0; i < len(h.Name); i++ {
 				ch := h.Name[i]
 				if ch <= 0x20 || (ch >= 0x41 && ch <= 0x5A) || ch >= 0x7F || ch == ':' {
-					return fmt.Errorf("PROTOCOL_ERROR: 首部名 %q 含非法字符 0x%02X", h.Name, ch)
+					return fmt.Errorf(core.Tr("PROTOCOL_ERROR: 首部名 %q 含非法字符 0x%02X", "PROTOCOL_ERROR: header name %q contains invalid byte 0x%02X"), h.Name, ch)
 				}
 			}
 			switch h.Name {
 			case "connection", "proxy-connection", "keep-alive", "transfer-encoding", "upgrade":
-				return fmt.Errorf("PROTOCOL_ERROR: 禁止使用连接级首部 %s (RFC 9113 §8.2.2)", h.Name)
+				return fmt.Errorf(core.Tr("PROTOCOL_ERROR: 禁止使用连接级首部 %s (RFC 9113 §8.2.2)", "PROTOCOL_ERROR: connection-specific header %s is forbidden (RFC 9113 §8.2.2)"), h.Name)
 			case "te":
 				if !strings.EqualFold(h.Value, "trailers") {
-					return fmt.Errorf("PROTOCOL_ERROR: te 首部仅允许取值 trailers (实际 %q)", h.Value)
+					return fmt.Errorf(core.Tr("PROTOCOL_ERROR: te 首部仅允许取值 trailers (实际 %q)", "PROTOCOL_ERROR: te header may only be trailers (got %q)"), h.Value)
 				}
 			}
 		}
 		for i := 0; i < len(h.Value); i++ {
 			ch := h.Value[i]
 			if ch == 0x00 || ch == '\r' || ch == '\n' {
-				return fmt.Errorf("PROTOCOL_ERROR: 首部 %s 值含非法控制字符", h.Name)
+				return fmt.Errorf(core.Tr("PROTOCOL_ERROR: 首部 %s 值含非法控制字符", "PROTOCOL_ERROR: header %s value contains invalid control character"), h.Name)
 			}
 		}
 		if len(h.Value) > 0 {
 			first, last := h.Value[0], h.Value[len(h.Value)-1]
 			if first == ' ' || first == '\t' || last == ' ' || last == '\t' {
-				return fmt.Errorf("PROTOCOL_ERROR: 首部 %s 值首尾包含空白符", h.Name)
+				return fmt.Errorf(core.Tr("PROTOCOL_ERROR: 首部 %s 值首尾包含空白符", "PROTOCOL_ERROR: header %s value has leading or trailing whitespace"), h.Name)
 			}
 		}
 	}
 	if isRequest {
 		method := findHeader(headers, ":method")
 		if method == "" {
-			return errors.New("PROTOCOL_ERROR: 请求缺少 :method 伪首部")
+			return errors.New(core.Tr("PROTOCOL_ERROR: 请求缺少 :method 伪首部", "PROTOCOL_ERROR: request missing :method pseudo-header"))
 		}
 		if method != "CONNECT" {
 			if !seenPseudo[":scheme"] || !seenPseudo[":path"] {
-				return errors.New("PROTOCOL_ERROR: 请求缺少 :scheme 或 :path 伪首部")
+				return errors.New(core.Tr("PROTOCOL_ERROR: 请求缺少 :scheme 或 :path 伪首部", "PROTOCOL_ERROR: request missing :scheme or :path pseudo-header"))
 			}
 			if findHeader(headers, ":path") == "" {
-				return errors.New("PROTOCOL_ERROR: 请求 :path 不能为空")
+				return errors.New(core.Tr("PROTOCOL_ERROR: 请求 :path 不能为空", "PROTOCOL_ERROR: request :path cannot be empty"))
 			}
 		}
 	} else {
 		if !seenPseudo[":status"] {
-			return errors.New("PROTOCOL_ERROR: 响应缺少 :status 伪首部")
+			return errors.New(core.Tr("PROTOCOL_ERROR: 响应缺少 :status 伪首部", "PROTOCOL_ERROR: response missing :status pseudo-header"))
 		}
 	}
 	return nil

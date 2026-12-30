@@ -158,7 +158,7 @@ func (s *Server) UpdateOID(oid, value string) error {
 	obj, ok := s.oids[oid]
 	if !ok {
 		s.mu.Unlock()
-		return fmt.Errorf("OID %s 不存在", oid)
+		return fmt.Errorf(core.Tr("OID %s 不存在", "OID %s does not exist"), oid)
 	}
 	if _, _, err := encodeTypedValue(obj.Type, value); err != nil {
 		s.mu.Unlock()
@@ -175,7 +175,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("SNMP 服务端已在运行中")
+		return errors.New(core.Tr("SNMP 服务端已在运行中", "SNMP server is already running"))
 	}
 	s.cfg = cfg
 	s.loadStateLocked(cfg)
@@ -222,7 +222,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.running = true
 	s.mu.Unlock()
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("SNMP Agent 已启动 (%s): UDP %s | TCP %s (EngineID=%s)", strings.ToUpper(cfg.Transport), s.listenAddr, s.tcpAddr, strings.ToUpper(hex.EncodeToString(s.engineID)))})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf(core.Tr("SNMP Agent 已启动 (%s): UDP %s | TCP %s (EngineID=%s)", "SNMP Agent started (%s): UDP %s | TCP %s (EngineID=%s)"), strings.ToUpper(cfg.Transport), s.listenAddr, s.tcpAddr, strings.ToUpper(hex.EncodeToString(s.engineID)))})
 	if conn != nil {
 		s.wg.Add(1)
 		go s.serveUDP(conn)
@@ -255,7 +255,7 @@ func (s *Server) Stop() error {
 		_ = c.Close()
 	}
 	s.wg.Wait()
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "SNMP Agent 已停止"})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("SNMP Agent 已停止", "SNMP Agent stopped")})
 	return nil
 }
 
@@ -302,13 +302,13 @@ func (s *Server) serveTCP(ln net.Listener) {
 			}
 			s.tcpConns[conn] = true
 			s.mu.Unlock()
-			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "CONNECT", Summary: fmt.Sprintf("SNMP/TCP 客户端已连接: %s", peer)})
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("SNMP/TCP 客户端已连接: %s", "SNMP/TCP client connected: %s"), peer)})
 			defer func() {
 				_ = conn.Close()
 				s.mu.Lock()
 				delete(s.tcpConns, conn)
 				s.mu.Unlock()
-				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "DISCONNECT", Summary: fmt.Sprintf("SNMP/TCP 客户端已断开: %s", peer)})
+				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "DISCONNECT", Summary: fmt.Sprintf(core.Tr("SNMP/TCP 客户端已断开: %s", "SNMP/TCP client disconnected: %s"), peer)})
 			}()
 			for {
 				raw, err := readBERPacket(conn)
@@ -328,7 +328,7 @@ func (s *Server) processPacket(peer string, raw []byte) []byte {
 	msg, usmErrOID, err := decodeMessage(raw, s.lookupUser)
 	if err != nil {
 		s.authErrors.Add(1)
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "ERR", Summary: fmt.Sprintf("SNMP 解码/鉴权失败: %v", err), RawHex: formatHex(raw), Fields: DescribeRawFields(raw, err), IsError: true})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: peer, FC: "ERR", Summary: fmt.Sprintf(core.Tr("SNMP 解码/鉴权失败: %v", "SNMP decode/auth failed: %v"), err), RawHex: formatHex(raw), Fields: DescribeRawFields(raw, err), IsError: true})
 		if usmErrOID != "" {
 			return s.buildUSMReport(msg, usmErrOID)
 		}
@@ -715,8 +715,8 @@ func (s *Server) SendTrapV1(target, enterprise string, genericTrap, specificTrap
 			Fields: []core.FieldDetail{
 				{Name: "Version", Raw: "0", Value: "SNMPv1 Trap"},
 				{Name: "Enterprise", Raw: enterprise, Value: "Enterprise OID"},
-				{Name: "GenericTrap", Raw: fmt.Sprintf("%d", genericTrap), Value: "通用 Trap 码"},
-				{Name: "SpecificTrap", Raw: fmt.Sprintf("%d", specificTrap), Value: "私有 Trap 码"},
+				{Name: "GenericTrap", Raw: fmt.Sprintf("%d", genericTrap), Value: core.Tr("通用 Trap 码", "Generic Trap code")},
+				{Name: "SpecificTrap", Raw: fmt.Sprintf("%d", specificTrap), Value: core.Tr("私有 Trap 码", "Specific Trap code")},
 			},
 		})
 	}
@@ -772,7 +772,7 @@ func (s *Server) SendTrapOrInformV3(target, trapOID, oid, value string, inform b
 	if v3User != "" {
 		user = s.lookupUser(v3User)
 		if user == nil {
-			return false, fmt.Errorf("USM 用户不存在: %s", v3User)
+			return false, fmt.Errorf(core.Tr("USM 用户不存在: %s", "USM user does not exist: %s"), v3User)
 		}
 		var flags byte
 		if strings.ToUpper(user.AuthProto) != "NONE" && user.AuthProto != "" {
@@ -805,13 +805,13 @@ func (s *Server) SendTrapOrInformV3(target, trapOID, oid, value string, inform b
 	s.trapsSent.Add(1)
 	s.host.Log(core.FrameLog{
 		Direction: core.DirTX, Peer: target, FC: pduName(pduType),
-		Summary: fmt.Sprintf("发送 %s trapOID=%s v3=%s", pduName(pduType), trapOID, v3User),
+		Summary: fmt.Sprintf(core.Tr("发送 %s trapOID=%s v3=%s", "Sent %s trapOID=%s v3=%s"), pduName(pduType), trapOID, v3User),
 		RawHex:  formatHex(raw),
 		Fields: []core.FieldDetail{
 			{Name: "PDUType", Raw: fmt.Sprintf("0x%02X", pduType), Value: pduName(pduType)},
 			{Name: "TrapOID", Raw: trapOID, Value: "snmpTrapOID.0"},
 			{Name: "Object", Raw: oid, Value: value},
-			{Name: "USM.User", Raw: v3User, Value: fmt.Sprintf("总长 %d 字节", len(raw))},
+			{Name: "USM.User", Raw: v3User, Value: fmt.Sprintf(core.Tr("总长 %d 字节", "Total length %d bytes"), len(raw))},
 		},
 	})
 	if !inform {
@@ -821,11 +821,11 @@ func (s *Server) SendTrapOrInformV3(target, trapOID, oid, value string, inform b
 	buf := make([]byte, 4096)
 	n, err := conn.Read(buf)
 	if err != nil {
-		return false, fmt.Errorf("等待 Inform 确认超时: %w", err)
+		return false, fmt.Errorf(core.Tr("等待 Inform 确认超时: %w", "Timed out waiting for Inform confirmation: %w"), err)
 	}
 	resp, _, err := decodeMessage(buf[:n], s.lookupUser)
 	if err != nil || resp.PDU.Type != PduResponse {
-		return false, errors.New("Inform 确认应答格式非法")
+		return false, errors.New(core.Tr("Inform 确认应答格式非法", "Invalid Inform confirmation response format"))
 	}
 	return true, nil
 }

@@ -321,7 +321,7 @@ func (s *Server) KickClient(clientID string) {
 	s.mu.RUnlock()
 	if bc != nil {
 		if bc.v5 {
-			_ = bc.sendRaw(EncodeDisconnect(true, RCSessionTakenOver, "Kicked by operator"), PktDISCONNECT, nil, "踢出客户端", false)
+			_ = bc.sendRaw(EncodeDisconnect(true, RCSessionTakenOver, "Kicked by operator"), PktDISCONNECT, nil, core.Tr("踢出客户端", "Kick client"), false)
 		}
 		_ = bc.conn.Close()
 	}
@@ -355,14 +355,14 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("MQTT Broker 已在运行中")
+		return errors.New(core.Tr("MQTT Broker 已在运行中", "MQTT broker is already running"))
 	}
 	s.cfg = cfg
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		s.mu.Unlock()
-		return fmt.Errorf("监听 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("监听 %s 失败: %w", "Failed to listen on %s: %w"), addr, err)
 	}
 	s.ln = ln
 	s.listenAddr = ln.Addr().String()
@@ -373,7 +373,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.host.Log(core.FrameLog{
 		Direction: core.DirSYS,
 		FC:        "START",
-		Summary:   fmt.Sprintf("MQTT Broker 已启动，监听 %s (v3.1.1=%v, v5.0=%v, 匿名=%v)", s.listenAddr, cfg.AllowV311, cfg.AllowV5, cfg.AllowAnonymous),
+		Summary:   fmt.Sprintf(core.Tr("MQTT Broker 已启动，监听 %s (v3.1.1=%v, v5.0=%v, 匿名=%v)", "MQTT broker started, listening on %s (v3.1.1=%v, v5.0=%v, anon=%v)"), s.listenAddr, cfg.AllowV311, cfg.AllowV5, cfg.AllowAnonymous),
 	})
 
 	s.wg.Add(1)
@@ -413,7 +413,7 @@ func (s *Server) Stop() error {
 	for _, bc := range conns {
 		bc.normalDisc = true // broker shutdown shouldn't spam wills
 		if bc.v5 {
-			_ = bc.sendRaw(EncodeDisconnect(true, RCServerUnavailable, "Broker shutting down"), PktDISCONNECT, nil, "Broker 关闭", false)
+			_ = bc.sendRaw(EncodeDisconnect(true, RCServerUnavailable, "Broker shutting down"), PktDISCONNECT, nil, core.Tr("Broker 关闭", "Broker shutdown"), false)
 		}
 		_ = bc.conn.Close()
 	}
@@ -425,7 +425,7 @@ func (s *Server) Stop() error {
 	s.host.Log(core.FrameLog{
 		Direction: core.DirSYS,
 		FC:        "STOP",
-		Summary:   "MQTT Broker 已停止",
+		Summary:   core.Tr("MQTT Broker 已停止", "MQTT broker stopped"),
 	})
 	return nil
 }
@@ -466,7 +466,7 @@ func (s *Server) handleConn(conn net.Conn, maxPkt int) {
 	}
 	s.rawConns[conn] = true
 	s.mu.Unlock()
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "CONNECT", Summary: fmt.Sprintf("MQTT TCP 客户端已连接: %s", remote)})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("MQTT TCP 客户端已连接: %s", "MQTT TCP client connected: %s"), remote)})
 	bc := &brokerConn{
 		server:       s,
 		conn:         conn,
@@ -484,7 +484,7 @@ func (s *Server) handleConn(conn net.Conn, maxPkt int) {
 		if bc.clientID != "" {
 			s.cleanupConn(bc)
 		} else {
-			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "DISCONNECT", Summary: fmt.Sprintf("MQTT TCP 客户端已断开: %s", remote)})
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "DISCONNECT", Summary: fmt.Sprintf(core.Tr("MQTT TCP 客户端已断开: %s", "MQTT TCP client disconnected: %s"), remote)})
 		}
 	}()
 
@@ -494,19 +494,19 @@ func (s *Server) handleConn(conn net.Conn, maxPkt int) {
 	if err != nil {
 		if !errors.Is(err, io.EOF) {
 			s.errorCount.Add(1)
-			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "ERR", Summary: fmt.Sprintf("首包读取失败: %v", err), IsError: true})
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "ERR", Summary: fmt.Sprintf(core.Tr("首包读取失败: %v", "Failed to read first packet: %v"), err), IsError: true})
 		}
 		return
 	}
 	if rawPkt.Type != PktCONNECT {
 		s.errorCount.Add(1)
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote, FC: PacketTypeName(rawPkt.Type), Summary: "协议错误: 首包必须为 CONNECT", RawHex: FormatHex(rawPkt.RawFrame), Fields: DescribePacketFields(rawPkt.RawFrame, rawPkt.Type, nil, "首包必须为 CONNECT"), IsError: true})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote, FC: PacketTypeName(rawPkt.Type), Summary: core.Tr("协议错误: 首包必须为 CONNECT", "Protocol error: first packet must be CONNECT"), RawHex: FormatHex(rawPkt.RawFrame), Fields: DescribePacketFields(rawPkt.RawFrame, rawPkt.Type, nil, core.Tr("首包必须为 CONNECT", "First packet must be CONNECT")), IsError: true})
 		return
 	}
 	cp, err := ParseConnect(rawPkt.Body)
 	if err != nil {
 		s.errorCount.Add(1)
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote, FC: "CONNECT", Summary: fmt.Sprintf("畸形 CONNECT: %v", err), RawHex: FormatHex(rawPkt.RawFrame), Fields: DescribePacketFields(rawPkt.RawFrame, PktCONNECT, nil, err.Error()), IsError: true})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("畸形 CONNECT: %v", "Malformed CONNECT: %v"), err), RawHex: FormatHex(rawPkt.RawFrame), Fields: DescribePacketFields(rawPkt.RawFrame, PktCONNECT, nil, err.Error()), IsError: true})
 		return
 	}
 
@@ -525,7 +525,7 @@ func (s *Server) handleConn(conn net.Conn, maxPkt int) {
 			code = RCUnsupportedProtoVer
 		}
 		s.errorCount.Add(1)
-		_ = bc.sendRaw(EncodeConnAck(cp.ProtocolLevel == 5, false, code, Properties{ReasonString: "Unsupported protocol version"}), PktCONNACK, nil, "拒绝连接: 协议版本不支持", true)
+		_ = bc.sendRaw(EncodeConnAck(cp.ProtocolLevel == 5, false, code, Properties{ReasonString: "Unsupported protocol version"}), PktCONNACK, nil, core.Tr("拒绝连接: 协议版本不支持", "Connection rejected: unsupported protocol version"), true)
 		return
 	}
 
@@ -535,7 +535,7 @@ func (s *Server) handleConn(conn net.Conn, maxPkt int) {
 	if cid == "" {
 		if !v5 && !cp.CleanSession {
 			s.errorCount.Add(1)
-			_ = bc.sendRaw(EncodeConnAck(false, false, V311ConnIDRejected, Properties{}), PktCONNACK, nil, "拒绝连接: v3.1.1 空 ClientID 不允许 CleanSession=0", true)
+			_ = bc.sendRaw(EncodeConnAck(false, false, V311ConnIDRejected, Properties{}), PktCONNACK, nil, core.Tr("拒绝连接: v3.1.1 空 ClientID 不允许 CleanSession=0", "Connection rejected: v3.1.1 empty ClientID disallows CleanSession=0"), true)
 			return
 		}
 		cid = fmt.Sprintf("auto-%04d", s.nextAutoID.Add(1))
@@ -551,8 +551,8 @@ func (s *Server) handleConn(conn net.Conn, maxPkt int) {
 			code = RCNotAuthorized
 		}
 		s.errorCount.Add(1)
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote, FC: "CONNECT", Summary: fmt.Sprintf("认证失败 (ClientID=%s, User=%s)", cid, cp.Username), RawHex: FormatHex(rawPkt.RawFrame), Fields: DescribePacketFields(rawPkt.RawFrame, PktCONNECT, nil, fmt.Sprintf("认证失败 ClientID=%s User=%s", cid, cp.Username)), IsError: true})
-		_ = bc.sendRaw(EncodeConnAck(v5, false, code, Properties{ReasonString: "Not authorized"}), PktCONNACK, nil, "认证失败并断开", true)
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("认证失败 (ClientID=%s, User=%s)", "Auth failed (ClientID=%s, User=%s)"), cid, cp.Username), RawHex: FormatHex(rawPkt.RawFrame), Fields: DescribePacketFields(rawPkt.RawFrame, PktCONNECT, nil, fmt.Sprintf(core.Tr("认证失败 ClientID=%s User=%s", "Auth failed ClientID=%s User=%s"), cid, cp.Username)), IsError: true})
+		_ = bc.sendRaw(EncodeConnAck(v5, false, code, Properties{ReasonString: "Not authorized"}), PktCONNACK, nil, core.Tr("认证失败并断开", "Auth failed, disconnecting"), true)
 		return
 	}
 
@@ -594,7 +594,7 @@ func (s *Server) handleConn(conn net.Conn, maxPkt int) {
 	if old, exists := s.clients[cid]; exists {
 		old.takenOver = true
 		if old.v5 {
-			_ = old.sendRaw(EncodeDisconnect(true, RCSessionTakenOver, "Session taken over"), PktDISCONNECT, nil, "会话被同名 ClientID 接管", false)
+			_ = old.sendRaw(EncodeDisconnect(true, RCSessionTakenOver, "Session taken over"), PktDISCONNECT, nil, core.Tr("会话被同名 ClientID 接管", "Session taken over by duplicate ClientID"), false)
 		}
 		_ = old.conn.Close()
 	}
@@ -688,13 +688,13 @@ func (s *Server) handleConn(conn net.Conn, maxPkt int) {
 		if err != nil {
 			if !errors.Is(err, io.EOF) && !bc.normalDisc && !bc.takenOver {
 				s.errorCount.Add(1)
-				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "ERR", Summary: fmt.Sprintf("客户端 %s 读取异常/超时: %v", cid, err), IsError: true})
+				s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "ERR", Summary: fmt.Sprintf(core.Tr("客户端 %s 读取异常/超时: %v", "Client %s read error/timeout: %v"), cid, err), IsError: true})
 				if v5 {
 					rc := RCMalformedPacket
 					if ne, ok := err.(net.Error); ok && ne.Timeout() {
 						rc = RCKeepAliveTimeout
 					}
-					_ = bc.sendRaw(EncodeDisconnect(true, rc, err.Error()), PktDISCONNECT, nil, "发送异常 DISCONNECT", true)
+					_ = bc.sendRaw(EncodeDisconnect(true, rc, err.Error()), PktDISCONNECT, nil, core.Tr("发送异常 DISCONNECT", "Send error DISCONNECT"), true)
 				}
 			}
 			return
@@ -727,13 +727,13 @@ func (s *Server) handlePacket(bc *brokerConn, pkt RawPacket) bool {
 		// Second CONNECT is a Protocol Error per [MQTT-3.1.0-2].
 		s.errorCount.Add(1)
 		if bc.v5 {
-			_ = bc.sendRaw(EncodeDisconnect(true, RCProtocolError, "Second CONNECT"), PktDISCONNECT, nil, "协议错误: 重复 CONNECT", true)
+			_ = bc.sendRaw(EncodeDisconnect(true, RCProtocolError, "Second CONNECT"), PktDISCONNECT, nil, core.Tr("协议错误: 重复 CONNECT", "Protocol error: duplicate CONNECT"), true)
 		}
 		return false
 
 	case PktPINGREQ:
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, FC: "PINGREQ", Summary: fmt.Sprintf("心跳请求 (%s)", bc.clientID), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktPINGREQ, nil, "ClientID="+bc.clientID)})
-		return bc.sendRaw(EncodePingResp(), PktPINGRESP, nil, "心跳应答", false) == nil
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, FC: "PINGREQ", Summary: fmt.Sprintf(core.Tr("心跳请求 (%s)", "Heartbeat request (%s)"), bc.clientID), RawHex: FormatHex(pkt.RawFrame), Fields: DescribePacketFields(pkt.RawFrame, PktPINGREQ, nil, "ClientID="+bc.clientID)})
+		return bc.sendRaw(EncodePingResp(), PktPINGRESP, nil, core.Tr("心跳应答", "Heartbeat response"), false) == nil
 
 	case PktDISCONNECT:
 		rc, _, err := ParseDisconnect(bc.v5, pkt.Body)
@@ -754,7 +754,7 @@ func (s *Server) handlePacket(bc *brokerConn, pkt RawPacket) bool {
 		if err != nil {
 			s.errorCount.Add(1)
 			if bc.v5 {
-				_ = bc.sendRaw(EncodeDisconnect(true, RCMalformedPacket, err.Error()), PktDISCONNECT, nil, "畸形 PUBLISH", true)
+				_ = bc.sendRaw(EncodeDisconnect(true, RCMalformedPacket, err.Error()), PktDISCONNECT, nil, core.Tr("畸形 PUBLISH", "Malformed PUBLISH"), true)
 			}
 			return false
 		}
@@ -844,7 +844,7 @@ func (s *Server) handlePacket(bc *brokerConn, pkt RawPacket) bool {
 		}
 		s.mu.Unlock()
 		s.emitSnapshots()
-		return bc.sendRaw(EncodeUnsubAck(bc.v5, id, codes), PktUNSUBACK, &id, fmt.Sprintf("UNSUBACK (%d 项)", len(filters)), false) == nil
+		return bc.sendRaw(EncodeUnsubAck(bc.v5, id, codes), PktUNSUBACK, &id, fmt.Sprintf(core.Tr("UNSUBACK (%d 项)", "UNSUBACK (%d items)"), len(filters)), false) == nil
 
 	default:
 		s.errorCount.Add(1)
@@ -860,14 +860,14 @@ func (s *Server) handlePublish(bc *brokerConn, pub PublishPacket, raw []byte) bo
 	if pub.QoS > byte(cfg.MaxQoS) {
 		s.errorCount.Add(1)
 		if bc.v5 {
-			_ = bc.sendRaw(EncodeDisconnect(true, RCQoSNotSupported, "QoS exceeds Maximum QoS"), PktDISCONNECT, nil, "QoS 超出上限", true)
+			_ = bc.sendRaw(EncodeDisconnect(true, RCQoSNotSupported, "QoS exceeds Maximum QoS"), PktDISCONNECT, nil, core.Tr("QoS 超出上限", "QoS exceeds limit"), true)
 		}
 		return false
 	}
 	if pub.Retain && !cfg.RetainAvailable {
 		s.errorCount.Add(1)
 		if bc.v5 {
-			_ = bc.sendRaw(EncodeDisconnect(true, RCRetainNotSupported, "Retain not supported"), PktDISCONNECT, nil, "不支持 Retain", true)
+			_ = bc.sendRaw(EncodeDisconnect(true, RCRetainNotSupported, "Retain not supported"), PktDISCONNECT, nil, core.Tr("不支持 Retain", "Retain not supported"), true)
 		}
 		return false
 	}
@@ -877,7 +877,7 @@ func (s *Server) handlePublish(bc *brokerConn, pub PublishPacket, raw []byte) bo
 		alias := pub.Props.TopicAlias
 		if int(alias) > cfg.TopicAliasMax {
 			s.errorCount.Add(1)
-			_ = bc.sendRaw(EncodeDisconnect(true, RCTopicAliasInvalid, "Topic Alias exceeds max"), PktDISCONNECT, nil, "Topic Alias 越界", true)
+			_ = bc.sendRaw(EncodeDisconnect(true, RCTopicAliasInvalid, "Topic Alias exceeds max"), PktDISCONNECT, nil, core.Tr("Topic Alias 越界", "Topic Alias out of range"), true)
 			return false
 		}
 		if pub.Topic != "" {
@@ -886,7 +886,7 @@ func (s *Server) handlePublish(bc *brokerConn, pub PublishPacket, raw []byte) bo
 			mapped, ok := bc.topicAliases[alias]
 			if !ok {
 				s.errorCount.Add(1)
-				_ = bc.sendRaw(EncodeDisconnect(true, RCProtocolError, "Unknown Topic Alias"), PktDISCONNECT, nil, "未知 Topic Alias", true)
+				_ = bc.sendRaw(EncodeDisconnect(true, RCProtocolError, "Unknown Topic Alias"), PktDISCONNECT, nil, core.Tr("未知 Topic Alias", "Unknown Topic Alias"), true)
 				return false
 			}
 			pub.Topic = mapped
@@ -964,9 +964,9 @@ func (s *Server) handleSubscribe(bc *brokerConn, sub SubscribePacket, raw []byte
 		filters = append(filters, it.Filter)
 		if err := ValidateTopicFilter(it.Filter, cfg.WildcardAvailable, cfg.SharedSubAvailable); err != nil {
 			if bc.v5 {
-				if strings.Contains(err.Error(), "通配符") {
+				if strings.Contains(err.Error(), "通配符") || strings.Contains(strings.ToLower(err.Error()), "wildcard") {
 					codes[i] = RCWildcardNotSupported
-				} else if strings.Contains(err.Error(), "共享订阅") {
+				} else if strings.Contains(err.Error(), "共享订阅") || strings.Contains(strings.ToLower(err.Error()), "shared subscription") {
 					codes[i] = RCSharedSubNotSupported
 				} else {
 					codes[i] = RCTopicFilterInvalid
@@ -1014,7 +1014,7 @@ func (s *Server) handleSubscribe(bc *brokerConn, sub SubscribePacket, raw []byte
 
 	id := sub.PacketID
 	s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: bc.remoteAddr, TxID: &id, FC: "SUBSCRIBE", Summary: strings.Join(filters, ", "), RawHex: FormatHex(raw), Fields: DescribePacketFields(raw, PktSUBSCRIBE, &id, strings.Join(filters, ", "))})
-	if err := bc.sendRaw(EncodeSubAck(bc.v5, id, codes), PktSUBACK, &id, fmt.Sprintf("SUBACK (%d 项)", len(codes)), false); err != nil {
+	if err := bc.sendRaw(EncodeSubAck(bc.v5, id, codes), PktSUBACK, &id, fmt.Sprintf(core.Tr("SUBACK (%d 项)", "SUBACK (%d items)"), len(codes)), false); err != nil {
 		return false
 	}
 	s.emitSnapshots()
@@ -1176,7 +1176,7 @@ func (s *Server) deliverToClient(bc *brokerConn, pub PublishPacket, subID uint32
 		return
 	}
 	s.deliveredOut.Add(1)
-	_ = bc.sendRaw(raw, PktPUBLISH, idPtr, fmt.Sprintf("转发 topic=%s qos=%d retain=%v len=%d", pub.Topic, pub.QoS, pub.Retain, len(pub.Payload)), false)
+	_ = bc.sendRaw(raw, PktPUBLISH, idPtr, fmt.Sprintf(core.Tr("转发 topic=%s qos=%d retain=%v len=%d", "Forward topic=%s qos=%d retain=%v len=%d"), pub.Topic, pub.QoS, pub.Retain, len(pub.Payload)), false)
 }
 
 func (s *Server) cleanupConn(bc *brokerConn) {
@@ -1208,7 +1208,7 @@ func (s *Server) cleanupConn(bc *brokerConn) {
 		if publishWill && willDelay > 0 && sess.expirySec > 0 {
 			cid := bc.clientID
 			sess.willTimer = time.AfterFunc(time.Duration(willDelay)*time.Second, func() {
-				s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "WILL", Summary: fmt.Sprintf("触发延迟遗嘱消息 ClientID=%s topic=%s", cid, willMsg.Topic)})
+				s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "WILL", Summary: fmt.Sprintf(core.Tr("触发延迟遗嘱消息 ClientID=%s topic=%s", "Triggered delayed will message ClientID=%s topic=%s"), cid, willMsg.Topic)})
 				s.routePublish(cid, willMsg)
 			})
 			publishWill = false
@@ -1221,10 +1221,10 @@ func (s *Server) cleanupConn(bc *brokerConn) {
 		Direction: core.DirSYS,
 		Peer:      bc.remoteAddr,
 		FC:        "DISC",
-		Summary:   fmt.Sprintf("客户端 %s 已断开 (normal=%v, takenOver=%v, will=%v)", bc.clientID, bc.normalDisc, bc.takenOver, publishWill),
+		Summary:   fmt.Sprintf(core.Tr("客户端 %s 已断开 (normal=%v, takenOver=%v, will=%v)", "Client %s disconnected (normal=%v, takenOver=%v, will=%v)"), bc.clientID, bc.normalDisc, bc.takenOver, publishWill),
 	})
 	if publishWill {
-		s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "WILL", Summary: fmt.Sprintf("发布遗嘱消息 ClientID=%s topic=%s", bc.clientID, willMsg.Topic)})
+		s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "WILL", Summary: fmt.Sprintf(core.Tr("发布遗嘱消息 ClientID=%s topic=%s", "Publishing will message ClientID=%s topic=%s"), bc.clientID, willMsg.Topic)})
 		s.routePublish(bc.clientID, willMsg)
 	}
 }

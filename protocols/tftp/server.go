@@ -162,7 +162,7 @@ func (s *Server) DeleteFile(name string) error {
 func (s *Server) ImportFile(localPath string) (FileEntry, error) {
 	root := s.GetConfig().RootDir
 	if strings.TrimSpace(root) == "" {
-		return FileEntry{}, errors.New("未配置 TFTP 根目录")
+		return FileEntry{}, errors.New(core.Tr("未配置 TFTP 根目录", "TFTP root directory is not configured"))
 	}
 	data, err := os.ReadFile(localPath)
 	if err != nil {
@@ -184,18 +184,18 @@ func (s *Server) ImportFile(localPath string) (FileEntry, error) {
 
 func safeJoin(root, reqName string) (string, error) {
 	if strings.TrimSpace(root) == "" {
-		return "", errors.New("未配置 TFTP 根目录")
+		return "", errors.New(core.Tr("未配置 TFTP 根目录", "TFTP root directory is not configured"))
 	}
 	if strings.ContainsRune(reqName, 0) || strings.TrimSpace(reqName) == "" {
-		return "", errors.New("非法文件名")
+		return "", errors.New(core.Tr("非法文件名", "Invalid filename"))
 	}
 	norm := strings.ReplaceAll(strings.TrimSpace(reqName), "\\", "/")
 	if strings.HasPrefix(norm, "/") || (len(norm) >= 2 && norm[1] == ':') {
-		return "", errors.New("禁止绝对路径或盘符")
+		return "", errors.New(core.Tr("禁止绝对路径或盘符", "Absolute paths and drive letters are forbidden"))
 	}
 	for _, seg := range strings.Split(norm, "/") {
 		if seg == ".." {
-			return "", errors.New("禁止路径穿越 (..)")
+			return "", errors.New(core.Tr("禁止路径穿越 (..)", "Path traversal (..) is forbidden"))
 		}
 	}
 	absRoot, err := filepath.Abs(root)
@@ -208,7 +208,7 @@ func safeJoin(root, reqName string) (string, error) {
 	}
 	rel, err := filepath.Rel(absRoot, absTarget)
 	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
-		return "", errors.New("路径超出 TFTP 根目录")
+		return "", errors.New(core.Tr("路径超出 TFTP 根目录", "Path escapes TFTP root directory"))
 	}
 	return absTarget, nil
 }
@@ -218,7 +218,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("TFTP 服务端已在运行")
+		return errors.New(core.Tr("TFTP 服务端已在运行", "TFTP server is already running"))
 	}
 	s.mu.Unlock()
 
@@ -231,7 +231,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	}
 	conn, err := net.ListenUDP("udp", addr)
 	if err != nil {
-		s.logSys("ERROR", fmt.Sprintf("TFTP UDP 监听 %s 失败: %v", addr.String(), err), true)
+		s.logSys("ERROR", fmt.Sprintf(core.Tr("TFTP UDP 监听 %s 失败: %v", "TFTP UDP listen on %s failed: %v"), addr.String(), err), true)
 		return err
 	}
 
@@ -246,7 +246,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.wg.Add(1)
 	s.mu.Unlock()
 
-	s.logSys("START", fmt.Sprintf("TFTP 服务启动: udp://%s (根目录=%s, 选项扩展=%v, 最大块=%d, 最大窗口=%d)",
+	s.logSys("START", fmt.Sprintf(core.Tr("TFTP 服务启动: udp://%s (根目录=%s, 选项扩展=%v, 最大块=%d, 最大窗口=%d)", "TFTP server started: udp://%s (root=%s, options=%v, maxBlk=%d, maxWin=%d)"),
 		conn.LocalAddr().String(), cfg.RootDir, cfg.AllowOptions, cfg.MaxBlkSize, cfg.MaxWindowSize), false)
 	go s.serveLoop(conn, stopCh)
 	s.emitData(true)
@@ -281,7 +281,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.gov.MarkStopped()
-	s.logSys("STOP", "TFTP 服务已停止", false)
+	s.logSys("STOP", core.Tr("TFTP 服务已停止", "TFTP server stopped"), false)
 	s.emitData(true)
 	return nil
 }
@@ -324,7 +324,7 @@ func (s *Server) serveLoop(conn *net.UDPConn, stopCh <-chan struct{}) {
 		}
 		if p.Opcode != OpRRQ && p.Opcode != OpWRQ {
 			s.gov.IncError()
-			s.sendErrOnConn(conn, raddr, ErrIllegalOperation, "初始端口仅接受 RRQ/WRQ")
+			s.sendErrOnConn(conn, raddr, ErrIllegalOperation, core.Tr("初始端口仅接受 RRQ/WRQ", "Initial port only accepts RRQ/WRQ"))
 			continue
 		}
 		opName := "RRQ"
@@ -334,7 +334,7 @@ func (s *Server) serveLoop(conn *net.UDPConn, stopCh <-chan struct{}) {
 		cfg := s.GetConfig()
 		if s.gov.IsOpDisabled(opName) {
 			s.gov.IncDropped()
-			s.sendErrOnConn(conn, raddr, ErrAccessViolation, fmt.Sprintf("命令 %s 已被禁用", opName))
+			s.sendErrOnConn(conn, raddr, ErrAccessViolation, fmt.Sprintf(core.Tr("命令 %s 已被禁用", "Command %s is disabled"), opName))
 			continue
 		}
 		if d := s.gov.ResponseDelay(); d > 0 {
@@ -352,7 +352,7 @@ func (s *Server) serveLoop(conn *net.UDPConn, stopCh <-chan struct{}) {
 				if v, perr := strconv.ParseUint(fo.ErrorCode, 10, 16); perr == nil {
 					code = uint16(v)
 				}
-				s.sendErrOnConn(conn, raddr, code, "故障注入错误: "+ErrorCodeText(code))
+				s.sendErrOnConn(conn, raddr, code, core.Tr("故障注入错误: ", "Fault injection error: ")+ErrorCodeText(code))
 				continue
 			case core.FaultCorruptChecksum, core.FaultTruncate:
 				bad := core.ApplyFrameFault(fo.Action, raw)
@@ -372,7 +372,7 @@ func (s *Server) serveLoop(conn *net.UDPConn, stopCh <-chan struct{}) {
 		tidConn, terr := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
 		if terr != nil {
 			s.mu.Unlock()
-			s.sendErrOnConn(conn, raddr, ErrNotDefined, "分配临时 TID 端口失败: "+terr.Error())
+			s.sendErrOnConn(conn, raddr, ErrNotDefined, core.Tr("分配临时 TID 端口失败: ", "Failed to allocate ephemeral TID port: ")+terr.Error())
 			continue
 		}
 		s.activeConns[tidConn] = struct{}{}
@@ -417,14 +417,14 @@ func negotiateOptions(reqOpts []Option, mode string, isWRQ bool, fileSize int64,
 	seen := make(map[string]bool)
 	for _, o := range reqOpts {
 		if seen[o.Key] {
-			return n, ErrOptionNegFailed, fmt.Sprintf("重复选项 %q", o.Key)
+			return n, ErrOptionNegFailed, fmt.Sprintf(core.Tr("重复选项 %q", "Duplicate option %q"), o.Key)
 		}
 		seen[o.Key] = true
 		switch o.Key {
 		case "blksize":
 			v, err := ParseOptionUint(o.Value, MinBlkSize, MaxBlkSize)
 			if err != nil {
-				return n, ErrOptionNegFailed, "blksize 非法: " + err.Error()
+				return n, ErrOptionNegFailed, core.Tr("blksize 非法: ", "Invalid blksize: ") + err.Error()
 			}
 			chosen := int(v)
 			if chosen > cfg.MaxBlkSize {
@@ -435,7 +435,7 @@ func negotiateOptions(reqOpts []Option, mode string, isWRQ bool, fileSize int64,
 		case "timeout":
 			v, err := ParseOptionUint(o.Value, MinTimeoutSec, MaxTimeoutSec)
 			if err != nil {
-				return n, ErrOptionNegFailed, "timeout 非法: " + err.Error()
+				return n, ErrOptionNegFailed, core.Tr("timeout 非法: ", "Invalid timeout: ") + err.Error()
 			}
 			// RFC 2349: accepted timeout must match client's exact requested value
 			n.timeoutSec = int(v)
@@ -443,11 +443,11 @@ func negotiateOptions(reqOpts []Option, mode string, isWRQ bool, fileSize int64,
 		case "tsize":
 			v, err := ParseOptionUint(o.Value, 0, 1<<62)
 			if err != nil {
-				return n, ErrOptionNegFailed, "tsize 非法: " + err.Error()
+				return n, ErrOptionNegFailed, core.Tr("tsize 非法: ", "Invalid tsize: ") + err.Error()
 			}
 			if isWRQ {
 				if v > cfg.MaxFileSizeBytes {
-					return n, ErrDiskFull, fmt.Sprintf("文件大小 %dB 超出服务器上限 %dB", v, cfg.MaxFileSizeBytes)
+					return n, ErrDiskFull, fmt.Sprintf(core.Tr("文件大小 %dB 超出服务器上限 %dB", "File size %dB exceeds server limit %dB"), v, cfg.MaxFileSizeBytes)
 				}
 				n.tsize = v
 				n.hasTSize = true
@@ -460,7 +460,7 @@ func negotiateOptions(reqOpts []Option, mode string, isWRQ bool, fileSize int64,
 		case "windowsize":
 			v, err := ParseOptionUint(o.Value, MinWindowSize, MaxWindowSize)
 			if err != nil {
-				return n, ErrOptionNegFailed, "windowsize 非法: " + err.Error()
+				return n, ErrOptionNegFailed, core.Tr("windowsize 非法: ", "Invalid windowsize: ") + err.Error()
 			}
 			chosen := int(v)
 			if chosen > cfg.MaxWindowSize {
@@ -494,13 +494,13 @@ func (s *Server) handleRRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 	}()
 
 	if req.Mode == ModeMail {
-		tr.Status, tr.Error = "失败", "mail 模式已废弃"
-		s.sendErrOnConn(conn, raddr, ErrIllegalOperation, "RFC 1350: mail 模式已废弃")
+		tr.Status, tr.Error = "失败", core.Tr("mail 模式已废弃", "mail mode is deprecated")
+		s.sendErrOnConn(conn, raddr, ErrIllegalOperation, core.Tr("RFC 1350: mail 模式已废弃", "RFC 1350: mail mode is deprecated"))
 		return
 	}
 	if req.Mode != ModeOctet && req.Mode != ModeNetASCII {
-		tr.Status, tr.Error = "失败", "不支持的传输模式"
-		s.sendErrOnConn(conn, raddr, ErrIllegalOperation, "仅支持 octet 与 netascii 模式")
+		tr.Status, tr.Error = "失败", core.Tr("不支持的传输模式", "Unsupported transfer mode")
+		s.sendErrOnConn(conn, raddr, ErrIllegalOperation, core.Tr("仅支持 octet 与 netascii 模式", "Only octet and netascii modes are supported"))
 		return
 	}
 	full, err := safeJoin(cfg.RootDir, req.Filename)
@@ -512,8 +512,8 @@ func (s *Server) handleRRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 	data, err := os.ReadFile(full)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			tr.Status, tr.Error = "失败", "文件不存在"
-			s.sendErrOnConn(conn, raddr, ErrFileNotFound, "文件不存在: "+req.Filename)
+			tr.Status, tr.Error = "失败", core.Tr("文件不存在", "File not found")
+			s.sendErrOnConn(conn, raddr, ErrFileNotFound, core.Tr("文件不存在: ", "File not found: ")+req.Filename)
 		} else {
 			tr.Status, tr.Error = "失败", err.Error()
 			s.sendErrOnConn(conn, raddr, ErrAccessViolation, err.Error())
@@ -531,8 +531,8 @@ func (s *Server) handleRRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 	}
 	tr.BlkSize, tr.WindowSize, tr.TimeoutSec, tr.TotalSize = neg.blkSize, neg.winSize, neg.timeoutSec, int64(len(data))
 	s.recordTransfer(tr)
-	s.logSys("CONNECT", fmt.Sprintf("TFTP 下载会话建立: %s file=%s mode=%s blk=%d win=%d timeout=%ds", peer, req.Filename, req.Mode, neg.blkSize, neg.winSize, neg.timeoutSec), false)
-	defer s.logSys("DISCONNECT", fmt.Sprintf("TFTP 下载会话结束: %s file=%s (%s)", peer, req.Filename, tr.Status), tr.Status == "失败")
+	s.logSys("CONNECT", fmt.Sprintf(core.Tr("TFTP 下载会话建立: %s file=%s mode=%s blk=%d win=%d timeout=%ds", "TFTP download session started: %s file=%s mode=%s blk=%d win=%d timeout=%ds"), peer, req.Filename, req.Mode, neg.blkSize, neg.winSize, neg.timeoutSec), false)
+	defer s.logSys("DISCONNECT", fmt.Sprintf(core.Tr("TFTP 下载会话结束: %s file=%s (%s)", "TFTP download session ended: %s file=%s (%s)"), peer, req.Filename, tr.Status), tr.Status == "失败")
 
 	timeout := time.Duration(neg.timeoutSec) * time.Second
 	if timeout < 150*time.Millisecond {
@@ -558,7 +558,7 @@ func (s *Server) handleRRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 					}
 					select {
 					case <-stopCh:
-						tr.Status, tr.Error = "失败", "服务停止"
+						tr.Status, tr.Error = "失败", core.Tr("服务停止", "Server stopped")
 						return
 					default:
 						tr.Status, tr.Error = "失败", rerr.Error()
@@ -567,7 +567,7 @@ func (s *Server) handleRRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 				}
 				if !sameUDPAddr(src, raddr) {
 					s.strayTID.Add(1)
-					s.sendErrOnConn(conn, src, ErrUnknownTID, "未知传输 ID")
+					s.sendErrOnConn(conn, src, ErrUnknownTID, core.Tr("未知传输 ID", "Unknown transfer ID"))
 					continue
 				}
 				raw := append([]byte(nil), buf[:n]...)
@@ -592,7 +592,7 @@ func (s *Server) handleRRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 			}
 		}
 		if !acked {
-			tr.Status, tr.Error = "失败", "等待 OACK 确认 (ACK 0) 超时"
+			tr.Status, tr.Error = "失败", core.Tr("等待 OACK 确认 (ACK 0) 超时", "Timed out waiting for OACK acknowledgment (ACK 0)")
 			return
 		}
 	}
@@ -629,7 +629,7 @@ func (s *Server) handleRRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 				}
 				select {
 				case <-stopCh:
-					tr.Status, tr.Error = "失败", "服务停止"
+					tr.Status, tr.Error = "失败", core.Tr("服务停止", "Server stopped")
 					return
 				default:
 					tr.Status, tr.Error = "失败", rerr.Error()
@@ -638,7 +638,7 @@ func (s *Server) handleRRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 			}
 			if !sameUDPAddr(src, raddr) {
 				s.strayTID.Add(1)
-				s.sendErrOnConn(conn, src, ErrUnknownTID, "未知传输 ID")
+				s.sendErrOnConn(conn, src, ErrUnknownTID, core.Tr("未知传输 ID", "Unknown transfer ID"))
 				continue
 			}
 			raw := append([]byte(nil), buf[:n]...)
@@ -675,7 +675,7 @@ func (s *Server) handleRRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 		if !advanced {
 			retries++
 			if retries >= cfg.MaxRetries {
-				tr.Status, tr.Error = "失败", "重传次数超限"
+				tr.Status, tr.Error = "失败", core.Tr("重传次数超限", "Max retries exceeded")
 				return
 			}
 		}
@@ -702,18 +702,18 @@ func (s *Server) handleWRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 	}()
 
 	if !cfg.AllowWrite {
-		tr.Status, tr.Error = "失败", "服务端禁止写入"
-		s.sendErrOnConn(conn, raddr, ErrAccessViolation, "服务端未开启写入权限")
+		tr.Status, tr.Error = "失败", core.Tr("服务端禁止写入", "Server write disabled")
+		s.sendErrOnConn(conn, raddr, ErrAccessViolation, core.Tr("服务端未开启写入权限", "Write access is disabled on server"))
 		return
 	}
 	if req.Mode == ModeMail {
-		tr.Status, tr.Error = "失败", "mail 模式已废弃"
-		s.sendErrOnConn(conn, raddr, ErrIllegalOperation, "RFC 1350: mail 模式已废弃")
+		tr.Status, tr.Error = "失败", core.Tr("mail 模式已废弃", "mail mode is deprecated")
+		s.sendErrOnConn(conn, raddr, ErrIllegalOperation, core.Tr("RFC 1350: mail 模式已废弃", "RFC 1350: mail mode is deprecated"))
 		return
 	}
 	if req.Mode != ModeOctet && req.Mode != ModeNetASCII {
-		tr.Status, tr.Error = "失败", "不支持的传输模式"
-		s.sendErrOnConn(conn, raddr, ErrIllegalOperation, "仅支持 octet 与 netascii 模式")
+		tr.Status, tr.Error = "失败", core.Tr("不支持的传输模式", "Unsupported transfer mode")
+		s.sendErrOnConn(conn, raddr, ErrIllegalOperation, core.Tr("仅支持 octet 与 netascii 模式", "Only octet and netascii modes are supported"))
 		return
 	}
 	full, err := safeJoin(cfg.RootDir, req.Filename)
@@ -724,8 +724,8 @@ func (s *Server) handleWRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 	}
 	if !cfg.AllowOverwrite {
 		if _, stErr := os.Stat(full); stErr == nil {
-			tr.Status, tr.Error = "失败", "文件已存在"
-			s.sendErrOnConn(conn, raddr, ErrFileExists, "文件已存在且禁止覆盖")
+			tr.Status, tr.Error = "失败", core.Tr("文件已存在", "File already exists")
+			s.sendErrOnConn(conn, raddr, ErrFileExists, core.Tr("文件已存在且禁止覆盖", "File already exists and overwrite is disabled"))
 			return
 		}
 	}
@@ -737,8 +737,8 @@ func (s *Server) handleWRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 	}
 	tr.BlkSize, tr.WindowSize, tr.TimeoutSec, tr.TotalSize = neg.blkSize, neg.winSize, neg.timeoutSec, neg.tsize
 	s.recordTransfer(tr)
-	s.logSys("CONNECT", fmt.Sprintf("TFTP 上传会话建立: %s file=%s mode=%s blk=%d win=%d timeout=%ds", peer, req.Filename, req.Mode, neg.blkSize, neg.winSize, neg.timeoutSec), false)
-	defer s.logSys("DISCONNECT", fmt.Sprintf("TFTP 上传会话结束: %s file=%s (%s)", peer, req.Filename, tr.Status), tr.Status == "失败")
+	s.logSys("CONNECT", fmt.Sprintf(core.Tr("TFTP 上传会话建立: %s file=%s mode=%s blk=%d win=%d timeout=%ds", "TFTP upload session started: %s file=%s mode=%s blk=%d win=%d timeout=%ds"), peer, req.Filename, req.Mode, neg.blkSize, neg.winSize, neg.timeoutSec), false)
+	defer s.logSys("DISCONNECT", fmt.Sprintf(core.Tr("TFTP 上传会话结束: %s file=%s (%s)", "TFTP upload session ended: %s file=%s (%s)"), peer, req.Filename, tr.Status), tr.Status == "失败")
 
 	var firstAck []byte
 	if len(neg.oackOpts) > 0 {
@@ -770,7 +770,7 @@ func (s *Server) handleWRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 			if ne, ok := rerr.(net.Error); ok && ne.Timeout() {
 				retries++
 				if retries >= cfg.MaxRetries {
-					tr.Status, tr.Error = "失败", "接收 DATA 超时"
+					tr.Status, tr.Error = "失败", core.Tr("接收 DATA 超时", "Timed out waiting for DATA")
 					return
 				}
 				if expectBlock == 1 {
@@ -782,7 +782,7 @@ func (s *Server) handleWRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 			}
 			select {
 			case <-stopCh:
-				tr.Status, tr.Error = "失败", "服务停止"
+				tr.Status, tr.Error = "失败", core.Tr("服务停止", "Server stopped")
 				return
 			default:
 				tr.Status, tr.Error = "失败", rerr.Error()
@@ -791,7 +791,7 @@ func (s *Server) handleWRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 		}
 		if !sameUDPAddr(src, raddr) {
 			s.strayTID.Add(1)
-			s.sendErrOnConn(conn, src, ErrUnknownTID, "未知传输 ID")
+			s.sendErrOnConn(conn, src, ErrUnknownTID, core.Tr("未知传输 ID", "Unknown transfer ID"))
 			continue
 		}
 		raw := append([]byte(nil), buf[:n]...)
@@ -812,8 +812,8 @@ func (s *Server) handleWRQ(conn *net.UDPConn, raddr *net.UDPAddr, req Packet, cf
 		retries = 0
 		if pkt.Block == expectBlock {
 			if tr.Bytes+int64(len(pkt.Data)) > cfg.MaxFileSizeBytes {
-				tr.Status, tr.Error = "失败", "超过文件大小上限"
-				s.sendErrOnConn(conn, raddr, ErrDiskFull, "超出服务器最大文件大小限制")
+				tr.Status, tr.Error = "失败", core.Tr("超过文件大小上限", "File size limit exceeded")
+				s.sendErrOnConn(conn, raddr, ErrDiskFull, core.Tr("超出服务器最大文件大小限制", "Exceeds server maximum file size limit"))
 				return
 			}
 			if req.Mode == ModeNetASCII {

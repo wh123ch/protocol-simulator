@@ -225,7 +225,7 @@ func (s *Server) SetAssemblyInHex(h string) error {
 	var b []byte
 	if cleaned != "" {
 		if len(cleaned)%2 != 0 {
-			return errors.New("十六进制长度必须为偶数")
+			return errors.New(core.Tr("十六进制长度必须为偶数", "Hex string length must be even"))
 		}
 		var err error
 		b, err = hex.DecodeString(cleaned)
@@ -258,7 +258,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("ENIP 服务端已在运行中")
+		return errors.New(core.Tr("ENIP 服务端已在运行中", "ENIP server is already running"))
 	}
 	s.cfg = cfg
 	s.initDataLocked(cfg)
@@ -273,7 +273,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		l, err := net.Listen("tcp", addr)
 		if err != nil {
 			s.mu.Unlock()
-			return fmt.Errorf("监听 %s 失败: %w", addr, err)
+			return fmt.Errorf(core.Tr("监听 %s 失败: %w", "Failed to listen on %s: %w"), addr, err)
 		}
 		ln = l
 		s.ln = l
@@ -314,7 +314,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 		}
 	}
 
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf("EtherNet/IP 服务端已启动 (%s): TCP %s | UDP发现 %s | UDP I/O %s (Product=%s)", strings.ToUpper(cfg.Transport), s.listenAddr, s.DiscListenAddr(), s.IOListenAddr(), cfg.ProductName)})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "START", Summary: fmt.Sprintf(core.Tr("EtherNet/IP 服务端已启动 (%s): TCP %s | UDP发现 %s | UDP I/O %s (Product=%s)", "EtherNet/IP server started (%s): TCP %s | UDP Disc %s | UDP I/O %s (Product=%s)"), strings.ToUpper(cfg.Transport), s.listenAddr, s.DiscListenAddr(), s.IOListenAddr(), cfg.ProductName)})
 	if ln != nil {
 		s.wg.Add(1)
 		go s.acceptLoop(ln)
@@ -361,7 +361,7 @@ func (s *Server) Stop() error {
 	}
 	s.wg.Wait()
 	s.host.Emit("enip:sessions", s.ListSessions())
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "EtherNet/IP 服务端已停止"})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("EtherNet/IP 服务端已停止", "EtherNet/IP server stopped")})
 	return nil
 }
 
@@ -407,10 +407,10 @@ func (s *Server) udpDiscLoop(dc *net.UDPConn) {
 			continue
 		}
 		s.udpDiscCount.Add(1)
-		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: "udp:" + remote.String(), FC: CmdName(pkt.Command), Summary: fmt.Sprintf("UDP %s 发现请求 (%d B)", CmdName(pkt.Command), n), RawHex: FormatHex(buf[:n]), Fields: DescribeEncapFields(buf[:n])})
+		s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: "udp:" + remote.String(), FC: CmdName(pkt.Command), Summary: fmt.Sprintf(core.Tr("UDP %s 发现请求 (%d B)", "UDP %s discovery request (%d B)"), CmdName(pkt.Command), n), RawHex: FormatHex(buf[:n]), Fields: DescribeEncapFields(buf[:n])})
 		wire := BuildEncap(pkt.Command, 0, EncapOK, pkt.Context, replyData)
 		_, _ = dc.WriteToUDP(wire, remote)
-		s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + remote.String(), FC: CmdName(pkt.Command), Summary: fmt.Sprintf("UDP %s 应答 (%d B)", CmdName(pkt.Command), len(wire)), RawHex: FormatHex(wire), Fields: DescribeEncapFields(wire)})
+		s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: "udp:" + remote.String(), FC: CmdName(pkt.Command), Summary: fmt.Sprintf(core.Tr("UDP %s 应答 (%d B)", "UDP %s reply (%d B)"), CmdName(pkt.Command), len(wire)), RawHex: FormatHex(wire), Fields: DescribeEncapFields(wire)})
 	}
 }
 
@@ -455,8 +455,8 @@ func (s *Server) udpIOLoop(uc *net.UDPConn) {
 				{TypeID: CPFConnData, Data: toData},
 			})
 			_, _ = uc.WriteToUDP(reply, remote)
-			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 隐式 I/O O->T conn=0x%08X %dB", connID, len(inData)), RawHex: FormatHex(buf[:n]), Fields: DescribeIOUDPFields(buf[:n], connID, "O->T")})
-			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: "IO-UDP", Summary: fmt.Sprintf("Class1 隐式 I/O T->O conn=0x%08X %dB", connID, len(toBuf)), RawHex: FormatHex(reply), Fields: DescribeIOUDPFields(reply, connID, "T->O")})
+			s.host.Log(core.FrameLog{Direction: core.DirRX, Peer: remote.String(), FC: "IO-UDP", Summary: fmt.Sprintf(core.Tr("Class1 隐式 I/O O->T conn=0x%08X %dB", "Class1 Implicit I/O O->T conn=0x%08X %dB"), connID, len(inData)), RawHex: FormatHex(buf[:n]), Fields: DescribeIOUDPFields(buf[:n], connID, "O->T")})
+			s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: remote.String(), FC: "IO-UDP", Summary: fmt.Sprintf(core.Tr("Class1 隐式 I/O T->O conn=0x%08X %dB", "Class1 Implicit I/O T->O conn=0x%08X %dB"), connID, len(toBuf)), RawHex: FormatHex(reply), Fields: DescribeIOUDPFields(reply, connID, "T->O")})
 		}
 	}
 }
@@ -487,7 +487,7 @@ func (s *Server) handleConn(conn net.Conn) {
 	}
 	s.rawConns[conn] = true
 	s.mu.Unlock()
-	s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "CONNECT", Summary: fmt.Sprintf("EtherNet/IP 客户端已连接: %s", remote)})
+	s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("EtherNet/IP 客户端已连接: %s", "EtherNet/IP client connected: %s"), remote)})
 	var myHandle uint32
 	defer func() {
 		_ = conn.Close()
@@ -500,7 +500,7 @@ func (s *Server) handleConn(conn net.Conn) {
 		if myHandle != 0 {
 			s.host.Emit("enip:sessions", s.ListSessions())
 		}
-		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "DISCONNECT", Summary: fmt.Sprintf("EtherNet/IP 客户端已断开: %s", remote)})
+		s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: remote, FC: "DISCONNECT", Summary: fmt.Sprintf(core.Tr("EtherNet/IP 客户端已断开: %s", "EtherNet/IP client disconnected: %s"), remote)})
 	}()
 
 	for {
@@ -599,7 +599,7 @@ func (s *Server) writeReply(conn net.Conn, peer string, cmd uint16, sess, status
 	wire := BuildEncap(cmd, sess, status, ctx, data)
 	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	_, _ = conn.Write(wire)
-	s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: CmdName(cmd), Summary: fmt.Sprintf("%s 应答 status=0x%04X len=%d", CmdName(cmd), status, len(data)), RawHex: FormatHex(wire), Fields: DescribeEncapFields(wire), IsError: status != EncapOK})
+	s.host.Log(core.FrameLog{Direction: core.DirTX, Peer: peer, FC: CmdName(cmd), Summary: fmt.Sprintf(core.Tr("%s 应答 status=0x%04X len=%d", "%s reply status=0x%04X len=%d"), CmdName(cmd), status, len(data)), RawHex: FormatHex(wire), Fields: DescribeEncapFields(wire), IsError: status != EncapOK})
 }
 
 func (s *Server) encodeIdentityCPF() []byte {
@@ -684,7 +684,7 @@ func (s *Server) handleCIP(req []byte) []byte {
 
 	case SvcReset:
 		if epath.ClassID == ClassIdentity {
-			s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RESET", Summary: "收到 CIP Identity Reset (0x05)"})
+			s.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "RESET", Summary: core.Tr("收到 CIP Identity Reset (0x05)", "Received CIP Identity Reset (0x05)")})
 			return BuildCIPReply(svc, CIPOK, nil)
 		}
 		return BuildCIPReply(svc, CIPServiceNotSup, nil)

@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Connection, Promotion, Delete } from '@element-plus/icons-vue'
 import { invoke, onEvent, formatError } from '../api'
+import { tr } from '../i18n'
 
 const props = defineProps({ running: Boolean })
 
@@ -51,10 +52,10 @@ const busy = ref(false)
 
 const statusLabel = computed(() => {
   switch (status.state) {
-    case 'connected': return '已连接 (空闲监测中)'
-    case 'reconnecting': return '重连中'
-    case 'disconnected': return '已断开'
-    default: return '未连接'
+    case 'connected': return tr('已连接 (空闲监测中)', 'Connected (Idle Monitor)')
+    case 'reconnecting': return tr('重连中', 'Reconnecting')
+    case 'disconnected': return tr('已断开', 'Disconnected')
+    default: return tr('未连接', 'Not Connected')
   }
 })
 
@@ -86,7 +87,7 @@ function applySnap(s, includeConfig = false) {
 async function onReconnect() {
   try {
     applySnap(await invoke('reconnect'), false)
-    ElMessage.info('已触发立即重连')
+    ElMessage.info(tr('已触发立即重连', 'Immediate reconnect triggered'))
   } catch (e) {
     ElMessage.error(formatError(e))
   }
@@ -105,7 +106,7 @@ async function doConnectSend() {
       timeoutMs: Number(tester.timeoutMs) || 5000,
     })
     applySnap(r, false)
-    ElMessage.success(`CONNECT 成功 (${r.action?.repCode})`)
+    ElMessage.success(tr(`CONNECT 成功 (${r.action?.repCode})`, `CONNECT succeeded (${r.action?.repCode})`))
   } catch (e) {
     ElMessage.error(formatError(e))
   } finally {
@@ -125,7 +126,7 @@ async function doBindTest() {
       triggerTest: tester.triggerBindTest,
     })
     applySnap(r, false)
-    ElMessage.success(`BIND 完成: 监听=${r.action?.bindAddr}, 入站=${r.action?.bindAddr2}`)
+    ElMessage.success(tr(`BIND 完成: 监听=${r.action?.bindAddr}, 入站=${r.action?.bindAddr2}`, `BIND done: listen=${r.action?.bindAddr}, inbound=${r.action?.bindAddr2}`))
   } catch (e) {
     ElMessage.error(formatError(e))
   } finally {
@@ -146,7 +147,7 @@ async function doUDPSend() {
       timeoutMs: Number(tester.timeoutMs) || 5000,
     })
     applySnap(r, false)
-    ElMessage.success(`UDP ASSOCIATE 完成 (中继=${r.action?.bindAddr})`)
+    ElMessage.success(tr(`UDP ASSOCIATE 完成 (中继=${r.action?.bindAddr})`, `UDP ASSOCIATE done (relay=${r.action?.bindAddr})`))
   } catch (e) {
     ElMessage.error(formatError(e))
   } finally {
@@ -163,7 +164,7 @@ async function doSendRaw() {
       timeoutMs: 2000,
     })
     applySnap(r, false)
-    ElMessage.success('原始报文已发送')
+    ElMessage.success(tr('原始报文已发送', 'Raw packet sent'))
   } catch (e) {
     ElMessage.error(formatError(e))
   } finally {
@@ -196,76 +197,76 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
           >
             <span class="dot"></span>{{ statusLabel }}
           </span>
-          <span v-if="status.selectedMethod" class="muted mono" style="font-size: 11px">方法: {{ status.selectedMethod }}</span>
+          <span v-if="status.selectedMethod" class="muted mono" style="font-size: 11px">{{ tr('方法:', 'Method:') }} {{ status.selectedMethod }}</span>
           <span class="muted mono" style="font-size: 11px">TX={{ status.totalTx }} RX={{ status.totalRx }} ERR={{ status.totalErr }}</span>
           <span v-if="status.lastError" class="mono" style="font-size: 11px; color: var(--el-color-danger)">{{ status.lastError }}</span>
         </div>
-        <el-button size="small" :icon="Refresh" :disabled="!running" @click="onReconnect">重连</el-button>
+        <el-button size="small" :icon="Refresh" :disabled="!running" @click="onReconnect">{{ tr('重连', 'Reconnect') }}</el-button>
       </div>
 
-      <el-form inline label-width="76px">
-        <el-form-item label="代理地址"><el-input v-model="config.host" :disabled="running" class="mono" style="width: 132px" /></el-form-item>
-        <el-form-item label="传输层">
+      <el-form inline label-width="102px">
+        <el-form-item :label="tr('代理地址', 'Proxy Host')"><el-input v-model="config.host" :disabled="running" class="mono" style="width: 132px" /></el-form-item>
+        <el-form-item :label="tr('传输层', 'Transport')">
           <el-select v-model="config.transport" :disabled="running" style="width: 82px"><el-option value="tcp" label="TCP" /></el-select>
         </el-form-item>
-        <el-form-item label="端口"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 96px" /></el-form-item>
-        <el-form-item label="认证方式">
-          <el-select v-model="config.authMethod" :disabled="running" style="width: 148px">
-            <el-option value="auto" label="自动 (0x00/0x02)" />
-            <el-option value="none" label="免认证 (0x00)" />
-            <el-option value="userpass" label="用户密码 (0x02)" />
+        <el-form-item :label="tr('端口', 'Port')"><el-input-number v-model="config.port" :min="1" :max="65535" :disabled="running" style="width: 96px" /></el-form-item>
+        <el-form-item :label="tr('认证方式', 'Auth Method')">
+          <el-select v-model="config.authMethod" :disabled="running" style="width: 162px">
+            <el-option value="auto" :label="tr('自动 (0x00/0x02)', 'Auto (0x00/0x02)')" />
+            <el-option value="none" :label="tr('免认证 (0x00)', 'No Auth (0x00)')" />
+            <el-option value="userpass" :label="tr('用户密码 (0x02)', 'User/Pass (0x02)')" />
           </el-select>
         </el-form-item>
-        <el-form-item label="用户名"><el-input v-model="config.username" :disabled="running" class="mono" style="width: 110px" placeholder="可选" /></el-form-item>
-        <el-form-item label="密码"><el-input v-model="config.password" :disabled="running" show-password class="mono" style="width: 120px" placeholder="可选" /></el-form-item>
-        <el-form-item label="自动重连"><el-checkbox v-model="config.autoReconnect" :disabled="running" /></el-form-item>
-        <el-form-item label="重连间隔"><el-input-number v-model="config.reconnectIntervalMs" :min="500" :max="60000" :step="500" :disabled="running" style="width: 105px" /><span class="muted" style="margin-left: 4px; font-size: 11px">ms</span></el-form-item>
+        <el-form-item :label="tr('用户名', 'Username')"><el-input v-model="config.username" :disabled="running" class="mono" style="width: 110px" :placeholder="tr('可选', 'Optional')" /></el-form-item>
+        <el-form-item :label="tr('密码', 'Password')"><el-input v-model="config.password" :disabled="running" show-password class="mono" style="width: 120px" :placeholder="tr('可选', 'Optional')" /></el-form-item>
+        <el-form-item :label="tr('自动重连', 'Auto Reconnect')"><el-checkbox v-model="config.autoReconnect" :disabled="running" /></el-form-item>
+        <el-form-item :label="tr('重连间隔', 'Interval')"><el-input-number v-model="config.reconnectIntervalMs" :min="500" :max="60000" :step="500" :disabled="running" style="width: 105px" /><span class="muted" style="margin-left: 4px; font-size: 11px">ms</span></el-form-item>
       </el-form>
     </div>
 
     <div class="section-card" style="margin-bottom: 0; padding: 10px 12px">
       <div class="section-title">
-        <span>代理隧道测试（独立隧道连接，不影响常驻控制连接监测）</span>
+        <span>{{ tr('代理隧道测试（独立隧道连接，不影响常驻控制连接监测）', 'Proxy Tunnel Tester (uses separate connections without affecting control monitoring)') }}</span>
       </div>
-      <el-form inline label-width="76px">
-        <el-form-item label="目标主机"><el-input v-model="tester.targetHost" class="mono" style="width: 155px" placeholder="IPv4 / 域名 / IPv6" /></el-form-item>
-        <el-form-item label="目标端口"><el-input-number v-model="tester.targetPort" :min="1" :max="65535" style="width: 96px" /></el-form-item>
+      <el-form inline label-width="102px">
+        <el-form-item :label="tr('目标主机', 'Target Host')"><el-input v-model="tester.targetHost" class="mono" style="width: 155px" :placeholder="tr('IPv4 / 域名 / IPv6', 'IPv4 / Domain / IPv6')" /></el-form-item>
+        <el-form-item :label="tr('目标端口', 'Target Port')"><el-input-number v-model="tester.targetPort" :min="1" :max="65535" style="width: 96px" /></el-form-item>
         <el-form-item label="ATYP">
-          <el-select v-model="tester.atyp" style="width: 118px">
-            <el-option value="auto" label="自动检测" />
+          <el-select v-model="tester.atyp" style="width: 126px">
+            <el-option value="auto" :label="tr('自动检测', 'Auto Detect')" />
             <el-option value="ipv4" label="IPv4 (0x01)" />
-            <el-option value="domain" label="域名 (0x03)" />
+            <el-option value="domain" :label="tr('域名 (0x03)', 'Domain (0x03)')" />
             <el-option value="ipv6" label="IPv6 (0x04)" />
           </el-select>
         </el-form-item>
-        <el-form-item label="载荷格式">
+        <el-form-item :label="tr('载荷格式', 'Payload Format')">
           <el-select v-model="tester.payloadFormat" style="width: 84px">
-            <el-option value="text" label="文本" />
+            <el-option value="text" :label="tr('文本', 'Text')" />
             <el-option value="hex" label="Hex" />
           </el-select>
         </el-form-item>
-        <el-form-item label="等待回包"><el-checkbox v-model="tester.expectReply" /></el-form-item>
-        <el-form-item label="BIND 自测"><el-checkbox v-model="tester.triggerBindTest" title="自动回连 BND.ADDR 触发二次应答" /></el-form-item>
+        <el-form-item :label="tr('等待回包', 'Expect Reply')"><el-checkbox v-model="tester.expectReply" /></el-form-item>
+        <el-form-item :label="tr('BIND 自测', 'BIND Self-Test')"><el-checkbox v-model="tester.triggerBindTest" :title="tr('自动回连 BND.ADDR 触发二次应答', 'Auto dial BND.ADDR to trigger 2nd reply')" /></el-form-item>
       </el-form>
       <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
-        <el-input v-model="tester.payload" class="mono" placeholder="要通过代理隧道发送的数据（留空仅握手测试）" style="flex: 1; min-width: 220px" />
-        <el-button type="primary" :icon="Connection" :loading="busy" :disabled="!running" @click="doConnectSend">CONNECT 隧道发送</el-button>
-        <el-button type="warning" :loading="busy" :disabled="!running" @click="doBindTest">BIND 二次应答</el-button>
+        <el-input v-model="tester.payload" class="mono" :placeholder="tr('要通过代理隧道发送的数据（留空仅握手测试）', 'Payload to send through tunnel (blank = handshake only)')" style="flex: 1; min-width: 220px" />
+        <el-button type="primary" :icon="Connection" :loading="busy" :disabled="!running" @click="doConnectSend">{{ tr('CONNECT 隧道发送', 'CONNECT & Send') }}</el-button>
+        <el-button type="warning" :loading="busy" :disabled="!running" @click="doBindTest">{{ tr('BIND 二次应答', 'BIND 2-Stage') }}</el-button>
         <el-button type="success" :loading="busy" :disabled="!running" @click="doUDPSend">UDP ASSOCIATE</el-button>
       </div>
     </div>
 
     <div class="section-card" style="flex: 1; min-height: 0; margin-bottom: 0; display: flex; flex-direction: column">
       <div class="section-title">
-        <span>执行记录（{{ history.length }}）</span>
-        <el-button size="small" :icon="Delete" @click="clearHistory">清空</el-button>
+        <span>{{ tr(`执行记录（${history.length}）`, `Execution History (${history.length})`) }}</span>
+        <el-button size="small" :icon="Delete" @click="clearHistory">{{ tr('清空', 'Clear') }}</el-button>
       </div>
       <div class="table-scroll" style="flex: 1">
-        <el-table :data="history" height="100%" border stripe size="small" empty-text="执行 CONNECT / BIND / UDP ASSOCIATE / 原始报文 后显示结果">
-          <el-table-column prop="time" label="时间" width="76" class-name="mono" />
+        <el-table :data="history" height="100%" border stripe size="small" :empty-text="tr('执行 CONNECT / BIND / UDP ASSOCIATE / 原始报文 后显示结果', 'Run CONNECT / BIND / UDP ASSOCIATE / Raw frame to view results')">
+          <el-table-column prop="time" :label="tr('时间', 'Time')" width="76" class-name="mono" />
           <el-table-column prop="cmd" label="CMD" width="110" align="center" class-name="mono" />
-          <el-table-column prop="target" label="目标" width="145" class-name="mono" />
-          <el-table-column label="BND 地址" width="150" class-name="mono">
+          <el-table-column prop="target" :label="tr('目标', 'Target')" width="145" class-name="mono" />
+          <el-table-column :label="tr('BND 地址', 'BND Addr')" width="150" class-name="mono">
             <template #default="{ row }">
               <div>{{ row.bindAddr || '—' }}</div>
               <div v-if="row.bindAddr2" class="muted">2nd: {{ row.bindAddr2 }}</div>
@@ -274,13 +275,13 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
           <el-table-column prop="repCode" label="REP" width="135" class-name="mono">
             <template #default="{ row }"><span style="white-space: normal; word-break: break-all">{{ row.repCode || '—' }}</span></template>
           </el-table-column>
-          <el-table-column label="状态" width="66" align="center">
-            <template #default="{ row }"><el-tag :type="row.success ? 'success' : 'danger'" size="small">{{ row.success ? '成功' : '失败' }}</el-tag></template>
+          <el-table-column :label="tr('状态', 'Status')" width="84" align="center">
+            <template #default="{ row }"><el-tag :type="row.success ? 'success' : 'danger'" size="small">{{ row.success ? tr('成功', 'Success') : tr('失败', 'Failed') }}</el-tag></template>
           </el-table-column>
-          <el-table-column label="耗时(ms)" width="82" align="right" class-name="mono">
+          <el-table-column :label="tr('耗时(ms)', 'RTT (ms)')" width="86" align="right" class-name="mono">
             <template #default="{ row }">{{ (row.latencyMs ?? 0).toFixed(1) }}</template>
           </el-table-column>
-          <el-table-column label="回包 / 错误" min-width="180">
+          <el-table-column :label="tr('回包 / 错误', 'Reply / Error')" min-width="180">
             <template #default="{ row }">
               <div v-if="row.response" class="mono" style="white-space: normal; word-break: break-all">{{ row.response }}</div>
               <div v-if="row.error" style="white-space: normal; word-break: break-all; color: var(--el-color-danger)">{{ row.error }}</div>
@@ -289,9 +290,9 @@ onBeforeUnmount(() => unsubs.forEach((u) => u?.()))
         </el-table>
       </div>
       <div style="display: flex; gap: 8px; align-items: center; margin-top: 8px">
-        <el-input v-model="rawHex" class="mono" placeholder="原始 SOCKS5 TCP 报文 HEX（如 05 01 00）" />
-        <el-checkbox v-model="rawExpectReply">等待回包</el-checkbox>
-        <el-button :icon="Promotion" :loading="busy" :disabled="!running" @click="doSendRaw">发送原始帧</el-button>
+        <el-input v-model="rawHex" class="mono" :placeholder="tr('原始 SOCKS5 TCP 报文 HEX（如 05 01 00）', 'Raw SOCKS5 TCP packet HEX (e.g. 05 01 00)')" />
+        <el-checkbox v-model="rawExpectReply">{{ tr('等待回包', 'Expect Reply') }}</el-checkbox>
+        <el-button :icon="Promotion" :loading="busy" :disabled="!running" @click="doSendRaw">{{ tr('发送原始帧', 'Send Raw') }}</el-button>
       </div>
     </div>
   </div>

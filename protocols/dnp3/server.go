@@ -239,13 +239,13 @@ func (s *Server) Start(cfg ServerConfig) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("DNP3 服务端已在运行")
+		return errors.New(core.Tr("DNP3 服务端已在运行", "DNP3 server is already running"))
 	}
 	addr := net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		s.mu.Unlock()
-		return fmt.Errorf("监听 %s 失败: %w", addr, err)
+		return fmt.Errorf(core.Tr("监听 %s 失败: %w", "Failed to listen on %s: %w"), addr, err)
 	}
 	s.listener = ln
 	s.listenAddr = ln.Addr().String()
@@ -262,7 +262,7 @@ func (s *Server) Start(cfg ServerConfig) error {
 	stopCh := s.stopCh
 	s.mu.Unlock()
 
-	s.logSys(fmt.Sprintf("DNP3 Outstation 启动，监听 %s (站址=%d)", s.listenAddr, cfg.LocalAddr), false)
+	s.logSys(fmt.Sprintf(core.Tr("DNP3 Outstation 启动，监听 %s (站址=%d)", "DNP3 Outstation started, listening on %s (Addr=%d)"), s.listenAddr, cfg.LocalAddr), false)
 	s.wg.Add(4)
 	go s.acceptLoop(ln, stopCh)
 	go s.unsolLoop(stopCh)
@@ -294,7 +294,7 @@ func (s *Server) Stop() error {
 		_ = sess.conn.Close()
 	}
 	s.wg.Wait()
-	s.logSys("DNP3 Outstation 已停止", false)
+	s.logSys(core.Tr("DNP3 Outstation 已停止", "DNP3 Outstation stopped"), false)
 	s.emitConns()
 	return nil
 }
@@ -342,22 +342,27 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 			s.mu.Lock()
 			s.running = false
 			s.mu.Unlock()
-			s.host.NotifyStopped("DNP3 监听异常: " + err.Error())
+			s.host.NotifyStopped(core.Tr("DNP3 监听异常: ", "DNP3 listen error: ") + err.Error())
 			return
 		}
 		remote := conn.RemoteAddr().String()
 		if !s.isIPAllowed(remote) {
 			s.rejected.Add(1)
-			s.logSys("拒绝未授权 IP: "+remote, true)
+			s.logSys(core.Tr("拒绝未授权 IP: ", "Rejected unauthorized IP: ")+remote, true)
 			_ = conn.Close()
 			continue
 		}
 		cfg := s.GetConfig()
 		s.mu.Lock()
+		if !s.running {
+			s.mu.Unlock()
+			_ = conn.Close()
+			return
+		}
 		if len(s.sessions) >= cfg.MaxConnections {
 			s.mu.Unlock()
 			s.rejected.Add(1)
-			s.logSys(fmt.Sprintf("连接数达上限(%d)，拒绝 %s", cfg.MaxConnections, remote), true)
+			s.logSys(fmt.Sprintf(core.Tr("连接数达上限(%d)，拒绝 %s", "Max connections (%d) reached, rejecting %s"), cfg.MaxConnections, remote), true)
 			_ = conn.Close()
 			continue
 		}
@@ -377,11 +382,11 @@ func (s *Server) acceptLoop(ln net.Listener, stopCh chan struct{}) {
 			sess.unsolEnabled[3] = true
 		}
 		s.sessions[sess.id] = sess
+		s.wg.Add(1)
 		s.mu.Unlock()
 
-		s.logSys(fmt.Sprintf("DNP3 主站已连接: %s (ID=%d)", remote, sess.id), false)
+		s.logSys(fmt.Sprintf(core.Tr("DNP3 主站已连接: %s (ID=%d)", "DNP3 master connected: %s (ID=%d)"), remote, sess.id), false)
 		s.connDirty.Store(true)
-		s.wg.Add(1)
 		go s.serveSession(sess)
 	}
 }
@@ -393,7 +398,7 @@ func (s *Server) serveSession(sess *serverSession) {
 		delete(s.sessions, sess.id)
 		s.mu.Unlock()
 		s.connDirty.Store(true)
-		s.logSys(fmt.Sprintf("DNP3 主站已断开: %s (ID=%d)", sess.remoteAddr, sess.id), false)
+		s.logSys(fmt.Sprintf(core.Tr("DNP3 主站已断开: %s (ID=%d)", "DNP3 master disconnected: %s (ID=%d)"), sess.remoteAddr, sess.id), false)
 		s.wg.Done()
 	}()
 
@@ -405,7 +410,7 @@ func (s *Server) serveSession(sess *serverSession) {
 				sess.mu.Lock()
 				sess.errCount++
 				sess.mu.Unlock()
-				s.logSys(fmt.Sprintf("DNP3 链路帧错误 (%s): %v", sess.remoteAddr, err), true)
+				s.logSys(fmt.Sprintf(core.Tr("DNP3 链路帧错误 (%s): %v", "DNP3 link frame error (%s): %v"), sess.remoteAddr, err), true)
 			}
 			return
 		}
@@ -495,7 +500,7 @@ func (s *Server) handleUserData(sess *serverSession, masterAddr uint16, seg []by
 	sess.mu.Unlock()
 	if err != nil {
 		s.totalErr.Add(1)
-		s.logSys("传输层重组失败: "+err.Error(), true)
+		s.logSys(core.Tr("传输层重组失败: ", "Transport reassembly failed: ")+err.Error(), true)
 		return
 	}
 	if !done {
@@ -504,7 +509,7 @@ func (s *Server) handleUserData(sess *serverSession, masterAddr uint16, seg []by
 	req, err := ParseAppPDU(apduBytes, false)
 	if err != nil {
 		s.totalErr.Add(1)
-		s.logSys("应用层解析失败: "+err.Error(), true)
+		s.logSys(core.Tr("应用层解析失败: ", "Application layer parse failed: ")+err.Error(), true)
 		return
 	}
 	s.host.Log(core.FrameLog{
@@ -1083,7 +1088,7 @@ func (s *Server) unsolLoop(stopCh chan struct{}) {
 					Direction: core.DirTX,
 					Peer:      sess.remoteAddr,
 					FC:        "UNSOLICITED",
-					Summary:   fmt.Sprintf("UNSOLICITED_RESPONSE (SEQ=%d, %d 条事件)", sq, len(items)),
+					Summary:   fmt.Sprintf(core.Tr("UNSOLICITED_RESPONSE (SEQ=%d, %d 条事件)", "UNSOLICITED_RESPONSE (SEQ=%d, %d events)"), sq, len(items)),
 					RawHex:    FormatHex(pdu),
 					Fields:    DescribeAPDUFields(pdu, true),
 				})

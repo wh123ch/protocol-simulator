@@ -8,6 +8,8 @@ import (
 	"io"
 	"strings"
 	"unicode/utf8"
+
+	"protosim/core"
 )
 
 // MQTT Control Packet types (OASIS MQTT v3.1.1 Table 2.1 / v5.0 Table 2-1).
@@ -277,13 +279,13 @@ func ReadVarInt(r io.Reader) (uint32, []byte, error) {
 		val += uint32(b&0x7F) * mult
 		if (b & 0x80) == 0 {
 			if i > 0 && b == 0 {
-				return 0, raw[:i+1], errors.New("非规范的变长整数编码 (尾随零)")
+				return 0, raw[:i+1], errors.New(core.Tr("非规范的变长整数编码 (尾随零)", "Non-canonical variable byte integer encoding (trailing zero)"))
 			}
 			return val, raw[:i+1], nil
 		}
 		mult *= 128
 	}
-	return 0, raw[:], errors.New("Remaining Length 超过 4 字节上限")
+	return 0, raw[:], errors.New(core.Tr("Remaining Length 超过 4 字节上限", "Remaining Length exceeds 4-byte limit"))
 }
 
 func DecodeVarInt(data []byte) (uint32, int, error) {
@@ -291,7 +293,7 @@ func DecodeVarInt(data []byte) (uint32, int, error) {
 	var val uint32
 	for i := 0; i < 4; i++ {
 		if i >= len(data) {
-			return 0, 0, errors.New("变长整数截断")
+			return 0, 0, errors.New(core.Tr("变长整数截断", "Truncated variable byte integer"))
 		}
 		b := data[i]
 		val += uint32(b&0x7F) * mult
@@ -300,7 +302,7 @@ func DecodeVarInt(data []byte) (uint32, int, error) {
 		}
 		mult *= 128
 	}
-	return 0, 0, errors.New("变长整数超过 4 字节")
+	return 0, 0, errors.New(core.Tr("变长整数超过 4 字节", "Variable byte integer exceeds 4 bytes"))
 }
 
 // ValidMQTTUTF8 validates UTF-8 strings per [MQTT-1.5.3-1] & [MQTT-1.5.3-2].
@@ -331,7 +333,7 @@ func ReadUTF8(r *bytes.Reader) (string, error) {
 	}
 	s := string(b)
 	if !ValidMQTTUTF8(s) {
-		return "", errors.New("非法 MQTT UTF-8 字符串 (含 U+0000 或无效序列)")
+		return "", errors.New(core.Tr("非法 MQTT UTF-8 字符串 (含 U+0000 或无效序列)", "Invalid MQTT UTF-8 string (contains U+0000 or invalid sequence)"))
 	}
 	return s, nil
 }
@@ -359,23 +361,23 @@ func ValidateFixedFlags(pktType, flags byte) error {
 	case PktCONNECT, PktCONNACK, PktPUBACK, PktPUBREC, PktPUBCOMP,
 		PktSUBACK, PktUNSUBACK, PktPINGREQ, PktPINGRESP, PktDISCONNECT, PktAUTH:
 		if flags != 0x00 {
-			return fmt.Errorf("%s 保留标志位必须为 0x00，实际 0x%02X", PacketTypeName(pktType), flags)
+			return fmt.Errorf(core.Tr("%s 保留标志位必须为 0x00，实际 0x%02X", "%s reserved flags must be 0x00, got 0x%02X"), PacketTypeName(pktType), flags)
 		}
 	case PktPUBREL, PktSUBSCRIBE, PktUNSUBSCRIBE:
 		if flags != 0x02 {
-			return fmt.Errorf("%s 保留标志位必须为 0x02，实际 0x%02X", PacketTypeName(pktType), flags)
+			return fmt.Errorf(core.Tr("%s 保留标志位必须为 0x02，实际 0x%02X", "%s reserved flags must be 0x02, got 0x%02X"), PacketTypeName(pktType), flags)
 		}
 	case PktPUBLISH:
 		qos := (flags >> 1) & 0x03
 		if qos == 3 {
-			return errors.New("PUBLISH QoS 不可为 3 (Malformed Packet)")
+			return errors.New(core.Tr("PUBLISH QoS 不可为 3 (Malformed Packet)", "PUBLISH QoS cannot be 3 (Malformed Packet)"))
 		}
 		dup := (flags >> 3) & 0x01
 		if qos == 0 && dup == 1 {
-			return errors.New("PUBLISH QoS=0 时 DUP 必须为 0")
+			return errors.New(core.Tr("PUBLISH QoS=0 时 DUP 必须为 0", "PUBLISH DUP must be 0 when QoS=0"))
 		}
 	default:
-		return fmt.Errorf("非法控制报文类型: %d", pktType)
+		return fmt.Errorf(core.Tr("非法控制报文类型: %d", "Invalid control packet type: %d"), pktType)
 	}
 	return nil
 }
@@ -399,7 +401,7 @@ func ReadPacket(r io.Reader, maxPacketSize int) (RawPacket, error) {
 	pktType := first[0] >> 4
 	flags := first[0] & 0x0F
 	if pktType < 1 || pktType > 15 {
-		return RawPacket{RawFrame: first[:]}, fmt.Errorf("非法 MQTT 报文类型: %d", pktType)
+		return RawPacket{RawFrame: first[:]}, fmt.Errorf(core.Tr("非法 MQTT 报文类型: %d", "Invalid MQTT packet type: %d"), pktType)
 	}
 	remLen, remRaw, err := ReadVarInt(r)
 	if err != nil {
@@ -413,7 +415,7 @@ func ReadPacket(r io.Reader, maxPacketSize int) (RawPacket, error) {
 	total := 1 + len(remRaw) + int(remLen)
 	if total > maxPacketSize {
 		raw := append([]byte{first[0]}, remRaw...)
-		return RawPacket{Type: pktType, Flags: flags, RawFrame: raw}, fmt.Errorf("报文超最大长度限制 (%d > %d)", total, maxPacketSize)
+		return RawPacket{Type: pktType, Flags: flags, RawFrame: raw}, fmt.Errorf(core.Tr("报文超最大长度限制 (%d > %d)", "Packet exceeds maximum size (%d > %d)"), total, maxPacketSize)
 	}
 	raw := make([]byte, total)
 	raw[0] = first[0]
@@ -594,11 +596,11 @@ func ReadProperties(r *bytes.Reader) (Properties, error) {
 	}
 	propLen, n, err := DecodeVarInt(buf)
 	if err != nil {
-		return p, fmt.Errorf("Properties 长度解析失败: %w", err)
+		return p, fmt.Errorf(core.Tr("Properties 长度解析失败: %w", "Failed to parse Properties length: %w"), err)
 	}
 	end := n + int(propLen)
 	if end > len(buf) {
-		return p, errors.New("Properties 长度越界")
+		return p, errors.New(core.Tr("Properties 长度越界", "Properties length out of bounds"))
 	}
 	pr := bytes.NewReader(buf[n:end])
 	if end < len(buf) {
@@ -700,7 +702,7 @@ func ReadProperties(r *bytes.Reader) (Properties, error) {
 				return p, err
 			}
 			if p.ReceiveMax == 0 {
-				return p, errors.New("Receive Maximum 不能为 0")
+				return p, errors.New(core.Tr("Receive Maximum 不能为 0", "Receive Maximum cannot be 0"))
 			}
 			p.HasReceiveMax = true
 		case PropTopicAliasMaximum:
@@ -713,7 +715,7 @@ func ReadProperties(r *bytes.Reader) (Properties, error) {
 				return p, err
 			}
 			if p.TopicAlias == 0 {
-				return p, errors.New("Topic Alias 不能为 0")
+				return p, errors.New(core.Tr("Topic Alias 不能为 0", "Topic Alias cannot be 0"))
 			}
 			p.HasTopicAlias = true
 		case PropMaximumQoS:
@@ -735,7 +737,7 @@ func ReadProperties(r *bytes.Reader) (Properties, error) {
 				return p, err
 			}
 			if p.MaxPacketSize == 0 {
-				return p, errors.New("Maximum Packet Size 不能为 0")
+				return p, errors.New(core.Tr("Maximum Packet Size 不能为 0", "Maximum Packet Size cannot be 0"))
 			}
 			p.HasMaxPacketSize = true
 		case PropWildcardSubAvailable:
@@ -770,7 +772,7 @@ func ReadProperties(r *bytes.Reader) (Properties, error) {
 			}
 			p.UserProps = append(p.UserProps, UserProp{Key: k, Value: v})
 		default:
-			return p, fmt.Errorf("未知 MQTT v5.0 属性 ID: 0x%02X", id)
+			return p, fmt.Errorf(core.Tr("未知 MQTT v5.0 属性 ID: 0x%02X", "Unknown MQTT v5.0 property ID: 0x%02X"), id)
 		}
 	}
 	return p, nil
@@ -780,13 +782,13 @@ func ReadProperties(r *bytes.Reader) (Properties, error) {
 
 func ValidateTopicName(topic string) error {
 	if topic == "" {
-		return errors.New("主题名不能为空")
+		return errors.New(core.Tr("主题名不能为空", "Topic name cannot be empty"))
 	}
 	if !ValidMQTTUTF8(topic) {
-		return errors.New("主题名包含非法 UTF-8 字符")
+		return errors.New(core.Tr("主题名包含非法 UTF-8 字符", "Topic name contains invalid UTF-8 characters"))
 	}
 	if strings.ContainsAny(topic, "+#") {
-		return errors.New("发布主题名不得包含通配符 + 或 #")
+		return errors.New(core.Tr("发布主题名不得包含通配符 + 或 #", "Publish topic name must not contain wildcards + or #"))
 	}
 	return nil
 }
@@ -806,33 +808,33 @@ func ParseSharedFilter(filter string) (string, string, bool) {
 
 func ValidateTopicFilter(filter string, allowWildcard, allowShared bool) error {
 	if filter == "" {
-		return errors.New("主题过滤器不能为空")
+		return errors.New(core.Tr("主题过滤器不能为空", "Topic filter cannot be empty"))
 	}
 	if !ValidMQTTUTF8(filter) {
-		return errors.New("主题过滤器包含非法 UTF-8 字符")
+		return errors.New(core.Tr("主题过滤器包含非法 UTF-8 字符", "Topic filter contains invalid UTF-8 characters"))
 	}
 	target := filter
 	if shareName, inner, isShared := ParseSharedFilter(filter); isShared {
 		if !allowShared {
-			return errors.New("服务端不支持共享订阅 ($share)")
+			return errors.New(core.Tr("服务端不支持共享订阅 ($share)", "Server does not support shared subscriptions ($share)"))
 		}
 		if shareName == "" || inner == "" || strings.ContainsAny(shareName, "+#/") {
-			return errors.New("共享订阅格式非法，应为 $share/{ShareName}/{filter}")
+			return errors.New(core.Tr("共享订阅格式非法，应为 $share/{ShareName}/{filter}", "Invalid shared subscription format, expected $share/{ShareName}/{filter}"))
 		}
 		target = inner
 	}
 	if !allowWildcard && strings.ContainsAny(target, "+#") {
-		return errors.New("服务端不支持通配符订阅 (+ / #)")
+		return errors.New(core.Tr("服务端不支持通配符订阅 (+ / #)", "Server does not support wildcard subscriptions (+ / #)"))
 	}
 	levels := strings.Split(target, "/")
 	for i, lvl := range levels {
 		if strings.Contains(lvl, "#") {
 			if lvl != "#" || i != len(levels)-1 {
-				return errors.New("多级通配符 # 必须独占一级且位于末尾")
+				return errors.New(core.Tr("多级通配符 # 必须独占一级且位于末尾", "Multi-level wildcard # must occupy its own level at the end"))
 			}
 		}
 		if strings.Contains(lvl, "+") && lvl != "+" {
-			return errors.New("单级通配符 + 必须独占一级")
+			return errors.New(core.Tr("单级通配符 + 必须独占一级", "Single-level wildcard + must occupy an entire level"))
 		}
 	}
 	return nil
@@ -937,7 +939,7 @@ func ParseConnect(body []byte) (ConnectPacket, error) {
 	var c ConnectPacket
 	name, err := ReadUTF8(r)
 	if err != nil {
-		return c, fmt.Errorf("解析 Protocol Name 失败: %w", err)
+		return c, fmt.Errorf(core.Tr("解析 Protocol Name 失败: %w", "Failed to parse Protocol Name: %w"), err)
 	}
 	c.ProtocolName = name
 	lvl, err := r.ReadByte()
@@ -950,7 +952,7 @@ func ParseConnect(body []byte) (ConnectPacket, error) {
 		return c, err
 	}
 	if (flags & 0x01) != 0 {
-		return c, errors.New("CONNECT Reserved 标志位必须为 0")
+		return c, errors.New(core.Tr("CONNECT Reserved 标志位必须为 0", "CONNECT Reserved flag bit must be 0"))
 	}
 	c.CleanSession = (flags & 0x02) != 0
 	c.WillFlag = (flags & 0x04) != 0
@@ -959,13 +961,13 @@ func ParseConnect(body []byte) (ConnectPacket, error) {
 	c.HasPassword = (flags & 0x40) != 0
 	c.HasUsername = (flags & 0x80) != 0
 	if !c.WillFlag && (c.WillQoS != 0 || c.WillRetain) {
-		return c, errors.New("Will Flag=0 时 Will QoS 与 Will Retain 必须为 0")
+		return c, errors.New(core.Tr("Will Flag=0 时 Will QoS 与 Will Retain 必须为 0", "Will QoS and Will Retain must be 0 when Will Flag=0"))
 	}
 	if c.WillQoS == 3 {
-		return c, errors.New("Will QoS 不可为 3")
+		return c, errors.New(core.Tr("Will QoS 不可为 3", "Will QoS cannot be 3"))
 	}
 	if !c.HasUsername && c.HasPassword && lvl == ProtoLevel311 {
-		return c, errors.New("MQTT v3.1.1 User Name Flag=0 时 Password Flag 必须为 0")
+		return c, errors.New(core.Tr("MQTT v3.1.1 User Name Flag=0 时 Password Flag 必须为 0", "MQTT v3.1.1 Password Flag must be 0 when User Name Flag=0"))
 	}
 	if err := binary.Read(r, binary.BigEndian, &c.KeepAlive); err != nil {
 		return c, err
@@ -979,7 +981,7 @@ func ParseConnect(body []byte) (ConnectPacket, error) {
 	}
 	cid, err := ReadUTF8(r)
 	if err != nil {
-		return c, fmt.Errorf("解析 ClientID 失败: %w", err)
+		return c, fmt.Errorf(core.Tr("解析 ClientID 失败: %w", "Failed to parse ClientID: %w"), err)
 	}
 	c.ClientID = cid
 	if c.WillFlag {
@@ -1043,7 +1045,7 @@ func EncodeConnAck(v5 bool, sessionPresent bool, reasonCode byte, props Properti
 
 func ParseConnAck(v5 bool, body []byte) (ConnAckPacket, error) {
 	if len(body) < 2 {
-		return ConnAckPacket{}, errors.New("CONNACK 长度不足")
+		return ConnAckPacket{}, errors.New(core.Tr("CONNACK 长度不足", "CONNACK packet too short"))
 	}
 	p := ConnAckPacket{
 		SessionPresent: (body[0] & 0x01) != 0,
@@ -1109,7 +1111,7 @@ func ParsePublish(v5 bool, flags byte, body []byte) (PublishPacket, error) {
 			return p, err
 		}
 		if p.PacketID == 0 {
-			return p, errors.New("PUBLISH PacketID 不能为 0")
+			return p, errors.New(core.Tr("PUBLISH PacketID 不能为 0", "PUBLISH PacketID cannot be 0"))
 		}
 	}
 	if v5 {
@@ -1145,7 +1147,7 @@ func EncodePubAckLike(pktType byte, v5 bool, pktID uint16, reasonCode byte, reas
 
 func ParsePubAckLike(v5 bool, body []byte) (uint16, byte, Properties, error) {
 	if len(body) < 2 {
-		return 0, 0, Properties{}, errors.New("PUBACK/REC/REL/COMP 长度不足")
+		return 0, 0, Properties{}, errors.New(core.Tr("PUBACK/REC/REL/COMP 长度不足", "PUBACK/REC/REL/COMP packet too short"))
 	}
 	id := binary.BigEndian.Uint16(body[0:2])
 	var rc byte
@@ -1209,7 +1211,7 @@ func ParseSubscribe(v5 bool, body []byte) (SubscribePacket, error) {
 		return p, err
 	}
 	if p.PacketID == 0 {
-		return p, errors.New("SUBSCRIBE PacketID 不能为 0")
+		return p, errors.New(core.Tr("SUBSCRIBE PacketID 不能为 0", "SUBSCRIBE PacketID cannot be 0"))
 	}
 	if v5 {
 		props, err := ReadProperties(r)
@@ -1228,15 +1230,15 @@ func ParseSubscribe(v5 bool, body []byte) (SubscribePacket, error) {
 			return p, err
 		}
 		if !v5 && (opts&0xFC) != 0 {
-			return p, errors.New("v3.1.1 SUBSCRIBE 选项保留位必须为 0")
+			return p, errors.New(core.Tr("v3.1.1 SUBSCRIBE 选项保留位必须为 0", "v3.1.1 SUBSCRIBE reserved option bits must be 0"))
 		}
 		qos := opts & 0x03
 		if qos == 3 {
-			return p, errors.New("SUBSCRIBE 请求 QoS 不可为 3")
+			return p, errors.New(core.Tr("SUBSCRIBE 请求 QoS 不可为 3", "SUBSCRIBE requested QoS cannot be 3"))
 		}
 		rh := (opts >> 4) & 0x03
 		if v5 && rh == 3 {
-			return p, errors.New("v5.0 Retain Handling 不可为 3")
+			return p, errors.New(core.Tr("v5.0 Retain Handling 不可为 3", "v5.0 Retain Handling cannot be 3"))
 		}
 		p.Items = append(p.Items, SubItem{
 			Filter:            f,
@@ -1247,7 +1249,7 @@ func ParseSubscribe(v5 bool, body []byte) (SubscribePacket, error) {
 		})
 	}
 	if len(p.Items) == 0 {
-		return p, errors.New("SUBSCRIBE 必须至少包含 1 个主题过滤器")
+		return p, errors.New(core.Tr("SUBSCRIBE 必须至少包含 1 个主题过滤器", "SUBSCRIBE must contain at least 1 topic filter"))
 	}
 	return p, nil
 }
@@ -1312,7 +1314,7 @@ func ParseUnsubscribe(v5 bool, body []byte) (uint16, []string, error) {
 		filters = append(filters, f)
 	}
 	if len(filters) == 0 {
-		return id, nil, errors.New("UNSUBSCRIBE 必须至少包含 1 个主题过滤器")
+		return id, nil, errors.New(core.Tr("UNSUBSCRIBE 必须至少包含 1 个主题过滤器", "UNSUBSCRIBE must contain at least 1 topic filter"))
 	}
 	return id, filters, nil
 }

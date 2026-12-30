@@ -14,6 +14,8 @@ import (
 
 	"golang.org/x/crypto/chacha20"
 	"golang.org/x/crypto/chacha20poly1305"
+
+	"protosim/core"
 )
 
 func suiteHashAndLens(suite uint16) (hashFn func() hash.Hash, keyLen, ivLen, hpLen int, isChaCha bool, err error) {
@@ -25,7 +27,7 @@ func suiteHashAndLens(suite uint16) (hashFn func() hash.Hash, keyLen, ivLen, hpL
 	case tls.TLS_CHACHA20_POLY1305_SHA256:
 		return sha256.New, 32, 12, 32, true, nil
 	default:
-		return nil, 0, 0, 0, false, fmt.Errorf("不支持的 QUIC TLS 1.3 密码套件: 0x%04X", suite)
+		return nil, 0, 0, 0, false, fmt.Errorf(core.Tr("不支持的 QUIC TLS 1.3 密码套件: 0x%04X", "Unsupported QUIC TLS 1.3 cipher suite: 0x%04X"), suite)
 	}
 }
 
@@ -154,7 +156,7 @@ func (p *PacketProtector) makeNonce(pn uint64) [12]byte {
 func (p *PacketProtector) HeaderMask(sample []byte) ([5]byte, error) {
 	var mask [5]byte
 	if len(sample) < HPSampleLen {
-		return mask, errors.New("HP 采样长度不足 16 字节")
+		return mask, errors.New(core.Tr("HP 采样长度不足 16 字节", "HP sample shorter than 16 bytes"))
 	}
 	if p.isChaCha {
 		counter := binary.LittleEndian.Uint32(sample[0:4])
@@ -178,7 +180,7 @@ func (p *PacketProtector) HeaderMask(sample []byte) ([5]byte, error) {
 // header must already contain the unprotected first byte, fields, and encoded PN at pnOffset..pnOffset+pnLen.
 func (p *PacketProtector) ProtectPacket(header []byte, pnOffset, pnLen int, payload []byte, pn uint64) ([]byte, error) {
 	if pnLen < 1 || pnLen > 4 || pnOffset+pnLen != len(header) {
-		return nil, errors.New("包头 PN 偏移或长度非法")
+		return nil, errors.New(core.Tr("包头 PN 偏移或长度非法", "Invalid packet header PN offset or length"))
 	}
 	// Ensure sample_offset + 16 <= total packet length (RFC 9001 §5.4.2).
 	minPayload := 4 + HPSampleLen - AEADTagLen - pnLen
@@ -194,7 +196,7 @@ func (p *PacketProtector) ProtectPacket(header []byte, pnOffset, pnLen int, payl
 
 	sampleOffset := pnOffset + 4
 	if sampleOffset+HPSampleLen > len(out) {
-		return nil, errors.New("密文长度不足以采样 16B Header Protection Sample")
+		return nil, errors.New(core.Tr("密文长度不足以采样 16B Header Protection Sample", "Ciphertext too short for 16B Header Protection sample"))
 	}
 	mask, err := p.HeaderMask(out[sampleOffset : sampleOffset+HPSampleLen])
 	if err != nil {
@@ -229,7 +231,7 @@ func (p *PacketProtector) UnprotectPacket(raw []byte, pnOffset int, largestPN in
 	var res UnprotectResult
 	sampleOffset := pnOffset + 4
 	if sampleOffset+HPSampleLen > len(raw) {
-		return res, fmt.Errorf("密文过短，无法获取 HP Sample (len=%d, need>=%d)", len(raw), sampleOffset+HPSampleLen)
+		return res, fmt.Errorf(core.Tr("密文过短，无法获取 HP Sample (len=%d, need>=%d)", "Ciphertext too short for HP sample (len=%d, need>=%d)"), len(raw), sampleOffset+HPSampleLen)
 	}
 	sample := raw[sampleOffset : sampleOffset+HPSampleLen]
 	mask, err := p.HeaderMask(sample)
@@ -245,7 +247,7 @@ func (p *PacketProtector) UnprotectPacket(raw []byte, pnOffset int, largestPN in
 	}
 	pnLen := int(b0&0x03) + 1
 	if pnOffset+pnLen > len(raw) {
-		return res, errors.New("PN 字段超出报文边界")
+		return res, errors.New(core.Tr("PN 字段超出报文边界", "PN field exceeds packet boundary"))
 	}
 	hdr := make([]byte, pnOffset+pnLen)
 	copy(hdr, raw[:pnOffset+pnLen])
@@ -259,14 +261,14 @@ func (p *PacketProtector) UnprotectPacket(raw []byte, pnOffset int, largestPN in
 	nonce := p.makeNonce(fullPN)
 	pt, err := p.aead.Open(nil, nonce[:], raw[pnOffset+pnLen:], hdr)
 	if err != nil {
-		return res, fmt.Errorf("AEAD 解密/认证失败: %w", err)
+		return res, fmt.Errorf(core.Tr("AEAD 解密/认证失败: %w", "AEAD decrypt/auth failed: %w"), err)
 	}
 	// Per RFC 9000 §17.2/17.3, check Reserved Bits only after removing packet protection.
 	if isLong && (b0&0x0c) != 0 {
-		return res, errors.New("Long Header Reserved Bits 非零 (PROTOCOL_VIOLATION)")
+		return res, errors.New(core.Tr("Long Header Reserved Bits 非零 (PROTOCOL_VIOLATION)", "Long Header reserved bits are non-zero (PROTOCOL_VIOLATION)"))
 	}
 	if !isLong && (b0&0x18) != 0 {
-		return res, errors.New("Short Header Reserved Bits 非零 (PROTOCOL_VIOLATION)")
+		return res, errors.New(core.Tr("Short Header Reserved Bits 非零 (PROTOCOL_VIOLATION)", "Short Header reserved bits are non-zero (PROTOCOL_VIOLATION)"))
 	}
 	res.Header = hdr
 	res.FirstByte = b0

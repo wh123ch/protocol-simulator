@@ -117,7 +117,7 @@ func (c *Client) StartWithIO(cfg ClientConfig, rwc io.ReadWriteCloser, initSLCAN
 	if c.running {
 		c.mu.Unlock()
 		_ = rwc.Close()
-		return errors.New("CANopen 客户端已打开")
+		return errors.New(core.Tr("CANopen 客户端已打开", "CANopen client is already open"))
 	}
 	c.cfg = cfg
 	c.running = true
@@ -132,7 +132,7 @@ func (c *Client) StartWithIO(cfg ClientConfig, rwc io.ReadWriteCloser, initSLCAN
 	if initSLCAN {
 		_, _ = bus.InitSLCAN(cfg.CanBitrate, false)
 	}
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CONNECT", Summary: fmt.Sprintf("已打开 CANopen 主站串口 %s", cfg.PortName)})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("已打开 CANopen 主站串口 %s", "Opened CANopen master serial port %s"), cfg.PortName)})
 	c.host.Emit("co:client_status", c.Status())
 	c.wg.Add(1)
 	go c.pollLoop(stopCh)
@@ -158,7 +158,7 @@ func (c *Client) Stop() error {
 		_ = bus.Close()
 	}
 	c.wg.Wait()
-	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: "CANopen 主站串口已关闭"})
+	c.host.Log(core.FrameLog{Direction: core.DirSYS, FC: "STOP", Summary: core.Tr("CANopen 主站串口已关闭", "CANopen master serial port closed")})
 	c.host.Emit("co:client_status", c.Status())
 	return nil
 }
@@ -202,7 +202,7 @@ func (c *Client) send(f can.Frame, fc string) error {
 	bus := c.bus
 	c.mu.RUnlock()
 	if bus == nil {
-		return errors.New("CANopen 串口未打开")
+		return errors.New(core.Tr("CANopen 串口未打开", "CANopen serial port is not open"))
 	}
 	line, err := bus.SendFrame(f)
 	if err != nil {
@@ -222,7 +222,7 @@ func (c *Client) waitForID(wantID uint32, timeout time.Duration) (can.Frame, err
 	for {
 		rem := time.Until(deadline)
 		if rem <= 0 {
-			return can.Frame{}, fmt.Errorf("等待 COB-ID 0x%03X 超时", wantID)
+			return can.Frame{}, fmt.Errorf(core.Tr("等待 COB-ID 0x%03X 超时", "Timed out waiting for COB-ID 0x%03X"), wantID)
 		}
 		select {
 		case f := <-c.rxCh:
@@ -230,7 +230,7 @@ func (c *Client) waitForID(wantID uint32, timeout time.Duration) (can.Frame, err
 				return f, nil
 			}
 		case <-time.After(rem):
-			return can.Frame{}, fmt.Errorf("等待 COB-ID 0x%03X 超时", wantID)
+			return can.Frame{}, fmt.Errorf(core.Tr("等待 COB-ID 0x%03X 超时", "Timed out waiting for COB-ID 0x%03X"), wantID)
 		}
 	}
 }
