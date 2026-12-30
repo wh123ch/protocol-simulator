@@ -5,8 +5,6 @@
 - **服务端模拟器**：`ProtocolSim-Server.exe`（构建产物位于 `apps/server/build/bin/`）
 - **客户端模拟器**：`ProtocolSim-Client.exe`（构建产物位于 `apps/client/build/bin/`）
 
-两个程序均内置统一的协议插件注册表，支持多协议搜索与动态切换、可拖拽缩放/折叠的报文与事件日志面板、统一 TX/RX 逐字段解析、TCP 协议自动重连，以及基于真实/虚拟串口（`go.bug.st/serial`）的串口参数配置；**模拟运行期间锁定协议切换，停止模拟后方可切换**（前后端双重校验）。
-
 ## 支持的协议（60 种）
 
 | 顺序 | 协议 ID | 显示名称 | 默认端口 / 传输 | 核心能力概述 |
@@ -72,20 +70,6 @@
 | 59 | `nfs` | NFS (NFSv3) | TCP/UDP `2049` | RFC 1813/5531/4506/1833：XDR、ONC RPC v2 分片重组、内置 Mount v3/Portmap v2（可选 `111`）、NFSv3 常用过程、`AUTH_NONE`/`AUTH_SYS`、只读与路径穿越防护、TCP 空闲断线重连、3 类通用服务端治理页 |
 | 60 | `quic` | QUIC v1 | UDP `4433` | RFC 9000/9001/9002：基于 Go 标准库 `crypto/tls.QUICConn` 的真实 TLS 1.3 握手、Initial/Handshake/1-RTT 加解密与头部保护（AES-128/256-GCM & ChaCha20）、VarInt、双向流分片重组、`PING`/`PATH_CHALLENGE`、RTT/PTO 重传与自动证书、3 类通用服务端治理页 |
 
-## 已知边界与限制
-
-- **PROFINET-IO 与 EtherCAT 二层帧（EtherType `0x8892` / `0x88A4`）**：已通过纯 Go 动态绑定 Windows Npcap（`wpcap.dll`，零 CGO，兼容非 WinPcap 兼容模式）实现 `profinet-io` 的 L2 `0x8892`（PN-DCP `Identify/Get/Set/Hello`、RT Class 1 循环帧、PTCP 软帧收发）与 `ethercat` 的 L2 `0x88A4` 主从收发；未安装 Npcap 或 Linux/macOS 环境下自动降级提示，不影响 `RT_CLASS_UDP (34962)` 与 `UDP/TCP 34980`。PTCP 硬件级纳秒时间戳仍需支持 PTP 的专用网卡。
-- **PROFIBUS-DP 物理层边界**：普通 PC USB-RS485 串口仅稳定支持 `9600/19200 bps`，更高波特率（`1.5M~12M`）与硬件级 `33 Tbit` `t_SYN` 静默间隔需专用 CP 卡（如 CP5612）。
-- **CAN / CANopen / DeviceNet 传输边界**：Windows 无原生 `SocketCAN`，三者均复用 Lawicel **SLCAN ASCII 串口适配器**（Classic CAN 2.0A/B，不含 CAN FD 扩展指令）；`devicenet` 中未在公开 Wireshark 源码覆盖的 ODVA Vol.3 细节（`0x03` 扩展属性、Class `0x03` `0x4B/0x4C`、`0x04` Assembly 细节、分片 ACK 状态码与 `0x94` 错误服务）均已在实现与界面明确标明边界。
-- **CoAP DTLS（`coaps://` `5684`）与 HART-IP UDP DTLS**：Go 标准库不包含 DTLS，当前未引入第三方 DTLS 依赖（如 `pion/dtls`）；HART-IP 已支持基于 Go 标准库的 TCP/TLS v2。
-- **HJ 212 国密非对称签名**：已实现纯 Go GB/T 32907-2016 SM4-CBC 对称加解密并通过官方向量校验；暂不包含 SM2 非对称签名。
-- **Oracle TNS/TTC**：二进制 TTC 交互已在内置服务端与客户端之间完成验证，但不等同于官方 `sqlplus` / JDBC Thin 的完整私有协议与全功能 RDBMS。
-- **DHCPv4 二层全双工与 UDP 边界**：开启 Npcap L2 后，服务端直接绑定所选网卡收 `BOOTREQUEST` 并将单播（`B=0`/`ciaddr`/`giaddr`）与广播（`B=1`/`DHCPNAK`）应答均经该网卡二层直发，避开 Windows 多网卡/代理 TUN 广播路由与防火墙；未开启或打开失败时回退至用户态 UDP（已开启 `SO_BROADCAST`）。客户端开启 Npcap 二层发包后，`DISCOVER`/`SELECTING`/`INIT-REBOOT`/`DECLINE` 严格发送 `srcIP=0.0.0.0`、`srcMAC=chaddr` 并可接收单播 `OFFER`/`ACK`；关闭时退回用户态 UDP。
-- **纯串口协议无 TCP 透传**：`modbus-rtu`、`modbus-ascii`、`iec101`、`profibus-dp`、`can`、`canopen`、`devicenet`、`dlt645`、`cjt188` 按规范仅支持真实/虚拟串口通信（`go.bug.st/serial`），界面不提供传输层协议下拉或 TCP 透传替代。
-- **部分国内协议的可选加密扩展**：`JT/T 808` RSA、`GB/T 32960` AES128/RSA、`DL/T 698.45` SM1/SM4 与 `YKC` 3DES 当前未实现，按标准明文帧与校验逻辑运行。
-- **IPsec 协议边界**：采用纯 Go 零新增依赖实现 Tier 1 算法集（AES-GCM/CCM/GMAC/CBC/CTR、ChaCha20-Poly1305、3DES/DES/Blowfish/CAST128、HMAC-MD5/SHA1/SHA2、AES-XCBC/CMAC、MODP 768~8192/5114、ECP 224~521、Curve25519、`ML-KEM-768/1024`），仅支持 PSK 与可选 RFC 8784 PPK（不支持 X.509 证书与 EAP；RFC 7427 仅作为边界识别）；传输层专注 UDP `500`/`4500`（RFC 3947/3948）与 TCP `4500`（RFC 9329 `IKETCP`），RFC 4302 AH 已内置完整编解码与单测（不在 UDP/TCP `4500` 封装）。注意：**主模式（Main Mode）与快速模式（Quick Mode）仅存在于 IKEv1**，IKEv2 不存在主模式与快速模式。
-- **扩展能力说明**：上述国际/国内新增协议的进阶扩展均已在 Go 协议引擎与单元/E2E 测试中落地；部分高级帧与 TLS/安全选项尚未单独暴露为桌面 UI 表单控件，核心交互面板已全部可用。
-
 ## 目录结构
 
 ```text
@@ -103,20 +87,6 @@
 ├── go.mod / go.sum           # Go 模块定义 (Go 1.25+)
 └── .gitignore / .gitattributes
 ```
-
-## 配置文件约定
-
-服务端为每个协议维护独立的 JSON 配置文件，默认保存在服务端可执行文件同级的 `protocolSim/` 目录下（如 `protocolSim/modbus-tcp-server.json`、`protocolSim/iec104-server.json`、`protocolSim/modbus-rtu-server.json`）；首次启动时若目录或配置文件不存在会自动创建并生成默认配置，并支持在界面中保存、重载、打开、另存为与恢复默认。支持文件传输的协议（FTP、TFTP、NFS、HTTP、MMS、IEC104、IEC101、QGDW273）的默认文件目录也统一位于 `protocolSim/` 下（`ftp-files/`、`tftp-files/`、`nfs-files/`、`http-files/`、`mms-files/`、`iec104-files/`、`iec101-files/`、`qgdw273-files/`），需要 TLS 证书的协议（LDAP、XMPP、HTTP/2、QUIC 等）默认证书目录也自动生成于 `protocolSim/<protocol-id>-certs/`。运行时配置文件与数据目录已在 `.gitignore` 中忽略（`*-server.json`、`*-files/`）。
-
-## 服务端通用能力规范（试点中）
-
-除各协议自身的业务标签页外，后续新增与迭代的协议服务端均需提供 **3 类通用能力**（按 TCP / UDP / 纯串口与业务模型差异化实现，不硬套无关字段）：
-
-1. **连接与统计**（公共组件：`core/servergov.go` + `web/src/components/ServerConnStatsPane.vue`）：总收/发帧与字节数、异常/校验错、丢弃帧、注入命中、运行时长、最近报文与清零统计；TCP/WS 类含在线连接、断开、最大连接数与 IP 白名单；UDP 类含活跃对端表；纯串口类展示串口状态与校验/不匹配/广播计数。
-2. **服务配置**：独立配置文件与监听/串口参数管理。
-3. **仿真 / 异常注入**（公共组件：`core/servergov.go` + `web/src/components/ServerFaultSimPane.vue`）：全局应答延时、禁用命令/功能码、异常注入规则（静默丢包、损坏校验码、截断帧、额外延时、规范错误码、TCP 断开、概率与剩余次数）；数值/点表/仪表/PLC/监测类协议配套自动数据仿真，文件/CLI/SQL/路由类协议仅做异常注入与连接统计。
-
-当前已在 3 个代表协议完成试点打样：`iec104`（TCP）、`sl651`（TCP/UDP 双模）、`dlt645`（纯串口），新开发/升级的 `qgdw273`、`dds`、`dhcp`、`profinet-io`、`ethercat`、`profibus-dp`、`can`、`canopen`、`devicenet`、`ipsec`、`iec101`、`tftp`、`modbus-ascii`、`radius`、`socks5`、`ntp`、`ldap`、`xmpp`、`http2`、`nfs`、`quic`、`ykc` 也已按本规范原生接入；其余旧协议待验收后分批推广。
 
 ## 环境要求
 
