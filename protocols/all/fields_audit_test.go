@@ -500,10 +500,69 @@ func TestAll40NetworkProtocolsTXRXHaveFields(t *testing.T) {
 				{"send_key_tap", map[string]any{"keyCode": 0x1E, "useFastPath": true}},
 			},
 		},
+		{
+			id: "beckhoff-ads",
+			steps: []invokeStep{
+				{"read_device_info", nil},
+				{"read_state", nil},
+				{"read_symbol", map[string]any{"name": "MAIN.fTemp", "dataType": "REAL", "size": 4}},
+				{"write_symbol", map[string]any{"name": "MAIN.fTemp", "dataType": "REAL", "value": "26.5", "size": 4}},
+				{"read_address", map[string]any{"indexGroup": 0x4020, "indexOffset": 8, "length": 4, "dataType": "REAL"}},
+				{"add_notification", map[string]any{"mode": "symbol", "symbol": "MAIN.nCounter", "dataType": "DINT", "length": 4, "transMode": 4, "cycleMs": 100}},
+			},
+		},
+		{
+			id: "onvif",
+			steps: []invokeStep{
+				{"get_system_date_time", nil},
+				{"get_device_info", nil},
+				{"get_profiles", nil},
+				{"get_stream_uri", map[string]any{"profileToken": "Profile_1"}},
+				{"fetch_snapshot", map[string]any{"profileToken": "Profile_1"}},
+				{"ptz_get_status", map[string]any{"profileToken": "Profile_1"}},
+				{"create_pull_point", nil},
+				{"pull_messages", map[string]any{"timeout": "PT1S", "limit": 5}},
+			},
+		},
+		{
+			id: "moxa-nport",
+			steps: []invokeStep{
+				{"query_lstatus", nil},
+				{"set_linectrl", map[string]any{"dtr": true, "rts": false}},
+				{"send_polling", nil},
+				{"send_data", map[string]any{"data": "PING", "format": "text"}},
+			},
+		},
+		{
+			id: "s7-plus",
+			steps: []invokeStep{
+				{"explore", map[string]any{"area": "0x00000003"}},
+				{"get_multi_variables", map[string]any{"items": []map[string]any{{"name": "DB1.Temp", "area": "DB", "dbNumber": 1, "lid": 12}}}},
+				{"set_multi_variables", map[string]any{"items": []map[string]any{{"name": "DB1.Temp", "area": "DB", "dbNumber": 1, "lid": 12, "dataType": "Real", "value": "50.5"}}}},
+			},
+		},
+		{
+			id: "pcworx",
+			steps: []invokeStep{
+				{"handshake_and_query", nil},
+			},
+		},
+		{
+			id: "proconos",
+			steps: []invokeStep{
+				{"query_info", nil},
+			},
+		},
+		{
+			id: "crimson-v3",
+			steps: []invokeStep{
+				{"probe_fingerprint", map[string]any{"shortConn": false}},
+			},
+		},
 	}
 
-	if len(cases) != 56 {
-		t.Fatalf("expected 56 network protocol cases, got %d", len(cases))
+	if len(cases) != 63 {
+		t.Fatalf("expected 63 network protocol cases, got %d", len(cases))
 	}
 
 	for _, tc := range cases {

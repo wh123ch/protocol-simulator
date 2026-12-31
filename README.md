@@ -5,7 +5,7 @@
 - **服务端模拟器**：`ProtocolSim-Server.exe`（构建产物位于 `apps/server/build/bin/`）
 - **客户端模拟器**：`ProtocolSim-Client.exe`（构建产物位于 `apps/client/build/bin/`）
 
-## 支持的协议（66 种）
+## 支持的协议（73 种）
 
 | 顺序 | 协议 ID | 显示名称 | 默认端口 / 传输 | 核心能力概述 |
 |---:|---|---|---|---|
@@ -75,6 +75,13 @@
 | 64 | `rtmp` | RTMP | TCP `1935` / RTMPS `1936` | Adobe RTMP 1.0 / AMF0：C0/C1/C2 握手、Chunk `fmt 0/1/2/3` 与 ETS、控制消息、OBS/FFmpeg 兼容推拉中继（`releaseStream`/`FCPublish`/`@setDataFrame`）、无推流 H.264 `I_PCM`+`P_Skip` 合成流回退与 3 类通用服务端治理页 |
 | 65 | `rtsp` | RTSP / RTP / RTCP | TCP `8554` / RTSPS `8322` | RFC 2326/3550/3551/6184/8866：RTSP 1.0 全 11 方法、Digest 2069/2617、TCP `$ 0x24` 交错与 UDP 偶奇端口对、H.264 Single/STAP-A/FU-A + G.711 PCMU/PCMA、双向 RTCP SR/RR/SDES/BYE/APP、推拉中继、合成流回退与 `.h264`/`.wav` 导出、3 类通用服务端治理页 |
 | 66 | `rdp` | RDP | TCP `3389` (TLS) | MS-RDPBCGR：`PROTOCOL_SSL` 自动证书、TPKT/X.224/MCS/GCC、`STATUS_VALID_CLIENT` 20B 免授权、方向严格能力集、Uncompressed `32bpp` BGRX `64×32` bottom-up Bitmap Fast-Path、键鼠输入与 `<canvas>` 实时桌面预览、3 类通用服务端治理页 |
+| 67 | `beckhoff-ads` | Beckhoff ADS | TCP `48898` | TwinCAT AMS/ADS：AMS/TCP 6B + AMS Header 32B LE、`Cmd 1..9`、`%I/%Q/%M/%MX` 映像、符号句柄与浏览、SumUp 批量读写、异步 `DeviceNotification` 与波形仿真、3 类通用服务端治理页 |
+| 68 | `onvif` | ONVIF | HTTP `8080` / HTTPS `8443` / UDP `3702` | ONVIF Profile S/T 核心：SOAP 1.2、WS-Security `PasswordDigest`（防重放与脱敏）、WS-Discovery、Device/Media/PTZ/Events 21 个 Action、抓拍与 RTSP `8554` 联动、自动证书、3 类通用服务端治理页 |
+| 69 | `moxa-nport` | Moxa NPort (RealCOM) | TCP `950` / Cmd `966` | Moxa RealCOM / ASPP（`npreal2`）：双通道 Data+Command、虚拟回环或物理串口桥接、全量 ASPP 命令、`DTR/RTS` 与 MSR `NOTIFY 0x26`、`POLLING/ALIVE`、3 类通用服务端治理页 |
+| 70 | `s7-plus` | S7-PLUS (S7commPlus) | TCP `102` | 西门子 S7-1200/1500 `0x72` V1/V2 明文 OMS+：TPKT/COTP、大端 7-bit VLQ、`CreateObject`/`Explore`/`GetMultiVariables`/`SetMultiVariables`/`SetVariable`/`GetLink`/序列控制/`Notification 0x33`（V3 帧头识别并显式拒绝）、3 类通用服务端治理页 |
+| 71 | `pcworx` | PCWorx | TCP `1962` | Phoenix Contact PCWorx：公开核实的 `pcworx-info.nse` `Init1`/`Init2` 握手与设备信息查询子集（PLC Type/Model/Firmware）、3 类通用服务端治理页 |
+| 72 | `proconos` | ProConOS | TCP `20547` | KW-Software / Phoenix Contact ProConOS：公开核实的 `proconos-info.nse` 设备信息查询子集（Runtime/PLC Type/Project/Boot/Source）、3 类通用服务端治理页 |
+| 73 | `crimson-v3` | Crimson V3 | TCP `789` | Red Lion Crimson V3：公开核实的 `cr3-fingerprint.nse` 厂商与型号探测子集、3 类通用服务端治理页 |
 
 ## 目录结构
 

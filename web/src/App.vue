@@ -149,6 +149,20 @@ import RtspServer from './components/RtspServer.vue'
 import RtspClient from './components/RtspClient.vue'
 import RdpServer from './components/RdpServer.vue'
 import RdpClient from './components/RdpClient.vue'
+import BeckhoffAdsServer from './components/BeckhoffAdsServer.vue'
+import BeckhoffAdsClient from './components/BeckhoffAdsClient.vue'
+import OnvifServer from './components/OnvifServer.vue'
+import OnvifClient from './components/OnvifClient.vue'
+import MoxaNportServer from './components/MoxaNportServer.vue'
+import MoxaNportClient from './components/MoxaNportClient.vue'
+import S7PlusServer from './components/S7PlusServer.vue'
+import S7PlusClient from './components/S7PlusClient.vue'
+import PcworxServer from './components/PcworxServer.vue'
+import PcworxClient from './components/PcworxClient.vue'
+import ProconosServer from './components/ProconosServer.vue'
+import ProconosClient from './components/ProconosClient.vue'
+import CrimsonV3Server from './components/CrimsonV3Server.vue'
+import CrimsonV3Client from './components/CrimsonV3Client.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -719,6 +733,20 @@ onBeforeUnmount(() => {
         <RtspClient v-else-if="state.selected === 'rtsp' && !isServer" ref="panelRef" :running="state.running" />
         <RdpServer v-else-if="state.selected === 'rdp' && isServer" ref="panelRef" :running="state.running" />
         <RdpClient v-else-if="state.selected === 'rdp' && !isServer" ref="panelRef" :running="state.running" />
+        <BeckhoffAdsServer v-else-if="state.selected === 'beckhoff-ads' && isServer" ref="panelRef" :running="state.running" />
+        <BeckhoffAdsClient v-else-if="state.selected === 'beckhoff-ads' && !isServer" ref="panelRef" :running="state.running" />
+        <OnvifServer v-else-if="state.selected === 'onvif' && isServer" ref="panelRef" :running="state.running" />
+        <OnvifClient v-else-if="state.selected === 'onvif' && !isServer" ref="panelRef" :running="state.running" />
+        <MoxaNportServer v-else-if="state.selected === 'moxa-nport' && isServer" ref="panelRef" :running="state.running" />
+        <MoxaNportClient v-else-if="state.selected === 'moxa-nport' && !isServer" ref="panelRef" :running="state.running" />
+        <S7PlusServer v-else-if="state.selected === 's7-plus' && isServer" ref="panelRef" :running="state.running" />
+        <S7PlusClient v-else-if="state.selected === 's7-plus' && !isServer" ref="panelRef" :running="state.running" />
+        <PcworxServer v-else-if="state.selected === 'pcworx' && isServer" ref="panelRef" :running="state.running" />
+        <PcworxClient v-else-if="state.selected === 'pcworx' && !isServer" ref="panelRef" :running="state.running" />
+        <ProconosServer v-else-if="state.selected === 'proconos' && isServer" ref="panelRef" :running="state.running" />
+        <ProconosClient v-else-if="state.selected === 'proconos' && !isServer" ref="panelRef" :running="state.running" />
+        <CrimsonV3Server v-else-if="state.selected === 'crimson-v3' && isServer" ref="panelRef" :running="state.running" />
+        <CrimsonV3Client v-else-if="state.selected === 'crimson-v3' && !isServer" ref="panelRef" :running="state.running" />
         <div v-else class="placeholder-panel">
           <strong>{{ t('app.notImplemented', { id: state.selected }) }}</strong>
           <span class="muted">{{ t('app.selectHint') }}</span>
