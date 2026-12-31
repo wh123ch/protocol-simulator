@@ -5,7 +5,7 @@
 - **服务端模拟器**：`ProtocolSim-Server.exe`（构建产物位于 `apps/server/build/bin/`）
 - **客户端模拟器**：`ProtocolSim-Client.exe`（构建产物位于 `apps/client/build/bin/`）
 
-## 支持的协议（76 种）
+## 支持的协议（78 种）
 
 | 顺序 | 协议 ID | 显示名称 | 默认端口 / 传输 | 核心能力概述 |
 |---:|---|---|---|---|
@@ -85,6 +85,8 @@
 | 74 | `smtp` | SMTP | TCP `25`（明文，无 TLS） | RFC 5321/5322/4954/4616：`HELO`/`EHLO`/`AUTH PLAIN`/`LOGIN`（脱敏）、`MAIL`/`RCPT`/`DATA` 点转义、RFC 2047/MIME、共享内存邮箱（与 POP3/IMAP 互通）、3 类通用服务端治理页 |
 | 75 | `pop3` | POP3 | TCP `110`（明文，无 TLS） | RFC 1939/2449：3 状态机、`USER`/`PASS`（脱敏）/`APOP`、`CAPA`、`STAT`/`LIST`/`UIDL`/`RETR`/`TOP`/`DELE`/`RSET`/`QUIT`（仅 `QUIT` 提交删除）、独占锁与共享邮箱、3 类通用服务端治理页 |
 | 76 | `imap` | IMAP | TCP `143`（明文，无 TLS） | RFC 3501/2177：IMAP4rev1 4 状态机、带 tag/引号/字面量 `{N}`、`LIST %/*`/Modified UTF-7、`SELECT`/`EXAMINE`/`STATUS`/`APPEND`/`FETCH`（含 `BODYSTRUCTURE` 与 `BODY[section]`）/`SEARCH`/`STORE`/`COPY`/`MOVE`/`EXPUNGE`/`IDLE` 实时推送与共享邮箱、3 类通用服务端治理页 |
+| 77 | `sqlserver` | SQL Server (TDS) | TCP `1433`（明文 `ENCRYPT_NOT_SUP`） | MS-TDS 7.4：8B 包头与多包重组、`PRELOGIN`/`LOGIN7` 密码混淆脱敏、`SQL_BATCH`/`RPC sp_executesql`/`ATTENTION`、`TABULAR_RESULT` Token、轻量化内存 SQL 引擎、3 类通用服务端治理页 |
+| 78 | `h323` | H.323 | Q.931 TCP `1720` / RAS UDP `1719` | ITU-T H.323：X.691 Aligned PER 位级编解码、H.225.0 RAS (`GRQ/RRQ/URQ/ARQ/DRQ`)、TPKT/Q.931+H.225 呼叫流程、H.245 (`TCS/MSD/OLC/CLC/EndSession`) 与可选 `core/rtp` G.711 RTP/RTCP、3 类通用服务端治理页 |
 
 ## 目录结构
 

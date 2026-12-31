@@ -217,6 +217,8 @@ export default {
     'smtp': 'SMTP',
     'pop3': 'POP3',
     'imap': 'IMAP',
+    'sqlserver': 'SQL Server (TDS)',
+    'h323': 'H.323',
   },
   protoDescs: {
     'modbus-tcp': 'Modbus AP V1.1b3 / TCP 502, 12 public FCs, multi-slave, polling, fault injection',
@@ -295,5 +297,7 @@ export default {
     'smtp': 'RFC 5321/5322/4954/4616 SMTP (plain TCP 25, no TLS/STARTTLS), AUTH PLAIN/LOGIN, dot-stuffing, shared mailbox',
     'pop3': 'RFC 1939/2449 POP3 (plain TCP 110, no TLS/STLS), USER/PASS/APOP, CAPA, STAT/LIST/UIDL/RETR/TOP/DELE/RSET',
     'imap': 'RFC 3501/2177 IMAP4rev1 (plain TCP 143, no TLS/STARTTLS), folders, FETCH/BODYSTRUCTURE, SEARCH, STORE, IDLE',
+    'sqlserver': 'MS-TDS 7.4 (plain TCP 1433, ENCRYPT_NOT_SUP), PRELOGIN/LOGIN7 redaction, SQL_BATCH, RPC sp_executesql, memory SQL',
+    'h323': 'ITU-T H.323 (RAS UDP 1719 + Q.931 TCP 1720 + H.245 Aligned PER + optional G.711 RTP/RTCP)',
   },
 }

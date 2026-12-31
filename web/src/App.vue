@@ -169,6 +169,10 @@ import Pop3Server from './components/Pop3Server.vue'
 import Pop3Client from './components/Pop3Client.vue'
 import ImapServer from './components/ImapServer.vue'
 import ImapClient from './components/ImapClient.vue'
+import SqlServerServer from './components/SqlServerServer.vue'
+import SqlServerClient from './components/SqlServerClient.vue'
+import H323Server from './components/H323Server.vue'
+import H323Client from './components/H323Client.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -759,6 +763,10 @@ onBeforeUnmount(() => {
         <Pop3Client v-else-if="state.selected === 'pop3' && !isServer" ref="panelRef" :running="state.running" />
         <ImapServer v-else-if="state.selected === 'imap' && isServer" ref="panelRef" :running="state.running" />
         <ImapClient v-else-if="state.selected === 'imap' && !isServer" ref="panelRef" :running="state.running" />
+        <SqlServerServer v-else-if="state.selected === 'sqlserver' && isServer" ref="panelRef" :running="state.running" />
+        <SqlServerClient v-else-if="state.selected === 'sqlserver' && !isServer" ref="panelRef" :running="state.running" />
+        <H323Server v-else-if="state.selected === 'h323' && isServer" ref="panelRef" :running="state.running" />
+        <H323Client v-else-if="state.selected === 'h323' && !isServer" ref="panelRef" :running="state.running" />
         <div v-else class="placeholder-panel">
           <strong>{{ t('app.notImplemented', { id: state.selected }) }}</strong>
           <span class="muted">{{ t('app.selectHint') }}</span>

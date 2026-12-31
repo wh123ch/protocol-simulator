@@ -582,10 +582,29 @@ func TestAll40NetworkProtocolsTXRXHaveFields(t *testing.T) {
 				{"send_raw", map[string]any{"cmd": "STARTTLS"}},
 			},
 		},
+		{
+			id: "sqlserver",
+			steps: []invokeStep{
+				{"query", map[string]any{"sql": "SELECT 1"}},
+			},
+		},
+		{
+			id: "h323",
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "rasPort": 0, "enableRtp": false}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "rasPort": 0, "enableRtp": false}
+			},
+			steps: []invokeStep{
+				{"make_call", map[string]any{"callingNumber": "1001", "calledNumber": "1002"}},
+				{"hangup", nil},
+			},
+		},
 	}
 
-	if len(cases) != 66 {
-		t.Fatalf("expected 66 network protocol cases, got %d", len(cases))
+	if len(cases) != 68 {
+		t.Fatalf("expected 68 network protocol cases, got %d", len(cases))
 	}
 
 	for _, tc := range cases {

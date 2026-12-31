@@ -24,6 +24,7 @@ import (
 	_ "protosim/protocols/ftp"
 	_ "protosim/protocols/gbt26875"
 	_ "protosim/protocols/gbt32960"
+	_ "protosim/protocols/h323"
 	_ "protosim/protocols/hartip"
 	_ "protosim/protocols/hj212"
 	_ "protosim/protocols/http"
@@ -71,6 +72,7 @@ import (
 	_ "protosim/protocols/snmp"
 	_ "protosim/protocols/socks5"
 	_ "protosim/protocols/sparkplugb"
+	_ "protosim/protocols/sqlserver"
 	_ "protosim/protocols/szy206"
 	_ "protosim/protocols/syslog"
 	_ "protosim/protocols/telnet"
@@ -88,6 +90,6 @@ func init() {
 		"bacnet-ip", "knxnet-ip", "dlms-cosem", "hart-ip", "secs-gem", "sparkplug-b",
 		"mtconnect", "hj212", "ocpp", "amqp", "fins", "mc",
 		"jtt808", "gbt32960", "dlt645", "dlt698", "qgdw1376", "qgdw273", "sl651", "szy206", "cjt188", "ykc", "gbt26875", "ipsec",
-		"radius", "socks5", "ntp", "ldap", "xmpp", "nfs", "quic", "syslog", "vnc", "iccp", "rtmp", "rtsp", "rdp", "beckhoff-ads", "onvif", "moxa-nport", "pcworx", "proconos", "crimson-v3", "smtp", "pop3", "imap",
+		"radius", "socks5", "ntp", "ldap", "xmpp", "nfs", "quic", "syslog", "vnc", "iccp", "rtmp", "rtsp", "rdp", "beckhoff-ads", "onvif", "moxa-nport", "pcworx", "proconos", "crimson-v3", "smtp", "pop3", "imap", "sqlserver", "h323",
 	)
 }

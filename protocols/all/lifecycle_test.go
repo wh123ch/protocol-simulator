@@ -107,7 +107,7 @@ func TestTCPServersStopPromptlyAndLogLifecycle(t *testing.T) {
 		"enip", "ethercat", "opcua", "oracle", "ftp", "dnp3", "telnet", "s7", "mqtt", "iec104", "mms",
 		"coap", "sip", "snmp",
 		"jtt808", "gbt32960", "ykc", "dlt698", "qgdw1376", "qgdw273", "sl651", "szy206", "gbt26875", "ipsec",
-		"socks5", "ldap", "xmpp", "http2", "nfs", "syslog", "vnc", "iccp", "rtmp", "rtsp", "rdp", "beckhoff-ads", "onvif", "moxa-nport", "s7-plus", "pcworx", "proconos", "crimson-v3", "smtp", "pop3", "imap",
+		"socks5", "ldap", "xmpp", "http2", "nfs", "syslog", "vnc", "iccp", "rtmp", "rtsp", "rdp", "beckhoff-ads", "onvif", "moxa-nport", "s7-plus", "pcworx", "proconos", "crimson-v3", "smtp", "pop3", "imap", "sqlserver", "h323",
 	}
 	for _, id := range ids {
 		f, ok := core.Lookup(id)
