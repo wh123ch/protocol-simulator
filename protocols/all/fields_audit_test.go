@@ -601,10 +601,18 @@ func TestAll40NetworkProtocolsTXRXHaveFields(t *testing.T) {
 				{"hangup", nil},
 			},
 		},
+		{
+			id: "iec103",
+			steps: []invokeStep{
+				{"init_link", nil},
+				{"general_interrogation", map[string]any{"scn": 1}},
+				{"poll_class2", nil},
+			},
+		},
 	}
 
-	if len(cases) != 68 {
-		t.Fatalf("expected 68 network protocol cases, got %d", len(cases))
+	if len(cases) != 69 {
+		t.Fatalf("expected 69 network protocol cases, got %d", len(cases))
 	}
 
 	for _, tc := range cases {

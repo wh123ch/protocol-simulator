@@ -5,7 +5,7 @@
 - **服务端模拟器**：`ProtocolSim-Server.exe`（构建产物位于 `apps/server/build/bin/`）
 - **客户端模拟器**：`ProtocolSim-Client.exe`（构建产物位于 `apps/client/build/bin/`）
 
-## 支持的协议（78 种）
+## 支持的协议（79 种）
 
 | 顺序 | 协议 ID | 显示名称 | 默认端口 / 传输 | 核心能力概述 |
 |---:|---|---|---|---|
@@ -87,6 +87,7 @@
 | 76 | `imap` | IMAP | TCP `143`（明文，无 TLS） | RFC 3501/2177：IMAP4rev1 4 状态机、带 tag/引号/字面量 `{N}`、`LIST %/*`/Modified UTF-7、`SELECT`/`EXAMINE`/`STATUS`/`APPEND`/`FETCH`（含 `BODYSTRUCTURE` 与 `BODY[section]`）/`SEARCH`/`STORE`/`COPY`/`MOVE`/`EXPUNGE`/`IDLE` 实时推送与共享邮箱、3 类通用服务端治理页 |
 | 77 | `sqlserver` | SQL Server (TDS) | TCP `1433`（明文 `ENCRYPT_NOT_SUP`） | MS-TDS 7.4：8B 包头与多包重组、`PRELOGIN`/`LOGIN7` 密码混淆脱敏、`SQL_BATCH`/`RPC sp_executesql`/`ATTENTION`、`TABULAR_RESULT` Token、轻量化内存 SQL 引擎、3 类通用服务端治理页 |
 | 78 | `h323` | H.323 | Q.931 TCP `1720` / RAS UDP `1719` | ITU-T H.323：X.691 Aligned PER 位级编解码、H.225.0 RAS (`GRQ/RRQ/URQ/ARQ/DRQ`)、TPKT/Q.931+H.225 呼叫流程、H.245 (`TCS/MSD/OLC/CLC/EndSession`) 与可选 `core/rtp` G.711 RTP/RTCP、3 类通用服务端治理页 |
+| 79 | `iec103` | IEC103 | TCP `2404` / 串口 `9600 8E1` | IEC 60870-5-103（DL/T 667-1999）：标准串口 FT 1.2 非平衡式与工程常用 FT 1.2 over TCP 双模（非 104 APCI）、`ACD`/`FCB`/`FCV`、专用 `FUN`/`INF` ASDU `1..11`/`20`/`21` 与故障录波扰动传输 `23..31`、3 类通用服务端治理页 |
 
 ## 目录结构
 

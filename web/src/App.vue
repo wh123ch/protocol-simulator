@@ -29,6 +29,8 @@ import Iec104Server from './components/Iec104Server.vue'
 import Iec104Client from './components/Iec104Client.vue'
 import Iec101Server from './components/Iec101Server.vue'
 import Iec101Client from './components/Iec101Client.vue'
+import Iec103Server from './components/Iec103Server.vue'
+import Iec103Client from './components/Iec103Client.vue'
 import FtpServer from './components/FtpServer.vue'
 import FtpClient from './components/FtpClient.vue'
 import TftpServer from './components/TftpServer.vue'
@@ -452,6 +454,16 @@ onBeforeUnmount(() => {
         />
         <Iec101Client
           v-else-if="state.selected === 'iec101' && !isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <Iec103Server
+          v-else-if="state.selected === 'iec103' && isServer"
+          ref="panelRef"
+          :running="state.running"
+        />
+        <Iec103Client
+          v-else-if="state.selected === 'iec103' && !isServer"
           ref="panelRef"
           :running="state.running"
         />
