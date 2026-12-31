@@ -137,6 +137,18 @@ import NfsServer from './components/NfsServer.vue'
 import NfsClient from './components/NfsClient.vue'
 import QuicServer from './components/QuicServer.vue'
 import QuicClient from './components/QuicClient.vue'
+import SyslogServer from './components/SyslogServer.vue'
+import SyslogClient from './components/SyslogClient.vue'
+import VncServer from './components/VncServer.vue'
+import VncClient from './components/VncClient.vue'
+import IccpServer from './components/IccpServer.vue'
+import IccpClient from './components/IccpClient.vue'
+import RtmpServer from './components/RtmpServer.vue'
+import RtmpClient from './components/RtmpClient.vue'
+import RtspServer from './components/RtspServer.vue'
+import RtspClient from './components/RtspClient.vue'
+import RdpServer from './components/RdpServer.vue'
+import RdpClient from './components/RdpClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -695,6 +707,18 @@ onBeforeUnmount(() => {
         <NfsClient v-else-if="state.selected === 'nfs' && !isServer" ref="panelRef" :running="state.running" />
         <QuicServer v-else-if="state.selected === 'quic' && isServer" ref="panelRef" :running="state.running" />
         <QuicClient v-else-if="state.selected === 'quic' && !isServer" ref="panelRef" :running="state.running" />
+        <SyslogServer v-else-if="state.selected === 'syslog' && isServer" ref="panelRef" :running="state.running" />
+        <SyslogClient v-else-if="state.selected === 'syslog' && !isServer" ref="panelRef" :running="state.running" />
+        <VncServer v-else-if="state.selected === 'vnc' && isServer" ref="panelRef" :running="state.running" />
+        <VncClient v-else-if="state.selected === 'vnc' && !isServer" ref="panelRef" :running="state.running" />
+        <IccpServer v-else-if="state.selected === 'iccp' && isServer" ref="panelRef" :running="state.running" />
+        <IccpClient v-else-if="state.selected === 'iccp' && !isServer" ref="panelRef" :running="state.running" />
+        <RtmpServer v-else-if="state.selected === 'rtmp' && isServer" ref="panelRef" :running="state.running" />
+        <RtmpClient v-else-if="state.selected === 'rtmp' && !isServer" ref="panelRef" :running="state.running" />
+        <RtspServer v-else-if="state.selected === 'rtsp' && isServer" ref="panelRef" :running="state.running" />
+        <RtspClient v-else-if="state.selected === 'rtsp' && !isServer" ref="panelRef" :running="state.running" />
+        <RdpServer v-else-if="state.selected === 'rdp' && isServer" ref="panelRef" :running="state.running" />
+        <RdpClient v-else-if="state.selected === 'rdp' && !isServer" ref="panelRef" :running="state.running" />
         <div v-else class="placeholder-panel">
           <strong>{{ t('app.notImplemented', { id: state.selected }) }}</strong>
           <span class="muted">{{ t('app.selectHint') }}</span>

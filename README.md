@@ -5,7 +5,7 @@
 - **服务端模拟器**：`ProtocolSim-Server.exe`（构建产物位于 `apps/server/build/bin/`）
 - **客户端模拟器**：`ProtocolSim-Client.exe`（构建产物位于 `apps/client/build/bin/`）
 
-## 支持的协议（60 种）
+## 支持的协议（66 种）
 
 | 顺序 | 协议 ID | 显示名称 | 默认端口 / 传输 | 核心能力概述 |
 |---:|---|---|---|---|
@@ -69,6 +69,12 @@
 | 58 | `xmpp` | XMPP | TCP `5222` | RFC 6120/6121/7590：XML 流、`STARTTLS` 自动证书、`SASL PLAIN`（脱敏）/`SCRAM-SHA-1`、资源绑定、Roster 推送、Presence、IM 路由、离线消息、Ping/`disco#info`、空闲断线重连、3 类通用服务端治理页 |
 | 59 | `nfs` | NFS (NFSv3) | TCP/UDP `2049` | RFC 1813/5531/4506/1833：XDR、ONC RPC v2 分片重组、内置 Mount v3/Portmap v2（可选 `111`）、NFSv3 常用过程、`AUTH_NONE`/`AUTH_SYS`、只读与路径穿越防护、TCP 空闲断线重连、3 类通用服务端治理页 |
 | 60 | `quic` | QUIC v1 | UDP `4433` | RFC 9000/9001/9002：基于 Go 标准库 `crypto/tls.QUICConn` 的真实 TLS 1.3 握手、Initial/Handshake/1-RTT 加解密与头部保护（AES-128/256-GCM & ChaCha20）、VarInt、双向流分片重组、`PING`/`PATH_CHALLENGE`、RTT/PTO 重传与自动证书、3 类通用服务端治理页 |
+| 61 | `syslog` | Syslog | UDP/TCP `1514` / TLS `6514` | RFC 5424/3164/6587/5425：纯单向日志流（零虚假 ACK）、Octet-Counting 与 Non-Transparent 双分帧与 Method Change、SD 转义、UTF-8 BOM、自动证书 TLS 1.2+、优先队列重连与 3 类通用服务端治理页 |
+| 62 | `vnc` | VNC (RFB) | TCP `5900` | RFC 6143（RFB 3.3/3.7/3.8）：None 与 VNC Auth（`bits.Reverse8` DES）、Raw/CopyRect/RRE/Hextile/ZRLE（连接级 zlib 流）/`DesktopSize (-223)`、实时 `<canvas>` 预览与键鼠剪贴板、3 类通用服务端治理页 |
+| 63 | `iccp` | ICCP (TASE.2) | TCP `102` / TLS `3782` | IEC 60870-6（TASE.2 over MMS/OSI）：严格 IEC 2014 线格式（含兼容开关）、BLT、Conformance Blocks 1/2/4/5（全 20 种 `Data_*`、DSTS RBE/周期推送、`Info_Mess`、Direct/SBO/Tag）、可选 TLS/mTLS 自动证书与 3 类通用服务端治理页 |
+| 64 | `rtmp` | RTMP | TCP `1935` / RTMPS `1936` | Adobe RTMP 1.0 / AMF0：C0/C1/C2 握手、Chunk `fmt 0/1/2/3` 与 ETS、控制消息、OBS/FFmpeg 兼容推拉中继（`releaseStream`/`FCPublish`/`@setDataFrame`）、无推流 H.264 `I_PCM`+`P_Skip` 合成流回退与 3 类通用服务端治理页 |
+| 65 | `rtsp` | RTSP / RTP / RTCP | TCP `8554` / RTSPS `8322` | RFC 2326/3550/3551/6184/8866：RTSP 1.0 全 11 方法、Digest 2069/2617、TCP `$ 0x24` 交错与 UDP 偶奇端口对、H.264 Single/STAP-A/FU-A + G.711 PCMU/PCMA、双向 RTCP SR/RR/SDES/BYE/APP、推拉中继、合成流回退与 `.h264`/`.wav` 导出、3 类通用服务端治理页 |
+| 66 | `rdp` | RDP | TCP `3389` (TLS) | MS-RDPBCGR：`PROTOCOL_SSL` 自动证书、TPKT/X.224/MCS/GCC、`STATUS_VALID_CLIENT` 20B 免授权、方向严格能力集、Uncompressed `32bpp` BGRX `64×32` bottom-up Bitmap Fast-Path、键鼠输入与 `<canvas>` 实时桌面预览、3 类通用服务端治理页 |
 
 ## 目录结构
 

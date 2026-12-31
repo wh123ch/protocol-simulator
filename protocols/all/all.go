@@ -26,6 +26,7 @@ import (
 	_ "protosim/protocols/hj212"
 	_ "protosim/protocols/http"
 	_ "protosim/protocols/http2"
+	_ "protosim/protocols/iccp"
 	_ "protosim/protocols/iec101"
 	_ "protosim/protocols/iec104"
 	_ "protosim/protocols/ipsec"
@@ -50,6 +51,9 @@ import (
 	_ "protosim/protocols/qgdw273"
 	_ "protosim/protocols/quic"
 	_ "protosim/protocols/radius"
+	_ "protosim/protocols/rdp"
+	_ "protosim/protocols/rtmp"
+	_ "protosim/protocols/rtsp"
 	_ "protosim/protocols/s7"
 	_ "protosim/protocols/secsgem"
 	_ "protosim/protocols/sip"
@@ -58,9 +62,11 @@ import (
 	_ "protosim/protocols/socks5"
 	_ "protosim/protocols/sparkplugb"
 	_ "protosim/protocols/szy206"
+	_ "protosim/protocols/syslog"
 	_ "protosim/protocols/telnet"
 	_ "protosim/protocols/tftp"
 	_ "protosim/protocols/trdp"
+	_ "protosim/protocols/vnc"
 	_ "protosim/protocols/xmpp"
 	_ "protosim/protocols/ykc"
 )
@@ -72,6 +78,6 @@ func init() {
 		"bacnet-ip", "knxnet-ip", "dlms-cosem", "hart-ip", "secs-gem", "sparkplug-b",
 		"mtconnect", "hj212", "ocpp", "amqp", "fins", "mc",
 		"jtt808", "gbt32960", "dlt645", "dlt698", "qgdw1376", "qgdw273", "sl651", "szy206", "cjt188", "ykc", "gbt26875", "ipsec",
-		"radius", "socks5", "ntp", "ldap", "xmpp", "nfs", "quic",
+		"radius", "socks5", "ntp", "ldap", "xmpp", "nfs", "quic", "syslog", "vnc", "iccp", "rtmp", "rtsp", "rdp",
 	)
 }

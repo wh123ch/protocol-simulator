@@ -66,6 +66,7 @@ func TestAll40NetworkProtocolsTXRXHaveFields(t *testing.T) {
 	type protoCase struct {
 		id       string
 		udp      bool
+		simplex  bool
 		extraSrv func(port int, dir string) map[string]any
 		extraCli func(port int) map[string]any
 		steps    []invokeStep
@@ -454,10 +455,55 @@ func TestAll40NetworkProtocolsTXRXHaveFields(t *testing.T) {
 				{"ping", nil},
 			},
 		},
+		{
+			id:      "syslog",
+			simplex: true,
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp"}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp"}
+			},
+			steps: []invokeStep{
+				{"send_message", map[string]any{"format": "rfc5424", "facility": 16, "severity": 6, "appName": "protosim", "message": "audit test"}},
+			},
+		},
+		{
+			id: "vnc",
+			steps: []invokeStep{
+				{"send_key_tap", map[string]any{"keysym": 0x41}},
+			},
+		},
+		{
+			id: "iccp",
+			steps: []invokeStep{
+				{"identify", nil},
+			},
+		},
+		{
+			id: "rtmp",
+			steps: []invokeStep{
+				{"send_ping", nil},
+			},
+		},
+		{
+			id: "rtsp",
+			steps: []invokeStep{
+				{"get_parameter", map[string]any{"body": "packets_received\r\nfps\r\n"}},
+				{"pause", nil},
+				{"play", map[string]any{"range": "npt=0-"}},
+			},
+		},
+		{
+			id: "rdp",
+			steps: []invokeStep{
+				{"send_key_tap", map[string]any{"keyCode": 0x1E, "useFastPath": true}},
+			},
+		},
 	}
 
-	if len(cases) != 50 {
-		t.Fatalf("expected 50 network protocol cases, got %d", len(cases))
+	if len(cases) != 56 {
+		t.Fatalf("expected 56 network protocol cases, got %d", len(cases))
 	}
 
 	for _, tc := range cases {
@@ -538,8 +584,8 @@ func TestAll40NetworkProtocolsTXRXHaveFields(t *testing.T) {
 			srvStopped = true
 			mustStopWithin(t, fmt.Sprintf("%s-fields-audit", tc.id), srv.Stop)
 
-			assertAllTXRXHaveFields(t, tc.id+"/server", sh.snapshot(), true)
-			assertAllTXRXHaveFields(t, tc.id+"/client", ch.snapshot(), true)
+			assertAllTXRXHaveFields(t, tc.id+"/server", sh.snapshot(), !tc.simplex)
+			assertAllTXRXHaveFields(t, tc.id+"/client", ch.snapshot(), !tc.simplex)
 		})
 	}
 }
