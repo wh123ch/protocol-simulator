@@ -559,10 +559,33 @@ func TestAll40NetworkProtocolsTXRXHaveFields(t *testing.T) {
 				{"probe_fingerprint", map[string]any{"shortConn": false}},
 			},
 		},
+		{
+			id: "smtp",
+			steps: []invokeStep{
+				{"noop", nil},
+				{"send_raw", map[string]any{"cmd": "STARTTLS"}},
+			},
+		},
+		{
+			id: "pop3",
+			steps: []invokeStep{
+				{"capa", nil},
+				{"noop", nil},
+				{"send_raw", map[string]any{"cmd": "STLS"}},
+			},
+		},
+		{
+			id: "imap",
+			steps: []invokeStep{
+				{"capability", nil},
+				{"noop", nil},
+				{"send_raw", map[string]any{"cmd": "STARTTLS"}},
+			},
+		},
 	}
 
-	if len(cases) != 63 {
-		t.Fatalf("expected 63 network protocol cases, got %d", len(cases))
+	if len(cases) != 66 {
+		t.Fatalf("expected 66 network protocol cases, got %d", len(cases))
 	}
 
 	for _, tc := range cases {

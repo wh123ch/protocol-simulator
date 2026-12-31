@@ -163,6 +163,12 @@ import ProconosServer from './components/ProconosServer.vue'
 import ProconosClient from './components/ProconosClient.vue'
 import CrimsonV3Server from './components/CrimsonV3Server.vue'
 import CrimsonV3Client from './components/CrimsonV3Client.vue'
+import SmtpServer from './components/SmtpServer.vue'
+import SmtpClient from './components/SmtpClient.vue'
+import Pop3Server from './components/Pop3Server.vue'
+import Pop3Client from './components/Pop3Client.vue'
+import ImapServer from './components/ImapServer.vue'
+import ImapClient from './components/ImapClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -747,6 +753,12 @@ onBeforeUnmount(() => {
         <ProconosClient v-else-if="state.selected === 'proconos' && !isServer" ref="panelRef" :running="state.running" />
         <CrimsonV3Server v-else-if="state.selected === 'crimson-v3' && isServer" ref="panelRef" :running="state.running" />
         <CrimsonV3Client v-else-if="state.selected === 'crimson-v3' && !isServer" ref="panelRef" :running="state.running" />
+        <SmtpServer v-else-if="state.selected === 'smtp' && isServer" ref="panelRef" :running="state.running" />
+        <SmtpClient v-else-if="state.selected === 'smtp' && !isServer" ref="panelRef" :running="state.running" />
+        <Pop3Server v-else-if="state.selected === 'pop3' && isServer" ref="panelRef" :running="state.running" />
+        <Pop3Client v-else-if="state.selected === 'pop3' && !isServer" ref="panelRef" :running="state.running" />
+        <ImapServer v-else-if="state.selected === 'imap' && isServer" ref="panelRef" :running="state.running" />
+        <ImapClient v-else-if="state.selected === 'imap' && !isServer" ref="panelRef" :running="state.running" />
         <div v-else class="placeholder-panel">
           <strong>{{ t('app.notImplemented', { id: state.selected }) }}</strong>
           <span class="muted">{{ t('app.selectHint') }}</span>
