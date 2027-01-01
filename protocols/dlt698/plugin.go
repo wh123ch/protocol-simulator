@@ -1,6 +1,7 @@
 package dlt698
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -236,35 +237,59 @@ func DecodeFrame(raw []byte) (Frame, error) {
 	return f, nil
 }
 
-// ReadFrameTCP reads one complete 0x68..0x16 DL/T 698.45 frame from a TCP stream,
-// resyncing past spurious 0x68 bytes and verifying tail byte 0x16.
+// ReadFrameTCP reads one complete 0x68..0x16 DL/T 698.45 frame from a TCP stream
+// without over-reading past the current frame boundary, so coalesced frames remain
+// intact in r for subsequent calls. It also resyncs past spurious 0x68 bytes and
+// verifies tail byte 0x16.
 func ReadFrameTCP(r io.Reader) ([]byte, error) {
 	var buf []byte
-	tmp := make([]byte, 512)
+	var one [1]byte
 	for {
-		if len(buf) > 0 {
-			if fr, drop := ExtractFrame(buf); len(fr) > 0 {
-				return fr, nil
-			} else if drop > 0 {
-				buf = append([]byte(nil), buf[drop:]...)
+		if len(buf) == 0 {
+			if _, err := io.ReadFull(r, one[:]); err != nil {
+				return nil, err
+			}
+			if one[0] != 0x68 {
+				continue
+			}
+			buf = append(buf, 0x68)
+		}
+		if len(buf) < 5 {
+			need := 5 - len(buf)
+			off := len(buf)
+			buf = append(buf, make([]byte, need)...)
+			if _, err := io.ReadFull(r, buf[off:]); err != nil {
+				return nil, err
 			}
 		}
-		if len(buf) > 8192 {
-			buf = buf[len(buf)-4096:]
+		L := int(binary.LittleEndian.Uint16(buf[1:3]) & 0x3FFF)
+		saLen := int(buf[4]&0x0F) + 1
+		if L < 8 || L > 4096 || 2+1+1+saLen+1+2+2 > L {
+			buf = dropToNextStart(buf[1:])
+			continue
 		}
-		n, err := r.Read(tmp)
-		if n > 0 {
-			buf = append(buf, tmp[:n]...)
-			if fr, drop := ExtractFrame(buf); len(fr) > 0 {
-				return fr, nil
-			} else if drop > 0 {
-				buf = append([]byte(nil), buf[drop:]...)
+		total := L + 2
+		if len(buf) < total {
+			need := total - len(buf)
+			off := len(buf)
+			buf = append(buf, make([]byte, need)...)
+			if _, err := io.ReadFull(r, buf[off:]); err != nil {
+				return nil, err
 			}
 		}
-		if err != nil {
-			return nil, err
+		if buf[total-1] == 0x16 {
+			return append([]byte(nil), buf[:total]...), nil
 		}
+		buf = dropToNextStart(buf[1:])
 	}
+}
+
+func dropToNextStart(b []byte) []byte {
+	idx := bytes.IndexByte(b, 0x68)
+	if idx < 0 {
+		return nil
+	}
+	return append([]byte(nil), b[idx:]...)
 }
 
 type OADItem struct {

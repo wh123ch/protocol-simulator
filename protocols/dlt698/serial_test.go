@@ -3,7 +3,9 @@ package dlt698
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -251,4 +253,95 @@ func TestDLT698TCPAndFramingEdgeCases(t *testing.T) {
 	}
 	assertAllTXRXFields(t, "tcp-server", sh.snap())
 	assertAllTXRXFields(t, "tcp-client", clh.snap())
+}
+
+func TestDLT698ReadFrameTCPCoalescingAndFragmentation(t *testing.T) {
+	f1 := EncodeFrame(0x43, "000000000001", 0x01, []byte{TagReleaseReq, 0x01, 0x00})
+	f2 := EncodeFrame(0x43, "000000000001", 0x01, []byte{TagGetReq, 0x01, 0x11, 0x00, 0x10, 0x02, 0x00, 0x00})
+	f3 := EncodeFrame(0x43, "000000000001", 0x01, []byte{TagGetReq, 0x01, 0x12, 0x20, 0x00, 0x02, 0x00, 0x00})
+
+	// 1. Coalesced frames mixed with leading noise, invalid-header 0x68, and wrong-tail 0x68 (L=10, saLen=1, tail=0x99).
+	badHeader := []byte{0xAA, 0x68, 0x02, 0x00, 0x01, 0x02}
+	badTail := []byte{0x55, 0x68, 0x0A, 0x00, 0x43, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x99}
+	var stream []byte
+	stream = append(stream, badHeader...)
+	stream = append(stream, f1...)
+	stream = append(stream, f2...)
+	stream = append(stream, badTail...)
+	stream = append(stream, f3...)
+
+	r := bytes.NewReader(stream)
+	for idx, want := range [][]byte{f1, f2, f3} {
+		got, err := ReadFrameTCP(r)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("coalesced frame[%d]: got=% X want=% X err=%v", idx, got, want, err)
+		}
+	}
+	if got, err := ReadFrameTCP(r); err != io.EOF {
+		t.Fatalf("expected EOF after 3 coalesced frames, got=% X err=%v", got, err)
+	}
+
+	// 2. Fragmented byte-by-byte write followed by back-to-back coalesced write over net.Pipe().
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	go func() {
+		defer c2.Close()
+		for i := range f1 {
+			if _, err := c2.Write(f1[i : i+1]); err != nil {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		coalesced := append(append([]byte(nil), f2...), f3...)
+		_, _ = c2.Write(coalesced)
+	}()
+	_ = c1.SetReadDeadline(time.Now().Add(2 * time.Second))
+	for idx, want := range [][]byte{f1, f2, f3} {
+		got, err := ReadFrameTCP(c1)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("pipe frame[%d]: got=% X want=% X err=%v", idx, got, want, err)
+		}
+	}
+	if _, err := ReadFrameTCP(c1); err != io.EOF {
+		t.Fatalf("expected EOF on closed pipe, got %v", err)
+	}
+
+	// 3. End-to-end TCP server must reply to BOTH requests sent coalesced in a single Write.
+	port, err := newEphemeralPort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(&ch{})
+	sc := DefaultServerConfig()
+	sc.Mode, sc.Host, sc.Port = "tcp", "127.0.0.1", port
+	if err := srv.Start(sc); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Stop() }()
+
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+
+	both := append(append([]byte(nil), f2...), f3...)
+	if _, err := conn.Write(both); err != nil {
+		t.Fatal(err)
+	}
+	wantPIIDs := []byte{0x11, 0x12}
+	for i, wantPIID := range wantPIIDs {
+		respRaw, err := ReadFrameTCP(conn)
+		if err != nil {
+			t.Fatalf("coalesced TCP resp[%d] read failed: %v", i, err)
+		}
+		resp, err := DecodeFrame(respRaw)
+		if err != nil {
+			t.Fatalf("coalesced TCP resp[%d] decode failed: %v", i, err)
+		}
+		if len(resp.APDU) < 3 || resp.APDU[0] != TagGetResp || resp.APDU[2] != wantPIID {
+			t.Fatalf("coalesced TCP resp[%d] mismatch: apdu=% X want PIID=0x%02X", i, resp.APDU, wantPIID)
+		}
+	}
 }
