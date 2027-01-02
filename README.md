@@ -5,7 +5,7 @@
 - **服务端模拟器**：`ProtocolSim-Server.exe`（构建产物位于 `apps/server/build/bin/`）
 - **客户端模拟器**：`ProtocolSim-Client.exe`（构建产物位于 `apps/client/build/bin/`）
 
-## 支持的协议（79 种）
+## 支持的协议（97 种）
 
 | 顺序 | 协议 ID | 显示名称 | 默认端口 / 传输 | 核心能力概述 |
 |---:|---|---|---|---|
@@ -88,6 +88,24 @@
 | 77 | `sqlserver` | SQL Server (TDS) | TCP `1433`（明文 `ENCRYPT_NOT_SUP`） | MS-TDS 7.4：8B 包头与多包重组、`PRELOGIN`/`LOGIN7` 密码混淆脱敏、`SQL_BATCH`/`RPC sp_executesql`/`ATTENTION`、`TABULAR_RESULT` Token、轻量化内存 SQL 引擎、3 类通用服务端治理页 |
 | 78 | `h323` | H.323 | Q.931 TCP `1720` / RAS UDP `1719` | ITU-T H.323：X.691 Aligned PER 位级编解码、H.225.0 RAS (`GRQ/RRQ/URQ/ARQ/DRQ`)、TPKT/Q.931+H.225 呼叫流程、H.245 (`TCS/MSD/OLC/CLC/EndSession`) 与可选 `core/rtp` G.711 RTP/RTCP、3 类通用服务端治理页 |
 | 79 | `iec103` | IEC103 | TCP `2404` / 串口 `9600 8E1` | IEC 60870-5-103（DL/T 667-1999）：标准串口 FT 1.2 非平衡式与工程常用 FT 1.2 over TCP 双模（非 104 APCI）、`ACD`/`FCB`/`FCV`、专用 `FUN`/`INF` ASDU `1..11`/`20`/`21` 与故障录波扰动传输 `23..31`、3 类通用服务端治理页 |
+| 80 | `dns` | DNS | UDP/TCP `53` / 可选 DoT `853` | RFC 1035/3596/6891/7858：权威区域管理、A/AAAA/CNAME/NS/SOA/PTR/MX/TXT/SRV、通配符、压缩指针与环路防护、EDNS0 OPT、TC 截断与 TCP 回退、自动证书 DoT、3 类通用服务端治理页 |
+| 81 | `redis` | Redis | TCP `6379` | RESP2/RESP3 全 15 种类型与内联命令、`HELLO 2/3`、`AUTH` 脱敏、管道化与分片重组、DB 0..15 与主动/惰性 TTL、String/Hash/List/Set/ZSet、Pub/Sub 实时推送、3 类通用服务端治理页 |
+| 82 | `memcached` | Memcached | TCP/UDP `11211` | ASCII 文本 / Binary 24B 自动识别、8B UDP 头与分片重组、CAS、TTL、`incr`/`decr`/`append`/`prepend`/`touch`/`gat`/`gats`、Quiet 静默操作、`stats`/`flush_all`、3 类通用服务端治理页 |
+| 83 | `stomp` | STOMP | TCP `61613` | STOMP 1.0/1.1/1.2：头部转义、含 NUL 安全 `content-length`、EOL 心跳、队列/主题、ACK/NACK/DLQ、事务、`RECEIPT`、`passcode` 脱敏、3 类通用服务端治理页 |
+| 84 | `osdp` | OSDP | 纯串口 `9600 8N1` | SIA OSDP v2.2 (IEC 60839-11-5) 纯串口门禁协议（无 TCP 透传）、CRC-16(`0x1D0F`)/8 位校验、AES-128 安全信道（`SCBK-D`/`KEYSET`/`SCS_15..18`）、`RAW`/`KEYPAD`/I/O/LED/蜂鸣器/文本、3 类通用服务端治理页 |
+| 85 | `mbus` | M-Bus | 串口 `2400 8E1` / TCP `10001` | EN 13757-2/-3 仪表总线双模、FT 1.2 帧、主/二级地址与 `0xF` 通配选择、DIF/DIFE 与 VIF/VIFE 编解码、多表模拟与故障注入、3 类通用服务端治理页 |
+| 86 | `rdns` | rDNS | UDP/TCP `53` | 独立反向域名解析（RFC 1035 §3.5 / 2317 / 3596）：IPv4 `in-addr.arpa` / IPv6 `ip6.arpa` 半字节反转、无类 CIDR CNAME 委派、嵌入式正向表与 FCrDNS 校验、批量 IP 段反查、3 类通用服务端治理页 |
+| 87 | `goose` | GOOSE (IEC 61850) | L2 `0x88B8` / 可选 UDP 仿真 `10288` | IEC 61850-8-1 发布/订阅、802.1Q VLAN、ASN.1 BER `goosePdu` 全类型 `allData`、`T1→T0` 指数重发、`stNum`/`sqNum`/TTL/`confRev`/`simulation` 监测、3 类通用服务端治理页 |
+| 88 | `sv` | SV (IEC 61850) | L2 `0x88BA` / 可选 UDP 仿真 `10289` | IEC 61850-9-2LE 采样值、802.1Q VLAN、ASN.1 BER `savPdu`（`noASDU=1/8`）、64B `PhsMeas1`、50/60Hz 三相波形与 Quality 注入、RMS/相角与丢点/失步诊断、3 类通用服务端治理页 |
+| 89 | `c37118` | IEEE C37.118 | TCP `4712` / UDP `4713` | IEEE C37.118.2-2011 同步相量 (PMU/PDC)：CRC-16-CCITT、`CFG-1/2/3`/`HDR`/`CMD`/Data（float32/int16 极坐标与直角坐标）、实时正弦相量推流与 `STAT` 异常注入、3 类通用服务端治理页 |
+| 90 | `doip` | DoIP / UDS | TCP/UDP `13400`（可选 TLS `0x03`） | ISO 13400-2 8B 报头/车辆发现/路由激活/存活检查 + 多 ECU ISO 14229-1 UDS 全流程（`0x10/0x11/0x14/0x19/0x22/0x27` 脱敏/`0x2E/0x31/0x34-36-37/0x3E/0x85/0x7F`）、S3 回退、3 类通用服务端治理页 |
+| 91 | `someip` | SOME/IP | TCP/UDP `30490` | AUTOSAR 车载以太网 SOA / SOME/IP-SD 服务发现：16B 大端报头、严格 TCP 分帧、`Find`/`Offer`/`Subscribe`/`Notification`、RPC 与 `0x00..0x0A` 返回码、TP 报头编解码、3 类通用服务端治理页 |
+| 92 | `jtt1078` | JT/T 1078 | TCP/UDP `10780` | 道路运输车辆实时音视频流媒体 JT/T 1078-2016：`0x30316364` 帧头与表 19 变长包头（30/26/18B）、`≤950B` 分包重组、H.264/G.711/透传、合成流回退与 `.h264`/`.wav` 导出、3 类通用服务端治理页 |
+| 93 | `jtt809` | JT/T 809 | TCP `8090` | 道路运输平台级联 JT/T 809-2011/2019：`0x5B..0x5D` 转义与 CRC-16-CCITT、可选 `M1/IA1/IC1` 流加密、登录口令脱敏、动态注册/定位/报警/查岗与可选从链路、3 类通用服务端治理页 |
+| 94 | `postgresql` | PostgreSQL | TCP `5432`（明文） | PostgreSQL v3 线协议核心子集：`SSLRequest→'N'`、`trust`/`cleartext`/`md5` 脱敏、简单查询 `Q` 与扩展查询 `P/B/D/E/S/C`、`CancelRequest`、内存 SQL 与事务 `I/T/E`、3 类通用服务端治理页 |
+| 95 | `mysql` | MySQL | TCP `3306`（明文） | MySQL Wire v10 核心子集（不宣告 `CLIENT_SSL`）：`HandshakeV10`/`Response41`、`mysql_native_password` SHA-1 脱敏/`AuthSwitchRequest`、Text/Binary Resultset、内存 SQL/事务与预处理语句、3 类通用服务端治理页 |
+| 96 | `kafka` | Kafka | TCP `9092`（明文） | Apache Kafka 二进制线协议核心子集：单节点内存 Broker、12 个核心 API（含 `ApiVersions v3` flexible / Header v0）、`RecordBatch v2` + Castagnoli CRC-32C、消费组偏移管理、3 类通用服务端治理页 |
+| 97 | `smb` | SMB2/3 | TCP `445`（明文） | MS-SMB2 (2.0.2–3.1.1) 纯明文文件共享核心子集：4B NetBIOS/64B 头、`NextCommand` 复合链、Guest 与纯 Go NTLMv2（RFC 1320 MD4，凭据脱敏）、`ECHO (0x0D)`/目录文件读写与路径穿越防护、3 类通用服务端治理页 |
 
 ## 目录结构
 
@@ -99,7 +117,7 @@
 │   └── client/               # Wails 客户端工程 (ProtocolSim-Client.exe)
 ├── core/                     # 协议无关核心框架（插件接口、状态机、日志总线、串口公共层、编解码工具、Wails bridge）
 ├── protocols/
-│   ├── all/all.go            # 统一注册 60 个协议并设定显示顺序
+│   ├── all/all.go            # 统一注册 97 个协议并设定显示顺序
 │   └── <protocol>/           # 各协议独立实现、配置管理、编解码与测试
 ├── web/                      # Vue 3 + Element Plus 共用前端源码
 ├── CONTRIBUTING.md           # 贡献、提交流程与新增协议指南

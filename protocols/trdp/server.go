@@ -489,16 +489,21 @@ func (s *Server) serveMDTCP(ln net.Listener) {
 		if err != nil {
 			return
 		}
+		s.mu.Lock()
+		if !s.running {
+			s.mu.Unlock()
+			_ = c.Close()
+			return
+		}
+		if s.mdTCPConns == nil {
+			s.mdTCPConns = make(map[net.Conn]bool)
+		}
+		s.mdTCPConns[c] = true
 		s.wg.Add(1)
+		s.mu.Unlock()
 		go func(conn net.Conn) {
 			defer s.wg.Done()
 			peer := conn.RemoteAddr().String()
-			s.mu.Lock()
-			if s.mdTCPConns == nil {
-				s.mdTCPConns = make(map[net.Conn]bool)
-			}
-			s.mdTCPConns[conn] = true
-			s.mu.Unlock()
 			s.host.Log(core.FrameLog{Direction: core.DirSYS, Peer: "tcp:" + peer, FC: "CONNECT", Summary: fmt.Sprintf(core.Tr("TRDP MD/TCP 客户端已连接: %s", "TRDP MD/TCP client connected: %s"), peer)})
 			defer func() {
 				_ = conn.Close()

@@ -609,10 +609,194 @@ func TestAll40NetworkProtocolsTXRXHaveFields(t *testing.T) {
 				{"poll_class2", nil},
 			},
 		},
+		{
+			id: "dns",
+			steps: []invokeStep{
+				{"query", map[string]any{"name": "example.local", "type": "A"}},
+				{"query", map[string]any{"name": "www.example.local", "type": "AAAA"}},
+			},
+		},
+		{
+			id: "redis",
+			steps: []invokeStep{
+				{"ping", nil},
+				{"exec_command", map[string]any{"args": []string{"GET", "app:name"}}},
+				{"exec_raw", map[string]any{"line": "ECHO \"hello\""}},
+			},
+		},
+		{
+			id: "memcached",
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp"}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp", "protocol": "ascii"}
+			},
+			steps: []invokeStep{
+				{"version", nil},
+				{"set", map[string]any{"key": "audit:k", "value": "hello", "flags": 1, "exptime": 60}},
+				{"gets", map[string]any{"key": "audit:k"}},
+				{"stats", nil},
+			},
+		},
+		{
+			id: "stomp",
+			steps: []invokeStep{
+				{"subscribe", map[string]any{"id": "sub-audit", "destination": "/queue/audit", "ackMode": "client-individual", "waitReceipt": true}},
+				{"send", map[string]any{"destination": "/queue/audit", "body": "hello audit", "contentType": "text/plain", "includeContentLength": true, "waitReceipt": true}},
+				{"begin", map[string]any{"transaction": "tx-audit", "waitReceipt": true}},
+				{"commit", map[string]any{"transaction": "tx-audit", "waitReceipt": true}},
+				{"send_heartbeat", nil},
+			},
+		},
+		{
+			id: "mbus",
+			steps: []invokeStep{
+				{"snd_nke", map[string]any{"addr": 1}},
+				{"req_ud2", map[string]any{"addr": 1}},
+				{"req_ud1", map[string]any{"addr": 1}},
+				{"select_secondary", map[string]any{"mask": "8765FFFFFFFFFFFF"}},
+				{"req_ud2", map[string]any{"addr": 253}},
+			},
+		},
+		{
+			id: "rdns",
+			steps: []invokeStep{
+				{"lookup_ptr", map[string]any{"input": "192.168.1.10", "type": "PTR"}},
+				{"verify_fcrdns", map[string]any{"ip": "2001:db8::10"}},
+			},
+		},
+		{
+			id:      "goose",
+			udp:     true,
+			simplex: true,
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp-sim"}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp-sim"}
+			},
+		},
+		{
+			id:  "sv",
+			udp: true,
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"transport": "udp-sim", "host": "127.0.0.1", "udpPort": port, "frameRateHz": 100, "noAsdu": 1, "logSampleEveryN": 1}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"transport": "udp-sim", "host": "127.0.0.1", "udpPort": port, "logSampleEveryN": 1}
+			},
+		},
+		{
+			id: "c37118",
+			steps: []invokeStep{
+				{"get_hdr", nil},
+				{"get_cfg1", nil},
+				{"get_cfg2", nil},
+				{"get_cfg3", nil},
+				{"start_data", nil},
+				{"stop_data", nil},
+			},
+		},
+		{
+			id: "doip",
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp"}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp"}
+			},
+			steps: []invokeStep{
+				{"uds_read_did", map[string]any{"targetAddr": "0E01", "did": "F190"}},
+				{"uds_session", map[string]any{"targetAddr": "0E01", "session": 3}},
+				{"uds_security_unlock", map[string]any{"targetAddr": "0E01", "level": 1}},
+				{"uds_read_dtc", map[string]any{"targetAddr": "0E01", "subFunc": 2, "statusMask": 255}},
+				{"uds_tester_present", map[string]any{"targetAddr": "0E01", "suppress": false}},
+			},
+		},
+		{
+			id: "someip",
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp", "sdEnabled": false}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp", "sdEnabled": false}
+			},
+			steps: []invokeStep{
+				{"find_service", map[string]any{"serviceId": "0xFFFF", "instanceId": "0xFFFF"}},
+				{"send_request", map[string]any{"serviceId": "0x1234", "methodId": "0x0001", "interfaceVersion": 1, "messageType": 0}},
+				{"send_request", map[string]any{"serviceId": "0x1234", "methodId": "0x0002", "interfaceVersion": 1, "messageType": 0, "payloadFormat": "uint8", "payloadByte": 2}},
+				{"send_request", map[string]any{"serviceId": "0x1234", "methodId": "0x0003", "interfaceVersion": 1, "messageType": 1}},
+				{"send_request", map[string]any{"serviceId": "0x9999", "methodId": "0x0001", "interfaceVersion": 1, "messageType": 0}},
+				{"subscribe_eventgroup", map[string]any{"serviceId": "0x1234", "instanceId": "0x0001", "eventgroupId": "0x0001", "majorVersion": 1, "ttl": 10, "useTcp": true}},
+				{"stop_subscribe", map[string]any{"serviceId": "0x1234", "instanceId": "0x0001", "eventgroupId": "0x0001", "majorVersion": 1}},
+			},
+		},
+		{
+			id: "jtt1078",
+			extraSrv: func(port int, _ string) map[string]any {
+				return map[string]any{"transport": "both", "relayEcho": true}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"transport": "tcp", "sim": "013900123456", "channel": 1, "autoPush": false}
+			},
+			steps: []invokeStep{
+				{"push_video", nil},
+				{"push_audio", nil},
+				{"push_transparent", map[string]any{"data": "AA BB CC DD"}},
+			},
+		},
+		{
+			id: "jtt809",
+			steps: []invokeStep{
+				{"login", nil},
+				{"linktest", nil},
+				{"report_location", map[string]any{"plate": "京A12345", "color": 2, "lon": 116.4074, "lat": 39.9042, "speed1": 60}},
+			},
+		},
+		{
+			id: "postgresql",
+			steps: []invokeStep{
+				{"query", map[string]any{"sql": "SELECT 1"}},
+				{"query_extended", map[string]any{"sql": "SELECT id, code FROM devices WHERE id = $1", "params": []map[string]any{{"value": "1", "oid": 23}}, "maxRows": 0}},
+			},
+		},
+		{
+			id: "mysql",
+			steps: []invokeStep{
+				{"ping", nil},
+				{"init_db", map[string]any{"database": "demo"}},
+				{"query", map[string]any{"sql": "SELECT 1"}},
+			},
+		},
+		{
+			id: "kafka",
+			steps: []invokeStep{
+				{"api_versions", map[string]any{"version": 3}},
+				{"metadata", map[string]any{"version": 4, "allTopics": true}},
+				{"create_topic", map[string]any{"version": 2, "name": "audit-topic", "partitions": 1}},
+				{"produce", map[string]any{"version": 5, "topic": "audit-topic", "partition": 0, "key": "k1", "value": "hello", "acks": 1}},
+				{"list_offsets", map[string]any{"version": 2, "topic": "audit-topic", "partition": 0, "timestamp": -2}},
+				{"fetch", map[string]any{"version": 7, "topic": "audit-topic", "partition": 0, "offset": 0, "maxBytes": 65536}},
+				{"find_coordinator", map[string]any{"key": "audit-grp", "keyType": 0}},
+				{"offset_commit", map[string]any{"groupId": "audit-grp", "topic": "audit-topic", "partition": 0, "offset": 1, "metadata": "ok"}},
+				{"offset_fetch", map[string]any{"version": 3, "groupId": "audit-grp", "topic": "audit-topic", "partitions": []int{0}}},
+				{"heartbeat", map[string]any{"groupId": "audit-grp", "generationId": 1, "memberId": "m1"}},
+				{"leave_group", map[string]any{"groupId": "audit-grp", "memberId": "m1"}},
+				{"delete_topic", map[string]any{"name": "audit-topic"}},
+			},
+		},
+		{
+			id: "smb",
+			steps: []invokeStep{
+				{"echo", nil},
+				{"list_dir", map[string]any{"path": "", "pattern": "*"}},
+			},
+		},
 	}
 
-	if len(cases) != 69 {
-		t.Fatalf("expected 69 network protocol cases, got %d", len(cases))
+	if len(cases) != 86 {
+		t.Fatalf("expected 86 network protocol cases, got %d", len(cases))
 	}
 
 	for _, tc := range cases {

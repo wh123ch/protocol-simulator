@@ -175,6 +175,42 @@ import SqlServerServer from './components/SqlServerServer.vue'
 import SqlServerClient from './components/SqlServerClient.vue'
 import H323Server from './components/H323Server.vue'
 import H323Client from './components/H323Client.vue'
+import DnsServer from './components/DnsServer.vue'
+import DnsClient from './components/DnsClient.vue'
+import RedisServer from './components/RedisServer.vue'
+import RedisClient from './components/RedisClient.vue'
+import MemcachedServer from './components/MemcachedServer.vue'
+import MemcachedClient from './components/MemcachedClient.vue'
+import StompServer from './components/StompServer.vue'
+import StompClient from './components/StompClient.vue'
+import OsdpServer from './components/OsdpServer.vue'
+import OsdpClient from './components/OsdpClient.vue'
+import MbusServer from './components/MbusServer.vue'
+import MbusClient from './components/MbusClient.vue'
+import RdnsServer from './components/RdnsServer.vue'
+import RdnsClient from './components/RdnsClient.vue'
+import GooseServer from './components/GooseServer.vue'
+import GooseClient from './components/GooseClient.vue'
+import SvServer from './components/SvServer.vue'
+import SvClient from './components/SvClient.vue'
+import C37118Server from './components/C37118Server.vue'
+import C37118Client from './components/C37118Client.vue'
+import DoipServer from './components/DoipServer.vue'
+import DoipClient from './components/DoipClient.vue'
+import SomeipServer from './components/SomeipServer.vue'
+import SomeipClient from './components/SomeipClient.vue'
+import Jtt1078Server from './components/Jtt1078Server.vue'
+import Jtt1078Client from './components/Jtt1078Client.vue'
+import Jtt809Server from './components/Jtt809Server.vue'
+import Jtt809Client from './components/Jtt809Client.vue'
+import PostgresqlServer from './components/PostgresqlServer.vue'
+import PostgresqlClient from './components/PostgresqlClient.vue'
+import MysqlServer from './components/MysqlServer.vue'
+import MysqlClient from './components/MysqlClient.vue'
+import KafkaServer from './components/KafkaServer.vue'
+import KafkaClient from './components/KafkaClient.vue'
+import SmbServer from './components/SmbServer.vue'
+import SmbClient from './components/SmbClient.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -779,6 +815,42 @@ onBeforeUnmount(() => {
         <SqlServerClient v-else-if="state.selected === 'sqlserver' && !isServer" ref="panelRef" :running="state.running" />
         <H323Server v-else-if="state.selected === 'h323' && isServer" ref="panelRef" :running="state.running" />
         <H323Client v-else-if="state.selected === 'h323' && !isServer" ref="panelRef" :running="state.running" />
+        <DnsServer v-else-if="state.selected === 'dns' && isServer" ref="panelRef" :running="state.running" />
+        <DnsClient v-else-if="state.selected === 'dns' && !isServer" ref="panelRef" :running="state.running" />
+        <RedisServer v-else-if="state.selected === 'redis' && isServer" ref="panelRef" :running="state.running" />
+        <RedisClient v-else-if="state.selected === 'redis' && !isServer" ref="panelRef" :running="state.running" />
+        <MemcachedServer v-else-if="state.selected === 'memcached' && isServer" ref="panelRef" :running="state.running" />
+        <MemcachedClient v-else-if="state.selected === 'memcached' && !isServer" ref="panelRef" :running="state.running" />
+        <StompServer v-else-if="state.selected === 'stomp' && isServer" ref="panelRef" :running="state.running" />
+        <StompClient v-else-if="state.selected === 'stomp' && !isServer" ref="panelRef" :running="state.running" />
+        <OsdpServer v-else-if="state.selected === 'osdp' && isServer" ref="panelRef" :running="state.running" />
+        <OsdpClient v-else-if="state.selected === 'osdp' && !isServer" ref="panelRef" :running="state.running" />
+        <MbusServer v-else-if="state.selected === 'mbus' && isServer" ref="panelRef" :running="state.running" />
+        <MbusClient v-else-if="state.selected === 'mbus' && !isServer" ref="panelRef" :running="state.running" />
+        <RdnsServer v-else-if="state.selected === 'rdns' && isServer" ref="panelRef" :running="state.running" />
+        <RdnsClient v-else-if="state.selected === 'rdns' && !isServer" ref="panelRef" :running="state.running" />
+        <GooseServer v-else-if="state.selected === 'goose' && isServer" ref="panelRef" :running="state.running" />
+        <GooseClient v-else-if="state.selected === 'goose' && !isServer" ref="panelRef" :running="state.running" />
+        <SvServer v-else-if="state.selected === 'sv' && isServer" ref="panelRef" :running="state.running" />
+        <SvClient v-else-if="state.selected === 'sv' && !isServer" ref="panelRef" :running="state.running" />
+        <C37118Server v-else-if="state.selected === 'c37118' && isServer" ref="panelRef" :running="state.running" />
+        <C37118Client v-else-if="state.selected === 'c37118' && !isServer" ref="panelRef" :running="state.running" />
+        <DoipServer v-else-if="state.selected === 'doip' && isServer" ref="panelRef" :running="state.running" />
+        <DoipClient v-else-if="state.selected === 'doip' && !isServer" ref="panelRef" :running="state.running" />
+        <SomeipServer v-else-if="state.selected === 'someip' && isServer" ref="panelRef" :running="state.running" />
+        <SomeipClient v-else-if="state.selected === 'someip' && !isServer" ref="panelRef" :running="state.running" />
+        <Jtt1078Server v-else-if="state.selected === 'jtt1078' && isServer" ref="panelRef" :running="state.running" />
+        <Jtt1078Client v-else-if="state.selected === 'jtt1078' && !isServer" ref="panelRef" :running="state.running" />
+        <Jtt809Server v-else-if="state.selected === 'jtt809' && isServer" ref="panelRef" :running="state.running" />
+        <Jtt809Client v-else-if="state.selected === 'jtt809' && !isServer" ref="panelRef" :running="state.running" />
+        <PostgresqlServer v-else-if="state.selected === 'postgresql' && isServer" ref="panelRef" :running="state.running" />
+        <PostgresqlClient v-else-if="state.selected === 'postgresql' && !isServer" ref="panelRef" :running="state.running" />
+        <MysqlServer v-else-if="state.selected === 'mysql' && isServer" ref="panelRef" :running="state.running" />
+        <MysqlClient v-else-if="state.selected === 'mysql' && !isServer" ref="panelRef" :running="state.running" />
+        <KafkaServer v-else-if="state.selected === 'kafka' && isServer" ref="panelRef" :running="state.running" />
+        <KafkaClient v-else-if="state.selected === 'kafka' && !isServer" ref="panelRef" :running="state.running" />
+        <SmbServer v-else-if="state.selected === 'smb' && isServer" ref="panelRef" :running="state.running" />
+        <SmbClient v-else-if="state.selected === 'smb' && !isServer" ref="panelRef" :running="state.running" />
         <div v-else class="placeholder-panel">
           <strong>{{ t('app.notImplemented', { id: state.selected }) }}</strong>
           <span class="muted">{{ t('app.selectHint') }}</span>
