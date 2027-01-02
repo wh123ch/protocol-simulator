@@ -5,7 +5,7 @@
 - **服务端模拟器**：`ProtocolSim-Server.exe`（构建产物位于 `apps/server/build/bin/`）
 - **客户端模拟器**：`ProtocolSim-Client.exe`（构建产物位于 `apps/client/build/bin/`）
 
-## 支持的协议（97 种）
+## 支持的协议（110 种）
 
 | 顺序 | 协议 ID | 显示名称 | 默认端口 / 传输 | 核心能力概述 |
 |---:|---|---|---|---|
@@ -106,6 +106,19 @@
 | 95 | `mysql` | MySQL | TCP `3306`（明文） | MySQL Wire v10 核心子集（不宣告 `CLIENT_SSL`）：`HandshakeV10`/`Response41`、`mysql_native_password` SHA-1 脱敏/`AuthSwitchRequest`、Text/Binary Resultset、内存 SQL/事务与预处理语句、3 类通用服务端治理页 |
 | 96 | `kafka` | Kafka | TCP `9092`（明文） | Apache Kafka 二进制线协议核心子集：单节点内存 Broker、12 个核心 API（含 `ApiVersions v3` flexible / Header v0）、`RecordBatch v2` + Castagnoli CRC-32C、消费组偏移管理、3 类通用服务端治理页 |
 | 97 | `smb` | SMB2/3 | TCP `445`（明文） | MS-SMB2 (2.0.2–3.1.1) 纯明文文件共享核心子集：4B NetBIOS/64B 头、`NextCommand` 复合链、Guest 与纯 Go NTLMv2（RFC 1320 MD4，凭据脱敏）、`ECHO (0x0D)`/目录文件读写与路径穿越防护、3 类通用服务端治理页 |
+| 98 | `iec102` | IEC102 | TCP `2404` / 串口 `9600 8E1` | IEC 60870-5-102（DL/T 719-2000）电能量累计量规约双模（FT 1.2，非 104 APCI）：2B 链路/公共地址、`RAD`、`CP40Time2a`/`CP56Time2b`、`M_IT_*`、`C_RD/SP/TI/CI_* (100..123)` 与扩展 `128` 对时、`ACD=1` 多帧续传、3 类通用服务端治理页 |
+| 99 | `ptp` | PTP (IEEE 1588v2) | UDP `319` / `320` | IEEE 1588-2008/2019 PTPv2：34B 通用头、10B 48 位时间戳、1/2-step `Sync`+`Follow_Up`、E2E `Delay_Req/Resp`、P2P `Pdelay`、`Announce` 与简化 BMCA、可选 IPv4 组播 `224.0.1.129`（仅软件时间戳）、3 类通用服务端治理页 |
+| 100 | `vda5050` | VDA 5050 | TCP `1883`（明文） | AGV/AMR 车队调度协议（v2.0.0/v2.1.0，JSON over MQTT 3.1.1）：内置 Broker+主控调度与车辆模拟器、`LWT CONNECTIONBROKEN`、`order`/`instantActions`/`state`/`visualization`/`factsheet`、口令脱敏、3 类通用服务端治理页 |
+| 101 | `netflow` | NetFlow / IPFIX / sFlow | UDP `2055` / `4739` / `6343`（+ IPFIX TCP `4739`） | 统一网络流遥测：NetFlow v9 (RFC 3954)、IPFIX (RFC 7011，含企业 IE 与模板撤回)、sFlow v5 (XDR 原始包头与接口计数器)、动态模板缓存、Top Talkers、缺失模板与跳号检测、3 类通用服务端治理页 |
+| 102 | `diameter` | Diameter | TCP `3868`（明文） | RFC 6733 / RFC 8506 AAA 与在线计费：20B 报头与 4B 对齐 AVP（含 Vendor/Grouped）、`CER/CEA`/`DWR/DWA`/`DPR/DPA`/`AAR/AAA`（`User-Password` 脱敏）/`CCR/CCA` 配额计费/`STR/STA`/`ASR/ASA`、3 类通用服务端治理页 |
+| 103 | `mongodb` | MongoDB | TCP `27017`（明文） | MongoDB 线协议核心子集：纯 Go BSON 1.1、`OP_MSG` (kind 0/1, CRC-32C Castagnoli LE)、旧版 `OP_QUERY` `isMaster`/`hello`→`OP_REPLY`、内存文档库 CRUD 与游标 `getMore`、3 类通用服务端治理页 |
+| 104 | `gbt28181` | GB/T 28181 | UDP/TCP `5060`（明文） | 公共安全视频监控联网协议 GB/T 28181-2016/2022：401 MD5 Digest 脱敏、MANSCDP XML 心跳/分片目录/状态/报警、PTZ 8B 校验、`INVITE` (`y=`/`f=`/`a=setup`)、MPEG-PS/RTP `PT=96`（RFC 4571）与合成流回退、3 类通用服务端治理页 |
+| 105 | `mdns` | mDNS | UDP `5353` | RFC 6762 / DNS-SD RFC 6763：`.local.` 域、QU/Cache-Flush 位（`0x8000`）、`ID=0`/`AA=1`、主动通告与 `TTL=0` Goodbye、`_services._dns-sd._udp.local.` 服务发现、可选组播 `224.0.0.251`/回环单播、3 类通用服务端治理页 |
+| 106 | `nats` | NATS | TCP `4222`（明文） | NATS 核心文本协议：`INFO`/`CONNECT`（脱敏）/`PUB`/`HPUB`/`SUB`/`UNSUB`/`MSG`/`HMSG`/`PING`/`PONG`/`+OK`/`-ERR`、`*` 与 `>` 通配符、队列组轮询、`_INBOX` 请求-应答（含 `503`）、3 类通用服务端治理页 |
+| 107 | `bfd` | BFD | UDP `3784` / `3785` / `4784` | RFC 5880/5881/5883：24B 控制报文、4 态 FSM 三次握手、Poll/Final 参数协商、检测超时 `Diag=1`、多会话鉴别符解复用、Echo 回环与 Simple Password 脱敏、3 类通用服务端治理页 |
+| 108 | `nmea` | NMEA 0183 / AIS | TCP/UDP `10110` / 串口 `4800`/`38400 8N1` | 航海/GPS 协议：`$`/`!` 帧定界与 XOR 校验、`GGA/RMC/GSA/GSV/VTG/GLL/ZDA/HDT`、`!AIVDM`/`!AIVDO` 6-bit 装甲编解码与多片重组（Type `1/2/3/5/18/24`）、3 类通用服务端治理页 |
+| 109 | `dali2` | DALI-2 | TCP `50200` / 串口 `9600 8N1` | IEC 62386-101/-102/-103 智能照明控制总线逻辑帧网关：DAPC/组播/场景/查询、严格 100ms 发两次规则、24 位二分搜索编址、Part 103 24-bit 帧、3 类通用服务端治理页 |
+| 110 | `zeromq` | ZeroMQ (ZMTP 3.0) | TCP `5555`（明文） | RFC 23/37 (`NULL` 明文机制)：64B Greeting、`READY` 元数据校验、短/长帧与 `MORE` 多帧、`REQ/REP`、`PUB/SUB` 前缀过滤与引用计数、`PUSH/PULL`、`PAIR`、可选 `PING/PONG`、3 类通用服务端治理页 |
 
 ## 目录结构
 
@@ -117,7 +130,7 @@
 │   └── client/               # Wails 客户端工程 (ProtocolSim-Client.exe)
 ├── core/                     # 协议无关核心框架（插件接口、状态机、日志总线、串口公共层、编解码工具、Wails bridge）
 ├── protocols/
-│   ├── all/all.go            # 统一注册 97 个协议并设定显示顺序
+│   ├── all/all.go            # 统一注册 110 个协议并设定显示顺序
 │   └── <protocol>/           # 各协议独立实现、配置管理、编解码与测试
 ├── web/                      # Vue 3 + Element Plus 共用前端源码
 ├── CONTRIBUTING.md           # 贡献、提交流程与新增协议指南

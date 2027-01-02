@@ -50,6 +50,8 @@ func TestAllTCPClientsIdleDisconnectAndReconnect(t *testing.T) {
 		"dns", "redis", "memcached", "stomp", "mbus",
 		"rdns", "c37118", "doip", "someip",
 		"jtt1078", "jtt809", "postgresql", "mysql", "kafka", "smb",
+		"nats", "nmea", "dali2", "zeromq",
+		"iec102", "vda5050", "netflow", "diameter", "mongodb", "gbt28181",
 	}
 
 	for _, id := range ids {
@@ -91,6 +93,8 @@ func TestAllTCPClientsIdleDisconnectAndReconnect(t *testing.T) {
 				ccfg["pdPort"] = pdPort
 				ccfg["mdPort"] = port
 				ccfg["mdTransport"] = "tcp"
+			case "netflow":
+				ccfg["format"] = "ipfix"
 			}
 			sraw, _ := json.Marshal(scfg)
 			craw, _ := json.Marshal(ccfg)

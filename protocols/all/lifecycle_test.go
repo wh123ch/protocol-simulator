@@ -111,6 +111,8 @@ func TestTCPServersStopPromptlyAndLogLifecycle(t *testing.T) {
 		"dns", "redis", "memcached", "stomp", "mbus",
 		"rdns", "c37118", "doip", "someip",
 		"jtt1078", "jtt809", "postgresql", "mysql", "kafka", "smb",
+		"nats", "nmea", "dali2", "zeromq",
+		"iec102", "vda5050", "netflow", "diameter", "mongodb", "gbt28181",
 	}
 	for _, id := range ids {
 		f, ok := core.Lookup(id)

@@ -793,10 +793,162 @@ func TestAll40NetworkProtocolsTXRXHaveFields(t *testing.T) {
 				{"list_dir", map[string]any{"path": "", "pattern": "*"}},
 			},
 		},
+		{
+			id:  "mdns",
+			udp: true,
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "multicastEnabled": false, "announceOnStart": false}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "multicastEnabled": false, "timeoutMs": 800}
+			},
+			steps: []invokeStep{
+				{"browse_types", map[string]any{"qu": true}},
+				{"browse_service", map[string]any{"serviceType": "_http._tcp.local.", "qu": false}},
+				{"resolve_service", map[string]any{"instance": "printer._ipp._tcp.local.", "qu": true}},
+				{"query", map[string]any{"name": "sensor.local.", "type": "A", "qu": true}},
+			},
+		},
+		{
+			id: "nats",
+			steps: []invokeStep{
+				{"ping", nil},
+				{"subscribe", map[string]any{"subject": "audit.*", "sid": "a1"}},
+				{"publish", map[string]any{"subject": "audit.test", "payload": "hello", "headers": []map[string]string{{"key": "X-Audit", "value": "1"}}}},
+				{"unsubscribe", map[string]any{"sid": "a1"}},
+			},
+		},
+		{
+			id:  "bfd",
+			udp: true,
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{
+					"host": "127.0.0.1", "port": port, "transport": "udp",
+					"echoEnabled": false, "desiredMinTxUs": 50000, "requiredMinRxUs": 50000,
+				}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{
+					"host": "127.0.0.1", "port": port, "transport": "udp",
+					"desiredMinTxUs": 50000, "requiredMinRxUs": 50000,
+				}
+			},
+			steps: []invokeStep{
+				{"poll_change", map[string]any{"desiredMinTxUs": 80000, "requiredMinRxUs": 80000, "detectMult": 3}},
+				{"set_admin_down", map[string]any{"down": true, "diag": 7}},
+			},
+		},
+		{
+			id:      "nmea",
+			simplex: true,
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp", "autoBroadcast": true, "intervalMs": 300}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "tcp"}
+			},
+			steps: []invokeStep{
+				{"send_raw", map[string]any{"raw": "$HEHDT,180.0,T", "autoChecksum": true}},
+			},
+		},
+		{
+			id: "dali2",
+			steps: []invokeStep{
+				{"direct_arc", map[string]any{"addrType": "short", "addr": 0, "level": 180}},
+				{"query", map[string]any{"addrType": "short", "addr": 0, "opcode": 0x90}},
+				{"query", map[string]any{"addrType": "short", "addr": 0, "opcode": 0xA0}},
+				{"device_cmd", map[string]any{"addrType": "short", "addr": 0, "instanceByte": 0xFE, "opcode": 0x35, "isQuery": true}},
+			},
+		},
+		{
+			id: "zeromq",
+			steps: []invokeStep{
+				{"send", map[string]any{"payload": "hello-audit"}},
+				{"ping", map[string]any{"ttl": 30, "context": "audit-ctx"}},
+			},
+		},
+		{
+			id: "iec102",
+			steps: []invokeStep{
+				{"init_link", nil},
+				{"read_product", nil},
+				{"read_time", nil},
+				{"read_totals", map[string]any{"typeId": 122, "rad": 11, "firstIoa": 1, "lastIoa": 8}},
+				{"read_single_points", map[string]any{"typeId": 101, "rad": 51}},
+			},
+		},
+		{
+			id:  "ptp",
+			udp: true,
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "eventPort": port, "generalPort": 0, "transport": "udp", "multicastEnabled": false, "announceIntervalMs": 0, "syncIntervalMs": 0, "logEveryN": 1}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "eventPort": port, "generalPort": 0, "transport": "udp", "multicastEnabled": false, "logEveryN": 1}
+			},
+			steps: []invokeStep{
+				{"send_delay_req", nil},
+				{"send_pdelay_req", nil},
+			},
+		},
+		{
+			id: "vda5050",
+			steps: []invokeStep{
+				{"publish_factsheet", nil},
+				{"publish_state", nil},
+				{"publish_vis", nil},
+			},
+		},
+		{
+			id:      "netflow",
+			udp:     true,
+			simplex: true,
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "format": "netflow9", "transport": "udp"}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "format": "netflow9", "transport": "udp"}
+			},
+			steps: []invokeStep{
+				{"send_preset", map[string]any{"preset": "nf9_v4_flow"}},
+			},
+		},
+		{
+			id: "diameter",
+			steps: []invokeStep{
+				{"send_dwr", nil},
+				{"send_aar", map[string]any{"username": "alice", "password": "alice123", "sessionId": "nas01.example.com;audit;1"}},
+				{"send_ccr", map[string]any{"reqType": 1, "reqNum": 0, "sessionId": "nas01.example.com;audit;2", "username": "alice", "subId": "13800138001", "reqOctets": 1024, "reqSec": 60}},
+				{"send_ccr", map[string]any{"reqType": 3, "reqNum": 1, "sessionId": "nas01.example.com;audit;2", "username": "alice", "usedOctets": 512, "usedSec": 30, "termCause": 1}},
+				{"send_str", map[string]any{"sessionId": "nas01.example.com;audit;1", "username": "alice", "termCause": 1}},
+			},
+		},
+		{
+			id: "mongodb",
+			steps: []invokeStep{
+				{"run_command", map[string]any{"database": "admin", "commandJson": `{"ping":1}`}},
+				{"run_command", map[string]any{"database": "demo", "commandJson": `{"find":"devices","filter":{},"limit":2}`}},
+				{"legacy_ismaster", nil},
+			},
+		},
+		{
+			id:  "gbt28181",
+			udp: true,
+			extraSrv: func(port int, dir string) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp", "requireAuth": true, "authPassword": "12345678", "logMediaEveryN": 1}
+			},
+			extraCli: func(port int) map[string]any {
+				return map[string]any{"host": "127.0.0.1", "port": port, "transport": "udp", "autoRegister": true, "keepaliveIntervalSec": 0, "logMediaEveryN": 1}
+			},
+			steps: []invokeStep{
+				{"send_keepalive", nil},
+				{"send_alarm", map[string]any{"channelId": "34020000001310000001", "priority": "2", "description": "audit"}},
+			},
+		},
 	}
 
-	if len(cases) != 86 {
-		t.Fatalf("expected 86 network protocol cases, got %d", len(cases))
+	if len(cases) != 99 {
+		t.Fatalf("expected 99 network protocol cases, got %d", len(cases))
 	}
 
 	for _, tc := range cases {

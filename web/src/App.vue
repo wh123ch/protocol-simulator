@@ -211,6 +211,32 @@ import KafkaServer from './components/KafkaServer.vue'
 import KafkaClient from './components/KafkaClient.vue'
 import SmbServer from './components/SmbServer.vue'
 import SmbClient from './components/SmbClient.vue'
+import MdnsServer from './components/MdnsServer.vue'
+import MdnsClient from './components/MdnsClient.vue'
+import NatsServer from './components/NatsServer.vue'
+import NatsClient from './components/NatsClient.vue'
+import BfdServer from './components/BfdServer.vue'
+import BfdClient from './components/BfdClient.vue'
+import NmeaServer from './components/NmeaServer.vue'
+import NmeaClient from './components/NmeaClient.vue'
+import Dali2Server from './components/Dali2Server.vue'
+import Dali2Client from './components/Dali2Client.vue'
+import ZeromqServer from './components/ZeromqServer.vue'
+import ZeromqClient from './components/ZeromqClient.vue'
+import Iec102Server from './components/Iec102Server.vue'
+import Iec102Client from './components/Iec102Client.vue'
+import PtpServer from './components/PtpServer.vue'
+import PtpClient from './components/PtpClient.vue'
+import Vda5050Server from './components/Vda5050Server.vue'
+import Vda5050Client from './components/Vda5050Client.vue'
+import NetflowServer from './components/NetflowServer.vue'
+import NetflowClient from './components/NetflowClient.vue'
+import DiameterServer from './components/DiameterServer.vue'
+import DiameterClient from './components/DiameterClient.vue'
+import MongodbServer from './components/MongodbServer.vue'
+import MongodbClient from './components/MongodbClient.vue'
+import Gbt28181Server from './components/Gbt28181Server.vue'
+import Gbt28181Client from './components/Gbt28181Client.vue'
 import FrameLogPanel from './components/FrameLogPanel.vue'
 
 const MAX_UI_LOGS = 1000
@@ -851,6 +877,32 @@ onBeforeUnmount(() => {
         <KafkaClient v-else-if="state.selected === 'kafka' && !isServer" ref="panelRef" :running="state.running" />
         <SmbServer v-else-if="state.selected === 'smb' && isServer" ref="panelRef" :running="state.running" />
         <SmbClient v-else-if="state.selected === 'smb' && !isServer" ref="panelRef" :running="state.running" />
+        <MdnsServer v-else-if="state.selected === 'mdns' && isServer" ref="panelRef" :running="state.running" />
+        <MdnsClient v-else-if="state.selected === 'mdns' && !isServer" ref="panelRef" :running="state.running" />
+        <NatsServer v-else-if="state.selected === 'nats' && isServer" ref="panelRef" :running="state.running" />
+        <NatsClient v-else-if="state.selected === 'nats' && !isServer" ref="panelRef" :running="state.running" />
+        <BfdServer v-else-if="state.selected === 'bfd' && isServer" ref="panelRef" :running="state.running" />
+        <BfdClient v-else-if="state.selected === 'bfd' && !isServer" ref="panelRef" :running="state.running" />
+        <NmeaServer v-else-if="state.selected === 'nmea' && isServer" ref="panelRef" :running="state.running" />
+        <NmeaClient v-else-if="state.selected === 'nmea' && !isServer" ref="panelRef" :running="state.running" />
+        <Dali2Server v-else-if="state.selected === 'dali2' && isServer" ref="panelRef" :running="state.running" />
+        <Dali2Client v-else-if="state.selected === 'dali2' && !isServer" ref="panelRef" :running="state.running" />
+        <ZeromqServer v-else-if="state.selected === 'zeromq' && isServer" ref="panelRef" :running="state.running" />
+        <ZeromqClient v-else-if="state.selected === 'zeromq' && !isServer" ref="panelRef" :running="state.running" />
+        <Iec102Server v-else-if="state.selected === 'iec102' && isServer" ref="panelRef" :running="state.running" />
+        <Iec102Client v-else-if="state.selected === 'iec102' && !isServer" ref="panelRef" :running="state.running" />
+        <PtpServer v-else-if="state.selected === 'ptp' && isServer" ref="panelRef" :running="state.running" />
+        <PtpClient v-else-if="state.selected === 'ptp' && !isServer" ref="panelRef" :running="state.running" />
+        <Vda5050Server v-else-if="state.selected === 'vda5050' && isServer" ref="panelRef" :running="state.running" />
+        <Vda5050Client v-else-if="state.selected === 'vda5050' && !isServer" ref="panelRef" :running="state.running" />
+        <NetflowServer v-else-if="state.selected === 'netflow' && isServer" ref="panelRef" :running="state.running" />
+        <NetflowClient v-else-if="state.selected === 'netflow' && !isServer" ref="panelRef" :running="state.running" />
+        <DiameterServer v-else-if="state.selected === 'diameter' && isServer" ref="panelRef" :running="state.running" />
+        <DiameterClient v-else-if="state.selected === 'diameter' && !isServer" ref="panelRef" :running="state.running" />
+        <MongodbServer v-else-if="state.selected === 'mongodb' && isServer" ref="panelRef" :running="state.running" />
+        <MongodbClient v-else-if="state.selected === 'mongodb' && !isServer" ref="panelRef" :running="state.running" />
+        <Gbt28181Server v-else-if="state.selected === 'gbt28181' && isServer" ref="panelRef" :running="state.running" />
+        <Gbt28181Client v-else-if="state.selected === 'gbt28181' && !isServer" ref="panelRef" :running="state.running" />
         <div v-else class="placeholder-panel">
           <strong>{{ t('app.notImplemented', { id: state.selected }) }}</strong>
           <span class="muted">{{ t('app.selectHint') }}</span>

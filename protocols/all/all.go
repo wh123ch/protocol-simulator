@@ -6,15 +6,18 @@ import (
 	_ "protosim/protocols/amqp"
 	_ "protosim/protocols/bacnetip"
 	_ "protosim/protocols/beckhoffads"
+	_ "protosim/protocols/bfd"
 	_ "protosim/protocols/c37118"
 	_ "protosim/protocols/can"
 	_ "protosim/protocols/canopen"
 	_ "protosim/protocols/cjt188"
 	_ "protosim/protocols/coap"
 	_ "protosim/protocols/crimsonv3"
+	_ "protosim/protocols/dali2"
 	_ "protosim/protocols/dds"
 	_ "protosim/protocols/devicenet"
 	_ "protosim/protocols/dhcp"
+	_ "protosim/protocols/diameter"
 	_ "protosim/protocols/dlmscosem"
 	_ "protosim/protocols/dlt645"
 	_ "protosim/protocols/dlt698"
@@ -26,6 +29,7 @@ import (
 	_ "protosim/protocols/fins"
 	_ "protosim/protocols/ftp"
 	_ "protosim/protocols/gbt26875"
+	_ "protosim/protocols/gbt28181"
 	_ "protosim/protocols/gbt32960"
 	_ "protosim/protocols/goose"
 	_ "protosim/protocols/h323"
@@ -35,6 +39,7 @@ import (
 	_ "protosim/protocols/http2"
 	_ "protosim/protocols/iccp"
 	_ "protosim/protocols/iec101"
+	_ "protosim/protocols/iec102"
 	_ "protosim/protocols/iec103"
 	_ "protosim/protocols/iec104"
 	_ "protosim/protocols/imap"
@@ -47,16 +52,21 @@ import (
 	_ "protosim/protocols/ldap"
 	_ "protosim/protocols/mc"
 	_ "protosim/protocols/mbus"
+	_ "protosim/protocols/mdns"
 	_ "protosim/protocols/memcached"
 	_ "protosim/protocols/mms"
 	_ "protosim/protocols/modbusascii"
 	_ "protosim/protocols/modbusrtu"
 	_ "protosim/protocols/modbustcp"
+	_ "protosim/protocols/mongodb"
 	_ "protosim/protocols/moxanport"
 	_ "protosim/protocols/mqtt"
 	_ "protosim/protocols/mtconnect"
 	_ "protosim/protocols/mysql"
+	_ "protosim/protocols/nats"
+	_ "protosim/protocols/netflow"
 	_ "protosim/protocols/nfs"
+	_ "protosim/protocols/nmea"
 	_ "protosim/protocols/ntp"
 	_ "protosim/protocols/ocpp"
 	_ "protosim/protocols/onvif"
@@ -69,6 +79,7 @@ import (
 	_ "protosim/protocols/proconos"
 	_ "protosim/protocols/profibus"
 	_ "protosim/protocols/profinetio"
+	_ "protosim/protocols/ptp"
 	_ "protosim/protocols/qgdw1376"
 	_ "protosim/protocols/qgdw273"
 	_ "protosim/protocols/quic"
@@ -97,14 +108,16 @@ import (
 	_ "protosim/protocols/telnet"
 	_ "protosim/protocols/tftp"
 	_ "protosim/protocols/trdp"
+	_ "protosim/protocols/vda5050"
 	_ "protosim/protocols/vnc"
 	_ "protosim/protocols/xmpp"
 	_ "protosim/protocols/ykc"
+	_ "protosim/protocols/zeromq"
 )
 
 func init() {
 	core.SetOrder(
-		"modbus-tcp", "modbus-rtu", "modbus-ascii", "mms", "iec104", "iec101", "iec103", "ftp", "tftp", "dnp3", "telnet", "s7", "s7-plus", "mqtt", "http", "http2", "opcua",
+		"modbus-tcp", "modbus-rtu", "modbus-ascii", "mms", "iec104", "iec101", "iec102", "iec103", "ftp", "tftp", "dnp3", "telnet", "s7", "s7-plus", "mqtt", "http", "http2", "opcua",
 		"enip", "coap", "dds", "dhcp", "profibus-dp", "profinet-io", "ethercat", "can", "canopen", "devicenet", "snmp", "sip", "trdp", "oracle",
 		"bacnet-ip", "knxnet-ip", "dlms-cosem", "hart-ip", "secs-gem", "sparkplug-b",
 		"mtconnect", "hj212", "ocpp", "amqp", "fins", "mc",
@@ -113,5 +126,7 @@ func init() {
 		"dns", "redis", "memcached", "stomp", "osdp", "mbus",
 		"rdns", "goose", "sv", "c37118", "doip", "someip",
 		"jtt1078", "jtt809", "postgresql", "mysql", "kafka", "smb",
+		"mdns", "nats", "bfd", "nmea", "dali2", "zeromq",
+		"ptp", "vda5050", "netflow", "diameter", "mongodb", "gbt28181",
 	)
 }
